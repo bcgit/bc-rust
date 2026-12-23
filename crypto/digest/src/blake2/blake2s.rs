@@ -4,7 +4,9 @@
 //! This file and `blake2b.rs` are deliberately structurally identical -- RFC 7693 s. 2.1 describes
 //! one algorithm with two parameter columns -- so that a reviewer can diff them. Keep them in step.
 
+use super::{BLAKE2S_256_MAC_NAME, BLAKE2S_256_NAME};
 use crate::padding::{USIZE_PAD, UsizePad, WORD_ALIGN, field, fill};
+use crate::service_gate;
 use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -362,7 +364,15 @@ pub struct BLAKE2s_256 {
 
 impl BLAKE2s_256 {
     /// Creates a new BLAKE2s-256 instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state, or, in a program
+    /// built with `--cfg bouncycastle_fips_integrity`, if its software integrity test fails:
+    /// BLAKE2 has no self-test of its own and passes the module-wide gate (`module_gate` in
+    /// this crate's `integrity` module). `bouncycastle_fips::power_on_self_tests()` at startup
+    /// reports either as an `Err` instead.
     pub fn new() -> Self {
+        service_gate::require(BLAKE2S_256_NAME);
         Self { core: Blake2sCore::new_unkeyed() }
     }
 }
@@ -386,10 +396,12 @@ impl Hash for BLAKE2s_256 {
     }
 
     fn do_update(&mut self, data: &[u8]) {
+        service_gate::assert_operational(BLAKE2S_256_NAME);
         self.core.update(data);
     }
 
     fn finish_into(&mut self, token: &FinishToken, output: &mut [u8]) -> usize {
+        service_gate::assert_operational(BLAKE2S_256_NAME);
         self.core.finalize(token, output)
     }
 
@@ -409,7 +421,9 @@ impl Hash for BLAKE2s_256 {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        // Cleared before the checks, so that a refused call leaves nothing stale in the buffer.
         output.fill(0);
+        service_gate::hash_operational()?;
         if num_bits > 7 {
             return Err(HashError::InvalidLength("num_partial_bits must be in the range [0,7]"));
         }
@@ -424,6 +438,7 @@ impl Hash for BLAKE2s_256 {
 
 impl Suspendable<SUSPENDED_BLAKE2S_256_STATE_LEN> for BLAKE2s_256 {
     fn suspend(self) -> [u8; SUSPENDED_BLAKE2S_256_STATE_LEN] {
+        service_gate::assert_operational(BLAKE2S_256_NAME);
         let mut out_to_return = [0u8; SUSPENDED_BLAKE2S_256_STATE_LEN];
         let mut out = Secret::<[u8; CORE_STATE_LEN]>::new();
         self.core.write_state(&mut out);
@@ -437,9 +452,13 @@ impl Suspendable<SUSPENDED_BLAKE2S_256_STATE_LEN> for BLAKE2s_256 {
     ///   version.
     /// * [`SuspendableError::InvalidData`] for a state this type did not produce, which includes
     ///   a keyed state. The checks are `read_state`'s.
+    /// * With the `fips` feature, `SuspendableError::SelfTestNotPassed` if the module-wide gate
+    ///   refuses (see [`Self::new`]); checked first.
     fn from_suspended(
         state: [u8; SUSPENDED_BLAKE2S_256_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a hash, so it goes through the same gate as `new`, returning its refusal.
+        service_gate::admit_resumed()?;
         // At the moment, we have no not_before version to specify.
         // check_lib_ver returns the CORE_STATE_LEN bytes after the 3-byte version header.
         let mut input = Secret::<[u8; CORE_STATE_LEN]>::new();
@@ -505,6 +524,8 @@ impl BLAKE2s_256_MACKey {
     /// The strength is checked before the length so that an over-long key with no security
     /// strength gets the strength error the shared test framework expects of every MAC key.
     fn from_checked(key: &dyn KeyMaterialTrait, allow_weak_key: bool) -> Result<Self, MACError> {
+        // The FIPS 140-3 module-wide gate, before anything else is checked or made.
+        service_gate::admit_mac_key()?;
         // Same stance as HMAC and KMAC: an all-zero key is tagged Zeroized rather than MACKey,
         // and is let through so callers are not forced to re-tag it.
         if !(key.key_type() == KeyType::MACKey || key.key_type() == KeyType::Zeroized) {
@@ -539,6 +560,9 @@ impl FromAnyKeyMaterial for BLAKE2s_256_MACKey {
     /// * [`MACError::KeyMaterialError`] with [`KeyMaterialError::SecurityStrength`] if it is
     ///   tagged below 128 bits; [`Self::from_key_material_allow_weak`] skips this check.
     /// * [`MACError::InvalidLength`] unless it is 1 to 32 bytes.
+    /// * With the `fips` feature, `MACError::SelfTestNotPassed` if the module is in the FIPS
+    ///   140-3 error state or, in a program built with `--cfg bouncycastle_fips_integrity`, its
+    ///   software integrity test fails; checked first. Keyed BLAKE2 has no self-test of its own.
     fn from_key_material(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
         Self::from_checked(key, false)
     }
@@ -555,6 +579,8 @@ impl FromAnyKeyMaterial for BLAKE2s_256_MACKey {
     /// [`MACError::KeyMaterialError`] if the RNG fails, or with
     /// [`KeyMaterialError::SecurityStrength`] if its strength is below 128 bits.
     fn generate(rng: &mut dyn RNG) -> Result<Self, MACError> {
+        // Asked before anything is drawn.
+        service_gate::admit_mac_key()?;
         // The longest key the RFC allows, at the RNG's strength capped by the length.
         let key = KeyMaterial::<MAX_KK>::from_rng_as_type(rng, MAX_KK, KeyType::MACKey)?;
         Self::from_key_material(&key)
@@ -567,7 +593,11 @@ impl MACGenerationKey<NN> for BLAKE2s_256_MACKey {
     where
         Self: 'k;
 
+    /// # Panics
+    /// With the `fips` feature, once the module is in the FIPS 140-3 error state: the worker is
+    /// made here, and this returns no `Result`. So do the one-shots provided over this.
     fn create_generator<'k>(&'k self) -> Self::Generator<'k> {
+        service_gate::require(BLAKE2S_256_MAC_NAME);
         BLAKE2s_256_MAC { core: self.core.clone(), key: PhantomData, dir: PhantomData }
     }
 }
@@ -578,7 +608,11 @@ impl MACVerificationKey<NN> for BLAKE2s_256_MACKey {
     where
         Self: 'k;
 
+    /// # Panics
+    /// With the `fips` feature, once the module is in the FIPS 140-3 error state: the worker is
+    /// made here, and this returns no `Result`. So do the one-shots provided over this.
     fn create_verifier<'k>(&'k self) -> Self::Verifier<'k> {
+        service_gate::require(BLAKE2S_256_MAC_NAME);
         BLAKE2s_256_MAC { core: self.core.clone(), key: PhantomData, dir: PhantomData }
     }
 }
@@ -606,21 +640,25 @@ pub struct BLAKE2s_256_MAC<'k, Dir> {
 
 impl MACGenerator<NN> for BLAKE2s_256_MAC<'_, Encrypting> {
     fn do_update(&mut self, data: &[u8]) {
+        service_gate::assert_operational(BLAKE2S_256_MAC_NAME);
         self.core.update(data);
     }
 
     fn finish_mac_into(&mut self, token: &FinishToken, out: &mut [u8; NN]) -> usize {
+        service_gate::assert_operational(BLAKE2S_256_MAC_NAME);
         self.core.finalize(token, out)
     }
 }
 
 impl MACVerifier<NN> for BLAKE2s_256_MAC<'_, Decrypting> {
     fn do_update(&mut self, data: &[u8]) {
+        service_gate::assert_operational(BLAKE2S_256_MAC_NAME);
         self.core.update(data);
     }
 
     /// Recomputes the tag and compares it in constant time.
     fn finish_mac_verify(&mut self, token: &FinishToken, mac: &[u8; NN]) -> Result<(), MACError> {
+        service_gate::assert_operational(BLAKE2S_256_MAC_NAME);
         // The recomputed tag is the valid tag of whatever message was absorbed, so it is kept
         // off the stack's leftovers.
         let mut computed: Secret<[u8; NN]> = Secret::new();

@@ -5,10 +5,13 @@ use crate::curve::{
     AGREE_STACK_FIXED, AGREE_STACK_PER_LIMB, Curve, DECODE_STACK_FIXED, DECODE_STACK_PER_LIMB,
     FieldElement, JacobianPoint, private_key_from_be_bytes, public_point_wiped,
 };
+use crate::dhkem::dh_refusal;
 use crate::dhkem::{
     AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams, DeriveKeyPairForm, HPKE_KEM,
 };
-use crate::eccdh::eccdh::{ECCDH, z_bytes_from_product};
+use crate::eccdh::eccdh::{
+    ECCDH, assert_self_test_passed, require_self_test_passed, z_bytes_from_product,
+};
 #[cfg(feature = "fips")]
 use crate::eccdh::keys::accept_generated;
 use crate::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, draw_out};
@@ -290,6 +293,15 @@ pub fn derive_key_pair<C: DHKEMCurve>(
     C::derive_key_pair(ikm)
 }
 
+/// The ECC CDH gate as the DHKEM reports it: with the `fips` feature, on a curve in the module,
+/// `KEMError::SelfTestNotPassed` unless the ECC CDH self-test, which this runs if it has not run,
+/// has passed.
+fn kem_gate<C: Curve>() -> Result<(), KEMError> {
+    // The gate refuses only with `SelfTestNotPassed`, so the other arm is never taken.
+    require_self_test_passed::<C>()
+        .map_err(|e| dh_refusal(e, KEMError::GenericError("ECC CDH refused")))
+}
+
 /// The curve as the Diffie-Hellman group of a DHKEM (RFC 9180 Sections 4.1 and 7.1).
 impl<C, const N_PK: usize, const N_SK: usize, const N_DH: usize> DHKEMParams<N_PK, N_SK, N_DH>
     for ECCDH<C>
@@ -307,9 +319,10 @@ where
         rng: &mut dyn RNG,
         f: impl FnOnce(&ECCDHPublicKey<C>, &ECCDHPrivateKey<C>) -> R,
     ) -> Result<R, KEMError> {
-        // `d` is reduced inside draw_out's wiped frame, straight into `sk`, which is dropped (and
-        // so zeroized) here. The DHKEM is outside the FIPS 140-3 module, so its ephemeral pair is
-        // drawn without ECC CDH's gate and pair-wise consistency test.
+        // ECC CDH key generation on the curve, as `keygen_out` runs it: the gate, the draw, and
+        // on a curve in the module the pair-wise consistency test. `d` is reduced inside
+        // draw_out's wiped frame, straight into `sk`, which is dropped (and so zeroized) here.
+        Self::require_self_test_passed()?;
         let mut sk = ECCDHPrivateKey::zeroized();
         // draw_out fails only through the RNG.
         draw_out::<C>(rng, &mut sk).map_err(|e| match e {
@@ -317,6 +330,14 @@ where
             _ => KEMError::GenericError("ECC key generation failed"),
         })?;
         let pk = Self::pk(&sk);
+        #[cfg(feature = "fips")]
+        if crate::eccdh::self_test::gated::<C>() {
+            accept_generated(&mut sk, &pk).map_err(|_| {
+                KEMError::ConsistencyCheckFailed(
+                    "the ephemeral key pair failed its consistency test",
+                )
+            })?;
+        }
         Ok(f(&pk, &sk))
     }
 
@@ -335,7 +356,15 @@ where
 
     /// `[d]G`. For a key that was never filled that is `(0, 0)`, not a point; `dh_into` is what
     /// refuses such a key.
+    ///
+    /// # Panics
+    /// With the `fips` feature, on a curve in the module, unless the ECC CDH self-test, which this
+    /// runs if it has not run, has passed, as [`ECCDHPrivateKey::pub_key`] refuses: this returns
+    /// no `Result`. The DHKEM's own functions call
+    /// [`require_self_test_passed`](DHKEMParams::require_self_test_passed) first, and so refuse
+    /// through theirs.
     fn pk(sk: &ECCDHPrivateKey<C>) -> ECCDHPublicKey<C> {
+        assert_self_test_passed::<C>();
         if !sk.is_filled() {
             return ECCDHPublicKey::at(C::Fe::ZERO, C::Fe::ZERO);
         }
@@ -343,9 +372,9 @@ where
         ECCDHPublicKey::at(x, y)
     }
 
-    /// With the `fips` feature, on a curve in the module, ECC CDH's pair-wise consistency test:
-    /// the DHKEM is outside the module, but the private key it derives is the one ECC CDH
-    /// agreements take. A pair that fails is zeroized and the module enters the error state.
+    /// With the `fips` feature, on a curve in the module, ECC CDH's pair-wise consistency test, as
+    /// on a generated pair: the private key the DHKEM derives is the one ECC CDH agreements take.
+    /// A pair that fails is zeroized and the module enters the error state.
     #[cfg_attr(not(feature = "fips"), allow(unused_variables))]
     fn accept_derived_pair(
         pk: &ECCDHPublicKey<C>,
@@ -360,6 +389,12 @@ where
         Ok(())
     }
 
+    /// With the `fips` feature, on a curve in the module, ECC CDH's gate: `Ok` once the ECC CDH
+    /// self-test has passed, after running it if it has not run.
+    fn require_self_test_passed() -> Result<(), KEMError> {
+        kem_gate::<C>()
+    }
+
     /// Section 4.1: the DH output is "the x-coordinate of the resulting elliptic curve point",
     /// and Section 7.1.4: "senders and recipients MUST ensure the Diffie-Hellman shared secret
     /// is not the point at infinity". The peer's key passed the public-key validation of
@@ -369,6 +404,12 @@ where
         pk: &ECCDHPublicKey<C>,
         out: &mut Secret<[u8; N_DH]>,
     ) -> Result<(), KeyAgreementError> {
+        // The ECC CDH primitive (SP 800-56A Rev. 3 Section 5.7.1.2), gated as the agreements are;
+        // `KeyAgreementError::SelfTestNotPassed` with the `fips` feature.
+        if let Err(e) = require_self_test_passed::<C>() {
+            zeroize_in_place(&mut **out);
+            return Err(e);
+        }
         // The group functions are reachable without a key's role (`DHKEM::decap_out`), so the
         // key that has not been filled is refused here as its roles refuse it.
         if !sk.is_filled() {
@@ -512,10 +553,13 @@ where
     type Algorithm = ECDHKEM<C>;
     type Encapsulator<'k> = ECDHKEMEncapsulator<'k, C>;
 
+    /// With the `fips` feature, on P-256, P-384 and P-521, `KEMError::SelfTestNotPassed` unless
+    /// the ECC CDH self-test, which this runs if it has not run, has passed.
     fn create_encapsulator<'k>(
         &'k self,
         _params: (),
     ) -> Result<ECDHKEMEncapsulator<'k, C>, KEMError> {
+        kem_gate::<C>()?;
         Ok(ECDHKEMEncapsulator { pk: self })
     }
 }
@@ -562,10 +606,14 @@ where
     type Algorithm = ECDHKEM<C>;
     type Decapsulator<'k> = ECDHKEMDecapsulator<'k, C>;
 
+    /// [`KEMError::KeyMaterialError`] for a key that was never filled; with the `fips` feature,
+    /// `KEMError::SelfTestNotPassed` unless the ECC CDH self-test, which this runs if it has not
+    /// run, has passed.
     fn create_decapsulator<'k>(
         &'k self,
         _params: (),
     ) -> Result<ECDHKEMDecapsulator<'k, C>, KEMError> {
+        kem_gate::<C>()?;
         self.check_filled()?;
         let (x, y) = public_point_wiped::<C>(self.scalar());
         Ok(ECDHKEMDecapsulator { sk: self, pk: ECCDHPublicKey::at(x, y) })
@@ -593,6 +641,7 @@ where
     ) -> Result<usize, KEMError> {
         enc.fill(0);
         ss.zeroize();
+        crate::service_gate::admit_kem()?;
         sk_s.check_filled()?;
         C::auth_encap_out(self, sk_s, rng, enc, ss)
     }
@@ -617,6 +666,7 @@ where
         ss: &mut KeyMaterial<N_SECRET>,
     ) -> Result<usize, KEMError> {
         ss.zeroize();
+        crate::service_gate::admit_kem()?;
         self.check_filled()?;
         // pk(skR), which AuthDecap binds into the secret.
         let (x, y) = public_point_wiped::<C>(self.scalar());

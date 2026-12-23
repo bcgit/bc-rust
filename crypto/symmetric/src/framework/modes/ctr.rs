@@ -208,6 +208,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -222,6 +225,9 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; NONCE_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         StreamCipher::from_keystream(CTRKeyStream::from_perm(state, *nonce))
     }
 }
@@ -240,6 +246,9 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; NONCE_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         StreamCipher::from_keystream(CTRKeyStream::from_perm(state, *init_data))
     }
 }

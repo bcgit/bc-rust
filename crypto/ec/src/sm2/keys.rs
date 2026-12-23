@@ -1,16 +1,15 @@
 //! The SM2 signature key types; the docs are on [`SM2PrivateKey`].
 
 use crate::hazmat::sm2::SM2FieldElement;
-use crate::hazmat::sm2_comb::comb_multiply_base_point;
+use crate::hazmat::sm2_comb::comb_multiply_base_point_ungated;
 use crate::hazmat::sm2_scalar::{SM2Scalar, SM2ScalarField};
 use crate::hazmat::sm2_sec1;
 use crate::rng_draw::fill_bytes;
 use crate::sm2::extra_bits::{N_MINUS_1_LIMBS, reduce_wide_bits_mod_n_minus_2};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
-use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
+use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{HashOneShot, PrivateKey, PublicKey, RNG};
-use bouncycastle_digest::sm3::SM3;
+use bouncycastle_core::traits::{PrivateKey, PublicKey, RNG};
 use bouncycastle_utils::nat;
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 use bouncycastle_utils::stack_wipe::WipeStackBelowOnDrop;
@@ -135,7 +134,8 @@ impl SM2PrivateKey {
     /// `(1 + dA)^-1` where they will live. The single place `SM2PrivateKey`'s invariant (`pk`
     /// really is `[d]G`) is established.
     fn fill_from_validated_scalar(&mut self, d: SM2Scalar) {
-        let q = comb_multiply_base_point(&d);
+        // Without the gate of the `fips` feature: key generation and decoding have passed it.
+        let q = comb_multiply_base_point_ungated(&d);
         // dA is in [1, n-2] by construction (every caller validates first) and G has prime order n
         // (h = 1), so [dA]G is never the identity.
         let (x, y) = q.to_affine().expect("[dA]G is never infinity for dA in [1, n-2]");
@@ -182,38 +182,50 @@ impl SM2PrivateKey {
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled
     /// ([`zeroized`](Self::zeroized)).
     pub fn pub_key(&self) -> Result<SM2PublicKey, SignatureError> {
+        crate::service_gate::admit_signature()?;
         self.check_filled()?;
         Ok(self.pk)
     }
 }
 
-/// The key's type and an identifier of its public key, the first 20 bytes of SM3 over the
-/// public key's encoding; nothing of the private key. A key never filled shows `no key`.
+/// The key's type and the identifier of its public key
+/// ([`bouncycastle_core::key_id::public_key_id`] of its encoding); nothing of the private key.
+/// A key never filled shows `no key`. No hash is run and no gate of the `fips` feature passed,
+/// so a key can be printed in every state of the FIPS 140-3 module.
 impl core::fmt::Debug for SM2PrivateKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.pub_key() {
-            Ok(pk) => {
-                let mut id = [0u8; KEY_ID_LEN];
-                SM3::hash_out(&pk.encode(), &mut id);
-                fmt_private_key_with_id(f, "SM2PrivateKey", Some(&id))
-            }
-            Err(_) => fmt_private_key_with_id(f, "SM2PrivateKey", None),
-        }
+        // The stored key, not `pub_key()`, which is gated.
+        let encoded = self.check_filled().ok().map(|()| self.pk.encode());
+        fmt_private_key(f, "SM2PrivateKey", encoded.as_ref().map(|e| e.as_slice()))
     }
 }
 
 impl PrivateKey<SK_LEN> for SM2PrivateKey {
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::sm2#the-fips-feature).
     fn encode(&self) -> [u8; SK_LEN] {
+        crate::service_gate::require("SM2");
         self.d.to_be_bytes()
     }
 
+    /// `dA` into `out`, which is zeroized first.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::sm2#the-fips-feature).
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         out.fill(0);
+        crate::service_gate::require("SM2");
         *out = self.d.to_be_bytes();
         SK_LEN
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        // The module-wide gate of the `fips` feature, before the length check and above the
+        // wiped frame: decoding computes the public key.
+        crate::service_gate::admit_decoding()?;
         let array: &[u8; SK_LEN] =
             bytes.try_into().map_err(|_| KeyDecodingError("SM2 private key must be 32 bytes"))?;
         // Dropped last, after the key is where the caller wants it.
@@ -328,6 +340,8 @@ fn key_pair_in_own_frame(
 /// As [`keygen`].
 pub(crate) fn keygen_out(rng: &mut dyn RNG, sk: &mut SM2PrivateKey) -> Result<(), SignatureError> {
     sk.clear();
+    // The module-wide gate of the `fips` feature, before the strength check and the draw.
+    crate::service_gate::admit_signature()?;
     // FIPS 186-5 Appendix A.2.1 step 3: the DRBG must offer at least the security strength
     // SM2's 256-bit curve order calls for (SP 800-57 Part 1 Rev. 5, Table 2: 128 bits).
     if rng.security_strength() < SecurityStrength::_128bit {

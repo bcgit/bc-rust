@@ -1,7 +1,8 @@
 //! With the `fips` feature: the first key of an HMAC over SHA-1, SHA-2 or SHA-3 runs the HMAC
 //! self-test, and is made once it has passed; several threads making their first key at once all
-//! wait for the one run; HMAC over SM3 or RIPEMD-160 is not gated; on-demand re-runs pass again
-//! while keys stay usable. One test in its own binary, as the self-test status is process-global.
+//! wait for the one run; HMAC over SM3 or RIPEMD-160 is not gated on it; on-demand re-runs pass
+//! again while keys stay usable. One test in its own binary, as the self-test status is
+//! process-global.
 
 #[path = "hmac_common/fips_helpers.rs"]
 mod fips_helpers;
@@ -20,7 +21,7 @@ use std::sync::Barrier;
 fn keys_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
 
-    // HMAC over a hash that is not approved does not run the self-test.
+    // HMAC over a hash with no self-test does not run HMAC's: its gate is the module-wide one.
     assert!(key::<SM3>().is_ok());
     assert!(key::<RIPEMD160>().is_ok());
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);

@@ -161,6 +161,9 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
         const { Self::NO_PADDING };
+        // FIPS 140-3: the module-wide gate, before any check of the key; the TDEA self-test's
+        // gate is in `TDESInternal::new`.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             check_key_type(key, M::KEY_TYPE)?;
             let strength = capped::<TDESInternal>(key);
@@ -182,6 +185,8 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
         const { Self::NO_PADDING };
+        // The gate of `from_key_material`.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             check_key_type(key, M::KEY_TYPE)?;
             let strength = capped::<TDESInternal>(key);
@@ -206,10 +211,16 @@ impl<M: Mode<TDES2Internal>> FromKeyMaterial<{ crate::tdes::KEY_LEN_2KEY }> for 
     /// * [`KeyMaterialError::WeakKey`] if `Key1 = Key2`, or either component is a weak, semi-weak
     ///   or possibly weak DEA key; see [`TDES2Internal::new`]. No strength is too low for two-key
     ///   TDEA, whose own rating is below the lowest level modelled.
+    /// * With the `fips` cargo feature, `SymmetricCipherError::SelfTestNotPassed`, before any
+    ///   check of the key, if the module is in the FIPS 140-3 error state or the software
+    ///   integrity test of a program built with it fails. Two-key TDEA has no self-test.
     fn from_key_material(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN_2KEY }>,
     ) -> Result<Self, SymmetricCipherError> {
         const { Self::NO_PADDING };
+        // FIPS 140-3: the module-wide gate, before any check of the key. `TDES2Internal::new`
+        // passes it again, for an engine made on its own.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             check_key_type(key, M::KEY_TYPE)?;
             let strength = capped::<TDES2Internal>(key);
@@ -305,6 +316,18 @@ where
     ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
         M::encrypt_init(&self.state, rng)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn encrypt_inplace(
+        &self,
+        rng: &mut dyn RNG,
+        data: &mut [u8],
+    ) -> Result<([u8; INIT_DATA_LEN], usize), SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        BlockEncryptionKey::encrypt_inplace(&crate::framework::ProvidedOneShots(self), rng, data)
+    }
 }
 
 impl<P, M, const KEY_LEN: usize, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>
@@ -321,6 +344,22 @@ where
     fn create_decryptor<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN]) -> Self::Decryptor<'k> {
         M::decrypt_init(&self.state, init_data)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn decrypt_inplace(
+        &self,
+        init_data: &[u8; INIT_DATA_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        BlockDecryptionKey::decrypt_inplace(
+            &crate::framework::ProvidedOneShots(self),
+            init_data,
+            data,
+        )
+    }
 }
 
 impl<P, M, const KEY_LEN: usize, const IV_LEN: usize, const BLOCK_LEN: usize>
@@ -331,6 +370,22 @@ where
 {
     fn create_encryptor_iv<'k>(&'k self, iv: &[u8; IV_LEN]) -> Self::Encryptor<'k> {
         M::encrypt_init_nonce(&self.state, iv)
+    }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn encrypt_inplace_iv(
+        &self,
+        iv: &[u8; IV_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        BlockIVEncryptionKey::encrypt_inplace_iv(
+            &crate::framework::ProvidedOneShots(self),
+            iv,
+            data,
+        )
     }
 }
 
@@ -348,6 +403,14 @@ where
     fn create_encryptor<'k>(&'k self) -> Self::Encryptor<'k> {
         M::encrypt_init(&self.state)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn encrypt_inplace(&self, data: &mut [u8]) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        ECBEncryptionKey::encrypt_inplace(&crate::framework::ProvidedOneShots(self), data)
+    }
 }
 
 impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBDecryptionKey<KEY_LEN, BLOCK_LEN>
@@ -364,6 +427,14 @@ where
     fn create_decryptor<'k>(&'k self) -> Self::Decryptor<'k> {
         M::decrypt_init(&self.state)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn decrypt_inplace(&self, data: &mut [u8]) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        ECBDecryptionKey::decrypt_inplace(&crate::framework::ProvidedOneShots(self), data)
+    }
 }
 
 impl<P, M, const KEK_LEN: usize> KeyWrappingKey<KEK_LEN> for TDESKey<P, M>
@@ -378,6 +449,19 @@ where
 
     fn create_wrapper<'k>(&'k self) -> Self::Wrapper<'k> {
         M::wrap_init(&self.state)
+    }
+
+    /// The provided one-shot, behind the gate a wrapper is made through: it answers a
+    /// zeroized key before it makes one.
+    #[cfg(feature = "fips")]
+    fn wrap_key_out<const CT_LEN: usize>(
+        &self,
+        key: &dyn KeyMaterialTrait,
+        ciphertext: &mut [u8; CT_LEN],
+    ) -> Result<usize, SymmetricCipherError> {
+        ciphertext.fill(0);
+        drop(self.create_wrapper());
+        crate::framework::ProvidedOneShots(self).wrap_key_out(key, ciphertext)
     }
 }
 

@@ -1,14 +1,11 @@
 //! What `Debug` shows of each private key in the crate: its type and the identifier of its
-//! public key, the public key's encoding folded to 20 bytes, or for Ed25519, Ed448 and SM2 the
-//! first 20 bytes of the algorithm's hash over it, and `no key` for a key never filled. The
-//! framework's key suites hold every key type to showing nothing of the private key; these pin
-//! the identifier.
+//! public key, the public key's encoding folded to 20 bytes, and `no key` for a key never
+//! filled. The framework's key suites hold every key type to showing nothing of the private
+//! key; these pin the identifier.
 
 use bouncycastle_core::key_id::public_key_id;
-use bouncycastle_core::traits::{Algorithm, HashOneShot, KeyPairGenerator, PublicKey, XOFOneShot};
-use bouncycastle_digest::sha2::{SHA256, SHA512};
-use bouncycastle_digest::sha3::SHAKE256;
-use bouncycastle_digest::sm3::SM3;
+use bouncycastle_core::traits::{Algorithm, KeyPairGenerator, PublicKey};
+use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
@@ -34,24 +31,17 @@ fn each_key_shows_its_type_and_its_public_keys_id() {
     let mut rng = HashDRBG_SHA512::new_from_os();
 
     let (pk, sk) = Ed25519PrivateKey::generate(&mut rng).unwrap();
-    // The whole digest, cut to 20 bytes here.
-    let mut digest = [0u8; 64];
-    SHA512::hash_out(&pk.encode(), &mut digest);
-    assert_eq!(format!("{sk:?}"), format!("Ed25519PrivateKey({})", hex(&digest[..20])));
+    assert_eq!(format!("{sk:?}"), format!("Ed25519PrivateKey({})", id(&pk.encode())));
     let (pk, sk) = Ed448PrivateKey::generate(&mut rng).unwrap();
-    SHAKE256::xof_out(&pk.encode(), &mut digest);
-    assert_eq!(format!("{sk:?}"), format!("Ed448PrivateKey({})", hex(&digest[..20])));
+    assert_eq!(format!("{sk:?}"), format!("Ed448PrivateKey({})", id(&pk.encode())));
     let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
     assert_eq!(format!("{sk:?}"), format!("X25519PrivateKey({})", id(&pk.encode())));
     let (pk, sk) = X448PrivateKey::generate(&mut rng).unwrap();
     assert_eq!(format!("{sk:?}"), format!("X448PrivateKey({})", id(&pk.encode())));
     let (pk, sk) = SM2PrivateKey::generate(&mut rng).unwrap();
-    let mut digest = [0u8; 32];
-    SM3::hash_out(&pk.encode(), &mut digest);
-    assert_eq!(format!("{sk:?}"), format!("SM2PrivateKey({})", hex(&digest[..20])));
+    assert_eq!(format!("{sk:?}"), format!("SM2PrivateKey({})", id(&pk.encode())));
     let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut rng).unwrap();
-    SM3::hash_out(&pk.encode(), &mut digest);
-    assert_eq!(format!("{sk:?}"), format!("SM2EncryptionPrivateKey({})", hex(&digest[..20])));
+    assert_eq!(format!("{sk:?}"), format!("SM2EncryptionPrivateKey({})", id(&pk.encode())));
 }
 
 /// The generic keys name their curve, and ECDSA its hash; the identifier is of the SEC 1

@@ -92,6 +92,13 @@ impl Curve for Bp512r1 {
         bp512r1_keygen::public_point(d)
     }
 
+    fn public_point_ungated(
+        d: &Self::Scalar,
+        _token: crate::curve::sealed::Ungated,
+    ) -> (Self::Fe, Self::Fe) {
+        bp512r1_keygen::public_point_ungated(d)
+    }
+
     fn encode_uncompressed(x: &Self::Fe, y: &Self::Fe) -> Self::PkUncompressed {
         bp512r1_sec1::encode_uncompressed(x, y)
     }

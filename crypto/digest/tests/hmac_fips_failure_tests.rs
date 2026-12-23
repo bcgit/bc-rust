@@ -2,19 +2,20 @@
 //! the only one a test outside the crate can force; the unit tests in `hmac::self_test` check
 //! that a wrong answer fails the HMAC KAT -- puts the module in the error state, which refuses
 //! every new key of an HMAC over SHA-1, SHA-2 or SHA-3, stops the keys and workers that already
-//! exist, and cannot be left by re-running. HMAC over SM3 is not gated. Its own test binary, as
-//! the error state is process-global and permanent.
+//! exist, and cannot be left by re-running. HMAC over SM3 is refused too, by the module-wide gate
+//! (`module_gate_fips_failure_tests`). Its own test binary, as the error state is process-global
+//! and permanent.
 
 #[path = "hmac_common/fips_helpers.rs"]
 mod fips_helpers;
 
-use bouncycastle_core::errors::MACError;
+use bouncycastle_core::errors::{MACError, RNGError};
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestedAlgorithm, enter_error_state, error_state,
 };
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
-use bouncycastle_core::traits::{MACGenerator, MACVerifier};
+use bouncycastle_core::traits::{MACGenerator, MACVerifier, RNG};
 use bouncycastle_digest::hmac::{HMACKey, self_test, self_test_status};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sha3::SHA3_256;
@@ -41,21 +42,33 @@ fn a_failure_stops_new_and_existing_keys_for_good() {
     assert_eq!(self_test_status(), SelfTestStatus::Failed);
     assert_every_gated_key_refused(SelfTestStatus::Failed);
     // `generate` refuses as `from_key_material` does, rather than tripping the hash's own gate
-    // on the way. The RNG is not a gated DRBG, so the refusal is HMAC's.
-    let mut rng = FixedSeedRNG::new([0x5Au8; 32]);
+    // on the way, and `keygen_from_rng` hands out no key material, over a hash with a self-test
+    // or without. The RNG is not a gated DRBG, so the refusals are HMAC's, and they come before
+    // anything is drawn from it: its next bytes are still its first.
+    let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 32, _>(|i| i as u8));
     assert_eq!(
         HMACKey::<SHA256>::generate(&mut rng).err(),
         Some(MACError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+    assert_eq!(
+        HMACKey::<SHA256>::keygen_from_rng(&mut rng).err(),
+        Some(RNGError::SelfTestNotPassed(SelfTestStatus::Failed))
+    );
+    assert_eq!(
+        HMACKey::<SM3>::keygen_from_rng(&mut rng).err(),
+        Some(RNGError::SelfTestNotPassed(SelfTestStatus::Failed))
+    );
+    let mut next = [0xFFu8; 4];
+    assert_eq!(rng.next_bytes_out(&mut next), Ok(4));
+    assert_eq!(next, [0, 1, 2, 3]);
     // A re-run does not run and cannot clear it.
     assert_eq!(
         self_test(),
         Err(SelfTestError::NotPassed(SelfTestedAlgorithm::HMAC, SelfTestStatus::Failed))
     );
     assert_every_gated_key_refused(SelfTestStatus::Failed);
-    // HMAC-SM3 is outside the self-tests.
-    let sm3_key = key::<SM3>().expect("HMAC-SM3 is not gated");
-    let _ = sm3_key.mac(TC1_DATA);
+    // So is HMAC-SM3, which has no self-test and passes the module-wide gate.
+    assert_eq!(key::<SM3>().err(), Some(MACError::SelfTestNotPassed(SelfTestStatus::Failed)));
 
     // The keys and workers made before the failure produce nothing more.
     assert!(panics(|| sha2_key.mac(TC1_DATA)));

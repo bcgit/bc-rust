@@ -1,0 +1,16 @@
+[package]
+name = "bouncycastle-fips-image"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_fips_image"
+description = "The program image the FIPS 140-3 software integrity test of bc-rust hashes: ELF read-only segments and the integrity slot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]

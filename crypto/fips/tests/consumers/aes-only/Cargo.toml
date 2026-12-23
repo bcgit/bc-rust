@@ -1,0 +1,12 @@
+[package]
+name = "fips-consumer-aes-only"
+version = "0.1.5"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+bouncycastle-fips = { path = "../../.." }
+bouncycastle-core = { path = "../../../../core" }
+bouncycastle-digest = { path = "../../../../digest" }
+bouncycastle-symmetric = { path = "../../../../symmetric" }

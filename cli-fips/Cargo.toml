@@ -1,0 +1,29 @@
+# The approved-mode `bc-rust-fips`: the subcommands of the FIPS module's approved services and
+# nothing else, built from the full CLI's sources in `cli/src` against `facade`, which has only
+# the crates of the module boundary. See APPROVED_MODE.md.
+[package]
+name = "cli-fips"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.5.51", features = ["derive"] }
+bouncycastle-fips = { workspace = true, features = ["std", "approved-only"] }
+# The crates of the module boundary under the name the shared `cli/src` modules use; see
+# facade/src/lib.rs.
+bouncycastle = { package = "bouncycastle-approved-facade", path = "facade" }
+bouncycastle-utils.workspace = true
+
+[dev-dependencies]
+# The FIPS tests include bouncycastle-fips's installer by path
+# (cli/tests/common/fips_install.rs), which names these two.
+bouncycastle-fips-image.workspace = true
+bouncycastle-digest.workspace = true
+
+[[bin]]
+name = "bc-rust-fips"
+path = "src/main.rs"

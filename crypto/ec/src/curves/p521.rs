@@ -90,6 +90,13 @@ impl Curve for P521 {
         p521_keygen::public_point(d)
     }
 
+    fn public_point_ungated(
+        d: &Self::Scalar,
+        _token: crate::curve::sealed::Ungated,
+    ) -> (Self::Fe, Self::Fe) {
+        p521_keygen::public_point_ungated(d)
+    }
+
     fn encode_uncompressed(x: &Self::Fe, y: &Self::Fe) -> Self::PkUncompressed {
         p521_sec1::encode_uncompressed(x, y)
     }

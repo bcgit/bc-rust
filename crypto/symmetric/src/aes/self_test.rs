@@ -141,6 +141,19 @@ const KAT: Kat = Kat {
     ],
 };
 
+/// The answers [`self_test`] runs against: [`KAT`], except in a fault-induction build
+/// (`--cfg 'bouncycastle_fips_corrupt_kat="aes"'`, which no cargo feature sets; see the
+/// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where one bit of the GCM tag is
+/// wrong, so that the self-test fails as it would on a fault in the implementation.
+#[cfg(not(bouncycastle_fips_corrupt_kat = "aes"))]
+const SELF_TEST_KAT: Kat = KAT;
+#[cfg(bouncycastle_fips_corrupt_kat = "aes")]
+const SELF_TEST_KAT: Kat = {
+    let mut kat = KAT;
+    kat.gcm_tag[0] ^= 0x01;
+    kat
+};
+
 /// Runs the AES self-test: AES-GCM-128 encryption and decryption and AES-CBC-128 decryption
 /// against compiled-in known answers (sources in the module docs of `aes::self_test`, which
 /// cite CAVP `gcmEncryptExtIV128.rsp` Count 0 and SP 800-38A F.2.2). If it has not run when the
@@ -178,7 +191,14 @@ const KAT: Kat = Kat {
 /// let key = AES128Key::<GCM>::from_key_material(&material).expect("AES is available");
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
-    STATUS.run(|| kat_matches(&KAT))
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
+    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
 /// Where the AES self-test stands. AES keys can be created only in [`SelfTestStatus::Passed`],
@@ -198,9 +218,14 @@ pub fn self_test_status() -> SelfTestStatus {
 /// starts never re-enters the gate.
 pub(crate) fn require_passed() -> Result<(), SymmetricCipherError> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => bouncycastle_digest::integrity::module_gate()
+            .map_err(SymmetricCipherError::SelfTestNotPassed),
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => bouncycastle_digest::integrity::module_gate()
+                .map_err(SymmetricCipherError::SelfTestNotPassed),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(SymmetricCipherError::SelfTestNotPassed(STATUS.get())),
         },
@@ -270,6 +295,9 @@ impl BlockPermutation<16> for KatAES128 {
     fn decrypt_4blocks(&self, blocks: &mut [Block; 4]) {
         self.0.decrypt_4blocks(blocks)
     }
+    /// Nothing: the self-test's own permutation must run whatever the state of the module, and
+    /// the provided body is the error-state check.
+    fn assert_operational(&self) {}
 }
 
 /// A KAT key for the mode `M` from 16 bytes of the KAT, through the same `FromKeyMaterial`

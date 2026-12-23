@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use bouncycastle_core::errors::SymmetricCipherError;
+use bouncycastle_core::errors::{SuspendableError, SymmetricCipherError};
 use bouncycastle_core::fips::SelfTestStatus;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
@@ -11,7 +11,9 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::{Hash, HashOneShot, Suspendable, XOF, XOFOneShot, XOFSqueezer};
 use bouncycastle_symmetric::ascon::{
-    AsconAEAD128Key, AsconCXOF128, AsconHash256, AsconXOF128, SUSPENDED_ASCON_HASH256_STATE_LEN,
+    AsconAEAD128Key, AsconCXOF128, AsconCXOF128Squeezer, AsconHash256, AsconXOF128,
+    AsconXOF128Squeezer, SUSPENDED_ASCON_CXOF128_STATE_LEN, SUSPENDED_ASCON_HASH256_STATE_LEN,
+    SUSPENDED_ASCON_XOF128_STATE_LEN,
 };
 use bouncycastle_utils::suspendable_state::add_lib_ver;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,6 +47,26 @@ pub fn suspended_hash256_state() -> [u8; SUSPENDED_ASCON_HASH256_STATE_LEN] {
     state
 }
 
+/// A suspended state `AsconXOF128::from_suspended` accepts, or with `squeezing` its squeezer's,
+/// made without an Ascon XOF: the header, Ascon-XOF128's state tag (2), an all-zero sponge and
+/// the phase.
+pub fn suspended_xof128_state(squeezing: bool) -> [u8; SUSPENDED_ASCON_XOF128_STATE_LEN] {
+    let mut state = [0u8; SUSPENDED_ASCON_XOF128_STATE_LEN];
+    let body = add_lib_ver(&mut state);
+    body[0] = 2;
+    body[50] = u8::from(squeezing);
+    state
+}
+
+/// As [`suspended_xof128_state`], for Ascon-CXOF128 (state tag 3) and its squeezer.
+pub fn suspended_cxof128_state(squeezing: bool) -> [u8; SUSPENDED_ASCON_CXOF128_STATE_LEN] {
+    let mut state = [0u8; SUSPENDED_ASCON_CXOF128_STATE_LEN];
+    let body = add_lib_ver(&mut state);
+    body[0] = 3;
+    body[50] = u8::from(squeezing);
+    state
+}
+
 /// Every kind of Ascon hash and XOF is made, each way it can be, and computes.
 pub fn make_every_ascon_hash_object() {
     let (msg, md) = HASH256_TC52;
@@ -59,6 +81,12 @@ pub fn make_every_ascon_hash_object() {
     let _ = AsconHash256::from_suspended(AsconHash256::new().suspend()).unwrap().do_final();
     let _ = AsconXOF128::from_suspended(AsconXOF128::new().suspend()).unwrap().into_squeezer();
     let _ = AsconCXOF128::from_suspended(AsconCXOF128::new().suspend()).unwrap().into_squeezer();
+    // The states made by hand are the ones the refusal tests use, so each must resume.
+    let _ = AsconXOF128::from_suspended(suspended_xof128_state(false)).unwrap().into_squeezer();
+    let _ = AsconXOF128Squeezer::from_suspended(suspended_xof128_state(true)).unwrap().do_output(8);
+    let _ = AsconCXOF128::from_suspended(suspended_cxof128_state(false)).unwrap().into_squeezer();
+    let _ =
+        AsconCXOF128Squeezer::from_suspended(suspended_cxof128_state(true)).unwrap().do_output(8);
 }
 
 /// An Ascon-AEAD128 key is made and encrypts and decrypts a message.
@@ -76,7 +104,8 @@ pub fn panics<R>(f: impl FnOnce() -> R) -> bool {
     catch_unwind(AssertUnwindSafe(f)).is_err()
 }
 
-/// Every way of making or resuming an Ascon hash or XOF panics.
+/// Every way of making an Ascon hash or XOF that returns no `Result` panics, and every way of
+/// resuming one, which returns one, returns `SelfTestNotPassed(Failed)` through it.
 pub fn assert_every_ascon_hash_object_refused() {
     assert!(panics(AsconHash256::new));
     assert!(panics(AsconHash256::default));
@@ -85,7 +114,39 @@ pub fn assert_every_ascon_hash_object_refused() {
     assert!(panics(|| AsconXOF128::xof(b"", 16)));
     assert!(panics(AsconCXOF128::new));
     assert!(panics(AsconCXOF128::default));
-    assert!(panics(|| AsconHash256::from_suspended(suspended_hash256_state())));
+    assert_no_ascon_hash_object_is_resumed();
+}
+
+/// The five `from_suspended`s return `SuspendableError::SelfTestNotPassed(Failed)`: for a state
+/// each would resume, and, the gate being ahead of the format checks, for one that is no state
+/// at all.
+pub fn assert_no_ascon_hash_object_is_resumed() {
+    let refused = Some(SuspendableError::SelfTestNotPassed(SelfTestStatus::Failed));
+    assert_eq!(AsconHash256::from_suspended(suspended_hash256_state()).err(), refused);
+    assert_eq!(
+        AsconHash256::from_suspended([0xFF; SUSPENDED_ASCON_HASH256_STATE_LEN]).err(),
+        refused
+    );
+    assert_eq!(AsconXOF128::from_suspended(suspended_xof128_state(false)).err(), refused);
+    assert_eq!(
+        AsconXOF128::from_suspended([0xFF; SUSPENDED_ASCON_XOF128_STATE_LEN]).err(),
+        refused
+    );
+    assert_eq!(AsconXOF128Squeezer::from_suspended(suspended_xof128_state(true)).err(), refused);
+    assert_eq!(
+        AsconXOF128Squeezer::from_suspended([0xFF; SUSPENDED_ASCON_XOF128_STATE_LEN]).err(),
+        refused
+    );
+    assert_eq!(AsconCXOF128::from_suspended(suspended_cxof128_state(false)).err(), refused);
+    assert_eq!(
+        AsconCXOF128::from_suspended([0xFF; SUSPENDED_ASCON_CXOF128_STATE_LEN]).err(),
+        refused
+    );
+    assert_eq!(AsconCXOF128Squeezer::from_suspended(suspended_cxof128_state(true)).err(), refused);
+    assert_eq!(
+        AsconCXOF128Squeezer::from_suspended([0xFF; SUSPENDED_ASCON_CXOF128_STATE_LEN]).err(),
+        refused
+    );
 }
 
 /// Every Ascon-AEAD128 key is refused, with `status`.

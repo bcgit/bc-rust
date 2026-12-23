@@ -11,6 +11,24 @@
 //! item here. The generic limb arithmetic is not curve-specific and is outside this module:
 //! [`crate::barrett`] and [`crate::inverse_vartime`] at the crate root, and
 //! [`bouncycastle_utils::nat`] and [`bouncycastle_utils::montgomery`].
+//!
+//! # The `fips` feature
+//!
+//! Nothing here is an approved service of the FIPS 140-3 module of `bouncycastle-fips`, on any
+//! curve: a key pair or a product from these functions has passed no self-test and no pair-wise
+//! consistency test, which [`crate::ecdsa`] and [`crate::eccdh`] carry. The functions are inside
+//! the module's boundary all the same, so with the crate's off-by-default `fips` cargo feature
+//! those that make a key pair or multiply by a scalar are behind the module-wide gate
+//! (`bouncycastle_digest::integrity::module_gate`), on every curve: each curve's
+//! `*_keygen::keygen` and `public_point`, `*_comb::comb_multiply_base_point`,
+//! `*_mul::multiply_point` and `*_wnaf::shamir_multiply`. They do not run while the module is in
+//! the error state nor, in a program built with `--cfg bouncycastle_fips_integrity`, unless the
+//! software integrity test has passed, which the first call runs. `keygen` refuses with
+//! `RNGError::SelfTestNotPassed`; the others return no `Result` and panic, which
+//! `bouncycastle_fips::power_on_self_tests()` at startup reports as an `Err` instead.
+//!
+//! The field, scalar and point arithmetic, the SEC 1 and limb codecs and the domain parameters
+//! have no gate: they are arithmetic on, and encodings of, values the caller already holds.
 
 pub mod bp256r1;
 pub mod bp256r1_comb;

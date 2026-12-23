@@ -90,6 +90,28 @@
 //! | [`BLAKE3KeyedHash`] `into_squeezer`, 512 bytes         | 6072 B  |
 //! | [`BLAKE3DeriveKey`] `new`, `hash_out`                  | 6280 B  |
 //!
+//! # The `fips` feature
+//!
+//! BLAKE3 has no FIPS 140-3 self-test, and is not an approved service. With the crate's
+//! off-by-default `fips` cargo feature it passes the module-wide gate of such a service
+//! (`integrity::module_gate`; that module's docs quote the requirement):
+//!
+//! * Nothing is made while the module is in the error state
+//!   (`bouncycastle_core::fips::error_state()`), nor, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed, which
+//!   the first use runs. `BLAKE3::new`, `Default`, the one-shots and `BLAKE3DeriveKey::new` panic;
+//!   `from_suspended` of the hash and of its squeezer returns
+//!   `SuspendableError::SelfTestNotPassed`, and the keyed-hash key constructors
+//!   `MACError::SelfTestNotPassed`.
+//! * What was made before the module entered the error state panics at its next update, final
+//!   or suspend, except that a partial-bit final and `into_squeezer_partial_bits` return
+//!   `HashError::SelfTestNotPassed`.
+//!   A squeezer panics at its next read, a keyed-hash key makes no worker (`create_generator`,
+//!   `create_verifier` and the one-shots over them panic), and
+//!   `BLAKE3DeriveKey::derive_key_out` returns `KDFError::SelfTestNotPassed`.
+//! * Without the `cfg` the gate is one atomic load and runs no self-test; without the feature
+//!   it is not compiled.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! * Every type here reports [`SecurityStrength::_128bit`] (see the [`Algorithm`] impls); the

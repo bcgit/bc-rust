@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-rng"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_rng"
 version.workspace = true
 edition.workspace = true
 
@@ -46,6 +49,12 @@ harness = false
 # self-test status and the module error state are process-global.
 [[test]]
 name = "hash_drbg_fips_power_on_tests"
+required-features = ["fips", "std"]
+
+# A real known-answer mismatch through the gate, in a build with
+# `--cfg 'bouncycastle_fips_corrupt_kat="hash_drbg"'`; empty without.
+[[test]]
+name = "hash_drbg_fips_corrupt_kat_tests"
 required-features = ["fips", "std"]
 
 [[test]]

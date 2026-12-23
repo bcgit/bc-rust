@@ -182,6 +182,13 @@ const AEAD_KAT: AeadKat = AeadKat {
 /// let digest = AsconHash256::hash(b"abc");
 /// ```
 pub fn hash_self_test() -> Result<(), SelfTestError> {
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
     HASH_STATUS.run(|| hash_kat_matches(&HASH_KAT))
 }
 
@@ -211,6 +218,13 @@ pub fn hash_self_test() -> Result<(), SelfTestError> {
 /// let key = AsconAEAD128Key::from_key_material(&material).expect("Ascon-AEAD128 is available");
 /// ```
 pub fn aead_self_test() -> Result<(), SelfTestError> {
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
     AEAD_STATUS.run(|| aead_kat_matches(&AEAD_KAT))
 }
 
@@ -227,16 +241,26 @@ pub fn aead_self_test_status() -> SelfTestStatus {
     AEAD_STATUS.get()
 }
 
-/// The gate every Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128 sponge is made or resumed through
-/// (`Sponge::from_state` and `Sponge::from_parts`). Panics unless the Ascon-Hash256 self-test has
-/// passed; see [`passed`].
+/// The gate every new Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128 sponge is made through
+/// (`Sponge::from_state`). Panics unless the Ascon-Hash256 self-test has passed; see [`passed`].
 ///
 /// # Panics
 /// Unless the self-test has passed: the constructors return no `Result` that could carry it.
 pub(crate) fn require_hash_passed() {
-    if let Err(status) = passed(&HASH_STATUS, hash_self_test) {
+    if let Err(status) = hash_passed() {
         panic!("Ascon-Hash256 cannot be used: its FIPS 140-3 self-test is {status:?}");
     }
+}
+
+/// The same gate for a call that can return the refusal: every `from_suspended` of an
+/// Ascon-Hash256, Ascon-XOF128 or Ascon-CXOF128 hash or squeezer, through
+/// `Sponge::admit_resumed`.
+///
+/// # Errors
+/// The status unless the Ascon-Hash256 self-test has passed, for the caller to wrap in
+/// `SuspendableError::SelfTestNotPassed`; see [`passed`].
+pub(crate) fn hash_passed() -> Result<(), SelfTestStatus> {
+    passed(&HASH_STATUS, hash_self_test)
 }
 
 /// The gate in `AsconAEAD128Key::from_key_material`, every Ascon-AEAD128 key's constructor.
@@ -258,9 +282,12 @@ fn passed(
     self_test: fn() -> Result<(), SelfTestError>,
 ) -> Result<(), SelfTestStatus> {
     match cell.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => bouncycastle_digest::integrity::module_gate(),
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => bouncycastle_digest::integrity::module_gate(),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(cell.get()),
         },

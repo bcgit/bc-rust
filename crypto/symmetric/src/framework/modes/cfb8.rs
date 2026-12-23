@@ -97,6 +97,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; BLOCK_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -112,6 +115,9 @@ where
         state: &'k Self::KeyState,
         iv: &[u8; BLOCK_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -136,6 +142,9 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CFB8Worker { perm: state, chain: *init_data, _dir: PhantomData }
     }
 }
@@ -260,6 +269,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         ciphertext.fill(0);
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
@@ -275,6 +285,8 @@ where
         &mut self,
         _token: &FinishToken,
     ) -> Result<([u8; 0], usize), SymmetricCipherError> {
+        // FIPS 140-3: asked before the return, which has no data to stop at.
+        self.perm.assert_operational();
         Ok(([], 0))
     }
 
@@ -296,6 +308,7 @@ where
     /// the XOR that the cipher call produced. See the module docs. Never fails: CFB has no per-IV
     /// data limit.
     fn do_encrypt_inplace(&mut self, data: &mut [u8]) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         for byte in data.iter_mut() {
             *byte ^= self.keystream_byte();
             self.shift_in(*byte);
@@ -325,6 +338,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         plaintext.fill(0);
         if plaintext.len() < ciphertext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(ciphertext.len()));
@@ -341,6 +355,8 @@ where
         _token: &FinishToken,
         _out: &mut [u8; 0],
     ) -> Result<usize, SymmetricCipherError> {
+        // FIPS 140-3: asked before the return, which has no data to stop at.
+        self.perm.assert_operational();
         Ok(0)
     }
 
@@ -363,6 +379,7 @@ where
     /// through its forward pair path, then the remaining bytes singly (Sec 6.3's parallel
     /// decryption; see the module docs). Never fails: CFB has no per-IV data limit.
     fn do_decrypt_inplace(&mut self, data: &mut [u8]) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         let len = data.len();
         let (fours, rest) = data.as_chunks_mut::<4>();
         for four in fours.iter_mut() {

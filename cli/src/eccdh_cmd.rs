@@ -6,6 +6,7 @@
 //! three curves RFC 9180 defines it over: P-256, P-384 and P-521.
 
 use crate::error::CliError;
+#[cfg(not(bc_approved_only))]
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
     flush_stdout, println_stdout, read_required_file, read_secret_file_or_stdin,
@@ -14,12 +15,15 @@ use crate::helpers::{
 use bouncycastle::core::agreement_key::AgreementKey;
 use bouncycastle::core::errors::KeyAgreementError;
 use bouncycastle::core::kdf_params::RawSharedSecret;
+#[cfg(not(bc_approved_only))]
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
+#[cfg(not(bc_approved_only))]
+use bouncycastle::ec::Secp256K1;
 use bouncycastle::ec::curve::Curve;
 use bouncycastle::ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
-use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 
@@ -35,9 +39,13 @@ pub(crate) enum ECCDHAction {
     /// Compute the shared secret Z from the own private key (stdin or --skfile) and the peer's
     /// public key (--pkfile), and output it. Z is for a KDF, not a key.
     Agree,
+    // DHKEM is outside the FIPS module's approved services, so the approved-mode CLI has
+    // neither action.
+    #[cfg(not(bc_approved_only))]
     /// DHKEM encapsulation against the public key (--pkfile or stdin): the shared secret, and
     /// the ciphertext. eccdh-p256, eccdh-p384 and eccdh-p521 only.
     Encaps,
+    #[cfg(not(bc_approved_only))]
     /// DHKEM decapsulation of the ciphertext (--ctfile or stdin) with the private key
     /// (--skfile). eccdh-p256, eccdh-p384 and eccdh-p521 only.
     Decaps,
@@ -111,6 +119,7 @@ pub(crate) fn eccdh_cmd<
             flush_stdout()
         }
         // The three curves with a DHKEM take these two in `dhkem_cmd`.
+        #[cfg(not(bc_approved_only))]
         ECCDHAction::Encaps | ECCDHAction::Decaps => Err(CliError::Error(format!(
             "{alg_name} has no DHKEM: RFC 9180 defines one over P-256, P-384 and P-521 only."
         ))),
@@ -118,6 +127,7 @@ pub(crate) fn eccdh_cmd<
 }
 
 /// `encaps` and `decaps`: DHKEM over `C` (RFC 9180 Section 4.1), through the shared KEM actions.
+#[cfg(not(bc_approved_only))]
 fn dhkem_cmd<C, const SK_LEN: usize, const N_ENC: usize, const N_SECRET: usize>(
     action: &ECCDHAction,
     skfile: &Option<String>,
@@ -167,9 +177,10 @@ pub(crate) fn eccdh_p256_cmd(
     action: &ECCDHAction,
     skfile: &Option<String>,
     pkfile: &Option<String>,
-    ctfile: &Option<String>,
+    #[cfg(not(bc_approved_only))] ctfile: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(not(bc_approved_only))]
     if matches!(action, ECCDHAction::Encaps | ECCDHAction::Decaps) {
         return dhkem_cmd::<P256, { P256::SCALAR_LEN }, { P256::PK_UNCOMPRESSED_LEN }, 32>(
             action, skfile, pkfile, ctfile, output_hex, "ECC CDH P-256",
@@ -188,9 +199,10 @@ pub(crate) fn eccdh_p384_cmd(
     action: &ECCDHAction,
     skfile: &Option<String>,
     pkfile: &Option<String>,
-    ctfile: &Option<String>,
+    #[cfg(not(bc_approved_only))] ctfile: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(not(bc_approved_only))]
     if matches!(action, ECCDHAction::Encaps | ECCDHAction::Decaps) {
         return dhkem_cmd::<P384, { P384::SCALAR_LEN }, { P384::PK_UNCOMPRESSED_LEN }, 48>(
             action, skfile, pkfile, ctfile, output_hex, "ECC CDH P-384",
@@ -209,9 +221,10 @@ pub(crate) fn eccdh_p521_cmd(
     action: &ECCDHAction,
     skfile: &Option<String>,
     pkfile: &Option<String>,
-    ctfile: &Option<String>,
+    #[cfg(not(bc_approved_only))] ctfile: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(not(bc_approved_only))]
     if matches!(action, ECCDHAction::Encaps | ECCDHAction::Decaps) {
         return dhkem_cmd::<P521, { P521::SCALAR_LEN }, { P521::PK_UNCOMPRESSED_LEN }, 64>(
             action, skfile, pkfile, ctfile, output_hex, "ECC CDH P-521",
@@ -226,6 +239,7 @@ pub(crate) fn eccdh_p521_cmd(
     >(action, ECCDHPrivateKey::<P521>::generate, skfile, pkfile, output_hex, "ECC CDH P-521")
 }
 
+#[cfg(not(bc_approved_only))]
 pub(crate) fn eccdh_secp256k1_cmd(
     action: &ECCDHAction,
     skfile: &Option<String>,

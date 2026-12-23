@@ -27,6 +27,10 @@
 //! each finding is also printed with how far below the call it lies (negative above it, in this
 //! program's frames), which is what a wipe is sized from.
 //!
+//! Built with the `fips` feature, the same operations run through the crate's FIPS 140-3 gates,
+//! and key generation through its pair-wise consistency tests; every self-test is run before the
+//! first measurement ([`self_tests`]). `../check_ecdsa_stack.sh` runs both builds.
+//!
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of `d` left in a
 //! frame must be found, and copies of two keys must differ.
 //!
@@ -472,7 +476,40 @@ where
     k
 }
 
+/// With the `fips` feature: every self-test of `bouncycastle-digest` and `bouncycastle-ec`, run
+/// before anything is measured. A gate runs its self-test on first use, and that run would be
+/// measured as part of the operation that made it.
+#[cfg(feature = "fips")]
+fn self_tests() {
+    use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
+    use bouncycastle_digest::{concatkdf, hkdf, hmac, sha1, sha2, sha3, x963kdf};
+    use bouncycastle_ec::{eccdh, ecdsa};
+    type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
+    let all: [SelfTest; 10] = [
+        ("SHA-1", sha1::self_test, sha1::self_test_status),
+        ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
+        ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
+        ("HMAC", hmac::self_test, hmac::self_test_status),
+        ("SHA-3", sha3::self_test, sha3::self_test_status),
+        ("HKDF", hkdf::self_test, hkdf::self_test_status),
+        ("the concatenation KDF", concatkdf::self_test, concatkdf::self_test_status),
+        ("the X9.63 KDF", x963kdf::self_test, x963kdf::self_test_status),
+        ("ECDSA", ecdsa::self_test, ecdsa::self_test_status),
+        ("ECC CDH", eccdh::self_test, eccdh::self_test_status),
+    ];
+    for (name, self_test, _) in all {
+        self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));
+    }
+    // After all of them, since one self-test runs others: none may be left for a measured call.
+    for (name, _, status) in all {
+        assert_eq!(status(), SelfTestStatus::Passed, "the self-test of {name} has not passed");
+    }
+    println!("built with `fips`: the self-tests have passed, the gates and the PCTs are measured");
+}
+
 fn main() {
+    #[cfg(feature = "fips")]
+    self_tests();
     let mut scan = Scan::new();
     let mut key = Box::new([0u8; 32]);
 

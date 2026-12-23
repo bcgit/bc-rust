@@ -25,12 +25,20 @@ pub(in crate::ecdsa) const MAX_ROUNDS: usize = 3;
 /// `K` is `hlen` bytes of HMAC_DRBG state derived from the private key (from `0x00..00` in step
 /// c), not an application key, so it claims no strength and is taken at that; the output is the
 /// next state, or `k` itself, so it goes into the caller's `Secret` rather than being returned.
+///
+/// With the `fips` feature, the key of an HMAC over a hash in the module is also refused when the
+/// HMAC self-test has not passed or the module is in the error state. Every caller is past the
+/// ECDSA gate or is the ECDSA self-test, and both run the HMAC self-test first, so the refusal
+/// reaches here only from a module that has failed since, on another thread; the signature is
+/// then not to be finished, and this panics as the signer's hash does.
 fn hmac_k<H: HMACParams>(key: &[u8], data: &[&[u8]], out: &mut [u8]) {
     let mut key_material = KeyMaterial::<MAX_HASH_LEN>::from_bytes_as_type(key, KeyType::MACKey)
         .expect("the key is a hash output, at most MAX_HASH_LEN bytes");
     key_material.set_security_strength(SecurityStrength::None).expect("a strength lowered");
-    let hmac_key =
-        HMACKey::<H>::from_key_material_allow_weak(&key_material).expect("weak key always allowed");
+    let hmac_key = HMACKey::<H>::from_key_material_allow_weak(&key_material).expect(
+        "a weak key is allowed, and with `fips` the HMAC self-test had passed: the module has \
+         entered the FIPS 140-3 error state since",
+    );
     let mut inner = hmac_hazmat::inner_state(&hmac_key);
     for piece in data {
         inner.do_update(piece);

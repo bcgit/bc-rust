@@ -248,7 +248,18 @@ where
     ///   `SymmetricCipherKey` a cipher mode asks for, or the `MACKey` a MAC mode does.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below the
     ///   permutation's.
+    /// * With the `fips` cargo feature, `SymmetricCipherError::SelfTestNotPassed`, before any
+    ///   check of the key, if the module is in the FIPS 140-3 error state or the software
+    ///   integrity test of a program built with it fails, and from the permutation's own gate if
+    ///   it has a self-test that has not passed. This holds for a permutation from outside the
+    ///   crate too: the mode is the module's.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: a mode's key is a service of the module whatever permutation it is over,
+        // one from outside the crate included, so the module-wide gate comes before any check of
+        // the key. A permutation with a self-test of its own has its gate in its `KeyExpansion`.
+        // The workers of the key stop through `BlockPermutation::assert_operational`.
+        // It is asked above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::checked(key, false))
     }
 
@@ -256,10 +267,13 @@ where
     /// taken at the strength it carries, which [`KeyStrength::security_strength`] then reports.
     ///
     /// # Errors
-    /// [`KeyMaterialError::InvalidKeyType`], as there, and the permutation's own key checks.
+    /// [`KeyMaterialError::InvalidKeyType`], as there, the permutation's own key checks, and
+    /// with the `fips` cargo feature `SymmetricCipherError::SelfTestNotPassed`, as there.
     fn from_key_material_allow_weak(
         key: &KeyMaterial<KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
+        // The gate of `from_key_material`, above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::checked(key, true))
     }
 }
@@ -375,6 +389,66 @@ where
     ) -> Result<Self::Decryptor<'k>, SymmetricCipherError> {
         M::decrypt_init(&self.state, nonce, aad_len, payload_len)
     }
+
+    /// The provided one-shot, behind the gate a decryptor is made through: it answers a
+    /// ciphertext too short for a tag before it makes one.
+    #[cfg(feature = "fips")]
+    fn decrypt_out(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        ciphertext: &[u8],
+        plaintext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        ProvidedOneShots(self).decrypt_out(nonce, aad, ciphertext, plaintext)
+    }
+}
+
+/// A key through the one-shots its role trait provides, for a key that overrides one to ask
+/// the FIPS 140-3 gate first: the workers are the key's own.
+#[cfg(feature = "fips")]
+pub(crate) struct ProvidedOneShots<'a, K>(pub(crate) &'a K);
+
+#[cfg(feature = "fips")]
+impl<
+    'a,
+    K,
+    const KEY_LEN: usize,
+    const NONCE_LEN: usize,
+    const TAG_LEN: usize,
+    const FINAL_LEN: usize,
+> AEADDeclaredDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for ProvidedOneShots<'a, K>
+where
+    K: AEADDeclaredDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+{
+    type Decryptor<'k>
+        = K::Decryptor<'a>
+    where
+        Self: 'k;
+
+    fn create_decryptor<'k>(
+        &'k self,
+        nonce: &[u8; NONCE_LEN],
+        aad_len: usize,
+        payload_len: usize,
+    ) -> Result<Self::Decryptor<'k>, SymmetricCipherError> {
+        self.0.create_decryptor(nonce, aad_len, payload_len)
+    }
+}
+
+#[cfg(feature = "fips")]
+impl<'a, K: KeyWrappingKey<KEK_LEN>, const KEK_LEN: usize> KeyWrappingKey<KEK_LEN>
+    for ProvidedOneShots<'a, K>
+{
+    type Wrapper<'k>
+        = K::Wrapper<'a>
+    where
+        Self: 'k;
+
+    fn create_wrapper<'k>(&'k self) -> Self::Wrapper<'k> {
+        self.0.create_wrapper()
+    }
 }
 
 // One impl of each in-place role, over the in-place mode traits: every AEAD mode implements
@@ -489,6 +563,18 @@ where
     ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
         M::encrypt_init(&self.state, rng)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn encrypt_inplace(
+        &self,
+        rng: &mut dyn RNG,
+        data: &mut [u8],
+    ) -> Result<([u8; INIT_DATA_LEN], usize), SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        BlockEncryptionKey::encrypt_inplace(&ProvidedOneShots(self), rng, data)
+    }
 }
 
 impl<P, M, const KEY_LEN: usize, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>
@@ -504,6 +590,18 @@ where
     fn create_decryptor<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN]) -> Self::Decryptor<'k> {
         M::decrypt_init(&self.state, init_data)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn decrypt_inplace(
+        &self,
+        init_data: &[u8; INIT_DATA_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        BlockDecryptionKey::decrypt_inplace(&ProvidedOneShots(self), init_data, data)
+    }
 }
 
 impl<P, M, const KEY_LEN: usize, const IV_LEN: usize, const BLOCK_LEN: usize>
@@ -513,6 +611,18 @@ where
 {
     fn create_encryptor_iv<'k>(&'k self, iv: &[u8; IV_LEN]) -> Self::Encryptor<'k> {
         M::encrypt_init_nonce(&self.state, iv)
+    }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn encrypt_inplace_iv(
+        &self,
+        iv: &[u8; IV_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        BlockIVEncryptionKey::encrypt_inplace_iv(&ProvidedOneShots(self), iv, data)
     }
 }
 
@@ -529,6 +639,14 @@ where
     fn create_encryptor<'k>(&'k self) -> Self::Encryptor<'k> {
         M::encrypt_init(&self.state)
     }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn encrypt_inplace(&self, data: &mut [u8]) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        ECBEncryptionKey::encrypt_inplace(&ProvidedOneShots(self), data)
+    }
 }
 
 impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBDecryptionKey<KEY_LEN, BLOCK_LEN>
@@ -543,6 +661,14 @@ where
 
     fn create_decryptor<'k>(&'k self) -> Self::Decryptor<'k> {
         M::decrypt_init(&self.state)
+    }
+
+    /// The provided one-shot, behind the gate a worker is made through: it answers data that
+    /// is not whole blocks before it makes one.
+    #[cfg(feature = "fips")]
+    fn decrypt_inplace(&self, data: &mut [u8]) -> Result<usize, SymmetricCipherError> {
+        crate::service_gate::require(<M as Mode<P>>::ALG_NAME);
+        ECBDecryptionKey::decrypt_inplace(&ProvidedOneShots(self), data)
     }
 }
 
@@ -623,6 +749,19 @@ where
     fn create_wrapper<'k>(&'k self) -> Self::Wrapper<'k> {
         M::wrap_init(&self.state)
     }
+
+    /// The provided one-shot, behind the gate a wrapper is made through: it answers a
+    /// zeroized key before it makes one.
+    #[cfg(feature = "fips")]
+    fn wrap_key_out<const CT_LEN: usize>(
+        &self,
+        key: &dyn KeyMaterialTrait,
+        ciphertext: &mut [u8; CT_LEN],
+    ) -> Result<usize, SymmetricCipherError> {
+        ciphertext.fill(0);
+        drop(self.create_wrapper());
+        ProvidedOneShots(self).wrap_key_out(key, ciphertext)
+    }
 }
 
 impl<P, M, const KEK_LEN: usize> KeyUnwrappingKey<KEK_LEN> for BlockCipherKey<P, M>
@@ -636,5 +775,83 @@ where
 
     fn create_unwrapper<'k>(&'k self) -> Self::Unwrapper<'k> {
         M::unwrap_init(&self.state)
+    }
+}
+
+#[cfg(feature = "fips")]
+impl<'a, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>
+    BlockEncryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN> for ProvidedOneShots<'a, K>
+where
+    K: BlockEncryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN>,
+{
+    type Encryptor<'k>
+        = K::Encryptor<'a>
+    where
+        Self: 'k;
+
+    fn create_encryptor<'k>(
+        &'k self,
+        rng: &mut dyn RNG,
+    ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        self.0.create_encryptor(rng)
+    }
+}
+
+#[cfg(feature = "fips")]
+impl<'a, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>
+    BlockDecryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN> for ProvidedOneShots<'a, K>
+where
+    K: BlockDecryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN>,
+{
+    type Decryptor<'k>
+        = K::Decryptor<'a>
+    where
+        Self: 'k;
+
+    fn create_decryptor<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN]) -> Self::Decryptor<'k> {
+        self.0.create_decryptor(init_data)
+    }
+}
+
+#[cfg(feature = "fips")]
+impl<'a, K, const KEY_LEN: usize, const IV_LEN: usize, const BLOCK_LEN: usize>
+    BlockIVEncryptionKey<KEY_LEN, IV_LEN, BLOCK_LEN> for ProvidedOneShots<'a, K>
+where
+    K: BlockIVEncryptionKey<KEY_LEN, IV_LEN, BLOCK_LEN>,
+{
+    fn create_encryptor_iv<'k>(&'k self, iv: &[u8; IV_LEN]) -> Self::Encryptor<'k> {
+        self.0.create_encryptor_iv(iv)
+    }
+}
+
+#[cfg(feature = "fips")]
+impl<'a, K, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBEncryptionKey<KEY_LEN, BLOCK_LEN>
+    for ProvidedOneShots<'a, K>
+where
+    K: ECBEncryptionKey<KEY_LEN, BLOCK_LEN>,
+{
+    type Encryptor<'k>
+        = K::Encryptor<'a>
+    where
+        Self: 'k;
+
+    fn create_encryptor<'k>(&'k self) -> Self::Encryptor<'k> {
+        self.0.create_encryptor()
+    }
+}
+
+#[cfg(feature = "fips")]
+impl<'a, K, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBDecryptionKey<KEY_LEN, BLOCK_LEN>
+    for ProvidedOneShots<'a, K>
+where
+    K: ECBDecryptionKey<KEY_LEN, BLOCK_LEN>,
+{
+    type Decryptor<'k>
+        = K::Decryptor<'a>
+    where
+        Self: 'k;
+
+    fn create_decryptor<'k>(&'k self) -> Self::Decryptor<'k> {
+        self.0.create_decryptor()
     }
 }

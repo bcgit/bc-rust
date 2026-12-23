@@ -4,7 +4,7 @@
 //! SM2 signing key is not generated here: its range is `[1, n-2]`, and [`crate::sm2`] draws it.
 
 use crate::hazmat::sm2::SM2FieldElement;
-use crate::hazmat::sm2_comb::comb_multiply_base_point;
+use crate::hazmat::sm2_comb::comb_multiply_base_point_ungated;
 use crate::hazmat::sm2_scalar::SM2Scalar;
 use crate::sm2::extra_bits::reduce_wide_bits_mod_n_minus_1;
 use bouncycastle_core::errors::RNGError;
@@ -27,9 +27,13 @@ pub const MAX_DRBG_OUTPUT_LEN: usize = 63;
 /// [`RNGError::SecurityStrengthInsufficientForAlgorithm`] if the RNG is weaker than
 /// [`RNG_STRENGTH`], the RNG's own error if it fails to deliver, or
 /// [`RNGError::GenericError`] if it writes fewer bytes than asked for.
+/// With the `fips` feature, `RNGError::SelfTestNotPassed` if the FIPS 140-3 module is not
+/// operational (it is in the error state or, in a program built with
+/// `--cfg bouncycastle_fips_integrity`, its software integrity test fails), with nothing drawn.
 pub fn keygen<const DRBG_LEN: usize>(
     rng: &mut dyn RNG,
 ) -> Result<(SM2Scalar, (SM2FieldElement, SM2FieldElement)), RNGError> {
+    crate::service_gate::admit_draw()?;
     const {
         assert!(
             DRBG_LEN <= MAX_DRBG_OUTPUT_LEN,
@@ -42,14 +46,24 @@ pub fn keygen<const DRBG_LEN: usize>(
     let mut extra_bits = Secret::<[u8; DRBG_LEN]>::new();
     crate::rng_draw::fill_bytes(rng, &mut *extra_bits)?;
     let d = reduce_wide_bits_mod_n_minus_1(&*extra_bits);
-    let q = public_point(&d);
+    let q = public_point_ungated(&d);
     Ok((d, q))
 }
 
 /// `[d]G` in affine form for a `d` in `[1, n-1]`. `G` has prime order `n` (the cofactor is 1),
 /// so `[d]G` is never the identity for any such `d`, and the branch on it says nothing of `d`.
+///
+/// # Panics
+/// With the `fips` feature, if the FIPS 140-3 module is [not operational](super#the-fips-feature).
 pub fn public_point(d: &SM2Scalar) -> (SM2FieldElement, SM2FieldElement) {
-    let mut q = comb_multiply_base_point(d);
+    crate::service_gate::require("SM2 curve key generation");
+    public_point_ungated(d)
+}
+
+/// [`public_point`] without the module-wide gate, for the services of this crate, which pass a
+/// gate of their own first, and for a private key's `Debug`.
+pub(crate) fn public_point_ungated(d: &SM2Scalar) -> (SM2FieldElement, SM2FieldElement) {
+    let mut q = comb_multiply_base_point_ungated(d);
     let affine = q.to_affine().expect("[d]G is never infinity for d in [1, n-1]");
     // Only the affine pair is public; the projective coordinates are a function of `d`'s bits.
     q.zeroize();

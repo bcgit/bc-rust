@@ -49,8 +49,8 @@ impl Curve for CurveSM2 {
     const N: [u64; 4] = sm2_scalar::N_LIMBS;
     const RNG_STRENGTH: SecurityStrength = sm2_keygen::RNG_STRENGTH;
     const MAX_DRBG_OUTPUT_LEN: usize = sm2_keygen::MAX_DRBG_OUTPUT_LEN;
-
-    // Not a curve of SP 800-186, so ECC CDH over it is outside the module and ungated; it is not
+    // Not a curve of SP 800-186 (cli-fips/APPROVED_MODE.md), so ECC CDH over it is not an
+    // approved service and is behind the module-wide gate, not the ECC CDH self-test; it is not
     // an ECDSA curve at all.
     #[cfg(feature = "fips")]
     const FIPS_ECDSA: bool = false;
@@ -96,6 +96,13 @@ impl Curve for CurveSM2 {
 
     fn public_point(d: &Self::Scalar) -> (Self::Fe, Self::Fe) {
         sm2_keygen::public_point(d)
+    }
+
+    fn public_point_ungated(
+        d: &Self::Scalar,
+        _token: crate::curve::sealed::Ungated,
+    ) -> (Self::Fe, Self::Fe) {
+        sm2_keygen::public_point_ungated(d)
     }
 
     fn encode_uncompressed(x: &Self::Fe, y: &Self::Fe) -> Self::PkUncompressed {

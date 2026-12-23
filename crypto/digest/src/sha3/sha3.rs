@@ -43,11 +43,8 @@ impl<PARAMS: SHA3Params> SHA3Internal<PARAMS> {
     /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
     /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
     /// self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha3#the-fips-feature).
     pub fn new() -> Self {
         Self { _params: core::marker::PhantomData, keccak: KeccakInternal::new(PARAMS::SIZE) }
     }
@@ -191,6 +188,7 @@ impl<PARAMS: SHA3Params> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHA3Internal<
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_SHA3_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         // check the version tag. At the moment, we have no not_before version to specify.
         let input: &[u8; SHA3_FAMILY_STATE_LEN] =
             check_lib_ver(&serialized_state, None)?.try_into().unwrap();

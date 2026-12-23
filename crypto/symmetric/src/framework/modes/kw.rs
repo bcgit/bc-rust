@@ -358,6 +358,9 @@ where
         P: 'k;
 
     fn wrap_init<'k>(state: &'k Self::KeyState) -> Self::Wrapper<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -378,6 +381,9 @@ where
         P: 'k;
 
     fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         KWWorker::from_perm(state)
     }
 }
@@ -413,6 +419,9 @@ where
         P: 'k;
 
     fn wrap_init<'k>(state: &'k Self::KeyState) -> Self::Wrapper<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -433,6 +442,9 @@ where
         P: 'k;
 
     fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         KWWorker::from_perm(state)
     }
 }
@@ -507,6 +519,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         // Nothing stale may survive a failure, so the whole buffer starts from zero.
         ciphertext.fill(0);
         let ct_len = kw_wrapped_len(plaintext.len());
@@ -570,6 +583,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         // Nothing this function writes may survive a failure, so start from zero and only ever
         // return `Ok` with the buffer fully written.
         plaintext.fill(0);

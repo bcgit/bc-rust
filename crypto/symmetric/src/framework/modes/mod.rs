@@ -165,6 +165,39 @@
 //! ciphertext and then hand it to a decryption oracle to see how the oracle behaves. As such, these
 //! modes should be considered antiquated and only used when a protocol requires them.
 //!
+//! # A permutation that stops
+//!
+//! Every mode asks its permutation whether it may still be used
+//! (`BlockPermutation::assert_operational`) as the first thing it does where it makes a worker,
+//! and at each step of a worker that takes in or gives out data, and panics if it may not. A
+//! step that needs no block call -- one that only buffers, or that uses keystream or a tag mask
+//! computed earlier -- therefore stops with the permutation too. An `_out` step of CTR,
+//! OFB, CFB, CFB8 or CBC-CS asks before it writes to the output or takes input in, so one that
+//! is refused leaves no input in the output buffer and the worker where it was. The hook is
+//! asked in every build: it is the permutation's, and one from outside the crate (a device's,
+//! say) may stop for its own reasons.
+//!
+//! This is for the `fips` cargo feature: in the FIPS 140-3 error state a module gives out no
+//! data. The ciphers of this crate refuse in that state, and the provided body of the hook
+//! refuses in it for a permutation from outside the crate, whose block methods have no check;
+//! the mode is this crate's whatever it runs over. A key's constructor refuses in that state as
+//! well, with an error, and so does each function that makes a worker or runs a one-shot, once
+//! it has asked the permutation, with an error where it returns one. Those pass the module-wide
+//! gate, which in a program built with `--cfg bouncycastle_fips_integrity` also runs the
+//! software integrity test, so a mode reached through the hazmat `Mode` traits, with no key,
+//! gives out nothing before that test has passed. Without the feature nothing of this crate's
+//! ever refuses.
+//!
+//! Two things for a Security Policy to state:
+//!
+//! * If another thread puts the module in the error state while a decryption call is running,
+//!   that call can end in a panic with part of its buffer decrypted and the tag unchecked. A
+//!   caller that catches the panic must discard the buffer.
+//! * `seek_to` on a stream cipher worker gives out no data and asks nothing of its own: to a
+//!   position inside a block it generates that block of keystream into the worker, which a
+//!   cipher of this crate refuses in the error state and a keystream from outside it does not.
+//!   The next step that takes in or gives out data asks.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! See sub-modules for mode-specific security considerations.

@@ -165,7 +165,8 @@
 //! * A failure of any self-test, SHA-2's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
 //!   hash panics, and a hash that already exists panics on its next update, final or suspend,
-//!   except that a partial-bit final returns `HashError::SelfTestNotPassed`.
+//!   except that a partial-bit final (`do_final_partial_bits` and its `_out` form) returns
+//!   `HashError::SelfTestNotPassed`.
 //! * An application normally enables it through `bouncycastle-fips`. It may leave the self-tests
 //!   to the first use of each family, or run every self-test up front with
 //!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.

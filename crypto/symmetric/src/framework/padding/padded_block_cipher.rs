@@ -86,6 +86,10 @@ where
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
         ciphertext.fill(0);
+        // An empty call, for the worker's check that its permutation is still operational: a call
+        // that only buffers, or that returns early, would reach no check otherwise. After the
+        // fill, so that an inner worker that returns an error leaves nothing stale either.
+        self.encryptor.do_encrypt_blocks_inplace(&mut [])?;
         let out_len = self.do_encrypt_out_len(plaintext.len());
         if ciphertext.len() < out_len {
             return Err(SymmetricCipherError::OutputBufferTooSmall(out_len));
@@ -150,6 +154,9 @@ where
         &mut self,
         _token: &FinishToken,
     ) -> Result<([u8; BLOCK_LEN], usize), SymmetricCipherError> {
+        // An empty call, for the worker's check that its permutation is still operational: a call
+        // that only buffers, or that returns early, would reach no check otherwise.
+        self.encryptor.do_encrypt_blocks_inplace(&mut [])?;
         if self.buf_len == 0 && !P::ALWAYS_PADS {
             return Ok(([0u8; BLOCK_LEN], 0));
         }
@@ -257,6 +264,10 @@ where
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
         plaintext.fill(0);
+        // An empty call, for the worker's check that its permutation is still operational: a call
+        // that only buffers, or that returns early, would reach no check otherwise. After the
+        // fill, so that an inner worker that returns an error leaves nothing stale either.
+        self.decryptor.do_decrypt_blocks_inplace(&mut [])?;
         let out_len = self.do_decrypt_out_len(ciphertext.len());
         if plaintext.len() < out_len {
             return Err(SymmetricCipherError::OutputBufferTooSmall(out_len));
@@ -328,6 +339,10 @@ where
         out: &mut [u8; BLOCK_LEN],
     ) -> Result<usize, SymmetricCipherError> {
         out.fill(0);
+        // An empty call, for the worker's check that its permutation is still operational: a call
+        // that only buffers, or that returns early, would reach no check otherwise. After the
+        // fill, so that an inner worker that returns an error leaves nothing stale either.
+        self.decryptor.do_decrypt_blocks_inplace(&mut [])?;
         if self.buf_len != 0 {
             return Err(SymmetricCipherError::DataNotBlockAligned);
         }

@@ -9,7 +9,9 @@ use crate::blake3::compress::{
     BLOCK_LEN, CHUNK_END, CHUNK_LEN, CHUNK_START, DERIVE_KEY_CONTEXT, DERIVE_KEY_MATERIAL, IV,
     KEYED_HASH, PARENT, ROOT, compress, words_from_le_bytes,
 };
+use crate::blake3::{BLAKE3_DERIVE_KEY_NAME, BLAKE3_KEYED_HASH_NAME, BLAKE3_NAME};
 use crate::padding::{USIZE_PAD, UsizePad, WORD_ALIGN, field, fill};
+use crate::service_gate;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 use bouncycastle_core::direction::{Decrypting, Encrypting};
@@ -506,6 +508,17 @@ impl Blake3Core {
     }
 }
 
+/// The name of the mode whose flags are `flags`, for the FIPS 140-3 checks' refusals.
+fn mode_name(flags: u32) -> &'static str {
+    if flags & KEYED_HASH != 0 {
+        BLAKE3_KEYED_HASH_NAME
+    } else if flags & (DERIVE_KEY_CONTEXT | DERIVE_KEY_MATERIAL) != 0 {
+        BLAKE3_DERIVE_KEY_NAME
+    } else {
+        BLAKE3_NAME
+    }
+}
+
 impl<K: KeyWords> Blake3Core<K> {
     /// The struct has no padding, which a copy would carry: see `crate::padding`.
     const NO_PADDING: () = assert!(
@@ -547,6 +560,7 @@ impl<K: KeyWords> Blake3Core<K> {
     /// # Panics
     /// If it was finished already.
     fn finish<S>(&mut self, wrap: impl FnOnce(BLAKE3Squeezer) -> S) -> S {
+        service_gate::assert_operational(mode_name(self.flags));
         self.assert_not_finished();
         self.finished = true;
         let mut squeezer = BLAKE3Squeezer::new(Output::empty());
@@ -568,6 +582,7 @@ impl<K: KeyWords> Blake3Core<K> {
     /// # Panics
     /// If it was finished already.
     fn finish_out(&mut self, output: &mut [u8]) -> usize {
+        service_gate::assert_operational(mode_name(self.flags));
         self.assert_not_finished();
         self.finished = true;
         let written = self.finish_out_in_own_frame(output);
@@ -618,6 +633,7 @@ impl<K: KeyWords> Blake3Core<K> {
     /// [`BLOCK_WIPED_STACK_WORDS`] when only blocks of the current chunk are compressed. Both
     /// choices depend only on lengths.
     fn update(&mut self, input: &[u8]) {
+        service_gate::assert_operational(mode_name(self.flags));
         self.assert_not_finished();
         // Mutants note: a mutant of `compresses`, or one sending more updates down the
         // chunk-completing branch (`>` to `>=`, the condition to `true`), changes only which stack
@@ -718,6 +734,7 @@ impl<K: KeyWords> Blake3Core<K> {
     /// those are the key. `read_state` restores it from the key words. Stale bytes past
     /// `block_len` and stale CVs past `cv_stack_len` are not written either.
     fn write_state(&self, out: &mut [u8]) {
+        service_gate::assert_operational(mode_name(self.flags));
         self.assert_not_finished();
         debug_assert_eq!(out.len(), CORE_STATE_LEN);
         let cs = &self.chunk_state;
@@ -788,7 +805,15 @@ pub struct BLAKE3 {
 
 impl BLAKE3 {
     /// A new BLAKE3 in `hash` mode, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state, or, in a program
+    /// built with `--cfg bouncycastle_fips_integrity`, if its software integrity test fails:
+    /// BLAKE3 has no self-test of its own and passes the module-wide gate (`module_gate` in
+    /// this crate's `integrity` module). `bouncycastle_fips::power_on_self_tests()` at startup
+    /// reports either as an `Err` instead.
     pub fn new() -> Self {
+        service_gate::require(BLAKE3_NAME);
         // s. 2.3: "In the hash mode, k0 ... k7 are the constants IV0 ... IV7, and no additional
         // flags are set."
         Self { core: Blake3Core::new(&IV, 0) }
@@ -797,6 +822,7 @@ impl BLAKE3 {
     /// The engine in `derive_key` mode, for [`BLAKE3DeriveKey`] only: a `BLAKE3` value is
     /// [`Suspendable`], and a derive_key state would hold the key material.
     fn derive_key_mode(context: &[u8]) -> Self {
+        service_gate::require(BLAKE3_DERIVE_KEY_NAME);
         // s. 2.3: "First the context string is hashed, with k0 ... k7 set to the constants
         // IV0 ... IV7, and the DERIVE_KEY_CONTEXT flag set for every compression."
         let mut context_hasher = Blake3Core::new(&IV, DERIVE_KEY_CONTEXT);
@@ -871,7 +897,9 @@ impl Hash for BLAKE3 {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        // Cleared before the checks, so that a refused call leaves nothing stale in the buffer.
         output.fill(0);
+        service_gate::hash_operational()?;
         check_partial_bits(num_bits)?;
         Ok(self.core.finish_default_len(output))
     }
@@ -906,6 +934,7 @@ impl XOF for BLAKE3 {
         _partial_byte: u8,
         num_bits: usize,
     ) -> Result<Self::Squeezer, HashError> {
+        service_gate::hash_operational()?;
         check_partial_bits(num_bits)?;
         Ok(self.into_squeezer())
     }
@@ -946,6 +975,8 @@ impl Suspendable<SUSPENDED_BLAKE3_STATE_LEN> for BLAKE3 {
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_BLAKE3_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a hash, so it goes through the same gate as `new`, returning its refusal.
+        service_gate::admit_resumed()?;
         // infallible: check_lib_ver returns a slice of exactly SUSPENDED_BLAKE3_STATE_LEN - 3
         // bytes.
         let input: &[u8; SUSPENDED_BLAKE3_STATE_LEN - 3] =
@@ -1045,6 +1076,7 @@ impl BLAKE3Squeezer {
 
 impl XOFSqueezer for BLAKE3Squeezer {
     fn do_output_out(&mut self, output: &mut [u8]) -> usize {
+        service_gate::assert_operational(mode_name(self.root.flags));
         let written = self.squeeze_in_own_frame(output);
         wipe_stack_below::<BLOCK_WIPED_STACK_WORDS>();
         written
@@ -1074,6 +1106,7 @@ const MAX_OUTPUT_BLOCKS: u64 = 1 << 58;
 /// this; the keyed squeezer does not, see [`BLAKE3KeyedSqueezer`].
 impl Suspendable<SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN> for BLAKE3Squeezer {
     fn suspend(self) -> [u8; SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN] {
+        service_gate::assert_operational(BLAKE3_NAME);
         let mut out_to_return = [0u8; SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN];
         // infallible: add_lib_ver returns a slice of exactly 113 bytes.
         let out: &mut [u8; 113] = add_lib_ver(&mut out_to_return).try_into().unwrap();
@@ -1098,6 +1131,9 @@ impl Suspendable<SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN> for BLAKE3Squeezer {
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a squeezer, so it goes through the gate `BLAKE3::new` does, returning
+        // its refusal.
+        service_gate::admit_resumed()?;
         // infallible: check_lib_ver returns a slice of exactly 113 bytes.
         let input: &[u8; 113] = check_lib_ver(&serialized_state, None)?.try_into().unwrap();
 
@@ -1185,6 +1221,13 @@ const DERIVE_KEY_SEED_LEN: usize = 16;
 
 impl BLAKE3DeriveKey {
     /// A new `derive_key` instance for the given context string.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state, or, in a program
+    /// built with `--cfg bouncycastle_fips_integrity`, if its software integrity test fails:
+    /// BLAKE3 has no self-test of its own and passes the module-wide gate (`module_gate` in
+    /// this crate's `integrity` module). `bouncycastle_fips::power_on_self_tests()` at startup
+    /// reports either as an `Err` instead.
     pub fn new(context: &[u8]) -> Self {
         Self(BLAKE3::derive_key_mode(context))
     }
@@ -1219,7 +1262,8 @@ impl BLAKE3DeriveKey {
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero or exceeds `okm`'s capacity; `okm` is left
-    /// zeroized.
+    /// zeroized. With the `fips` feature, `KDFError::SelfTestNotPassed` once the module is in the
+    /// FIPS 140-3 error state; checked first, and `okm` is left zeroized.
     pub fn derive_key_out(
         mut self,
         key_material: &(impl KeyMaterialTrait + ?Sized),
@@ -1228,6 +1272,7 @@ impl BLAKE3DeriveKey {
     ) -> Result<usize, KDFError> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         okm.zeroize();
+        service_gate::kdf_operational()?;
         if len == 0 {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
         }
@@ -1390,6 +1435,8 @@ impl BLAKE3KeyedHashKey {
         key: &dyn KeyMaterialTrait,
         allow_weak_key: bool,
     ) -> Result<Self, MACError> {
+        // The FIPS 140-3 module-wide gate, before anything else is checked or made.
+        service_gate::admit_mac_key()?;
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_128bit);
         let mut this = Self { key_words: Secret::new(), strength, _pad: [0; 3] };
@@ -1431,7 +1478,10 @@ impl FromAnyKeyMaterial for BLAKE3KeyedHashKey {
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the material is not tagged [`KeyType::MACKey`] or
     /// [`KeyType::Zeroized`], or is tagged below 128-bit security; [`MACError::InvalidLength`] if
-    /// it is not exactly 32 bytes.
+    /// it is not exactly 32 bytes. With the `fips` feature, `MACError::SelfTestNotPassed` if the
+    /// module is in the FIPS 140-3 error state or, in a program built with
+    /// `--cfg bouncycastle_fips_integrity`, its software integrity test fails; checked first.
+    /// BLAKE3 has no self-test of its own.
     fn from_key_material(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
         Self::from_key_material_checked(key, false)
     }
@@ -1447,6 +1497,8 @@ impl FromAnyKeyMaterial for BLAKE3KeyedHashKey {
     /// [`MACError::KeyMaterialError`] if the RNG fails, or with
     /// [`KeyMaterialError::SecurityStrength`] if its strength is below 128 bits.
     fn generate(rng: &mut dyn RNG) -> Result<Self, MACError> {
+        // Asked before anything is drawn.
+        service_gate::admit_mac_key()?;
         // s. 2.3's 256-bit key, at the RNG's strength capped by the length.
         let key = KeyMaterial256::from_rng_as_type(rng, KEY_LEN, KeyType::MACKey)?;
         Self::from_key_material(&key)
@@ -1454,7 +1506,10 @@ impl FromAnyKeyMaterial for BLAKE3KeyedHashKey {
 }
 
 impl BLAKE3KeyedHashKey {
+    // With the `fips` feature this panics once the module is in the FIPS 140-3 error state: the
+    // worker is made here, and its callers return no `Result`.
     fn worker<Dir>(&self) -> BLAKE3KeyedHash<'_, Dir> {
+        service_gate::require(BLAKE3_KEYED_HASH_NAME);
         // s. 2.3: "In the keyed_hash mode, k0 ... k7 are parsed ... from the 256-bit key ..., and
         // the KEYED_HASH flag is set for every compression." The worker reads them from the key.
         BLAKE3KeyedHash {
@@ -1470,6 +1525,12 @@ impl MACGenerationKey<OUT_LEN> for BLAKE3KeyedHashKey {
     where
         Self: 'k;
 
+    /// A generator worker for one message, borrowing this key.
+    ///
+    /// # Panics
+    /// With the `fips` feature, once the module is in the FIPS 140-3 error state: the worker
+    /// returns no `Result`. `bouncycastle_fips::power_on_self_tests()` reports the failure as an
+    /// `Err` instead.
     fn create_generator<'k>(&'k self) -> Self::Generator<'k> {
         self.worker()
     }
@@ -1481,6 +1542,12 @@ impl MACVerificationKey<OUT_LEN> for BLAKE3KeyedHashKey {
     where
         Self: 'k;
 
+    /// A verifier worker for one message, borrowing this key.
+    ///
+    /// # Panics
+    /// With the `fips` feature, once the module is in the FIPS 140-3 error state: the worker
+    /// returns no `Result`. `bouncycastle_fips::power_on_self_tests()` reports the failure as an
+    /// `Err` instead.
     fn create_verifier<'k>(&'k self) -> Self::Verifier<'k> {
         self.worker()
     }

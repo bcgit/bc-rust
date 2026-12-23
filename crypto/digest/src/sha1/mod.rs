@@ -103,7 +103,14 @@
 //! * A failure of any self-test, SHA-1's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
 //!   hash panics, and a hash that already exists panics on its next update, final or suspend,
-//!   except that a partial-bit final returns `HashError::SelfTestNotPassed`.
+//!   except that a partial-bit final (`do_final_partial_bits` and its `_out` form) returns
+//!   `HashError::SelfTestNotPassed`.
+//! * In a program built with `--cfg bouncycastle_fips_integrity`, no SHA-1 hash is created
+//!   until the software integrity test has passed either (`crate::integrity`): the gate asks
+//!   it after the SHA-1 self-test, which itself needs nothing of that test.
+//! * SHA-1 is still a non-approved service of the module: `bouncycastle_fips::approved` does not
+//!   offer it. FIPS 140-3 IG 10.3.A Resolution 2 asks for its CAST and GeneralNote8 allows one
+//!   ahead of a non-approved use; both are quoted in the `bouncycastle-fips` crate docs.
 //! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
 //!   to the first use of SHA-1, or run every self-test up front with
 //!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.

@@ -8,7 +8,9 @@ use bouncycastle_core::hazmat::KeyExpansion;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
-use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key, XTS_AES_128_Key};
+use bouncycastle_symmetric::aes::{
+    AES128Key, AES192Key, AES256Key, XTS_AES_128_Key, XTS_AES_256_Key,
+};
 use bouncycastle_symmetric::modes::{Blocks, CBC, CMAC, CTR, GCM, GCM_SIV, KW};
 
 /// `N` bytes of key material of the type `key_type`: 0, 1, 2 and so on, so that the two halves of
@@ -24,8 +26,8 @@ pub fn gcm_key() -> Result<AES128Key<GCM>, SymmetricCipherError> {
 }
 
 /// The result of making one key of each kind: every key length, cipher and MAC modes, the key
-/// wrap, GCM-SIV, XTS and the raw permutation under `hazmat`, in that order.
-pub fn every_key_kind() -> [(&'static str, Result<(), SymmetricCipherError>); 8] {
+/// wrap, GCM-SIV, XTS at both key lengths and the raw permutation under `hazmat`, in that order.
+pub fn every_key_kind() -> [(&'static str, Result<(), SymmetricCipherError>); 9] {
     let cipher = KeyType::SymmetricCipherKey;
     [
         ("AES128Key<GCM>", gcm_key().map(drop)),
@@ -44,6 +46,7 @@ pub fn every_key_kind() -> [(&'static str, Result<(), SymmetricCipherError>); 8]
             AES256Key::<GCM_SIV>::from_key_material(&material::<32>(cipher)).map(drop),
         ),
         ("XTS_AES_128_Key", XTS_AES_128_Key::from_key_material(&material::<32>(cipher)).map(drop)),
+        ("XTS_AES_256_Key", XTS_AES_256_Key::from_key_material(&material::<64>(cipher)).map(drop)),
         (
             "AES128Internal",
             <AES128Internal as KeyExpansion<16>>::new(&material::<16>(cipher)).map(drop),

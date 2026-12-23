@@ -5,7 +5,8 @@
 //! implements the HMAC one and nothing else. FIPS 140-3 IG 10.3.A Resolution 4: "if the module
 //! implements a HMAC function (FIPS 198-1), a CAST for HMAC is required and shall be performed
 //! with the HMAC function using at least one of the implemented underlying SHA-1, SHA-2, or SHA-3
-//! algorithms". Any one of them meets it; the KAT here is HMAC-SHA-512.
+//! algorithms". SHA-512 is the one picked because HMAC-SHA-512 is also the
+//! algorithm of the software integrity test, which must first pass its algorithm's self-test.
 //! The one CAST gates the HMAC over SHA-1 and every SHA-2 and SHA-3 hash
 //! (`HMACParams::FIPS_GATED`).
 //!
@@ -126,7 +127,9 @@ pub fn self_test_status() -> SelfTestStatus {
 }
 
 /// The gate every key of a gated HMAC passes through (`HMACKey::checked_in_own_frame`, which
-/// every key constructor and HKDF's extract call). It admits a key only in `Passed`. On first use
+/// every key constructor and HKDF's extract call). It admits a key only in `Passed`, and, in a
+/// program built with `--cfg bouncycastle_fips_integrity`, only once the software integrity test
+/// has passed too (`crate::integrity`). On first use
 /// (`NotRun`) it runs the HMAC self-test itself, and while another thread's first run is in
 /// progress (`Running`) it waits for that run; either way it then admits or refuses on the
 /// result. `Failed`, and the module error state, refuse without running anything.
@@ -135,14 +138,19 @@ pub fn self_test_status() -> SelfTestStatus {
 /// re-enters the gate.
 pub(crate) fn require_passed() -> Result<(), SelfTestStatus> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
-        SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+        SelfTestStatus::Passed => {}
+        SelfTestStatus::NotRun | SelfTestStatus::Running => {
             // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => Err(STATUS.get()),
-        },
-        SelfTestStatus::Failed => Err(SelfTestStatus::Failed),
+            self_test().map_err(|_| STATUS.get())?
+        }
+        SelfTestStatus::Failed => return Err(SelfTestStatus::Failed),
     }
+    // The software integrity test is built on HMAC-SHA-512, so it cannot run before the HMAC
+    // self-test; it gates the keys here instead, after it. Its key is over the ungated SHA-512,
+    // so its run does not come back through here.
+    #[cfg(bouncycastle_fips_integrity)]
+    crate::integrity::require_passed().map_err(|_| SelfTestStatus::Failed)?;
+    Ok(())
 }
 
 /// HMAC-SHA-512's parameters, over the ungated SHA-512, for the KAT's key only. `FIPS_GATED`
@@ -153,6 +161,12 @@ impl HMACParams for KatSHA512 {
     const HMAC_MAX_SECURITY_STRENGTH: SecurityStrength = SHA512::HMAC_MAX_SECURITY_STRENGTH;
     const HMAC_OID: &'static [u32] = SHA512::HMAC_OID;
     const HMAC_OID_DER: &'static [u8] = SHA512::HMAC_OID_DER;
+    /// The self-test's own hash passes no gate: not the module-wide one either, which, in a
+    /// program built with `--cfg bouncycastle_fips_integrity`, would wait on the integrity test
+    /// that runs over this hash.
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Ok(())
+    }
 }
 
 /// [`self_test`]'s known-answer test over the given answers: whether HMAC-SHA-512 of `kat.data`

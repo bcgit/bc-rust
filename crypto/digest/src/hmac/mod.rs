@@ -146,11 +146,20 @@
 //! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
 //! vector it embeds.
 //!
-//! * The HMACs over SHA-1 and the SHA-2 and SHA-3 hashes are gated: no key of one can be created until the
-//!   self-test has passed. If it has not run, the first such key runs it (others made meanwhile
-//!   wait for that run) and is made only if it passes; otherwise the key constructors return
-//!   `MACError::SelfTestNotPassed` with the status (which HKDF and PBKDF2 wrap in a `KDFError`).
-//!   HMAC over SM3, RIPEMD-160 or a hash from another crate is not approved and is not gated.
+//! * The HMACs over SHA-1 and the SHA-2 and SHA-3 hashes are gated on it: no key of one can be
+//!   created until the self-test has passed. If it has not run, the first such key runs it
+//!   (others made meanwhile wait for that run) and is made only if it passes; otherwise the key
+//!   constructors return `MACError::SelfTestNotPassed` with the status (which HKDF and PBKDF2
+//!   wrap in a `KDFError`). [`HMACKey::keygen_from_rng`] passes the same gate, as
+//!   `RNGError::SelfTestNotPassed`; it and `generate` ask before they draw from the RNG.
+//! * HMAC over SHA-1 is gated but is still a non-approved service, as SHA-1 is
+//!   ([`crate::sha1`], "The `fips` feature"): `bouncycastle_fips::approved` does not offer it.
+//! * HMAC over SM3, RIPEMD-160 or a hash from another crate is not approved and has no
+//!   self-test. It passes the module-wide gate instead (`integrity::module_gate`, "The
+//!   module-wide gate"): no key of one is made in the error state, nor, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed, and
+//!   the key constructors return the refusal as `MACError::SelfTestNotPassed`. A key or worker
+//!   that already exists panics at its next step in the error state, as a gated one does.
 //! * The hash underneath has a gate of its own, which the key constructors run after the HMAC
 //!   self-test, before they make a hash: a key also waits for that hash's self-test, and a
 //!   refusal by it is the same `MACError::SelfTestNotPassed`. Only if another thread's self-test
@@ -283,21 +292,24 @@ pub trait HMACParams: HashOneShot + HashAlgParams + Clone {
     /// The DER encoding of [`HMACParams::HMAC_OID`], as reported by [`AlgorithmOID::OID_DER`].
     const HMAC_OID_DER: &'static [u8];
 
-    /// With the `fips` feature, whether the HMAC over this hash is an approved one, gated on
-    /// the HMAC FIPS 140-3 self-test (see "The `fips` feature" in the module docs): true for
-    /// SHA-1 and the SHA-2 and SHA-3 hashes, false by default. Set it for a foreign hash only if HMAC over
-    /// it is approved, and only alongside a self-test of that hash.
+    /// With the `fips` feature, whether the HMAC over this hash is gated on the HMAC FIPS 140-3
+    /// self-test (see "The `fips` feature" in the module docs): true for SHA-1 and the SHA-2 and
+    /// SHA-3 hashes, false by default. Set it for a foreign hash only if HMAC over it is
+    /// approved, and only alongside a self-test of that hash. The HMAC over a hash that leaves
+    /// it false is still gated module-wide, as a service with no self-test of its own.
     #[cfg(feature = "fips")]
     const FIPS_GATED: bool = false;
 
     /// With the `fips` feature, the hash's own FIPS 140-3 gate, which the HMAC gate runs after
     /// its own self-test so that a refusal of either is the call's error. Not for implementors:
     /// its argument cannot be named outside this crate, so a hash from another crate keeps this
-    /// default, which admits.
+    /// default, the module-wide gate of a service with no self-test of its own
+    /// (`integrity::module_gate`). Only this crate's self-tested hashes replace it with
+    /// their own gate, and only its self-tests' hashes with one that admits.
     #[cfg(feature = "fips")]
     #[doc(hidden)]
     fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
-        Ok(())
+        crate::integrity::module_gate()
     }
 }
 
@@ -630,6 +642,8 @@ impl HMACParams for SHA1 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 7];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x07];
+    // Gated like the HMACs over SHA-2 and SHA-3, since SHA-1 has its own self-test; still not an
+    // approved service (see "The `fips` feature" in the module docs).
     #[cfg(feature = "fips")]
     const FIPS_GATED: bool = true;
     #[cfg(feature = "fips")]
@@ -834,8 +848,13 @@ impl<HASH: HMACParams> HMACKey<HASH> {
     /// # Errors
     /// [`RNGError::SecurityStrengthInsufficientForAlgorithm`] if `rng` is instantiated below
     /// [`HMACParams::HMAC_MAX_SECURITY_STRENGTH`]; [`RNGError::GenericError`] if it fills less
-    /// than the whole key; or whatever the RNG returns.
+    /// than the whole key; or whatever the RNG returns. With the `fips` feature,
+    /// `RNGError::SelfTestNotPassed` with the status if the gate of the HMAC or of its hash
+    /// refuses (see "The `fips` feature" in the module docs); checked first, before the RNG is
+    /// drawn from.
     pub fn keygen_from_rng(rng: &mut dyn RNG) -> Result<HASH::MACKey, RNGError> {
+        #[cfg(feature = "fips")]
+        require_self_tests_passed::<HASH>().map_err(RNGError::SelfTestNotPassed)?;
         if rng.security_strength() < HASH::HMAC_MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm);
         }
@@ -858,10 +877,10 @@ impl<HASH: HMACParams> FromAnyKeyMaterial for HMACKey<HASH> {
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`] or
-    /// [`KeyMaterialError::SecurityStrength`]. With the `fips` feature, for an HMAC over a SHA-2 or
-    /// SHA-3 hash, `MACError::SelfTestNotPassed` with the status if the HMAC's or the hash's FIPS
-    /// 140-3 self-test has not passed, or the module is in the error state (see "The `fips`
-    /// feature" in the module docs).
+    /// [`KeyMaterialError::SecurityStrength`]. With the `fips` feature,
+    /// `MACError::SelfTestNotPassed` with the status if the gate of the HMAC or of its hash
+    /// refuses: a FIPS 140-3 self-test has not passed, or the module is in the error state (see
+    /// "The `fips` feature" in the module docs).
     fn from_key_material(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
         Self::from_key_material_checked(key, false)
     }
@@ -882,8 +901,12 @@ impl<HASH: HMACParams> FromAnyKeyMaterial for HMACKey<HASH> {
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the RNG fails, or with
     /// [`KeyMaterialError::SecurityStrength`] if its strength is below the HMAC's; with the `fips`
-    /// feature, `MACError::SelfTestNotPassed` as for `from_key_material`.
+    /// feature, `MACError::SelfTestNotPassed` as for `from_key_material`, checked before the RNG
+    /// is drawn from.
     fn generate(rng: &mut dyn RNG) -> Result<Self, MACError> {
+        // The FIPS 140-3 gate, before the draw: a refusal takes nothing from the RNG.
+        #[cfg(feature = "fips")]
+        require_self_tests_passed::<HASH>().map_err(MACError::SelfTestNotPassed)?;
         // A hash output's worth of key, at the RNG's strength capped by the length: a 28-byte
         // HMAC-SHA224 key from a 256-bit DRBG is a 192-bit key.
         let key = KeyMaterial::<LARGEST_HASHER_OUTPUT_LEN>::from_rng_as_type(
@@ -900,6 +923,7 @@ impl<HASH: HMACParams> HMACKey<HASH> {
     /// step (4), returned for [`hazmat`]; `finish_out` is its other half. A worker takes it
     /// through [`Self::load_inner_state`] instead.
     pub(in crate::hmac) fn inner_state(&self) -> HASH {
+        assert_operational::<HASH>();
         self.inner.clone()
     }
 
@@ -973,9 +997,11 @@ where
     /// A generator worker for one message, borrowing this key.
     ///
     /// # Panics
-    /// With the `fips` feature, for an HMAC over SHA-1 or a SHA-2 or SHA-3 hash, once the module is in the
-    /// FIPS 140-3 error state: the worker's hash is made here, and the hash constructors return no
-    /// `Result`. So do the one-shots provided over this, `mac`, `mac_out` and `verify`.
+    /// With the `fips` feature, once the module is in the FIPS 140-3 error state: the worker's
+    /// hash is made here, and the hash constructors return no `Result`. So do the one-shots
+    /// provided over this, `mac`, `mac_out` and `verify`. Over a hash from another crate, whose
+    /// constructor has no gate, the worker is made and panics at its first update or final.
+    /// `bouncycastle_fips::power_on_self_tests()` reports the failure as an `Err` instead.
     fn create_generator<'k>(&'k self) -> Self::Generator<'k> {
         HMAC::new(self)
     }
@@ -993,9 +1019,11 @@ where
     /// A verifier worker for one message, borrowing this key.
     ///
     /// # Panics
-    /// With the `fips` feature, for an HMAC over SHA-1 or a SHA-2 or SHA-3 hash, once the module is in the
-    /// FIPS 140-3 error state: the worker's hash is made here, and the hash constructors return no
-    /// `Result`. So do the one-shots provided over this, `mac`, `mac_out` and `verify`.
+    /// With the `fips` feature, once the module is in the FIPS 140-3 error state: the worker's
+    /// hash is made here, and the hash constructors return no `Result`. So do the one-shots
+    /// provided over this, `mac`, `mac_out` and `verify`. Over a hash from another crate, whose
+    /// constructor has no gate, the worker is made and panics at its first update or final.
+    /// `bouncycastle_fips::power_on_self_tests()` reports the failure as an `Err` instead.
     fn create_verifier<'k>(&'k self) -> Self::Verifier<'k> {
         HMAC::new(self)
     }
@@ -1046,27 +1074,30 @@ impl<HASH: HMACParams, Dir> Display for HMAC<'_, HASH, Dir> {
     }
 }
 
-/// With the `fips` feature, the FIPS 140-3 gate of a key of the HMAC over `HASH`, if that HMAC is
-/// gated: the HMAC self-test, then the hash's own, each run on first use, so that a refusal of
-/// either is the caller's error rather than the hash constructor's panic. Admits anything else.
-/// The module entering the error state between this and the hash's construction (another
-/// thread's self-test failing) still panics there.
+/// With the `fips` feature, the FIPS 140-3 gate of a key of the HMAC over `HASH`. If that HMAC
+/// is gated on the HMAC self-test: that self-test, then the hash's own, each run on first use,
+/// so that a refusal of either is the caller's error rather than the hash constructor's panic.
+/// If it is not (SM3, RIPEMD-160, a hash from another crate): the module-wide gate of a service
+/// with no self-test of its own, which is what such a hash's `fips_hash_gate` is. Only the
+/// self-tests' own hashes pass ungated. The module entering the error state between this and the
+/// hash's construction (another thread's self-test failing) still panics there.
 ///
 /// # Errors
-/// The status of the first self-test that has not passed.
+/// The status of the first self-test that has not passed, or `Failed` from the module-wide gate.
 #[cfg(feature = "fips")]
 pub(crate) fn require_self_tests_passed<HASH: HMACParams>() -> Result<(), SelfTestStatus> {
     if HASH::FIPS_GATED {
         self_test::require_passed()?;
-        HASH::fips_hash_gate(crate::fips_gate::HashGateToken::new())?;
     }
-    Ok(())
+    HASH::fips_hash_gate(crate::fips_gate::HashGateToken::new())
 }
 
-/// With the `fips` feature, panics once the module is in the FIPS 140-3 error state if the HMAC
-/// over `HASH` is gated, so that keys and workers made before it stop: called before a worker
-/// takes data and before a tag is finished. A worker of an approved HMAC also stops in its hash,
-/// whose own check panics in the error state.
+/// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
+/// keys and workers made before it stop: called before a worker takes data, before a tag is
+/// finished and before a key's pad state is given out. An HMAC that is not gated on the HMAC
+/// self-test asks its hash's gate, which is the module-wide one except for the self-tests' own
+/// hashes, whose HMAC must not stop mid-run. A worker over one of this crate's hashes also stops
+/// in the hash, whose own check panics in the error state.
 #[inline(always)]
 fn assert_operational<HASH: HMACParams>() {
     #[cfg(feature = "fips")]
@@ -1074,6 +1105,8 @@ fn assert_operational<HASH: HMACParams>() {
         bouncycastle_core::fips::assert_operational(
             bouncycastle_core::fips::SelfTestedAlgorithm::HMAC,
         );
+    } else if let Err(status) = HASH::fips_hash_gate(crate::fips_gate::HashGateToken::new()) {
+        crate::fips_gate::refuse(HASH::HMAC_ALG_NAME, status);
     }
 }
 

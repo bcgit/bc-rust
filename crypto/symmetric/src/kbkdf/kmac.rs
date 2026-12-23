@@ -116,6 +116,9 @@ impl<'l, PARAMS: KMACKDFParams> KDF_KMAC<'l, PARAMS> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dkm.zeroize();
 
+        // FIPS 140-3: the module-wide gate, before any check of the request.
+        crate::service_gate::admit_derivation()?;
+
         if len == 0 {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
         }

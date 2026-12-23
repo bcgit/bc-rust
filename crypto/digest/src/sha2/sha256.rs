@@ -292,11 +292,8 @@ impl<PARAMS: SHA256InitValue> SHA256Internal<PARAMS> {
     /// With the `fips` feature, if the SHA-256 self-test (`sha2::sha256_self_test`) fails
     /// or has failed, or the module is in the FIPS 140-3 error state. The first hash of the
     /// family runs the self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha2#the-fips-feature).
     pub fn new() -> Self {
         const { Self::NO_PADDING };
         Self::require_self_test_passed();

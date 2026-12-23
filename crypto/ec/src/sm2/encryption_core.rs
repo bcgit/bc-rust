@@ -14,7 +14,7 @@
 //! spilled registers that zeroizing the named values does not reach.
 
 use crate::hazmat::sm2::SM2FieldElement;
-use crate::hazmat::sm2_comb::comb_multiply_base_point;
+use crate::hazmat::sm2_comb::comb_multiply_base_point_ungated;
 use crate::hazmat::sm2_mul::multiply_point;
 use crate::hazmat::sm2_point::SM2JacobianPoint;
 use crate::hazmat::sm2_scalar::SM2Scalar;
@@ -161,7 +161,7 @@ fn encrypt_with_k(
     c3: &mut [u8; C3_LEN],
 ) -> bool {
     // A2: C1 = [k]G = (x1, y1).
-    let mut c1_point = comb_multiply_base_point(k);
+    let mut c1_point = comb_multiply_base_point_ungated(k);
     // A4: [k]PB = (x2, y2).
     let mut shared_point = multiply_point(k, pb);
     // Both are computed before either is looked at, and the conversions are the branch-free

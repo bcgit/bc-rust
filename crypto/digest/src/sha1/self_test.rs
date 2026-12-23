@@ -27,13 +27,15 @@
 //! `bouncycastle_core::fips::enter_error_state`, which every self-tested algorithm's gate reads,
 //! for the life of the process.
 //!
-//! A hash can be created only while the status reads `Passed` ([`passed`]). The first hash asked
-//! for before any run starts the self-test itself, so the CAST still runs before the first use of
-//! SHA-1, and a hash asked for during the first run waits for it. The hash constructors are
-//! infallible, so there a refusal panics ([`require_passed`]); `from_suspended`, and an HMAC key
-//! over SHA-1, return it as an error with the status ([`passed`]). A re-run reads `Passed` while
-//! it runs (IG 10.3.E Resolution 5 lets a repeated CAST run in the background), so hashes stay
-//! available through one.
+//! A hash can be created only while the status reads `Passed` ([`passed`]), and, in a program
+//! built with `--cfg bouncycastle_fips_integrity`, only once the software integrity test has
+//! passed too: the gate asks it after the CAST, so the self-test itself can run first at
+//! power-on. The first hash asked for before any run starts the self-test itself, so the CAST
+//! still runs before the first use of SHA-1, and a hash asked for during the first run waits for
+//! it. The hash constructors are infallible, so there a refusal panics ([`require_passed`]);
+//! `from_suspended`, and an HMAC key over SHA-1, return it as an error with the status
+//! ([`passed`]). A re-run reads `Passed` while it runs (IG 10.3.E Resolution 5 lets a repeated
+//! CAST run in the background), so hashes stay available through one.
 
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
@@ -107,29 +109,48 @@ pub fn self_test_status() -> SelfTestStatus {
 /// one-shots): [`passed`], panicking on a refusal.
 ///
 /// # Panics
-/// Unless the self-test has passed: the hash constructors return no `Result`.
+/// Unless the self-test has passed, and, in a program built with
+/// `--cfg bouncycastle_fips_integrity`, the software integrity test too: the hash constructors
+/// return no `Result`.
 pub(crate) fn require_passed() {
     if let Err(status) = passed() {
+        #[cfg(bouncycastle_fips_integrity)]
+        if crate::integrity::self_test_status() == SelfTestStatus::Failed
+            && bouncycastle_core::fips::error_state()
+                == Some(SelfTestedAlgorithm::SoftwareIntegrity)
+        {
+            panic!("SHA-1 cannot be used: {}", crate::integrity::FAILURE_HELP);
+        }
         crate::fips_gate::refuse("SHA-1", status)
     }
 }
 
 /// The gate of a call that can return the refusal (`from_suspended`, and the HMAC gate over
-/// SHA-1). Admits only in `Passed`. On first use (`NotRun`) it runs the self-test itself, and
+/// SHA-1). Admits only in `Passed`, and, in a program built with
+/// `--cfg bouncycastle_fips_integrity`, only once the software integrity test has passed too
+/// (`crate::integrity`). On first use (`NotRun`) it runs the self-test itself, and
 /// while another thread's first run is in progress (`Running`) it waits for that run; either way
 /// it then admits or refuses on the result. `Failed`, and the module error state, refuse without
 /// running anything. The KAT's hash does not come through here, so the run this starts never
 /// re-enters it.
 ///
 /// # Errors
-/// The status, never `Passed`, unless the self-test has passed.
+/// The status, never `Passed`: the self-test's, or `Failed` for a failed integrity test.
 pub(crate) fn passed() -> Result<(), SelfTestStatus> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        SelfTestStatus::Passed => {}
         // `Failed`: the run failed, or the module entered the error state meanwhile.
-        SelfTestStatus::NotRun | SelfTestStatus::Running => self_test().map_err(|_| STATUS.get()),
-        SelfTestStatus::Failed => Err(SelfTestStatus::Failed),
+        SelfTestStatus::NotRun | SelfTestStatus::Running => {
+            self_test().map_err(|_| STATUS.get())?
+        }
+        SelfTestStatus::Failed => return Err(SelfTestStatus::Failed),
     }
+    // The SHA-1 self-test runs first at power-on and needs nothing of the software integrity
+    // test, which does not use SHA-1; the integrity test gates the SHA-1 services here, after
+    // the CAST, as it gates the SHA-2 hashes.
+    #[cfg(bouncycastle_fips_integrity)]
+    crate::integrity::require_passed().map_err(|_| SelfTestStatus::Failed)?;
+    Ok(())
 }
 
 /// Whether SHA-1 of `kat.msg` is `kat.md`.

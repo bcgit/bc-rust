@@ -4,7 +4,7 @@
 use super::point::PublicPoint;
 use super::scheme::{self, CONTEXT_MAX_LEN, ExpandedKey, PK_LEN, PREHASH_LEN, SIG_LEN, SK_LEN};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
-use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
+use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
@@ -13,7 +13,7 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, FinishToken, Hash, PrivateKey, PublicKey, RNG, SignatureFirstVerifier,
-    SignatureSigner, SignatureVerifier, XOFOneShot,
+    SignatureSigner, SignatureVerifier,
 };
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -125,6 +125,8 @@ pub(crate) fn keygen_out(
     sk: &mut Ed448PrivateKey,
 ) -> Result<(), SignatureError> {
     sk.clear();
+    // The module-wide gate of the `fips` feature, before the strength check and the draw.
+    crate::service_gate::admit_signature()?;
     if rng.security_strength() < Ed448::MAX_SECURITY_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
     }
@@ -144,11 +146,13 @@ pub(crate) fn keygen_out(
 /// # Errors
 /// [`SignatureError::ConsistencyCheckFailed`] if it is not;
 /// [`KeyMaterialError::ActingOnZeroizedKey`] for a private key that was never filled
-/// ([`Ed448PrivateKey::zeroized`]).
+/// ([`Ed448PrivateKey::zeroized`]). With the `fips` feature,
+/// `SignatureError::SelfTestNotPassed` if the module-wide gate refuses.
 pub fn keypair_consistency_check(
     pk: &Ed448PublicKey,
     sk: &Ed448PrivateKey,
 ) -> Result<(), SignatureError> {
+    crate::service_gate::admit_signature()?;
     sk.check_filled()?;
     // Both sides are public keys, so the comparison need not be constant time.
     if pk.encode() == *sk.expanded.public_key() {
@@ -232,6 +236,14 @@ impl Ed448PrivateKey {
     /// As [`from_bytes`](PrivateKey::from_bytes).
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
+        // The module-wide gate of the `fips` feature, before the length check: decoding runs
+        // the hash and derives the public key.
+        crate::service_gate::admit_decoding()?;
+        Self::fill_from_bytes(bytes, sk)
+    }
+
+    /// [`Self::from_bytes_out`] after its gate, into a key that is zeroized.
+    fn fill_from_bytes(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("An Ed448 private key must be 57 bytes"));
         }
@@ -259,6 +271,7 @@ impl Ed448PrivateKey {
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled
     /// ([`zeroized`](Self::zeroized)).
     pub fn pub_key(&self) -> Result<Ed448PublicKey, SignatureError> {
+        crate::service_gate::admit_signature()?;
         // `None` is the unfilled key: the stored encoding of a filled one always decodes.
         let point = self.expanded.public_point().ok_or(KeyMaterialError::ActingOnZeroizedKey)?;
         Ok(Ed448PublicKey { point })
@@ -271,18 +284,16 @@ impl Ed448PrivateKey {
     }
 }
 
-/// The key's type and an identifier of its public key, the first 20 bytes of SHAKE256 over the
-/// public key's encoding; nothing of the private key. A key never filled shows `no key`.
+/// The key's type and the identifier of its public key
+/// ([`bouncycastle_core::key_id::public_key_id`] of its encoding); nothing of the private key.
+/// A key never filled shows `no key`. No hash is run and no gate of the `fips` feature passed,
+/// so a key can be printed in every state of the FIPS 140-3 module.
 impl core::fmt::Debug for Ed448PrivateKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.pub_key() {
-            Ok(pk) => {
-                let mut id = [0u8; KEY_ID_LEN];
-                SHAKE256::xof_out(&pk.encode(), &mut id);
-                fmt_private_key_with_id(f, "Ed448PrivateKey", Some(&id))
-            }
-            Err(_) => fmt_private_key_with_id(f, "Ed448PrivateKey", None),
-        }
+        // The stored encoding, not `pub_key()`: no gate of the `fips` feature is in the way, so
+        // the key shows its identifier in every state of the module.
+        let public = self.expanded.is_filled().then(|| self.expanded.public_key());
+        fmt_private_key(f, "Ed448PrivateKey", public.map(|pk| pk.as_slice()))
     }
 }
 
@@ -291,11 +302,23 @@ impl core::fmt::Debug for Ed448PrivateKey {
 impl PrivateKey<SK_LEN> for Ed448PrivateKey {
     /// The private key as a plain array, the trait's contract; prefer `encode_out` into a
     /// buffer you own, since the array is moved out unwiped.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](super#the-fips-feature).
     fn encode(&self) -> [u8; SK_LEN] {
+        crate::service_gate::require(Ed448::ALG_NAME);
         *self.private_key
     }
 
+    /// The private key into `out`, which is zeroized first.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](super#the-fips-feature).
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
+        out.fill(0);
+        crate::service_gate::require(Ed448::ALG_NAME);
         *out = *self.private_key;
         SK_LEN
     }
@@ -307,9 +330,11 @@ impl PrivateKey<SK_LEN> for Ed448PrivateKey {
     /// (see the type), which no known octets are; or if the computed public key fails its
     /// check, which no input causes.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        // The gate of `from_bytes_out`, above the wiped frame.
+        crate::service_gate::admit_decoding()?;
         in_wiped_frame_scaled::<u64, 0, BY_VALUE_STACK_WORDS, _>(|| {
             let mut sk = Self::zeroized();
-            Self::from_bytes_out(bytes, &mut sk)?;
+            Self::fill_from_bytes(bytes, &mut sk)?;
             Ok(sk)
         })
     }
@@ -454,6 +479,7 @@ impl DeterministicOneShotSigningKey<Ed448, SIG_LEN> for Ed448PrivateKey {
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        crate::service_gate::admit_signature()?;
         self.check_filled()?;
         // `sign` checks the length of the context.
         scheme::sign(&self.expanded, ctx, msg, output)?;
@@ -465,6 +491,7 @@ impl DeterministicOneShotSigningKey<Ed448, SIG_LEN> for Ed448PrivateKey {
 /// part of the signature before the message, so the message is taken whole.
 impl OneShotVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
     fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+        crate::service_gate::admit_signature()?;
         // The context first, so that one that is too long is that error whatever the signature.
         scheme::check_context(ctx)?;
         scheme::verify(signature_octets(sig)?, &self.point, ctx, msg)
@@ -481,6 +508,7 @@ impl SignatureFirstVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
         sig: &'k [u8],
         ctx: &[u8],
     ) -> Result<Ed448Verifier<'k>, SignatureError> {
+        crate::service_gate::admit_signature()?;
         // The context first, as the one-shot has it.
         scheme::check_context(ctx)?;
         let sig = *signature_octets(sig)?;
@@ -512,10 +540,12 @@ impl Algorithm for Ed448Verifier<'_> {
 
 impl SignatureFirstVerifier for Ed448Verifier<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        crate::service_gate::assert_operational(Ed448::ALG_NAME);
         self.hash.do_update(msg_chunk);
     }
 
     fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        crate::service_gate::assert_operational(Ed448::ALG_NAME);
         scheme::verify_finish(&self.sig, &self.pk.point, &mut self.hash)
     }
 }
@@ -564,6 +594,7 @@ impl Algorithm for Ed448phSigner<'_> {
 
 impl SignatureSigner<SIG_LEN> for Ed448phSigner<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        crate::service_gate::assert_operational(Ed448ph::ALG_NAME);
         self.prehash.do_update(msg_chunk);
     }
 
@@ -572,6 +603,8 @@ impl SignatureSigner<SIG_LEN> for Ed448phSigner<'_> {
         token: &FinishToken,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
+        output.fill(0);
+        crate::service_gate::assert_operational(Ed448ph::ALG_NAME);
         // PH(M); the message is public, and so is its digest. As a hash SHAKE256 gives its
         // first 64 octets, which is PH, and is finished where it sits. `sign_ph` clears
         // `output` first.
@@ -598,6 +631,7 @@ impl Algorithm for Ed448phVerifier<'_> {
 
 impl SignatureVerifier for Ed448phVerifier<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        crate::service_gate::assert_operational(Ed448ph::ALG_NAME);
         self.prehash.do_update(msg_chunk);
     }
 
@@ -606,6 +640,7 @@ impl SignatureVerifier for Ed448phVerifier<'_> {
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        crate::service_gate::assert_operational(Ed448ph::ALG_NAME);
         let mut ph = [0u8; PREHASH_LEN];
         self.prehash.finish_into(token, &mut ph);
         scheme::verify_ph(signature_octets(sig)?, &self.pk.point, self.context.as_slice(), &ph)
@@ -681,6 +716,7 @@ impl<'a> DeterministicSigningKey<Ed448ph, SIG_LEN> for Ed448phPrivateKey<'a> {
         &'k self,
         ctx: &[u8],
     ) -> Result<Self::Signer<'k>, SignatureError> {
+        crate::service_gate::admit_signature()?;
         self.sk.check_filled()?;
         Ok(Ed448phSigner { sk: self.sk, prehash: SHAKE256::new(), context: Context::new(ctx)? })
     }
@@ -706,6 +742,7 @@ impl<'a> VerifyingKey<Ed448ph, SIG_LEN> for Ed448phPublicKey<'a> {
         Self: 'k;
 
     fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
+        crate::service_gate::admit_signature()?;
         Ok(Ed448phVerifier { pk: self.pk, prehash: SHAKE256::new(), context: Context::new(ctx)? })
     }
 }

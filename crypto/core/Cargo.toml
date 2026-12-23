@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-core"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_core"
 version.workspace = true
 edition.workspace = true
 
@@ -9,9 +12,9 @@ workspace = true
 [features]
 # `alloc` gates everything that needs a heap: the one-shots that return a `Vec`, a `String` or a
 # `SecretVec`, and the `_boxed` finals of the worker traits, which take
-# `self: Box<Self>`. Without it the crate links no allocator. `std` implies `alloc` and gates
-# nothing of its own: the crate uses nothing from `std`, and the feature is what the crates above
-# forward to.
+# `self: Box<Self>`. Without it the crate links no allocator. `std` implies `alloc` and is what
+# the crates above forward to; the one thing the crate uses from `std` is `thread::yield_now`, in
+# the `fips` module's wait on a self-test another thread is running, which spins without it.
 default = ["std"]
 std = ["alloc"]
 alloc = []
@@ -77,6 +80,10 @@ required-features = ["fips"]
 
 [[test]]
 name = "fips_overtaken_run_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "fips_failed_re_run_tests"
 required-features = ["fips"]
 
 [[bench]]

@@ -50,14 +50,24 @@ pub trait KeyStream<const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>: Algorit
     /// panic or repeat keystream.
     fn apply_blocks(&mut self, blocks: &mut [[u8; BLOCK_LEN]]);
 
-    /// Panics if this keystream may no longer be used, as [`Self::apply_blocks`] would; the
-    /// provided body never panics. A keystream over a permutation forwards to the permutation's
+    /// Panics if this keystream may no longer be used, as [`Self::apply_blocks`] would. Without
+    /// the `fips` cargo feature the provided body never panics; with it, the provided body
+    /// panics while the FIPS 140-3 module is in its error state, naming
+    /// [`AlgorithmInfo::alg_name`]. A keystream over a permutation forwards to the permutation's
     /// `BlockPermutation::assert_operational`.
     ///
-    /// Called before keystream bytes produced by an earlier call are used, which takes no
-    /// [`Self::apply_blocks`] call.
+    /// `bouncycastle_symmetric::stream::StreamCipher` calls this at the entry of every data
+    /// call. That covers keystream bytes produced by an earlier call, whose use takes no
+    /// [`Self::apply_blocks`] call, and it is what stops the module's stream cipher over a
+    /// keystream from outside it: data output is inhibited in the error state whatever the
+    /// keystream (AS03.07, quoted in the `bouncycastle-fips` crate docs).
     ///
     /// # Panics
-    /// Exactly when [`Self::apply_blocks`] would.
-    fn assert_operational(&self) {}
+    /// Exactly when [`Self::apply_blocks`] would and, with the `fips` feature and the provided
+    /// body, if the module is in the FIPS 140-3 error state.
+    #[inline]
+    fn assert_operational(&self) {
+        #[cfg(feature = "fips")]
+        crate::fips::assert_service_operational(self.alg_name());
+    }
 }

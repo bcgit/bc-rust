@@ -1,7 +1,7 @@
 //! SM2 signing and verification; the docs are on [`SM2`].
 
 use crate::hazmat::sm2::SM2FieldElement;
-use crate::hazmat::sm2_comb::comb_multiply_base_point;
+use crate::hazmat::sm2_comb::comb_multiply_base_point_ungated;
 use crate::hazmat::sm2_point::SM2JacobianPoint;
 use crate::hazmat::sm2_scalar::{N_LIMBS, SM2PublicScalar, SM2Scalar, SM2ScalarField};
 use crate::hazmat::sm2_sec1;
@@ -144,7 +144,7 @@ fn x_affine_of_signing_point(point: &SM2JacobianPoint) -> SM2FieldElement {
 fn sign_with_k(sk: &SM2PrivateKey, e: &SM2ScalarField, k: &SM2Scalar) -> Option<[u8; SIG_LEN]> {
     let mut k_field = SM2ScalarField::from_secret(k);
 
-    let r_point = comb_multiply_base_point(k); // step A4
+    let r_point = comb_multiply_base_point_ungated(k); // step A4
     let x1 = x_affine_of_signing_point(&r_point); // step A4's x1
     let x1_field = SM2ScalarField::from_limbs(x1.to_limbs());
     let r = e.add(&x1_field); // step A5
@@ -259,6 +259,8 @@ impl SigningKey<SM2, SIG_LEN> for SM2PrivateKey {
         ctx: SM2SignerId<'_>,
         rng: &mut dyn RNG,
     ) -> Result<Self::Signer<'k>, SignatureError> {
+        // The module-wide gate of the `fips` feature, before the key, `ctx` and the RNG.
+        crate::service_gate::admit_signature()?;
         // PA is carried by the key, not recomputed: see SM2PrivateKey's docs.
         let (x, y) = self.pub_key()?.affine();
         let hash = za_hash(ctx, &x, &y)?;
@@ -280,6 +282,8 @@ impl OneShotSigningKey<SM2, SIG_LEN> for SM2PrivateKey {
         rng: &mut dyn RNG,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
+        output.fill(0);
+        crate::service_gate::admit_signature()?;
         let written = sign_out_in_own_frame(self, rng, msg, ctx, output);
         wipe_stack_below::<WIPED_STACK_WORDS>();
         written
@@ -296,6 +300,7 @@ impl VerifyingKey<SM2, SIG_LEN> for SM2PublicKey {
         &'k self,
         ctx: SM2SignerId<'_>,
     ) -> Result<Self::Verifier<'k>, SignatureError> {
+        crate::service_gate::admit_signature()?;
         let (x, y) = self.affine();
         Ok(SM2Verifier { pk: self, hash: za_hash(ctx, &x, &y)? })
     }
@@ -320,6 +325,9 @@ impl AlgorithmInfo for SM2Signer<'_> {
 
 impl SignatureSigner<SIG_LEN> for SM2Signer<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        // With the `fips` feature, a worker that exists when the module enters the error state
+        // stops at its next step.
+        crate::service_gate::assert_operational(SM2::ALG_NAME);
         self.hash.do_update(msg_chunk);
     }
 
@@ -329,6 +337,7 @@ impl SignatureSigner<SIG_LEN> for SM2Signer<'_> {
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        crate::service_gate::assert_operational(SM2::ALG_NAME);
         let e = e_from_hash(&mut self.hash, token);
         // Steps A5 and A6 send `r = 0`, `r + k = n` and `s = 0` back to step A3 for a new `k`.
         // `k` was drawn when this signer was created and there is no RNG here to draw another
@@ -354,6 +363,9 @@ impl AlgorithmInfo for SM2Verifier<'_> {
 
 impl SignatureVerifier for SM2Verifier<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        // With the `fips` feature, a worker that exists when the module enters the error state
+        // stops at its next step.
+        crate::service_gate::assert_operational(SM2::ALG_NAME);
         self.hash.do_update(msg_chunk);
     }
 
@@ -362,6 +374,7 @@ impl SignatureVerifier for SM2Verifier<'_> {
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        crate::service_gate::assert_operational(SM2::ALG_NAME);
         verify_final(&mut self.hash, token, self.pk, sig)
     }
 }

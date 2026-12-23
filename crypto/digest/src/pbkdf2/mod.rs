@@ -44,6 +44,18 @@
 //!
 //! [`Secret`]: bouncycastle_utils::secret::Secret
 //!
+//! # The `fips` feature
+//!
+//! PBKDF2 has no FIPS 140-3 self-test of its own, and is not offered as an approved service.
+//! With the crate's off-by-default `fips` cargo feature a derivation first passes the gate of
+//! its PRF, the HMAC over the hash ([`crate::hmac`], "The `fips` feature"): the HMAC self-test
+//! and the hash's for SHA-1, SHA-2 and SHA-3, and for any other hash the module-wide gate of a
+//! service with no self-test (`integrity::module_gate`). A refusal is
+//! `KDFError::SelfTestNotPassed`, with the output zeroized: nothing is derived in the FIPS
+//! 140-3 error state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before
+//! the software integrity test has passed. A derivation that is running when the module
+//! enters the error state panics in its next HMAC.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - **A password is not a key.** The derived key is typed `Unknown`, with no strength,
@@ -148,6 +160,9 @@ impl<H: HMACParams> PBKDF2<H> {
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero, exceeds [`PBKDF2::MAX_LEN`] ("derived key
     /// too long", step 1) or exceeds `dk`'s capacity; `dk` is left zeroized.
+    /// With the `fips` feature, `KDFError::SelfTestNotPassed` if the FIPS 140-3 gate of the
+    /// HMAC over `H` refuses (see "The `fips` feature" in the module docs); checked first, and
+    /// `dk` is left zeroized.
     pub fn derive_key_out(
         password: &(impl KeyMaterialTrait + ?Sized),
         salt: &[u8],
@@ -159,6 +174,11 @@ impl<H: HMACParams> PBKDF2<H> {
 
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dk.zeroize();
+
+        // The FIPS 140-3 gate, before anything else is checked or derived: PBKDF2 has no
+        // self-test of its own, and its PRF's gate covers it.
+        #[cfg(feature = "fips")]
+        crate::hmac::require_self_tests_passed::<H>().map_err(KDFError::SelfTestNotPassed)?;
 
         if len == 0 {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
@@ -286,7 +306,8 @@ pub mod hazmat {
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] if `out` is empty or longer than `(2^32 - 1) * hLen`, or if
-    /// `keys` is empty; `out` is left cleared.
+    /// `keys` is empty; `out` is left cleared. With the `fips` feature,
+    /// `KDFError::SelfTestNotPassed` as for [`PBKDF2::derive_key_out`], checked first.
     pub fn pbkdf2_into<H: HMACParams>(
         keys: &[&dyn KeyMaterialTrait],
         salt: &[u8],
@@ -295,6 +316,9 @@ pub mod hazmat {
     ) -> Result<usize, KDFError> {
         let () = PBKDF2::<H>::CHECKS;
         out.fill(0);
+        // The FIPS 140-3 gate, as `PBKDF2::derive_key_out`'s.
+        #[cfg(feature = "fips")]
+        crate::hmac::require_self_tests_passed::<H>().map_err(KDFError::SelfTestNotPassed)?;
         if out.is_empty() {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
         }

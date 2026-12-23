@@ -31,10 +31,10 @@ const SIGN_STACK_FIXED: usize = 320;
 
 /// The same after the pair-wise consistency test of a generated pair, whose signature is never
 /// handed out and whose verification computes with it: 7168 bytes on a 256-bit curve, 10752 on a
-/// 384-bit one, 14336 on brainpoolP512r1 and 16128 on P-521. Unwiped, the signature and what
-/// verification derives from it lie at most 4648, 8036, 10482 and 12448 bytes below the call of
-/// key generation (x86-64, rustc 1.88, 1.100 and nightly, a copy of
-/// `dev_scripts/ecdsa_stack_harness` built with `fips`; arm64 is still to be measured).
+/// 384-bit one, 14336 on brainpoolP512r1 and 16128 on P-521. Unwiped, key generation with the
+/// test writes to at most 4992, 8194, 10736 and 11816 bytes below its call (x86-64, rustc 1.100
+/// and 1.88, a release build with thin LTO of `dev_scripts/ecdsa_stack_harness` with its `fips`
+/// feature and the wipes taken out; arm64 is still to be measured).
 #[cfg(feature = "fips")]
 const PCT_STACK_PER_LIMB: usize = 224;
 #[cfg(feature = "fips")]
@@ -78,10 +78,10 @@ const fn min_strength(a: SecurityStrength, b: SecurityStrength) -> SecurityStren
     if (a as u8) <= (b as u8) { a } else { b }
 }
 
-/// With the `fips` feature, the gate of every ECDSA service the module offers (key generation,
-/// the public key, and creating a signer or a verifier): `Ok` once the ECDSA self-test has
-/// passed, after running it if it has not run. ECDSA outside the module (see
-/// `self_test::gated`) is admitted at once, as everything is without the feature.
+/// With the `fips` feature, the gate of creating a signer or a verifier: for a pairing in the
+/// module (see `self_test::gated`), `Ok` once the ECDSA self-test has passed, after running it if
+/// it has not run; for ECDSA over a hash with no self-test (SM3, RIPEMD-160), the module-wide
+/// gate. Everything is admitted without the feature.
 // `C` and `H` choose the gate, which only the `fips` feature has.
 #[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
 pub(in crate::ecdsa) fn require_self_test_passed<C: Curve, H: ECDSAHash>()
@@ -90,13 +90,32 @@ pub(in crate::ecdsa) fn require_self_test_passed<C: Curve, H: ECDSAHash>()
     if crate::ecdsa::self_test::gated::<C, H>() {
         return crate::ecdsa::self_test::require_passed();
     }
-    Ok(())
+    crate::service_gate::admit_signature()
 }
 
-/// With the `fips` feature, the check a signer or verifier of a gated pairing makes before it
-/// takes data or produces a result, so that one that exists when the module enters the error
-/// state stops. Panics in the error state: `do_update` returns no `Result`, and the finals refuse
-/// the same way so that a worker stops at whichever call comes next.
+/// With the `fips` feature, the gate of key generation and of the public key, which do not use
+/// the hash and so are gated on every curve in the module, whatever the hash (see
+/// `self_test::key_gated`): `Ok` once the ECDSA self-test has passed, after running it if it has
+/// not run; on a curve outside the module, the module-wide gate. Admitted at once without the
+/// feature.
+// `C` chooses the gate, which only the `fips` feature has.
+#[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
+pub(in crate::ecdsa) fn require_self_test_passed_for_key<C: Curve>() -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    if crate::ecdsa::self_test::key_gated::<C>() {
+        return crate::ecdsa::self_test::require_passed();
+    }
+    // Every `ECDSACurve` is in the module, so no key reaches this.
+    crate::service_gate::admit_signature()
+}
+
+/// With the `fips` feature, the check a signer or verifier makes before it takes data or
+/// produces a result, so that one that exists when the module enters the error state stops: the
+/// ECDSA check for a pairing in the module, the module-wide one over a hash with no self-test.
+/// Panics in the error state: `do_update` returns no `Result`, and the finals refuse the same way
+/// so that a worker stops at whichever call comes next.
+// `C` and `H` choose the check, which only the `fips` feature has.
+#[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
 #[inline(always)]
 fn assert_operational<C: Curve, H: ECDSAHash>() {
     #[cfg(feature = "fips")]
@@ -104,7 +123,9 @@ fn assert_operational<C: Curve, H: ECDSAHash>() {
         bouncycastle_core::fips::assert_operational(
             bouncycastle_core::fips::SelfTestedAlgorithm::ECDSA,
         );
+        return;
     }
+    crate::service_gate::assert_operational("ECDSA over a hash with no self-test");
 }
 
 /// ECDSA over the curve `C` with the hash `H`: the algorithm marker the key role traits are
@@ -285,6 +306,11 @@ pub type ECDSABp512r1 = ECDSA<Bp512r1, SHA512>;
 /// `k` is drawn from the caller's RNG when the signer is created (Appendix A.3.1, "extra random
 /// bits"), since it does not depend on the message; the signer then only hashes. Two signatures
 /// of one message under one key differ.
+///
+/// # Panics
+/// With the `fips` feature, for a pairing in the module, on every update and final once the
+/// module is in the FIPS 140-3 error state; see
+/// [the `fips` feature](crate::ecdsa#the-fips-feature).
 pub struct ECDSASigner<'k, C: ECDSACurve, H: ECDSAHash> {
     d: &'k C::Scalar,
     hash: H,
@@ -294,12 +320,22 @@ pub struct ECDSASigner<'k, C: ECDSACurve, H: ECDSAHash> {
 /// The signer [`DeterministicSigningKey::create_signer_deterministic`] hands out: Deterministic
 /// ECDSA, `k` from `d` and the message hash by RFC 6979, so the same key and message always give
 /// the same signature and signing draws no randomness. Reports `ECDetDSA-<curve>-<hash>`.
+///
+/// # Panics
+/// With the `fips` feature, for a pairing in the module, on every update and final once the
+/// module is in the FIPS 140-3 error state; see
+/// [the `fips` feature](crate::ecdsa#the-fips-feature).
 pub struct ECDetDSASigner<'k, C: ECDSACurve, H: ECDSAHash> {
     sk: &'k ECDSAPrivateKey<C, H>,
     hash: H,
 }
 
 /// The verifier [`VerifyingKey::create_verifier`] hands out; FIPS 186-5 Section 6.4.2.
+///
+/// # Panics
+/// With the `fips` feature, for a pairing in the module, on every update and final once the
+/// module is in the FIPS 140-3 error state; see
+/// [the `fips` feature](crate::ecdsa#the-fips-feature).
 pub struct ECDSAVerifier<'k, C: ECDSACurve, H: ECDSAHash> {
     pk: &'k ECDSAPublicKey<C, H>,
     hash: H,
@@ -329,31 +365,81 @@ impl<'k, C: ECDSACurve, H: ECDSAHash> ECDSAVerifier<'k, C, H> {
 }
 
 /// The pair-wise consistency test's sign-and-verify: whether a deterministic signature of `msg`
-/// under `sk` verifies under `pk`. The deterministic signer's and the verifier's own steps, but
-/// not through the workers, whose error-state check would turn a failure of the module elsewhere
-/// into a panic here. All of it in a frame whose stack is overwritten afterwards: the signature
-/// is made from `d` and goes to no one, so neither it nor what verification computes from it is
-/// left behind.
+/// under `sk` verifies under `pk`, over the hash of the curve's strength and not the keys' `H`,
+/// which need not be an approved hash and takes no part. FIPS 186-5 Section 6.1.1: "A hash
+/// function that provides a lower security strength than is associated with the bit length of n
+/// shall not be used", and recommends the two be the same; by its Table 1 and SP 800-57 Part 1
+/// Rev. 5 Table 3 that is SHA-256 for `len(n)` of 256 to 383 bits, SHA-384 for 384 to 511 and
+/// SHA-512 from 512.
 #[cfg(feature = "fips")]
 pub(in crate::ecdsa) fn signs_and_verifies<C: ECDSACurve, H: ECDSAHash>(
     sk: &ECDSAPrivateKey<C, H>,
     pk: &ECDSAPublicKey<C, H>,
     msg: &[u8],
 ) -> bool {
-    const { check_hash_fits::<C, H>() };
+    struct SignAndVerify<'a, C: ECDSACurve, H: ECDSAHash> {
+        sk: &'a ECDSAPrivateKey<C, H>,
+        pk: &'a ECDSAPublicKey<C, H>,
+        msg: &'a [u8],
+    }
+    impl<C: ECDSACurve, H: ECDSAHash> OverPCTHash for SignAndVerify<'_, C, H> {
+        type Output = bool;
+        fn over<T: ECDSAHash>(self) -> bool {
+            signs_and_verifies_over::<C, H, T>(self.sk, self.pk, self.msg)
+        }
+    }
+    over_pct_hash::<C, _>(SignAndVerify { sk, pk, msg })
+}
+
+/// Something done over the hash the pair-wise consistency test selects for a curve.
+#[cfg(feature = "fips")]
+trait OverPCTHash {
+    /// What it gives.
+    type Output;
+    /// Does it over `T`.
+    fn over<T: ECDSAHash>(self) -> Self::Output;
+}
+
+/// `work` over the SHA-2 hash of the strength of `C`'s order; see [`signs_and_verifies`]. The
+/// one place the hash is chosen, so that a test can ask which it is.
+#[cfg(feature = "fips")]
+#[inline(always)]
+fn over_pct_hash<C: ECDSACurve, W: OverPCTHash>(work: W) -> W::Output {
+    // No ECDSA curve here has an order under 256 bits.
+    const { assert!(C::ORDER_BITS >= 256) };
+    match C::ORDER_BITS {
+        ..384 => work.over::<SHA256>(),
+        384..512 => work.over::<SHA384>(),
+        _ => work.over::<SHA512>(),
+    }
+}
+
+/// [`signs_and_verifies`] over the hash `T`. The deterministic signer's and the verifier's own
+/// steps, but not through the workers, which are implemented per signature length, a parameter
+/// key generation does not have. It stops as they do: if the module enters the error state while
+/// this runs, the next use of a hash in the module panics. All of it in a frame whose stack is
+/// overwritten afterwards: the signature is made from `d` and goes to no one, so neither it nor
+/// what verification computes from it is left behind.
+#[cfg(feature = "fips")]
+fn signs_and_verifies_over<C: ECDSACurve, H: ECDSAHash, T: ECDSAHash>(
+    sk: &ECDSAPrivateKey<C, H>,
+    pk: &ECDSAPublicKey<C, H>,
+    msg: &[u8],
+) -> bool {
+    const { check_hash_fits::<C, T>() };
     in_wiped_frame_scaled::<C::Limbs, PCT_STACK_PER_LIMB, PCT_STACK_FIXED, _>(|| {
         let token = bouncycastle_core::hazmat::finish_token();
-        let mut hash = H::default();
+        let mut hash = T::default();
         hash.do_update(msg);
         let h = finish_hash(&mut hash, &token);
-        let h = &h[..H::OUTPUT_LEN];
-        let k = rfc6979::generate_k::<C, H>(sk.scalar(), h);
+        let h = &h[..T::OUTPUT_LEN];
+        let k = rfc6979::generate_k::<C, T>(sk.scalar(), h);
         let Some(sig) = sign_with_k::<C>(sk.scalar(), &e_from_hash::<C>(h), &k) else {
             return false;
         };
-        let mut hash = H::default();
+        let mut hash = T::default();
         hash.do_update(msg);
-        verify_final::<C, H>(&mut hash, &token, pk, sig.as_ref()).is_ok()
+        verify_final::<C, T>(&mut hash, &token, &pk.with_hash::<T>(), sig.as_ref()).is_ok()
     })
 }
 
@@ -496,6 +582,9 @@ where
     where
         Self: 'k;
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn create_signer<'k>(
         &'k self,
         _ctx: (),
@@ -512,6 +601,10 @@ impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     ///
     /// # Errors
     /// As [`SigningKey::create_signer`].
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     pub fn create_signer_with_hash<'k, H2: ECDSAHash + CollisionResistantHash>(
         &'k self,
         rng: &mut dyn RNG,
@@ -531,6 +624,9 @@ impl<C, H: ECDSAHash + CollisionResistantHash, const SIG_LEN: usize>
 where
     C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn sign_out(
         &self,
         msg: &[u8],
@@ -556,6 +652,9 @@ where
     where
         Self: 'k;
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn create_signer_deterministic<'k>(
         &'k self,
         _ctx: (),
@@ -572,6 +671,9 @@ impl<C, H: ECDSAHash + CollisionResistantHash, const SIG_LEN: usize>
 where
     C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
@@ -596,6 +698,9 @@ where
     where
         Self: 'k;
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn create_verifier<'k>(&'k self, _ctx: ()) -> Result<Self::Verifier<'k>, SignatureError> {
         const { check_hash_fits::<C, H>() };
         require_self_test_passed::<C, H>()?;
@@ -608,6 +713,9 @@ impl<C, H: ECDSAHash, const SIG_LEN: usize> OneShotVerifyingKey<ECDSA<C, H>, SIG
 where
     C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
+    /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn verify(&self, msg: &[u8], ctx: (), sig: &[u8]) -> Result<(), SignatureError> {
         let verifier = VerifyingKey::<ECDSA<C, H>, SIG_LEN>::create_verifier(self, ctx)?;
         verify_with_verifier(verifier, msg, sig)
@@ -734,6 +842,35 @@ mod tests {
     use super::*;
 
     type F = <P256 as Curve>::ScalarField;
+
+    /// The pair-wise consistency test hashes with SHA-256 on a curve whose order has 256 to
+    /// 383 bits, SHA-384 from 384 and SHA-512 from 512 (FIPS 186-5 Section 6.1.1).
+    #[cfg(feature = "fips")]
+    #[test]
+    fn the_pairwise_consistency_test_hashes_at_the_strength_of_the_curve() {
+        use bouncycastle_core::traits::Algorithm;
+
+        struct Name;
+        impl OverPCTHash for Name {
+            type Output = &'static str;
+            fn over<T: ECDSAHash>(self) -> &'static str {
+                T::ALG_NAME
+            }
+        }
+        for (hash, expected) in [
+            (over_pct_hash::<P256, _>(Name), SHA256::ALG_NAME),
+            (over_pct_hash::<Secp256K1, _>(Name), SHA256::ALG_NAME),
+            (over_pct_hash::<Bp256r1, _>(Name), SHA256::ALG_NAME),
+            (over_pct_hash::<P384, _>(Name), SHA384::ALG_NAME),
+            (over_pct_hash::<Bp384r1, _>(Name), SHA384::ALG_NAME),
+            (over_pct_hash::<Bp512r1, _>(Name), SHA512::ALG_NAME),
+            (over_pct_hash::<P521, _>(Name), SHA512::ALG_NAME),
+        ] {
+            assert_eq!(hash, expected);
+        }
+        assert_ne!(SHA256::ALG_NAME, SHA384::ALG_NAME);
+        assert_ne!(SHA384::ALG_NAME, SHA512::ALG_NAME);
+    }
 
     #[test]
     fn r_or_s_is_zero_requires_only_one_to_be_zero() {

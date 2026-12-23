@@ -111,6 +111,18 @@
 //!   `Box` leaves `s`, `r` and `5r` likewise.
 //! - Streaming decryption releases **unauthenticated** bytes: do not use them until finalization
 //!   succeeds, and erase them on failure. The key's one-shots erase their output on tag failure.
+//!
+//! # The `fips` feature
+//!
+//! ChaCha20-Poly1305 is not a FIPS-approved algorithm and has no self-test. It is a service of
+//! the FIPS 140-3 module all the same, so with the crate's off-by-default `fips` cargo feature
+//! it is behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`):
+//! [`ChaCha20Poly1305Key`]'s constructors return `SymmetricCipherError::SelfTestNotPassed`,
+//! before any check of the key, in the error state, and in a program built with
+//! `--cfg bouncycastle_fips_integrity` unless its software integrity test passes. Once the module
+//! is in the error state a key that exists panics when asked for an encryptor or a decryptor,
+//! or for a one-shot, and one of those that exists panics at its next non-empty AAD, its next
+//! data or its final: data output is inhibited in that state.
 
 use crate::chacha20::hazmat::{ChaCha20KeyStream, keystream_at};
 use crate::chacha20::{ChaCha20, ChaCha20Key, KEY_WIPED_STACK_WORDS};
@@ -317,6 +329,8 @@ where
     }
 
     fn absorb_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
+        // Ahead of the returns that reach neither the MAC nor the cipher, which ask too.
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         if aad.is_empty() {
             return Ok(());
         }
@@ -465,6 +479,8 @@ impl SymmetricCipherEncryptor<NONCE_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, Encr
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        #[cfg(feature = "fips")]
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         ciphertext.fill(0);
         // An empty call is a no-op that leaves the AAD phase open, the family's rule (see the
         // core trait's do_update_aad); data begins with its first byte.
@@ -521,6 +537,8 @@ impl SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, Decr
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        #[cfg(feature = "fips")]
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         plaintext.fill(0);
         // An empty call is a no-op that leaves the AAD phase open, as on the encrypting side. A
         // non-empty one ends it even when every byte is held back as a possible tag: those bytes
@@ -553,6 +571,8 @@ impl SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, Decr
         token: &FinishToken,
         out: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        // Asked here because a tag of the wrong length returns before the MAC is.
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         out.fill(0);
         if self.held_len != TAG_LEN {
             return Err(SymmetricCipherError::DecryptionFailed);
@@ -579,6 +599,8 @@ impl AEADCipherDecryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, 
         tag: &[u8; TAG_LEN],
         plaintext: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        // Asked here because a message over the limit returns before the MAC or the cipher is.
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         plaintext.fill(0);
         let n = self.held_len;
         self.check_data_len(n)?;
@@ -621,6 +643,9 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Poly1305Key {
     /// # Errors
     /// As [`ChaCha20Key`]'s.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: the module-wide gate, before any check of the key and above the wiped
+        // frame; `ChaCha20Key::from_key_material_unwiped` asks none.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             Ok(Self { key: ChaCha20Key::from_key_material_unwiped(key, false)? })
         })
@@ -630,6 +655,9 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Poly1305Key {
     fn from_key_material_allow_weak(
         key: &KeyMaterial<KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: the module-wide gate, before any check of the key and above the wiped
+        // frame; `ChaCha20Key::from_key_material_unwiped` asks none.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             Ok(Self { key: ChaCha20Key::from_key_material_unwiped(key, true)? })
         })
@@ -652,6 +680,8 @@ impl AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly130
         &'k self,
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        // FIPS 140-3: before the draw.
+        crate::service_gate::assert_operational(ChaCha20_Poly1305::<Encrypting>::ALG_NAME);
         let nonce = rng.next_array::<NONCE_LEN>()?;
         Ok((nonce, ChaCha20_Poly1305::new_for_caller(keystream_at(&self.key, &nonce, 0))))
     }
@@ -763,6 +793,8 @@ impl AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for OneShotKey<'_> 
         &'k self,
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        // FIPS 140-3: before the draw.
+        crate::service_gate::assert_operational(ChaCha20_Poly1305::<Encrypting>::ALG_NAME);
         let nonce = rng.next_array::<NONCE_LEN>()?;
         Ok((nonce, self.create_encryptor_nonce(&nonce)))
     }
@@ -790,6 +822,8 @@ impl AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305K
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        // FIPS 140-3: before the draw.
+        crate::service_gate::assert_operational(ChaCha20_Poly1305::<Encrypting>::ALG_NAME);
         let nonce = rng.next_array::<NONCE_LEN>()?;
         let (written, tag) = self.encrypt_detached_inplace_nonce(&nonce, aad, buf)?;
         Ok((nonce, written, tag))

@@ -2,11 +2,13 @@
 
 The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in the crate docs
 (`src/lib.rs`); this page says why the code is laid out as it is. **This is not a validated
-module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3,
-AES, three-key Triple-DES, the Ascon hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63
-KDFs, Hash_DRBG, ECDSA and ECC CDH, which run on first use or at power-on, the gates that hold
-those algorithms back until the self-tests have passed, and the pair-wise consistency test on
-every ECDSA and ECC CDH key pair the module generates.
+module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm
+self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3, AES, three-key Triple-DES, the Ascon
+hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, Hash_DRBG, ECDSA and ECC CDH,
+which run on first use or at power-on, the gates that hold those algorithms back until the
+self-tests have passed, the pair-wise consistency test on every ECDSA and ECC CDH key pair the
+module generates, the software integrity test over the program's own file, and the module
+source pin (the module table and module HMAC).
 
 ## Design decisions
 
@@ -29,7 +31,7 @@ every ECDSA and ECC CDH key pair the module generates.
    one of the zero bytes that fill the struct out and costs no space. `SHA1`, not generic either, and the
    Ascon-AEAD128 KAT's workers carry the same flag (`new_ungated`, `from_key_words_ungated`). HKDF's KAT runs over `KatSHA256`, the SHA-2 self-test's
    ungated SHA-256, whose `HMACParams::FIPS_GATED` keeps its default, false, which is the flag
-   HKDF's gate reads too; the one-step and X9.63 KDFs' over `KatSHA512` and `KatSHA256`, whose
+   HKDF's gate reads too; the one-step and X9.63 KDFs' both over `KatSHA512`, whose
    `ConcatKDFParams::FIPS_GATED` and `X963KDFParams::FIPS_GATED` do the same. Hash_DRBG's KAT
    makes its DRBG through a crate-private constructor (`new_uninitialized_ungated`), but it is
    the one KAT that cannot reach an ungated hash: `bouncycastle-rng` sees only
@@ -47,46 +49,161 @@ every ECDSA and ECC CDH key pair the module generates.
    (`SelfTestStatusCell::run` already makes a concurrent caller wait and take the result). Either
    then admits or refuses on the result, so decision 3 still holds. An application that wants
    every self-test run up front, and a failure seen before anything else happens, calls
-   `power_on_self_tests()` first thing in `main`. No pre-`main` constructor (it would need
-   `unsafe` or an external crate). The lazy run is what keeps the `fips` feature additive: a
+   `power_on_self_tests()` first thing in `main`. One that starts often and uses few algorithms
+   each time calls `pre_operational_self_tests()` there instead, which runs only what must pass
+   before the module offers any service: the software integrity test and the module integrity
+   check, where the build has them, behind the SHA-512 and HMAC CASTs their HMAC-SHA-512 needs
+   (ISO/IEC 19790 7.10.1 [10.20]). Every other CAST is a conditional self-test, due "prior to
+   the first operational use of the cryptographic algorithm" (7.10.3.2 [10.27], quoted in IG
+   10.3.A), which is where its gate runs it. The two CLIs do this: a `bc-rust` or `bc-rust-fips`
+   built without either `cfg` runs no self-test at startup, and one that fails a CAST at the
+   first use of its algorithm stops there, with the exit status of a failed self-test. No
+   pre-`main` constructor (it would need `unsafe` or an external crate). The lazy run is what keeps the `fips` feature additive: a
    build with it on, such as `--all-features` or a `cargo mutants` run, needs nothing to have
    run the self-tests first. The KAT keys (`KatAES128`, `KatTDES`) do not pass through the gate,
    so the run a gate starts cannot re-enter it.
-5. **A failure stops every self-tested service, keys that already exist included, for the life
-   of the process.** The services with no self-test have no gate and keep running in the error
-   state (SM3, SM4, ChaCha20, two-key Triple-DES and the rest; the crate docs list them).
-   Whether to gate them is open.
-6. **A `fips` cargo feature**, not a build-wide `--cfg`, for now; revisit with the module
-   boundary.
-7. **The goal is a FIPS 140-3 validation at Security Level 1**, so a restart or
-   `run_self_tests()` is an acceptable periodic self-test (IG 10.3.E) and no error log is needed.
+5. **A failure stops every service of the module, keys that already exist included, for the
+   life of the process.** The self-tested services stop at their own gates. Those with no
+   self-test (in `bouncycastle-digest`: SM3, RIPEMD, BLAKE2, BLAKE3, PBKDF2, scrypt, HMAC and the
+   KDFs over them or over a foreign hash; in `bouncycastle-symmetric`: SM4, ARIA, Camellia,
+   two-key Triple-DES, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs, TSS1, and the
+   block cipher modes and the stream cipher over a foreign permutation or keystream; in
+   `bouncycastle-ec`: Ed25519, Ed448, X25519, X448, SM2, ECDSA over SM3 or RIPEMD-160, ECC CDH on
+   secp256k1 and the SM2 curve, the DHKEM, and the key generation and scalar multiplications of
+   `Curve` and `hazmat`) pass a module-wide gate, `bouncycastle_digest::integrity::module_gate`,
+   which refuses in the error state and, in a program built with the integrity `cfg`, until the
+   software integrity test has passed (AS03.07 has no exception for a non-approved service). A
+   mode over a foreign permutation is the module's code, so it stops as one over AES does,
+   though that permutation has no check: each mode asks `BlockPermutation::assert_operational`
+   where it makes a worker and at each step that takes in or gives out data, and the provided
+   body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
+   caller's permutation itself is not a service of the module and runs as before.
+   `bouncycastle-rng` offers Hash_DRBG alone, which is self-tested. What has no gate
+   produces no cryptographic output; the crate docs list it.
+6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
+   it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
+   check, are `cfg`s (decision 8).
+7. **The software integrity test is one more lazy self-test, in `bouncycastle-digest`**
+   (`integrity`), so that it runs before the first service whether or not the application
+   powers on. It needs HMAC-SHA-512, which must pass its own CAST first
+   (ISO/IEC 19790 7.10.1 [10.20], quoted in IG 10.2.A), and every other self-test is gated on it,
+   so it has to sit below every crate but above SHA-2 and HMAC: that is `bouncycastle-digest`.
+   Its HMAC runs over the ungated `KatSHA512`. The SHA-1, SHA-2 and HMAC gates check it after
+   their own status; every other `self_test()` checks it first, except in the error state, so
+   that the error state names the algorithm that failed. The power-on order is SHA-1, SHA-256,
+   SHA-512, HMAC, software integrity, then the rest: the SHA-1 CAST needs nothing of the
+   integrity test and the integrity test nothing of SHA-1, so the CAST can run first, and it is
+   the SHA-1 gate, not the CAST, that waits for the integrity test. The ELF reader, which needs `unsafe` to read the
+   program's own loaded segments, is a crate of its own below `bouncycastle-digest`,
+   `bouncycastle-fips-image`, with `#![deny(unsafe_code)]` and the `unsafe` allowed item by item
+   in its `program` module. It is one of two boundary crates with `unsafe` code; the other is
+   `bouncycastle-utils`, in its `ct` and `secret` modules.
+8. **The integrity test is switched on by `--cfg bouncycastle_fips_integrity`, not a feature.**
+   A program built with it refuses every gated service, self-tested or not, until the
+   post-link step (`examples/install_integrity_hmac.rs`) has written its value into the slot; a feature would be turned on by
+   `--all-features`, `cargo test --workspace` and `cargo mutants`, whose test binaries are never
+   installed. `--cfg bouncycastle_fips_validated` (the module HMAC must equal the published
+   constant) is a `cfg` for the same reason.
+9. **The module boundary is the family crates, whole**: the
+   normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`,
+   `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in (`getrandom` and
+   what it needs), pinned with `=`, and this crate itself. `bouncycastle-pqc`, `-modexp` and
+   `-hybrid` are outside it: their own argument checks, key codecs and arithmetic are not
+   services of the module, and whatever they hash, encipher or do with one of the module's keys
+   goes through its gates. Each family crate's `links` key and
+   `build.rs` hand its source directory and enabled features to this crate's `build.rs`, which
+   builds the module table from them and from this crate's own directory
+   (`bouncycastle-fips-build`). This crate's row covers `Cargo.toml`, `build.rs` and every
+   `.rs` file under `src/`: its self-test list, `approved.rs` and `module_table.rs`. The one
+   file compiled into it that no row covers is `expected_module_hmac.hex`, beside `Cargo.toml`,
+   the published value the table gives. It is 128 hex digits, not Rust, read as text by
+   `src/lib.rs` and by `build.rs`, so nothing in it can be code, and a changed value can only
+   make the comparison fail. Both implementations of the pin name that file, and both refuse
+   any file under this crate's `src/` that they would not hash, where in the other crates such
+   a file (an editor's swap file, say) is ignored. The table is compiled in too, from the file
+   `build.rs` writes in `OUT_DIR` (`module_table.rs` includes it), and
+   `bouncycastle-fips-build`, which makes it, has no row: a row a crate computes for itself
+   shows nothing, and a build-dependency hands the build script no directory to hash. It is
+   build tooling outside the pin, trusted as rustc and cargo are. The algorithms share family crates, and
+   splitting the approved code out of them would be a refactor of the whole library.
+10. **The goal is a FIPS 140-3 validation at Security Level 1**, so a restart or
+    `run_self_tests()` is an acceptable periodic self-test (IG 10.3.E) and no error log is needed.
+
+**What the design costs.**
+
+* Each family crate has a `links` key (decision 9), whether or not `fips` is on, so a build
+  graph can hold only one copy of each: not two semver-incompatible versions, and not one
+  version from two sources (crates.io and a path or git dependency). Every user compiles a
+  small build script for each. Neither can be made to depend on the `fips` feature: `links`
+  and `build` are keys of `[package]`, for which Cargo has no conditional form, and a feature
+  enables only "other features or optional dependencies" (the Cargo reference, "The
+  `[features]` section"). It is the one cost to a user who never turns `fips` on.
+* A graph that contains `bouncycastle-fips`, even as an optional dependency that is off, holds
+  `libc`, `cfg-if`, `getrandom` and `r-efi` at one exact version each (the `=` requirements in
+  `Cargo.toml`; `EXTERNAL_CRATES.md`). Once another crate in it needs a newer one, typically a
+  later `libc` 0.2.x, the graph stops resolving, and Cargo names `bouncycastle-fips`'s
+  requirement. The application then holds that crate at a version that accepts the pin, or
+  waits for a module release that moves the pin, which is a new module HMAC.
+* A program built with `--cfg bouncycastle_fips_integrity` reads and HMACs its whole file at
+  the first use of the module, debug information included, so its start costs HMAC-SHA-512
+  over the file's length. An unoptimised `bc-rust-fips` with debug information is 50 MB, five
+  times the bytes of its read-only segments, and takes about 1.5 s to start on the development
+  machine. Such a program also links `std` and needs `/proc` (Scope, the software integrity
+  test). Without the cfg nothing changes.
 
 ## The gate and the error state
 
 * `bouncycastle_core::fips::SelfTestStatusCell` is the one state machine: `NotRun`, `Running`,
   `Passed`, `Failed`. Only `run(kat)` can store `Passed`, and only when the KAT returns `true`. A
   KAT that panics is recorded as a failure. Concurrent runs wait for the one in progress and
-  report its result. A re-run reads `Passed` while it runs, so services stay available (IG 10.3.E
-  Resolution 5).
+  report its result. A re-run of a CAST reads `Passed` while it runs, so services stay available
+  (IG 10.3.E Resolution 5). A re-run of the software integrity test
+  (`bouncycastle_digest::integrity::self_test`, a cell made with `new_pre_operational`) reads
+  `Running`, and every gate waits for it (AS03.07): the gate of a self-tested algorithm passes
+  the module-wide gate once its own self-test has passed. An object made before the re-run began
+  carries on.
 * The module error state is a one-way latch in `bouncycastle-core`: `enter_error_state(cause)`
   sets it, nothing clears it, and every cell reads `Failed` once it is set. One algorithm's
-  failure therefore stops every self-tested algorithm at once; those with no self-test
-  (decision 5) are not stopped.
+  failure therefore stops every self-tested algorithm at once, and those with no self-test at
+  the module-wide gate (decision 5), which reads the same latch.
 * **New keys** go through the gate in the key expansion (`KeyExpansion::new` of the AES and
   three-key TDEA permutations), which every key of every mode goes through. It runs the self-test
   if it has not run, and refuses with `SymmetricCipherError::SelfTestNotPassed(status)` unless it
   has passed. HMAC's gate is in `HMACKey::checked_in_own_frame`, behind every key constructor,
-  HKDF's extract and PBKDF2, and refuses with `MACError::SelfTestNotPassed(status)`. The KMAC and
-  KMACXOF key constructors refuse with `MACError::SelfTestNotPassed` on the SHA-3 self-test, and
-  `AsconAEAD128Key::from_key_material` with `SymmetricCipherError::SelfTestNotPassed` on the
-  Ascon-AEAD128 one.
+  HKDF's extract and PBKDF2, and refuses with `MACError::SelfTestNotPassed(status)`; `generate`
+  and `HMACKey::keygen_from_rng` (`RNGError::SelfTestNotPassed`) ask it before they draw. The
+  KMAC and KMACXOF key constructors refuse with `MACError::SelfTestNotPassed` on the SHA-3
+  self-test, and `AsconAEAD128Key::from_key_material` with
+  `SymmetricCipherError::SelfTestNotPassed` on the Ascon-AEAD128 one.
 * **New EC key pairs, signers, verifiers and agreements** go through the gate in
   `bouncycastle-ec`: key generation (`generate`, `generate_out`), `pub_key`, ECDSA's
   `create_signer`, `create_signer_deterministic` and `create_verifier`, and ECC CDH's
   `create_agreement`s, refusing with `SignatureError::SelfTestNotPassed(status)` or
-  `KeyAgreementError::SelfTestNotPassed(status)`. Each gate is keyed on curve and hash flags
-  (`Curve::FIPS_ECDSA` with `HMACParams::FIPS_GATED`, and `Curve::FIPS_ECC_CDH`), so ECDSA over
-  SM3 or RIPEMD-160 and ECC CDH on secp256k1 stay ungated. Decoding keys is not gated.
+  `KeyAgreementError::SelfTestNotPassed(status)`. ECDSA's signer and verifier gates are keyed on
+  the curve and the hash (`Curve::FIPS_ECDSA` with `HMACParams::FIPS_GATED`), so signing and
+  verifying over SM3 or RIPEMD-160 pass the module-wide gate instead; its key generation and `pub_key` on the curve
+  alone, since neither uses the hash and `with_hash` can re-pair the key with an approved one.
+  ECC CDH's are keyed on `Curve::FIPS_ECC_CDH`, and on secp256k1 and the SM2
+  curve it passes the module-wide gate. The DHKEM over P-256, P-384 and P-521 runs ECC CDH and goes through its gate too:
+  `create_encapsulator`, `create_decapsulator`, the `DHKEM` functions and `DHKEMParams::dh_into`
+  refuse (`KEMError::SelfTestNotPassed`, or `KeyAgreementError` for `dh_into`), and
+  `DHKEMParams::pk`, which returns no `Result`, panics. Decoding keys is not gated. Encoding a
+  private key (`encode`, `encode_out`) passes the module-wide gate, on every curve and whatever
+  the hash, and panics if it refuses: in the error state, and, in a program built with
+  `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed (it runs
+  the test if nothing has). It does not wait for the ECDSA or ECC CDH self-test, as decoding
+  the key did not. A plaintext private key is data output (AS03.07, quoted in the crate docs).
+* **The rest of `bouncycastle-ec`** passes the module-wide gate in the same shape, through the
+  crate's `service_gate`: what makes a key, a worker or an output and returns a `Result`
+  refuses first (`SignatureError`, `KeyAgreementError`, `KEMError`, `PublicKeyEncryptionError`
+  or `RNGError::SelfTestNotPassed`; decoding an Ed25519, Ed448, X25519, X448 or SM2 signing
+  private key, which computes the public key, with a `KeyDecodingError`); `pub_key`, a step of an existing worker
+  and the `hazmat` and `Curve` multipliers, which return no such `Result`, panic. A private
+  key's `encode` and `encode_out`, on every key type of the crate, pass the whole module-wide
+  gate, the integrity test included, and not the error-state check alone, and panic if it
+  refuses. `Debug` of a
+  private key runs in the error state: it shows a fold of the public key the key holds or
+  derives by an ungated route, and no hash.
 * **Every generated EC key pair passes a pair-wise consistency test** (IG 10.3.A Additional
   Comment 1) in `keygen_out`, under both `generate` and `generate_out`, before it is returned:
   ECDSA signs deterministically and verifies, ECC CDH recomputes `dG` with the variable-base
@@ -94,21 +211,22 @@ every ECDSA and ECC CDH key pair the module generates.
   returns `ConsistencyCheckFailed` and enters the error state, as a failed CAST does. The public
   key `generate` returns is the one tested. ECDSA's test is keyed on the curve alone, so a pair
   generated over SM3 or RIPEMD-160, which `with_hash` can re-pair with an approved hash, passes
-  it too; and the DHKEM's `derive_key_pair` runs ECC CDH's on P-256, P-384 and P-521, since ECC
-  CDH accepts the private key it returns.
+  it too; and the DHKEM's key pairs on P-256, P-384 and P-521, the ephemeral pair of each
+  encapsulation and a pair from `derive_key_pair`, pass ECC CDH's, since they are ECC CDH key
+  pairs.
 * **New derivations** of the KDFs go through the gate first: the one-step and X9.63 KDFs' in
   `derive_keys_out`, under every `KDF` method, and HKDF's in every entry point (`with_salt`, the
   `KDF` derivations, `extract_and_expand_out`, `expand_out`, and the extract, whose error is a
   `MACError`). They refuse with `KDFError::SelfTestNotPassed(status)`, the extract with
   `MACError::SelfTestNotPassed(status)`, and leave the output buffer zeroized. Each gate is
   keyed on a trait flag (`HMACParams::FIPS_GATED` for HKDF), so HKDF over SM3 or RIPEMD-160
-  stays ungated.
+  passes the module-wide gate instead.
 * **New hashes** go through the gate in `SHA1::new`, `SHA256Internal::new` and
   `SHA512Internal::new` (so
   `Default`, the one-shots and every construction over a hash) and `from_suspended`; SHA-3's in
   `KeccakInternal::new` and `deserialize_sha3_family_state`, where every SHA-3, SHAKE and SP
   800-185 object is made or resumed; the Ascon hashes' and XOFs' in `Sponge::from_state` and
-  `Sponge::from_parts`; Hash_DRBG's in `new_uninitialized`, which `new_from_os` and `Default`
+  `Sponge::admit_resumed`; Hash_DRBG's in `new_uninitialized`, which `new_from_os` and `Default`
   call. Those return no `Result` that can carry a self-test error, so the gate **panics** where a
   key constructor would return an error. A later CAST whose service has an infallible
   constructor does the same.
@@ -123,18 +241,32 @@ every ECDSA and ECC CDH key pair the module generates.
   the output buffer zeroized. A
   panic is the only refusal those calls can give, since they return no `Result`. A KDF holds no
   key or worker between calls, so every derivation goes through its gate; a streaming HKDF
-  extract in progress stops through its hash's check.
+  extract in progress stops at its next update or final, over any hash.
 * The feature is build-wide (Cargo unifies features), so `cargo test --workspace`, which builds
   this crate, runs every SHA-1, SHA-2, HMAC, SHA-3, KDF, AES, TDES, Ascon, Hash_DRBG, ECDSA and
   ECC CDH test -- and every test of a crate built on them, ML-KEM, ML-DSA and Ed448 over SHA-3
   and every test that draws from a Hash_DRBG included -- with the gates on. That works because
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
   `cargo test -p bouncycastle-digest`, `-p bouncycastle-symmetric`, `-p bouncycastle-rng` and
-  `-p bouncycastle-ec` to test those crates without the feature.
+  `-p bouncycastle-ec` to test those crates without the feature, `approved_tests` with
+  `approved-only`, `cargo test -p cli --features fips` and again with `fips-failure-hook`, the
+  tests that pass with `--cfg bouncycastle_fips_integrity` (`bouncycastle-fips-image`'s, the two
+  `integrity_*unwritten_slot_tests`, `bouncycastle-digest`'s `integrity_fips_sha1_gate_tests`,
+  `integrity_fips_sha3_gate_tests` and `integrity_fips_concatkdf_gate_tests`, and
+  the `integrity_fips_module_gate_tests` of `bouncycastle-digest`, `bouncycastle-symmetric` and
+  `bouncycastle-ec`, `bouncycastle-symmetric`'s `integrity_fips_foreign_cipher_tests` and
+  `bouncycastle-ec`'s `integrity_fips_encode_gate_tests`), the
+  `*corrupt_kat_tests` with each value of
+  `--cfg bouncycastle_fips_corrupt_kat`, and `cargo test -p bouncycastle-fips` with
+  `--cfg bouncycastle_fips_validated`. Until a version is frozen, CI does not hold the
+  checked-in `expected_module_hmac.hex` to the sources: that step computes the module HMAC of its
+  checkout with `dev_scripts/fips_module_hmac.py`, prints it, writes it over its own copy of
+  that file (`--write-expected`), and then runs the validated build and its
+  tests.
 
 ## Porting a CAST
 
-The pattern, for the CASTs still to come:
+The pattern every CAST follows:
 
 1. **Core.** Add the algorithm to `SelfTestedAlgorithm` (its variant, its place in `ALL`, which
    is the run order, `index` and `name`), and a `SelfTestNotPassed(SelfTestStatus)` variant,
@@ -167,12 +299,11 @@ The pattern, for the CASTs still to come:
 
 ## Mutation testing
 
-`.cargo/mutants.toml` sets `all_features = true`, so `cargo mutants` builds the self-test code
-with `fips` on. Since the gates run their self-tests on first use, every test passes in that
-build, and the self-test code can be mutation-tested like the rest of the crate. The config's
-`examine_globs` overrides `--file`, so to scope a run to the self-test files, run with a copy of
-it, outside the repo, without `examine_globs` (the copy keeps `all_features`, the profile, the
-lint cap, `skip_calls`, `error_values` and the timeouts):
+How to run `cargo mutants` in this repository, and why `-f` needs a copy of the config without
+`examine_globs`, is in CLAUDE.md, "Notes on testing". What is particular to the FIPS code:
+`.cargo/mutants.toml` sets `all_features = true`, so the self-test code is built with `fips` on,
+and since the gates run their self-tests on first use, every test passes in that build. The runs
+that cover it:
 
 ```sh
 C=$(mktemp -d)/mutants.toml
@@ -224,8 +355,21 @@ $M -p bouncycastle-ec -f crypto/ec/src/ecdsa/ecdsa.rs -f crypto/ec/src/ecdsa/key
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
-# this crate
-$M -p bouncycastle-fips
+# this crate and its build-time helper; mutants of the manifest reader's loops make the build
+# script loop forever, which only a build timeout reports (as a timeout: a kill)
+$M -p bouncycastle-fips --build-timeout 300
+$M -p bouncycastle-fips-build --build-timeout 300 \
+   --test-package bouncycastle-fips --test-package bouncycastle-fips-build \
+   --test-package bouncycastle-fips-tests
+# the software integrity test, also with its cfg, where only the test that passes in a program
+# whose slot is not written can run
+$M -p bouncycastle-digest -f crypto/digest/src/integrity.rs \
+   -- --lib --test 'integrity_*' --test 'sha2_fips_*' --test 'hmac_fips_*' --test 'module_gate_fips_*'
+RUSTFLAGS='--cfg bouncycastle_fips_integrity' $M -p bouncycastle-digest \
+   -f crypto/digest/src/integrity.rs \
+   -- --test integrity_fips_unwritten_slot_tests --test integrity_fips_module_gate_tests \
+   --test integrity_fips_sha1_gate_tests --test integrity_fips_sha3_gate_tests \
+   --test integrity_fips_concatkdf_gate_tests
 ```
 
 The unit tests in `self_test.rs` never touch the process-global status. They check the KAT
@@ -238,6 +382,8 @@ Reading the results:
 
 * A timed-out mutant that replaces an ungated constructor with `Default::default()`, the gated
   one, makes a self-test wait on its own run: a kill.
+* Code compiled only under `--cfg bouncycastle_fips_integrity` or
+  `--cfg bouncycastle_fips_validated` shows as missed in a run without that `cfg`.
 * A `!= Passed` turned into `== Passed`, where a KAT runs another algorithm's self-test before
   its own, changes only the order: the KAT's first use of that algorithm runs it through the
   gate anyway. Equivalent.
@@ -246,13 +392,14 @@ Reading the results:
 
 * **SHA-1**: its own CAST (IG 10.3.A Resolution 2; the crate docs quote it). Every SHA-1 hash
   is gated on it, and so is whatever hashes with SHA-1, in the module or not: an ECDSA or RSA
-  signature over it, MGF1 and the label hash of RSA-OAEP, PBKDF2 and the PKCS #12 KDF.
+  signature over it, MGF1 and the label hash of RSA-OAEP, PBKDF2 and the PKCS #12 KDF. SHA-1 is
+  still a non-approved service; see below.
 * **SHA-2**: a SHA-256 CAST, covering SHA-224, and a SHA-512 CAST, covering SHA-384, SHA-512 and
   every SHA-512/t (IG 10.3.A Resolution 2). Every SHA-2 hash is gated on its family's status.
 * **HMAC**: one CAST, HMAC-SHA-512 (Resolution 4: over any one SHA-1, SHA-2 or SHA-3 hash). The
-  HMAC over SHA-1 and every SHA-2 and SHA-3 hash is gated on it. HMAC over SM3, RIPEMD-160 or a
-  hash from another crate is not approved and is ungated. The hash under a gated HMAC is gated
-  on its own CAST as well.
+  HMAC over SHA-1 and over every SHA-2 and SHA-3 hash is gated on it. HMAC over SM3, RIPEMD-160
+  or a hash from another crate is in the boundary as a non-approved service, behind the
+  module-wide gate (decision 5). The hash under a gated HMAC is gated on its own CAST as well.
 * **SHA-3**: one CAST, SHA3-256 and SHAKE128 (Resolution 3: one CAST of any FIPS 202 or SP
   800-185 function, where they share one Keccak-p implementation, as every user of SHA-3 in
   bc-rust does). It gates every SHA-3, SHAKE, cSHAKE, KMAC, TupleHash and ParallelHash object.
@@ -264,8 +411,9 @@ Reading the results:
   the tag the encryption produced.
 * **HKDF**: one CAST, HKDF-SHA-256 extract and expand (Resolution 8, the SP 800-56C two-step
   KDF; the auxiliary HMAC and hash need no CAST of their own for it). It gates the HKDF over
-  every SHA-2 and SHA-3 hash, and lives beside HKDF in `bouncycastle-digest`. HKDF over SM3,
-  RIPEMD-160 or a foreign hash is ungated.
+  every SHA-2 and SHA-3 hash, and lives beside HKDF in `bouncycastle-digest`. HKDF over SHA-1
+  follows the SHA-1 and HMAC gates, and HKDF over SM3, RIPEMD-160 or a foreign hash the
+  module-wide gate.
 * **The one-step KDF**: one CAST, the concatenation KDF over SHA-512 (Resolution 8, the SP
   800-56C one-step KDF). It gates the KDF over every SHA-2 and SHA-3 hash.
 * **The ANSI X9.63 KDF**: one CAST, over SHA-512 of a P-521-sized shared secret. It is a CVL, exempt from a CAST by Resolution
@@ -275,56 +423,206 @@ Reading the results:
   sweep, from a CAVP record without prediction resistance, which is not implemented. It gates
   every Hash_DRBG, over SHA-256 and SHA-512.
 * **ECDSA**: three CASTs on P-256 with SHA-256 (Resolution 10, Notes 9, 10, 16 and 17):
-  signature generation with a fixed `k`, deterministic generation, and verification. It gates
-  ECDSA with SHA-1 or a SHA-2 or SHA-3 hash on all seven curves of `bouncycastle-ec`: P-256,
-  P-384, P-521, and brainpoolP256r1/384r1/512r1 and secp256k1, which IG C.A allows (secp256k1
-  "for blockchain-related applications"). With SHA-1 only verification is approved, as legacy
-  use (SP 800-131A Rev. 2 Section 9). ECDSA over SM3 or RIPEMD-160 is ungated and outside the
-  module.
+  signature generation with a fixed `k`, deterministic generation, and verification. The
+  verification CAST also checks that a signature with a changed `s` is rejected, which
+  Resolution 10 does not ask for: a verifier that accepted everything would otherwise pass. It
+  gates ECDSA with SHA-1 or a SHA-2 or SHA-3 hash on all seven curves of `bouncycastle-ec`:
+  P-256, P-384, P-521, and brainpoolP256r1/384r1/512r1 and secp256k1, which IG C.A and SP 800-186
+  Appendix H allow for stated purposes (the `approved` module docs give them). With SHA-1 only
+  verification is approved, as legacy use (SP 800-131A Rev. 2 Section 9). ECDSA over SM3 or
+  RIPEMD-160 is in the boundary as a non-approved service, behind the module-wide gate.
 * **ECC CDH**: one CAST, the primitive on P-256 (Resolution 11 and IG D.F: any one NIST curve).
   It gates ECC CDH on P-256, P-384, P-521 and the three Brainpool curves. **ECC CDH on
-  secp256k1 is ungated and outside the module**: IG C.A 1.b allows that curve within ECDSA
-  only.
-* **The rest of `bouncycastle-ec` is outside the module** and ungated: Ed25519 and Ed448
-  (approved by FIPS 186-5, but with no CAST yet), X25519 and X448 (not in SP 800-56A Rev. 3),
-  SM2, the DHKEM on every curve (its ephemeral pairs come through an ungated draw and carry no
-  PCT; a pair from `derive_key_pair` does, as above),
-  and the `Curve` trait and `hazmat` arithmetic. Those that hash with SHA-2 or SHA-3 or derive
-  with HKDF (Ed25519, Ed448, the DHKEM) still stop in the error state through those gates. That
-  crate's docs list it.
+  secp256k1 is in the boundary as a non-approved service, behind the module-wide gate**: IG C.A 1.b allows that
+  curve within ECDSA only. So is ECC CDH on the SM2 curve (`CurveSM2`), which SP 800-186 does
+  not have.
+* **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
+  module-wide gate**: Ed25519 and Ed448 (approved by FIPS 186-5, but with no CAST yet), X25519
+  and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
+  (RFC 9180; on P-256, P-384 and P-521 it runs ECC CDH, through ECC CDH's gate and pair-wise
+  consistency test, as above), and the key generation, `public_point` and scalar
+  multiplications of the `Curve` trait and `hazmat`. The field, scalar and point arithmetic
+  and the codecs under them have no gate: they are the parts those services are made of, and
+  none is a key, a signature or a shared secret. That crate's docs list both.
+* **SHA-1 and HMAC-SHA-1 are in the boundary as non-approved services, with a CAST and a
+  gate.** Resolution 2 lists a SHA-1 CAST among the minimal requirements of any module that
+  implements an SHS function, with no "if implemented" on it, so one runs, and SHA-1 is gated on
+  it and HMAC-SHA-1 on it and on the HMAC CAST. That does not make them approved services:
+  bc-rust offers SHA-1 for existing protocols only, the `approved` module and `bc-rust-fips` do
+  not have it, and GeneralNote8 allows a CAST before an algorithm's first execution in the
+  non-approved mode. The crate docs quote both.
+* **The rest of `bouncycastle-digest` is in the boundary as non-approved services behind the
+  module-wide gate**, with no CAST (decision 5 lists them).
 * **AES**: AES-128-GCM encryption and decryption, and AES-128-CBC decryption for the inverse
   cipher. Every AES key, in every mode and size, is gated.
 * **Triple-DES: three-key TDEA only.** TDEA-CBC encryption and decryption, and TDEA-CMAC
   generation and verification. Every three-key key (`TDES3Key`, `BlockCipherKey<TDESInternal, _>`,
-  CMAC, TKW) is gated. **Two-key TDEA (`TDES2Key`, `TDES2Internal`) is ungated and outside the
-  module.** bc-rust offers it only for decryption, which SP 800-131A Rev 2 allows only as legacy
-  use, and it is not offered as a FIPS service. The `tdes` module docs say so.
+  CMAC, TKW) is gated. **Two-key TDEA (`TDES2Key`, `TDES2Internal`) is in the boundary as a
+  non-approved service, with no self-test and behind the module-wide gate.** bc-rust offers it
+  only for decryption, which SP 800-131A Rev 2 allows only as legacy use, and it is not offered
+  as an approved service. The `tdes` module docs say so.
+* **The software integrity test**: HMAC-SHA-512 over the running program's ELF file, whole,
+  read through `/proc/self/exe`, excluding the 64-byte value in the slot (the slot's 16-byte
+  magic is hashed),
+  compared with the value the installer writes into the slot
+  (`cargo run -p bouncycastle-fips --example install_integrity_hmac -- <program>`, built
+  without the `cfg`; ISO/IEC 19790 7.10.2.2
+  [10.17] and 7.4.3.4 [04.31], both quoted in the crate docs). It covers every byte of the program's file, not only the module's code, since
+  inlining and LTO put module code inside the application's: the read-only segments, the
+  segments the loader writes to (`.data`, `.got`, `.init_array`, `.dynamic`, and everything
+  under RELRO such as `.data.rel.ro`, which holds every `static` with a pointer in it), and
+  what is in no loaded segment (section headers, the symbol table, debug info). In the same
+  pass each read-only `PT_LOAD` segment as the loader mapped it is compared with its bytes in
+  the file, so the code that runs is the code that was hashed. What it does not cover: `.bss`,
+  which has no bytes in the file; the writable segments as they are in memory, which the loader
+  has relocated and the program written by the time the test runs; and the dynamic loader and
+  the shared libraries the program loads, which are not in its file. It needs `std` and a
+  mounted `/proc`: where `/proc/self/exe` cannot be opened, or names another file (a program
+  started as an argument of the dynamic loader), the test fails and the module offers no
+  service. Executables only: in a shared object (a `cdylib`, a JNI library, a Python extension,
+  an Android app's library) the test cannot pass, the slot being the object's and the file read
+  the host program's (see Deferred). Only with `--cfg bouncycastle_fips_integrity`; Linux and
+  Android only.
+* **The module source pin**: every build embeds the module table and module HMAC
+  (`module_info()`), and with `--cfg bouncycastle_fips_validated` checks the module HMAC against
+  the published constant, at build time and in `power_on_self_tests()` and
+  `pre_operational_self_tests()` (`ModuleIntegrity`). A crate's row
+  covers its own `Cargo.toml`, `build.rs` and the files under `src/` whose name ends in `.rs`
+  and does not start with `.` (`is_hashed_source` in `crypto/fips-build`), only. Any other file
+  under `src/`, such as an editor's swap or backup file or a merge's `.orig`, is ignored, and a
+  line of `build.rs` or of a boundary source that would compile in a file or an environment
+  value from outside the row fails the build, and the script, and so does a manifest that puts
+  the build script, the library or a target outside the hashed files (`check_no_include` and
+  `parse_manifest` in `crypto/fips-build` have what is refused and what is let through). That
+  check is a guard against reading an unhashed file by accident: it reads lines, not Rust, and
+  a source written to get past it is an edit to a hashed file, which changes the module HMAC,
+  and that is the pin. The two exceptions are in this crate: `src/lib.rs` reads in
+  `expected_module_hmac.hex`, the published value, which no row can cover, and
+  `src/module_table.rs` the table `build.rs` writes; and under this
+  crate's `src/` a file that would be ignored fails the build instead (decision 9). **What a crate inherits is outside
+  every row**: the values its `Cargo.toml` takes from the workspace's root `Cargo.toml`
+  (`edition.workspace`, `*.workspace = true` dependencies and the features set there, and
+  the profiles: `opt-level`, `lto`, `overflow-checks`, `panic`), `[patch]`, and
+  `.cargo/config.toml`. So are `RUSTFLAGS` and the cfgs they set. The toolchain record shows
+  what a build script can see of them (`toolchain.opt-level`; `.profile`, which is `debug` or
+  `release` by which of them the profile built inherits from, not its name; the three FIPS cfgs,
+  `toolchain.target-features` and `toolchain.rustflags`, which is where a
+  `--cfg getrandom_backend` replacing the entropy source would show), but it is not hashed; the
+  rest of the root manifest and of `.cargo/config.toml` shows nowhere. Hashing the packaged
+  `.crate` form, in which Cargo resolves the inherited values, would bring the first group in
+  (see Deferred).
 * **One feature per crate.** `bouncycastle-symmetric` has a single `fips` feature that turns on
   the AES, Triple-DES and Ascon gates, `bouncycastle-digest` one for SHA-1, SHA-2, HMAC, SHA-3 and the
   KDFs, `bouncycastle-rng` one for Hash_DRBG, and `bouncycastle-ec` one for ECDSA and ECC CDH,
   so every build of this crate self-tests all of them. If a module ever needs one without
   another, this can be swapped for per-algorithm features (`fips-aes` and `fips-tdes` in
-  `bouncycastle-symmetric`, with `aes` and `tdes` features here). Each gate is in its own
-  algorithm's module, so the split would only rename the `cfg` each one uses.
+  `bouncycastle-symmetric`, with `aes` and `tdes` features here). Each gate is in its own algorithm's module, so the split would only
+  rename the `cfg` each one uses.
+
+## Inducing a self-test failure
+
+Most failure tests set the error state by hand (`enter_error_state`), which shows that a set
+error state refuses, not that a mismatch sets it. These drive a real known-answer mismatch
+through a gate.
+
+* **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
+  compiled-in known answer: `sha256`, `aes`, `hash_drbg` or `ecdsa`, one per algorithm crate.
+  The implementation is untouched, so the self-test fails on its own comparison. The value
+  names the algorithm because one switch for all four would fail SHA-256 first in every crate,
+  and ECDSA's own mismatch would never be reached. A `cfg`, set by no feature, recorded as
+  `toolchain.cfg.bouncycastle_fips_corrupt_kat`; the bare flag is a `compile_error!` in
+  `bouncycastle-core` and an unknown value stops this crate's build script, since either would
+  corrupt nothing and its tests would pass empty.
+* **It can only stop a module.** A build under it refuses the named algorithm and enters the
+  error state at its first use, so nothing is gained by also refusing it in a validated build:
+  a lab can induce the fault in the very sources it validates.
+* **Tests**, each its own binary and empty without the cfg: `sha2_fips_corrupt_kat_tests`
+  (digest), `aes_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
+  `ecdsa_fips_corrupt_kat_tests` (ec), which ask for a service and call neither a self-test nor
+  `enter_error_state`; `corrupt_kat_tests` here, for `power_on_self_tests()` under each value;
+  and `cli-fips`'s `a_known_answer_mismatch_stops_the_first_command_that_uses_the_algorithm`
+  and `..._in_a_hash_stops_the_command_with_the_same_status`, which build `bc-rust-fips` with a
+  wrong AES answer and a wrong SHA-256 one: every command runs but those that use the
+  algorithm. The other KATs (SHA-1, SHA-512, HMAC, SHA-3, TDES,
+  Ascon, the KDFs, ECC CDH) take the same four lines each when a lab asks to see each one fail.
+* **`enter_error_state` stays `pub`**: the ECDSA and ECC CDH pair-wise consistency tests, in
+  `bouncycastle-ec`, report their failure through it, and Rust has no visibility between a
+  crate and everyone. Its docs say it is not an operator service.
+* **The full CLI's `--fips-simulate-failure`** is behind `cli`'s `fips-failure-hook` feature,
+  which only its tests turn on; a `fips` build of `bc-rust` does not have the flag.
 
 ## Deferred
 
 Not in this crate yet, and needed before a validation:
 
-* The software integrity test.
-* The approved service indicator, and a defined cryptographic boundary.
+* The approved service indicator. The boundary is defined (design decision 9), and the
+  `approved-only` feature names some approved services (`approved`, cli-fips/APPROVED_MODE.md), but
+  nothing tells a caller at run time whether a service it used was an approved one, and the
+  non-approved algorithms inside the boundary are not marked as non-approved services. A build
+  check (no module crate with a non-approved feature on) has nothing to check while no family
+  crate has such a feature.
+* HKDF aliases over SHA-3 in `bouncycastle-digest`, for the `approved` module to name (SP 800-56C
+  Rev. 2, Table 4 approves them, and their HKDF is gated).
+* `bc-rust-fips` subcommands for three-key Triple-DES decryption (approved for legacy use) and for
+  PBKDF2 and KBKDF once they have self-tests.
+* The software integrity test on targets other than Linux and Android: a build with
+  `--cfg bouncycastle_fips_integrity` for any other target, other ELF systems such as FreeBSD
+  included, stops at a `compile_error!` in `bouncycastle-fips-image` (`program.rs`). Windows
+  (PE) and macOS (Mach-O) would need a reader of their own formats.
+* The software integrity test of a shared object (a `cdylib`, a JNI library, a Python extension,
+  an Android app's library). It would read the object's own file, found by `dl_iterate_phdr` or
+  in `/proc/self/maps`, in place of `/proc/self/exe`, at the cost of more `unsafe` code in
+  `bouncycastle-fips-image`. Today the test fails in one.
+* `cargo bc-fips` (bc-fips-tools-rust) computing the value in the second format, over the
+  whole file (`bouncycastle-fips-image`, "The format"): it has its own copy of the first, which
+  hashed the read-only segments only, and finds no slot in a program built from this tree,
+  whose slot magic ends in 2. Until it is changed, this crate's example
+  `install_integrity_hmac` installs such a program (the CLI tests include it by path, in
+  `cli/tests/common/fips_install.rs`).
+* `cargo bc-fips` setting `--cfg bouncycastle_fips_integrity` for
+  `cargo bc-fips build`, and `install` checking that a program was built with the test. A
+  slot does not show that: `bouncycastle-fips-image` compiles the slot in under the cfg on its
+  own, and the test is `bouncycastle-digest`'s, only with its `fips` feature. So the test's
+  module holds a second marker, `bouncycastle_fips_image::TEST_MARKER`, and `install` is to
+  refuse a program in which `find_test_marker` finds none, as the tests' installer does. (The
+  build cannot refuse the combination: the build script's copy of `bouncycastle-digest` is
+  built without `fips` and sees the cfg whenever `RUSTFLAGS` reaches host builds.)
+* The published module HMAC of a released version: `expected_module_hmac.hex` holds the value of
+  the sources as it was last updated, which every change to a module crate makes stale (CI
+  computes the current one for its validated build), and is meaningful only once a version is
+  frozen for validation. Whether the HMAC of the published `.crate` files
+  (which cargo rewrites `Cargo.toml` in) should replace that of the checkout is open.
 * CASTs for every other approved algorithm the module will offer: ML-KEM, ML-DSA and SLH-DSA,
   with their pair-wise consistency tests; RSA signatures and RSA-OAEP, with theirs; EdDSA
-  (Resolution 10: generation and verification, Note12: covering both Ed25519 and Ed448), which
-  is outside the module until it has one; and PBKDF2, should it be offered as a FIPS service (IG
-  10.3.A Resolution 8 asks for a CAST of an approved PBKDF, on the derivation of the Master
-  Key).
+  (Resolution 10: generation and verification, Note12: covering both Ed25519 and Ed448), a
+  non-approved service behind the module-wide gate until it has one; and
+  PBKDF2, should it be offered as an approved service (IG 10.3.A Resolution 8 asks for a CAST of
+  an approved PBKDF, on the derivation of the Master Key).
 * Hash_DRBG's self-test on demand, reseed included, is `run_self_tests()`; SP 800-90A Rev. 1
   Section 11.3 also asks for documentation "that addresses the continued integrity of the health
   tests" (11.3.1), which belongs with the module's security policy.
-* The security policy's statement that secp256k1 "may only be used in blockchain-related
-  applications" (IG C.A 1.b.3); the module cannot tell the application's purpose, so nothing
+* The security policy's statement on what secp256k1 may be used for (IG C.A 1.b.3, quoted in
+  the `approved` module docs); the module cannot tell the application's purpose, so nothing
   enforces it.
+* The security policy's statement on `Debug` of a private key, which is status output and not
+  a service. It shows the key's type and an identifier of its public key (the public key's
+  encoding folded to 20 bytes by XOR, `bouncycastle_core::key_id::public_key_id`), never the
+  private value, so it outputs no CSP. The Ed25519, Ed448, X25519, X448 and SM2 signing private
+  keys hold their public key; the ECDSA, ECC CDH and SM2 encryption private keys hold the scalar
+  alone, and curve arithmetic derives the public point from it each time. It is not an approved
+  service, and it is available in every state of the module, the error state included.
+* The security policy's statement on a re-run of the software integrity test on demand
+  (`bouncycastle_digest::integrity::self_test`): while it runs, a new key, worker, hash or
+  derivation waits for its result, and is refused if it fails; a key or worker made before it
+  began keeps working through it, and stops with every other service if it fails.
+* The security policy's statement on decoding a public key, which passes no gate and runs in
+  every state of the module. For the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
+  Ed448, X25519 and X448 public keys it parses the encoding and, where the key type has such a
+  check, checks the range and that the point is on its curve: arithmetic on public values,
+  with no CSP in or out, and not a service. Decoding a private key is not the same: the
+  Ed25519, Ed448, X25519, X448 and SM2 signing private keys, whose decoding computes the public
+  key, pass the module-wide gate, and the ECDSA, ECC CDH and SM2 encryption private keys are
+  range-checked and loaded without one.
 * How a module leaves the error state other than by a restart (AS10.08 to AS10.11, which no
   freely available document quotes).
 * The entropy source. Hash_DRBG is seeded from the operating system through `getrandom`; the
@@ -341,9 +639,5 @@ Not in this crate yet, and needed before a validation:
   800-131A Rev. 2 Section 9 allows SHA-1 in signatures only for verification (legacy use).
 * The Memory Usage figures in the crate docs: the peak stack of `power_on_self_tests()` and of
   each CAST are still to be measured.
-* `Debug` of an Ed25519 or Ed448 private key hashes the public key with the gated SHA-512 or
-  SHAKE256, so in the error state it panics, and a `Debug` reached while unwinding aborts the
-  process. ECDSA's and ECC CDH's keys use an ungated public key for `Debug`; the EdDSA keys,
-  outside the module, have no ungated hash to use.
 * The validation documents: the security policy (SP 800-140B Rev. 1), with the roles and services, the
   zeroisation indicator (IG 9.7.B) and the CAVP certificates.

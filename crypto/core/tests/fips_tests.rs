@@ -86,6 +86,66 @@ fn status_cell_run_overlapping_another_waits_for_it_and_reports_its_result() {
 }
 
 #[test]
+fn pre_operational_cell_re_run_reads_running_and_holds_its_waiters() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+
+    static CELL: SelfTestStatusCell =
+        SelfTestStatusCell::new_pre_operational(SelfTestedAlgorithm::SoftwareIntegrity);
+    static RELEASED: AtomicBool = AtomicBool::new(false);
+
+    // Nothing to wait for before the first run.
+    assert_eq!(
+        CELL.wait(),
+        Err(SelfTestError::NotPassed(
+            SelfTestedAlgorithm::SoftwareIntegrity,
+            SelfTestStatus::NotRun
+        ))
+    );
+    assert_eq!(CELL.run(|| CELL.get() == SelfTestStatus::Running), Ok(()));
+    assert_eq!(CELL.get(), SelfTestStatus::Passed);
+    assert_eq!(CELL.wait(), Ok(()));
+
+    let (started, wait_started) = channel();
+    let (release, wait_release) = channel::<()>();
+    let rerun = std::thread::spawn(move || {
+        CELL.run(|| {
+            started.send(()).unwrap();
+            wait_release.recv().unwrap();
+            true
+        })
+    });
+    wait_started.recv().unwrap();
+    assert_eq!(CELL.get(), SelfTestStatus::Running);
+
+    // A gate's wait and an overlapping run both return only once the re-run has ended.
+    let waiters = [
+        std::thread::spawn(|| (CELL.wait(), RELEASED.load(Ordering::SeqCst))),
+        std::thread::spawn(|| {
+            let result = CELL.run(|| unreachable!("the re-run in progress answers for this call"));
+            (result, RELEASED.load(Ordering::SeqCst))
+        }),
+    ];
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(waiters.iter().all(|waiter| !waiter.is_finished()));
+    assert_eq!(CELL.get(), SelfTestStatus::Running);
+    RELEASED.store(true, Ordering::SeqCst);
+    release.send(()).unwrap();
+    for waiter in waiters {
+        assert_eq!(waiter.join().unwrap(), (Ok(()), true));
+    }
+    assert_eq!(rerun.join().unwrap(), Ok(()));
+    assert_eq!(CELL.get(), SelfTestStatus::Passed);
+}
+
+#[test]
+fn cast_cell_wait_does_not_wait_for_a_re_run() {
+    static CELL: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm::AsconHash);
+    assert_eq!(CELL.run(|| true), Ok(()));
+    assert_eq!(CELL.run(|| CELL.get() == SelfTestStatus::Passed && CELL.wait() == Ok(())), Ok(()));
+}
+
+#[test]
 fn status_cell_pass_on_one_thread_is_seen_on_another() {
     static CELL: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm::AES);
     std::thread::spawn(|| CELL.run(|| true)).join().unwrap().unwrap();
@@ -101,6 +161,8 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::SHA256,
             SelfTestedAlgorithm::SHA512,
             SelfTestedAlgorithm::HMAC,
+            SelfTestedAlgorithm::SoftwareIntegrity,
+            SelfTestedAlgorithm::ModuleIntegrity,
             SelfTestedAlgorithm::SHA3,
             SelfTestedAlgorithm::AES,
             SelfTestedAlgorithm::TDES,
@@ -118,6 +180,8 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::SHA256.name(), "SHA-256");
     assert_eq!(SelfTestedAlgorithm::SHA512.name(), "SHA-512");
     assert_eq!(SelfTestedAlgorithm::HMAC.name(), "HMAC");
+    assert_eq!(SelfTestedAlgorithm::SoftwareIntegrity.name(), "software integrity");
+    assert_eq!(SelfTestedAlgorithm::ModuleIntegrity.name(), "module integrity");
     assert_eq!(SelfTestedAlgorithm::SHA3.name(), "SHA-3");
     assert_eq!(SelfTestedAlgorithm::AES.name(), "AES");
     assert_eq!(SelfTestedAlgorithm::TDES.name(), "Triple-DES");

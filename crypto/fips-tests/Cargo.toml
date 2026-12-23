@@ -1,0 +1,19 @@
+# The tests of the source pin against what bouncycastle-fips embeds (tests/module_table_tests.rs),
+# which use both that crate and bouncycastle-fips-build. A crate of their own, because neither of
+# the two can hold them: as a dev-dependency of bouncycastle-fips, bouncycastle-fips-build would
+# turn on `std` in core and digest for its tests without std; and as a dev-dependency of
+# bouncycastle-fips-build, bouncycastle-fips would turn on `fips` in the digest its own build
+# script links, which then fails in a build with `--cfg bouncycastle_fips_integrity`.
+[package]
+name = "bouncycastle-fips-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bouncycastle-fips = { path = "../fips" }
+bouncycastle-fips-build = { path = "../fips-build" }

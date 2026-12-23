@@ -1,0 +1,217 @@
+# Approved mode
+
+How an application, and the `bc-rust-fips` CLI, use only the module's approved services.
+
+## What the switch is
+
+The module boundary is the family crates, whole (design decision 9 in crypto/fips/README.md): SM2, SM3,
+SM4, ARIA, Camellia, ChaCha20, BLAKE, Ed25519, X25519, two-key Triple-DES and the rest are
+compiled into every build as **non-approved services** inside the module. No family crate has a
+cargo feature that adds or removes one, so there is nothing for a build to leave out, and a
+build check (fail if a boundary crate has a non-approved feature on) would have nothing to
+refuse.
+
+What remains is:
+
+1. **`bouncycastle-fips`'s `approved-only` feature**, which adds the `approved` module. It is
+   additive, adds no gate and removes nothing. It is recorded in the toolchain record
+   (`toolchain.features`), which shows that the `approved` module was compiled in, not that the
+   program keeps to it: cargo unifies a feature across one build, so a `bc-rust` built with
+   `bc-rust-fips` (`cargo build --workspace --all-features`) records it too.
+2. **The `approved` module names approved choices** where the algorithm crates are generic: HMAC,
+   HKDF and the one-step and X9.63 KDFs accept any hash that implements their parameter trait,
+   and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
+   approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
+   in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
+   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It closes nothing:
+   the aliases are the algorithm crates' own types, so their other methods stay one call away
+   (`ECDSAPrivateKey::with_hash`, `KeyPairGenerator::generate` with any RNG,
+   `HMACKey::from_key_material_allow_weak`, the `hazmat` modules, a Hash_DRBG the caller seeded;
+   the module's Security Considerations list them), and an application in approved mode keeps to
+   the names. It does not name AES, SHA-2, SHA-3, SHAKE, the SP 800-185 functions or Ascon.
+3. **`cli-fips`**, the approved-mode `bc-rust-fips`, which offers only the subcommands of the
+   approved services; see "The approved-mode CLI" below. It turns `approved-only` on but does not
+   use the `approved` module. Its `fips-info` ends with `program.approved-mode on`, from the
+   `bc_approved_only` cfg that its own `build.rs` sets; the full `bc-rust`'s ends with `off`.
+
+The switch only selects what is compiled. It never rewrites, generates or deletes a file the
+source pin hashes (`src/`, `Cargo.toml`, `build.rs`), so a build with `approved-only` and one
+without embed the same module table and module HMAC. `tests/approved_mode_tests.rs` builds
+`tests/approved_mode` both ways and checks that their module info differs in the
+`toolchain.features` line alone.
+
+## Decisions
+
+* **Curves follow BC-FJA 3.0.X**: ECDSA on P-256, P-384, P-521, brainpoolP256r1, brainpoolP384r1,
+  brainpoolP512r1 and secp256k1. SP 800-186 Appendix H allows the Brainpool curves and
+  secp256k1 for stated purposes only (`src/approved.rs` quotes them). The module cannot check
+  the caller's purpose, so those conditions belong in the Security Policy (IG C.A 1.b.3 asks for
+  that statement for secp256k1). SM2 is not in SP 800-186.
+* **Generic doors: facade names only.** The algorithm crates keep their unsealed parameter traits
+  and `&mut dyn RNG`; the `approved` module names approved choices beside them, without
+  newtypes that hide the other methods. Sealing them in the algorithm crates under a feature
+  would be subtractive, and break any other crate of the same build that uses them.
+* **The CLI: a separate binary.** `cli --features fips` is the full CLI with the self-tests;
+  `cli-fips` is the approved-mode one.
+* **No build check.** See above. Should a family crate ever gain a feature that adds a
+  non-approved service, the check would read the boundary crates' features, which each one's
+  `build.rs` already hands to this crate's (`DEP_BOUNCYCASTLE_<NAME>_FEATURES`).
+* **ECC CDH key generation is in the facade too**, on the curves of the ECC CDH self-test's gate
+  (the six NIST and Brainpool curves; IG C.A 1.b.1 allows secp256k1 within ECDSA only, as
+  `src/approved.rs` quotes).
+* **HKDF over SHA-3** is approved (SP 800-56C Rev. 2, Section 5.2, Table 4 lists SHA3-224 to
+  SHA3-512) and gated, but `bouncycastle-digest` has no aliases for it, so the facade does not
+  name it yet.
+* **`cli-fips` is a member of the root workspace**, with its binary named `bc-rust-fips` so that
+  it does not collide with `cli`'s `bc-rust`.
+
+## The approved-mode CLI
+
+`cli-fips/` builds `bc-rust-fips` from `cli/src`: its `main.rs` compiles the command modules and
+`cli/src/commands.rs` (the one clap `Subcommands` enum and its dispatch) in by `#[path]`, against
+`cli-fips/facade`, which it depends on under the name `bouncycastle` and which re-exports only
+the crates of the module boundary (not `-hybrid`, `-modexp` or `-pqc`). `cli-fips/build.rs` sets
+`bc_approved_only`, and every subcommand that is not an approved service carries
+`#[cfg(not(bc_approved_only))]` on its variant, its dispatch arm and the imports only it uses.
+**A new subcommand that is not an approved service needs that cfg on its variant and arm**;
+otherwise it is offered by the approved-mode CLI. One that names a crate outside the boundary
+fails to compile there, which is the reminder; any other new subcommand, argument, alias or
+accepted value fails `cli-fips`'s `the_surface_is_the_reviewed_one`, which walks the clap
+definition against a reviewed allow-list, until it is added there.
+
+A subcommand is offered when everything it runs is an approved service of the module, gated on a
+self-test: AES in every mode but GCM-SIV, SHA-2 and SHA-3 (and SHAKE, cSHAKE, KMAC, TupleHash,
+ParallelHash), HMAC over SHA-2 and SHA-3, HKDF and the X9.63 KDF over SHA-256, SHA-384 and
+SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the Ascon hashes and
+Ascon-AEAD128, ECDSA and ECC CDH on the curves of their gates (ECC CDH without its DHKEM
+actions), and the Hash_DRBG. Not offered although inside the module: Triple-DES, approved for legacy
+decryption only while the `tdes-*` commands also encrypt; PBKDF2 and KBKDF, which have no
+self-test yet.
+An offered subcommand loses the options that would make it a service that is not approved:
+HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
+verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM
+encryption and GMAC generation always draw their IV from the DRBG, taking `--iv` and `--iv-file`
+for decryption and verification only (IG C.H), and Ascon-AEAD128 encryption draws its nonce the
+same way, taking `--nonce` and `--nonce-file` for decryption only (SP 800-232 Section 4.3 R3).
+Every invocation runs the pre-operational self-tests first, before it parses its arguments
+(`bouncycastle_fips::pre_operational_self_tests()`: the software integrity test, behind the
+SHA-512 and HMAC CASTs), and nothing else runs if they fail, not `--help`, `--version` or a usage
+error; `fips-info` then still writes its lines that need no service of the module, every status
+`Failed` and no module HMAC, before the same exit status. Every other CAST runs at the first use of its algorithm, so a command runs the CASTs of
+the algorithms it uses and no other; one that fails stops the command there with exit status 3.
+`fips-self-test` runs them all. There is no failure hook. The binary needs
+`--cfg bouncycastle_fips_integrity`, and its value written by `bouncycastle-fips`'s example
+`install_integrity_hmac`, to run the software integrity test (`cargo bc-fips build` is to do
+both, and does not yet); without it the binary is for testing, and says so at every
+start, whatever the command: one line on stderr before anything else, beginning
+`bc-rust-fips: NOT THE VALIDATED BINARY`, with stdout left to the command's output. Its
+`fips-info` prints `toolchain.cfg.bouncycastle_fips_integrity off` and its `fips-self-test`
+`software integrity: not compiled in`. A binary built with the cfg writes no such line.
+
+**A caller's IV for the confidentiality modes is taken.** CBC, CBC-CS, CFB, CFB8, OFB and CTR
+encryption draw a fresh IV from the DRBG and write it ahead of the ciphertext (for CTR a 12-byte
+nonce, the counter block being `nonce || 00000000`), and also take one through `--iv` or
+`--iv-file`, for a format that carries the IV itself. No IG asks the module to generate these
+IVs, as IG C.H does GCM's; SP 800-38A puts its requirements on the IV, and with `--iv` meeting
+them is the caller's responsibility, which the Security Policy should say:
+
+* CBC (Section 6.2; CBC-CS applies CBC encryption with the IV, SP 800-38A Addendum, Section 2,
+  step 3) and CFB, CFB8 among its segment sizes (Section 6.3): "The IV need not be secret, but it
+  must be unpredictable". Appendix C: "for any given plaintext, it must not be possible to
+  predict the IV that will be associated to the plaintext in advance of the generation of the
+  IV."
+* OFB (Section 6.4): "the IV must be unique for each execution of the mode under the given key".
+* CTR (Section 6.5): "across all of the messages that are encrypted under the given key, all of
+  the counters must be distinct"; Appendix B.2 gives two ways to choose the initial counter
+  blocks.
+
+**Plaintext before a failed tag.** `aes*-gcm` and `ascon-aead128` decryption stream: plaintext
+is written to stdout as it is decrypted, before the tag at the end of the input is checked, and
+a tag that does not verify is reported afterwards, by an `Error:` line on stderr and exit status
+255. The caller must discard whatever was written when the exit status is not 0; each command's
+`--help` says so. `aes*-ccm` reads its whole input first and writes nothing when its tag fails.
+The Security Policy needs to state both.
+
+## Security policy statements
+
+Statements the Security Policy of a validated `bc-rust-fips` has to make, because the CLI
+cannot enforce what they say. They are recorded here until that document exists. (The two
+paragraphs above, on a caller's IV and on plaintext before a failed tag, are of the same kind.)
+
+**The secret given to a KDF.** `hkdf-*`, `concatkdf-*` and `x963kdf-*` take the shared secret
+through `--ikm` or `--ikm-file` and refuse only an empty one. The module cannot measure the
+entropy of what it is given, and a minimum length would not show it, so there is none: SP
+800-56C Rev. 2 defines the input as "Z – a byte string that represents the shared secret"
+(Section 4.1) and sets no length for it. The requirement is on its strength (Section 3.1,
+"Support (a security strength)"): "In this Recommendation, it is assumed that implementation
+choices are intended to support a security strength of 112 bits or more". The statement:
+
+> The key-derivation services derive keying material from a shared secret supplied by the
+> operator. The module does not check its entropy. The operator shall supply only a shared
+> secret produced by an approved key-agreement scheme, or a key, of at least 112 bits of
+> security strength.
+
+**The AES-GCM IV.** `aes*-gcm` encryption and `aes*-gmac` generation draw a 12-byte IV from a
+Hash_DRBG (SHA-512) that the module instantiates for the invocation, and take no IV from the
+caller. That is IG C.H Scenario 2: "The IV may be generated internally at its entirety randomly.
+In this case, the generation shall use an Approved DRBG that is internal to the module's
+boundary and the IV length shall be at least 96 bits (per SP 800-38D)" (two bullets in the IG),
+followed by "A statement to that effect shall be included in the Security Policy (Section 2.7)
+and Validation Test Report (TE02.20.01)." Each invocation is a new process and the module keeps
+nothing between them, so it cannot count the uses of a key, which SP 800-38D Section 8.3 limits
+for IVs made this way: "The total number of invocations of the authenticated encryption function
+shall not exceed 2^32, including all IV lengths and all instances of the authenticated
+encryption function with the given key" (the exponent is a superscript in the original). The
+statement:
+
+> AES-GCM encryption and GMAC generation use a 96-bit IV generated in its entirety by the
+> module's approved Hash_DRBG (IG C.H Scenario 2). The module keeps no state between
+> invocations: the operator shall ensure that a key is used for no more than 2^32 encryptions
+> and tag generations in total (SP 800-38D Section 8.3).
+
+**The AES-CCM nonce.** `aes*-ccm` encryption takes its nonce from the caller, through `--nonce`
+or `--nonce-file`, and generates none. The module keeps nothing between invocations, so it
+cannot tell a nonce it has been given before. SP 800-38C Section 5.3: "The nonce shall be
+non-repeating in the sense that any two distinct data pairs to be protected by CCM during the
+lifetime of the key shall be assigned distinct nonces." The statement:
+
+> AES-CCM encryption uses the nonce supplied by the operator. The operator shall ensure that no
+> nonce is used for more than one encryption under a key (SP 800-38C Section 5.3).
+
+**The shared secret from `eccdh-* agree`.** `agree` writes the raw shared secret Z, which SP
+800-56C Rev. 2 Section 3.1 defines as "The secret byte string that is computed/generated during
+the execution of an approved key-establishment scheme and used as input to a key-derivation
+method as part of that transaction". The statement:
+
+> The operator shall give the output of `eccdh-* agree` only to `hkdf-*`, `x963kdf-*` or
+> `concatkdf-*` (`--ikm-file`), and shall use as a key only what those derive, never Z itself.
+
+**The limits on an Ascon-AEAD128 key.** `ascon-aead128` always uses the 128-bit tag, and the
+module keeps nothing between invocations, so it counts neither failures nor data. SP 800-232
+Section 4.3, with its superscripts written out: R5, "the maximum number of decryption failures
+under a fixed key shall not exceed 2^(λ−32)", λ being the tag's bit length; R6, "The total
+amount of data processed during encryption and decryption, including the nonce, shall not exceed
+2^54 bytes for a given key"; R7, "The key shall be updated to a new key once the total amount of
+input data reaches the limit of 2^54 bytes, and should be updated when the number of decryption
+failures reaches its limit." The statement:
+
+> Under one Ascon-AEAD128 key the operator shall allow no more than 2^96 decryption failures
+> (R5) and process no more than 2^54 bytes in all, nonces included (R6), and shall replace the
+> key when the data limit is reached, and should when the failure limit is (R7).
+
+**The cSHAKE function name.** `cshake128` and `cshake256` take a function name N (`-n`), of
+which SP 800-185 Section 3.4 says: "This is intended for use by NIST in defining SHA-3-derived
+functions, and should only be set to values defined by NIST". The statement:
+
+> The operator shall leave the cSHAKE function name empty unless computing a function NIST has
+> specified, and shall use the customization string for a separation of its own.
+
+**Which binary is the module.** A `bc-rust-fips` built without
+`--cfg bouncycastle_fips_integrity` runs every command and has no software integrity test. The
+statement:
+
+> The validated `bc-rust-fips` is the binary built with `--cfg bouncycastle_fips_integrity`
+> and installed. Its `fips-info`
+> prints `program.approved-mode on` and `toolchain.cfg.bouncycastle_fips_integrity on`. A binary
+> whose every start writes a line beginning `bc-rust-fips: NOT THE VALIDATED BINARY` to stderr,
+> or whose `fips-info` prints `off` for either, is not the validated module.

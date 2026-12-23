@@ -1,16 +1,22 @@
 //! The `rng` subcommand: bytes from a Hash_DRBG (SP 800-90A Rev. 1), seeded from the operating
-//! system, or from a file for a reproducible stream.
+//! system, or (not in the approved-mode CLI) from a file for a reproducible stream.
 
 use crate::error::CliError;
-use crate::helpers::{
-    CHUNK_LEN, flush_stdout, read_secret_file, write_secret_bytes_or_hex, write_stdout,
-};
+#[cfg(not(bc_approved_only))]
+use crate::helpers::read_secret_file;
+use crate::helpers::{CHUNK_LEN, flush_stdout, write_secret_bytes_or_hex, write_stdout};
+#[cfg(not(bc_approved_only))]
 use bouncycastle::core::hazmat::do_hazardous_operations;
+#[cfg(not(bc_approved_only))]
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+#[cfg(not(bc_approved_only))]
 use bouncycastle::core::security_strength::SecurityStrength;
 use bouncycastle::core::traits::{RNG, RNGExt};
+#[cfg(not(bc_approved_only))]
+use bouncycastle::rng::SP800_90A_DRBG;
+#[cfg(not(bc_approved_only))]
 use bouncycastle::rng::hazmat::NewUninitialized;
-use bouncycastle::rng::{HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG};
+use bouncycastle::rng::{HashDRBG_SHA256, HashDRBG_SHA512};
 use bouncycastle_utils::secret::Secret;
 use clap::ValueEnum;
 
@@ -21,21 +27,32 @@ pub(crate) enum DrbgHash {
     Sha512,
 }
 
+/// The approved-mode CLI has no `seed_file`: a DRBG instantiated from a caller's file gives the
+/// same stream every run, which is not an approved random bit generation service.
 pub(crate) fn rng_cmd(
     len: Option<u32>,
     hash: DrbgHash,
-    seed_file: &Option<String>,
+    #[cfg(not(bc_approved_only))] seed_file: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
-    match (hash, seed_file) {
-        (DrbgHash::Sha256, None) => generate(HashDRBG_SHA256::new_from_os(), len, output_hex),
-        (DrbgHash::Sha512, None) => generate(HashDRBG_SHA512::new_from_os(), len, output_hex),
-        (DrbgHash::Sha256, Some(file)) => {
-            generate(seeded::<HashDRBG_SHA256>(file, SecurityStrength::_128bit)?, len, output_hex)
-        }
-        (DrbgHash::Sha512, Some(file)) => {
-            generate(seeded::<HashDRBG_SHA512>(file, SecurityStrength::_256bit)?, len, output_hex)
-        }
+    #[cfg(not(bc_approved_only))]
+    if let Some(file) = seed_file {
+        return match hash {
+            DrbgHash::Sha256 => generate(
+                seeded::<HashDRBG_SHA256>(file, SecurityStrength::_128bit)?,
+                len,
+                output_hex,
+            ),
+            DrbgHash::Sha512 => generate(
+                seeded::<HashDRBG_SHA512>(file, SecurityStrength::_256bit)?,
+                len,
+                output_hex,
+            ),
+        };
+    }
+    match hash {
+        DrbgHash::Sha256 => generate(HashDRBG_SHA256::new_from_os(), len, output_hex),
+        DrbgHash::Sha512 => generate(HashDRBG_SHA512::new_from_os(), len, output_hex),
     }
 }
 
@@ -44,6 +61,7 @@ pub(crate) fn rng_cmd(
 /// stream, which is the point, and the reason the help calls it hazardous. With no nonce, the
 /// seed must carry 3/2 of the instance's strength (Section 9.1), which the library checks by its
 /// length.
+#[cfg(not(bc_approved_only))]
 fn seeded<D: NewUninitialized + SP800_90A_DRBG>(
     file: &str,
     strength: SecurityStrength,

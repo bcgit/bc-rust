@@ -78,6 +78,19 @@ const SHA256_KAT: HashKat<32> = HashKat {
     ],
 };
 
+/// The answers [`sha256_self_test`] runs against: [`SHA256_KAT`], except in a fault-induction
+/// build (`--cfg 'bouncycastle_fips_corrupt_kat="sha256"'`, which no cargo feature sets; see the
+/// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where one bit of the digest
+/// is wrong, so that the self-test fails as it would on a fault in the implementation.
+#[cfg(not(bouncycastle_fips_corrupt_kat = "sha256"))]
+const SHA256_SELF_TEST_KAT: HashKat<32> = SHA256_KAT;
+#[cfg(bouncycastle_fips_corrupt_kat = "sha256")]
+const SHA256_SELF_TEST_KAT: HashKat<32> = {
+    let mut kat = SHA256_KAT;
+    kat.md[0] ^= 0x01;
+    kat
+};
+
 /// CAVP SHA512ShortMsg.rsp, [L = 64], Len = 24: Msg, MD.
 const SHA512_KAT: HashKat<64> = HashKat {
     msg: [0x0a, 0x55, 0xdb],
@@ -125,7 +138,7 @@ const SHA512_KAT: HashKat<64> = HashKat {
 /// let digest = SHA256::hash(b"abc");
 /// ```
 pub fn sha256_self_test() -> Result<(), SelfTestError> {
-    SHA256_STATUS.run(|| sha256_matches(&SHA256_KAT))
+    SHA256_STATUS.run(|| sha256_matches(&SHA256_SELF_TEST_KAT))
 }
 
 /// Runs the SHA-512 self-test, which covers SHA-384, SHA-512 and SHA-512/t: SHA-512 of a CAVP
@@ -173,9 +186,10 @@ pub(crate) fn require_sha512_passed() {
 /// KDF gates over SHA-224 and SHA-256): [`passed`] on the SHA-256 self-test.
 ///
 /// # Errors
-/// The status, never `Passed`, unless the self-test has passed.
+/// The status, never `Passed`, unless the self-test (and, with the integrity cfg, the software
+/// integrity test) has passed.
 pub(crate) fn sha256_passed() -> Result<(), SelfTestStatus> {
-    passed(&SHA256_STATUS, sha256_self_test)
+    passed(&SHA256_STATUS, sha256_self_test).map_err(Refusal::status)
 }
 
 /// As [`sha256_passed`], on the SHA-512 self-test, for SHA-384, SHA-512 and SHA-512/t.
@@ -183,36 +197,71 @@ pub(crate) fn sha256_passed() -> Result<(), SelfTestStatus> {
 /// # Errors
 /// As [`sha256_passed`].
 pub(crate) fn sha512_passed() -> Result<(), SelfTestStatus> {
-    passed(&SHA512_STATUS, sha512_self_test)
+    passed(&SHA512_STATUS, sha512_self_test).map_err(Refusal::status)
+}
+
+/// Why [`passed`] refused.
+enum Refusal {
+    /// The family's self-test is in this status, never `Passed`.
+    SelfTest(SelfTestStatus),
+    /// The software integrity test has not passed.
+    #[cfg(bouncycastle_fips_integrity)]
+    Integrity(SelfTestError),
+}
+
+impl Refusal {
+    /// The status a `Result`-returning caller reports: the self-test's, or `Failed` for the
+    /// integrity test, which can refuse only once it has failed.
+    fn status(self) -> SelfTestStatus {
+        match self {
+            Self::SelfTest(status) => status,
+            #[cfg(bouncycastle_fips_integrity)]
+            Self::Integrity(_) => SelfTestStatus::Failed,
+        }
+    }
 }
 
 /// [`passed`], panicking on a refusal.
 fn require_passed(cell: &SelfTestStatusCell, self_test: fn() -> Result<(), SelfTestError>) {
-    if let Err(status) = passed(cell, self_test) {
-        crate::fips_gate::refuse("SHA-2", status)
+    match passed(cell, self_test) {
+        Ok(()) => {}
+        Err(Refusal::SelfTest(status)) => crate::fips_gate::refuse("SHA-2", status),
+        #[cfg(bouncycastle_fips_integrity)]
+        Err(Refusal::Integrity(e)) => {
+            panic!("SHA-2 cannot be used ({e:?}): {}", crate::integrity::FAILURE_HELP)
+        }
     }
 }
 
-/// Admits only in `Passed`. On first use (`NotRun`) it runs the self-test itself, and while
-/// another thread's first run is in progress (`Running`) it waits for that run; either way it
-/// then admits or refuses on the result. `Failed`, and the module error state, refuse without
-/// running anything. The KATs' hashes do not come through here, so the run this starts never
-/// re-enters it.
+/// Admits only in `Passed`, and, in a program built with `--cfg bouncycastle_fips_integrity`,
+/// only once the software integrity test has passed too (`crate::integrity`). On first use
+/// (`NotRun`) it runs the self-test itself, and while another thread's first run is in progress
+/// (`Running`) it waits for that run; either way it then admits or refuses on the result.
+/// `Failed`, and the module error state, refuse without running anything. The KATs' hashes do
+/// not come through here, so the run this starts never re-enters it.
 fn passed(
     cell: &SelfTestStatusCell,
     self_test: fn() -> Result<(), SelfTestError>,
-) -> Result<(), SelfTestStatus> {
+) -> Result<(), Refusal> {
     match cell.get() {
-        SelfTestStatus::Passed => Ok(()),
-        // `Failed`: the run failed, or the module entered the error state meanwhile.
-        SelfTestStatus::NotRun | SelfTestStatus::Running => self_test().map_err(|_| cell.get()),
-        SelfTestStatus::Failed => Err(SelfTestStatus::Failed),
+        SelfTestStatus::Passed => {}
+        SelfTestStatus::NotRun | SelfTestStatus::Running => {
+            // `Failed`: the run failed, or the module entered the error state meanwhile.
+            self_test().map_err(|_| Refusal::SelfTest(cell.get()))?
+        }
+        SelfTestStatus::Failed => return Err(Refusal::SelfTest(SelfTestStatus::Failed)),
     }
+    // The software integrity test is built on SHA-512, so it cannot run before the SHA-2
+    // self-tests; it gates the hashes here instead, after them. Its run reaches SHA-512 through
+    // the ungated KAT hash, so it does not come back through here.
+    #[cfg(bouncycastle_fips_integrity)]
+    crate::integrity::require_passed().map_err(Refusal::Integrity)?;
+    Ok(())
 }
 
 /// SHA-256 for the self-tests' hashes only: the SHA-256 initial hash value and output length,
-/// over the same compression function, without the gate. Also the hash of the HKDF and X9.63 KDF
-/// self-tests, whose KATs must reach SHA-256 without the SHA-256 gate.
+/// over the same compression function, without the gate. Also the hash of the HKDF self-test,
+/// whose KAT must reach SHA-256 without the SHA-256 gate.
 #[derive(Clone)]
 pub(crate) struct KatSHA256Params;
 
@@ -232,7 +281,8 @@ impl SHA256InitValue for KatSHA256Params {
 }
 
 /// SHA-512 for the self-tests' hashes only, as [`KatSHA256Params`] is for SHA-256. Also the hash
-/// of the HMAC self-test, whose own KAT must reach SHA-512 without the SHA-512 gate.
+/// of the HMAC, one-step KDF and X9.63 KDF self-tests and of the software integrity test, which
+/// must reach SHA-512 without the SHA-512 gate.
 #[derive(Clone)]
 pub(crate) struct KatSHA512Params;
 

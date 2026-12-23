@@ -2,6 +2,8 @@
 //! `poly1305`. A MAC over stdin, computed or verified.
 
 use crate::error::CliError;
+#[cfg(bc_approved_only)]
+use crate::helpers::block_mode_helpers::refuse_caller_iv;
 use crate::helpers::block_mode_helpers::{load_iv, load_key_object_typed};
 use crate::helpers::{
     SecretBytes, decode_hex_arg, load_mac_key, squeeze_to_stdout, stream_stdin, write_bytes_or_hex,
@@ -10,25 +12,31 @@ use crate::helpers::{
 use crate::sha3_cmd::{MAX_FIXED_OUTPUT_LEN, Strength};
 use bouncycastle::core::errors::MACError;
 use bouncycastle::core::hazmat::finish_token;
-use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle::core::key_material::KeyMaterialTrait;
+use bouncycastle::core::key_material::{KeyMaterial, KeyType};
 use bouncycastle::core::symmetric_key::{
     FromAnyKeyMaterial, FromKeyMaterial, MACGenerationKey, MACVerificationKey,
     NonceMACGenerationKey, NonceMACVerificationKey,
 };
 use bouncycastle::core::traits::{Hash, MACGenerator, MACVerifier, XOFSqueezer};
 use bouncycastle::digest::hmac::{HMACKey, HMACParams};
+#[cfg(not(bc_approved_only))]
 use bouncycastle::digest::ripemd::RIPEMD160;
+#[cfg(not(bc_approved_only))]
 use bouncycastle::digest::sha1::SHA1;
 use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle::digest::sha3::{
     KMAC_MAX_OUTPUT_LEN, KMAC_MIN_OUTPUT_LEN, KMACXOF128, KMACXOF256, KMACXOFInternal,
 };
 use bouncycastle::digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKEParams};
+#[cfg(not(bc_approved_only))]
 use bouncycastle::digest::sm3::SM3;
 use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle::symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle::symmetric::modes::{CMAC, GMAC};
+#[cfg(not(bc_approved_only))]
 use bouncycastle::symmetric::poly1305;
+#[cfg(not(bc_approved_only))]
 use bouncycastle::symmetric::poly1305::hazmat::key_from_bytes;
 use bouncycastle_utils::ct::ct_eq_bytes;
 
@@ -44,8 +52,11 @@ pub(crate) enum HMACVariant {
     SHA3_256,
     SHA3_384,
     SHA3_512,
+    #[cfg(not(bc_approved_only))]
     SM3,
+    #[cfg(not(bc_approved_only))]
     RIPEMD160,
+    #[cfg(not(bc_approved_only))]
     SHA1,
 }
 
@@ -58,9 +69,34 @@ fn verification_failed() -> CliError {
     CliError::Error("MAC verification failed.".to_string())
 }
 
+/// The shortest HMAC or KMAC key the approved-mode CLI takes where a short one is disallowed:
+/// 112 bits.
+#[cfg(bc_approved_only)]
+const APPROVED_MIN_MAC_KEY_LEN: usize = 112 / 8;
+
+/// In the approved-mode CLI, refuses `key` if it is shorter than 112 bits, before any input is
+/// read. SP 800-131A Rev. 2 Table 9 disallows keys under 112 bits for "HMAC Generation" and for
+/// "KMAC Generation and Verification", while "HMAC Verification" under them is "Legacy use"
+/// (listed again in IG C.M), so `hmac-*` calls this to generate only and `kmac*` always.
+///
+/// The library's strength check is not the test here: it checks the strength a key's producer
+/// stated, which a key read from the command line has none of, so the commands build their keys
+/// allow-weak and the length is checked here instead.
+#[cfg(bc_approved_only)]
+fn refuse_short_mac_key(key: &SecretBytes, service: &str) -> Result<(), CliError> {
+    if key.key_len() < APPROVED_MIN_MAC_KEY_LEN {
+        return Err(CliError::Error(format!(
+            "{service} needs a key of at least 112 bits ({APPROVED_MIN_MAC_KEY_LEN} bytes) in approved mode (SP 800-131A Rev. 2 Table 9); got {} bytes.",
+            key.key_len()
+        )));
+    }
+    Ok(())
+}
+
 /// HMAC over `H`, whose tags are `N` bytes, with the allow-weak key form, as every `hmac-*`
 /// command uses: a CLI is used for test vectors and scripting, where a short or all-zero key is a
-/// legitimate thing to want.
+/// legitimate thing to want. The approved-mode CLI refuses a short key for generation first, see
+/// `refuse_short_mac_key`.
 fn hmac<const N: usize, H>(
     key: &SecretBytes,
     verify_val: &Option<String>,
@@ -81,6 +117,10 @@ pub(crate) fn mac_cmd(
     output_hex: bool,
 ) -> Result<(), CliError> {
     let key = load_mac_key(key, key_file, None)?;
+    #[cfg(bc_approved_only)]
+    if verify_val.is_none() {
+        refuse_short_mac_key(&key, "HMAC generation")?;
+    }
     match hmac_variant {
         HMACVariant::SHA224 => hmac::<28, SHA224>(&key, verify_val, output_hex),
         HMACVariant::SHA256 => hmac::<32, SHA256>(&key, verify_val, output_hex),
@@ -92,8 +132,11 @@ pub(crate) fn mac_cmd(
         HMACVariant::SHA3_256 => hmac::<32, SHA3_256>(&key, verify_val, output_hex),
         HMACVariant::SHA3_384 => hmac::<48, SHA3_384>(&key, verify_val, output_hex),
         HMACVariant::SHA3_512 => hmac::<64, SHA3_512>(&key, verify_val, output_hex),
+        #[cfg(not(bc_approved_only))]
         HMACVariant::SM3 => hmac::<32, SM3>(&key, verify_val, output_hex),
+        #[cfg(not(bc_approved_only))]
         HMACVariant::RIPEMD160 => hmac::<20, RIPEMD160>(&key, verify_val, output_hex),
+        #[cfg(not(bc_approved_only))]
         HMACVariant::SHA1 => hmac::<20, SHA1>(&key, verify_val, output_hex),
     }
 }
@@ -126,6 +169,8 @@ pub(crate) fn kmac_cmd(
         )));
     }
     let key = load_mac_key(key, key_file, None)?;
+    #[cfg(bc_approved_only)]
+    refuse_short_mac_key(&key, "KMAC")?;
     match strength {
         Strength::Bits128 => {
             let mut x = KMACXOF128::new(&key, customization, true).map_err(mac_key_error)?;
@@ -180,7 +225,8 @@ fn kmac_run<P: SHAKEParams>(
 }
 
 /// KMACXOF (SP 800-185 Sec 4.3.1): KMAC with the length not bound in, so the output is a
-/// stream of any length. There is nothing to verify against: a reader squeezes the same stream.
+/// stream of any length from `kmac*`'s 4 bytes up. There is nothing to verify against: a reader
+/// squeezes the same stream.
 pub(crate) fn kmacxof_cmd(
     strength: Strength,
     output_len: usize,
@@ -189,7 +235,16 @@ pub(crate) fn kmacxof_cmd(
     key_file: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    // SP 800-185 Sec 8.4.2: "When used as a MAC, applications of this Recommendation shall not
+    // select an output length L that is less than 32 bits".
+    if output_len < KMAC_MIN_OUTPUT_LEN {
+        return Err(CliError::Error(format!(
+            "a KMACXOF output is at least {KMAC_MIN_OUTPUT_LEN} bytes (SP 800-185 Sec 8.4.2), got {output_len}."
+        )));
+    }
     let key = load_mac_key(key, key_file, None)?;
+    #[cfg(bc_approved_only)]
+    refuse_short_mac_key(&key, "KMACXOF")?;
     match strength {
         Strength::Bits128 => {
             let mut x = KMACXOF128::new(&key, customization, true).map_err(mac_key_error)?;
@@ -260,11 +315,24 @@ const GMAC_NONCE_LEN: usize = 12;
 /// The GMAC tag length the `aes*-gmac` commands fix, as `aes*-gcm` do: the full 128 bits.
 const GMAC_TAG_LEN: usize = 16;
 
+/// The approved-mode CLI's refusal of a caller's IV for GMAC generation, asked before the key
+/// is made: a request that is refused runs no self-test.
+#[cfg(bc_approved_only)]
+fn refuse_gmac_caller_iv(
+    iv: &Option<String>,
+    iv_file: &Option<String>,
+    verify_val: &Option<String>,
+) -> Result<(), CliError> {
+    refuse_caller_iv(verify_val.is_none() && (iv.is_some() || iv_file.is_some()), "GMAC generation")
+}
+
 /// AES-GMAC (NIST SP 800-38D Sec 5.2): a GCM tag over the data as AAD. A tag is bound to a
 /// nonce, so the shape is the MAC commands' with the IV flags of `aes*-gcm` added. Without
 /// `--iv` the nonce is drawn from the OS-backed DRBG and written ahead of the tag, so the
 /// output is `nonce || tag` and a reader has what it needs; with `--iv` only the tag is
-/// written. `--verify` takes the tag, with `--iv`, or the 28-byte `nonce || tag` without it.
+/// written. `--verify` takes the tag, with `--iv`, or the 28-byte `nonce || tag` without it. The
+/// approved-mode CLI takes `--iv` to verify only, see
+/// `helpers::block_mode_helpers::refuse_caller_iv`.
 fn gmac_run<K>(
     key: &K,
     iv: Option<[u8; GMAC_NONCE_LEN]>,
@@ -327,6 +395,8 @@ pub(crate) fn aes128_gmac_cmd(
     verify_val: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(bc_approved_only)]
+    refuse_gmac_caller_iv(iv, iv_file, verify_val)?;
     let key: AES128Key<GMAC> = load_key_object_typed(key, key_file, "AES-128", KeyType::MACKey)?;
     gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file)?, verify_val, output_hex)
 }
@@ -339,6 +409,8 @@ pub(crate) fn aes192_gmac_cmd(
     verify_val: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(bc_approved_only)]
+    refuse_gmac_caller_iv(iv, iv_file, verify_val)?;
     let key: AES192Key<GMAC> = load_key_object_typed(key, key_file, "AES-192", KeyType::MACKey)?;
     gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file)?, verify_val, output_hex)
 }
@@ -351,12 +423,15 @@ pub(crate) fn aes256_gmac_cmd(
     verify_val: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(bc_approved_only)]
+    refuse_gmac_caller_iv(iv, iv_file, verify_val)?;
     let key: AES256Key<GMAC> = load_key_object_typed(key, key_file, "AES-256", KeyType::MACKey)?;
     gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file)?, verify_val, output_hex)
 }
 
 /// Poly1305 (RFC 8439 Sec 2.5) under a 32-byte one-time key, which must never MAC a second
 /// message. The tag is always the full 16 bytes.
+#[cfg(not(bc_approved_only))]
 pub(crate) fn poly1305_cmd(
     key: &Option<String>,
     key_file: &Option<String>,

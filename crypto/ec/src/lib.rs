@@ -224,31 +224,56 @@
 //! decryption; without it the crate needs no allocator.
 //!
 //! `fips`, off by default and for `bouncycastle-fips` to turn on, adds the FIPS 140-3 self-tests
-//! of ECDSA and ECC CDH and gates the services of this crate that are in the module on them; see
-//! "The `fips` feature" in [`ecdsa`] and in [`eccdh`]. It is a self-test, not a validated module.
+//! of ECDSA and ECC CDH, gates the approved services of this crate on them, and puts everything
+//! else the crate offers behind the module-wide gate. It is a self-test, not a validated module.
 //!
-//! **What is in the module, and what is not.** Under `fips`, only these are gated, carry a
-//! pair-wise consistency test on every generated key pair, and stop in the error state:
+//! **The approved services.** Under `fips`, these wait for their algorithm's self-test, carry a
+//! pair-wise consistency test on every generated key pair, and stop in the error state; see "The
+//! `fips` feature" in [`ecdsa`] and in [`eccdh`]:
 //!
 //! * [`ecdsa`] over P-256, P-384, P-521, the three Brainpool curves and secp256k1, with a SHA-2
 //!   or SHA-3 hash;
 //! * [`eccdh`] over P-256, P-384, P-521 and the three Brainpool curves.
 //!
-//! The pair-wise consistency test also runs where a key reaches those services from outside
-//! them: on ECDSA pairs generated over SM3 or RIPEMD-160 on those curves, and on pairs from the
-//! DHKEM's `derive_key_pair` on P-256, P-384 and P-521.
+//! Where a key reaches those services from outside them, it is tested too: ECDSA key generation
+//! and `pub_key` on those curves are gated, and the pair tested, whatever the hash, and the DHKEM
+//! on P-256, P-384 and P-521, which runs ECC CDH, goes through the ECC CDH gate, its generated
+//! and derived pairs tested.
 //!
-//! Everything else in the crate is outside the module and has no gate or self-test of its own:
-//! ECDSA over SM3 or RIPEMD-160; ECC CDH over secp256k1 or the SM2 curve; the DHKEM, on every
-//! curve; [`sm2`];
-//! [`x25519`] and [`x448`], which SP 800-56A Rev. 3 does not include; Ed25519 and Ed448
-//! ([`ed25519`], [`ed448`]), which FIPS 186-5 approves but which have no self-test here yet; and
-//! the [`curve::Curve`] trait and every [`hazmat`] function, whose key pairs and products are not
-//! the output of an approved service. Those that hash with SHA-2 or SHA-3 or derive with HKDF
-//! (Ed25519 and Ed448, the DHKEM, and the HKDF forms of X25519 and X448) still go through those
-//! functions' gates: they wait for the SHA-2, SHA-3 or HKDF self-test on first use, and refuse or
-//! panic in the error state, `Debug` of an Ed25519 or Ed448 private key included. Generate keys
-//! and agree secrets in the module through [`ecdsa`] and [`eccdh`].
+//! **Everything else is a non-approved service behind the module-wide gate**
+//! (`bouncycastle_digest::integrity::module_gate`). It has no self-test and no pair-wise
+//! consistency test, but it is inside the module's boundary, so it does not run while the module
+//! is in the error state nor, in a program built with `--cfg bouncycastle_fips_integrity`,
+//! unless the software integrity test has passed, which the first call runs:
+//!
+//! * ECDSA signing and verifying over SM3 or RIPEMD-160, and ECC CDH over secp256k1 or the SM2
+//!   curve ([`ecdsa`], [`eccdh`]);
+//! * [`sm2`], signatures and encryption;
+//! * [`x25519`] and [`x448`], which SP 800-56A Rev. 3 does not include, and the [`dhkem`] over
+//!   them;
+//! * Ed25519 and Ed448 ([`ed25519`], [`ed448`]), which FIPS 186-5 approves but which have no
+//!   self-test here yet;
+//! * the key generation and the scalar multiplications of the [`curve::Curve`] trait and of
+//!   [`hazmat`], on every curve, whose key pairs and products are not the output of an approved
+//!   service.
+//!
+//! For each: a function that returns a `Result` and makes a key, a worker or an output refuses
+//! with the `SelfTestNotPassed` of its error type, before anything is drawn or checked; a step
+//! of a worker made earlier (an update, a final, `agree_out`), a private key's `encode`, and a
+//! function that returns no `Result` panic (a program that calls
+//! `bouncycastle_fips::power_on_self_tests()` at startup learns of a failure there first, as an
+//! `Err`). Each module's "The `fips` feature" lists its calls.
+//! Those that hash with SHA-2 or SHA-3 or derive with HKDF also wait for those self-tests on
+//! first use.
+//!
+//! **What has no gate**: decoding a key, encoding a public key, the field, scalar and point
+//! arithmetic and the SEC 1 codecs of [`hazmat`], [`barrett`] and [`inverse_vartime`], which are
+//! arithmetic on and encodings of values the caller already holds, and `Debug`, which shows a
+//! private key's identifier in every state of the module. Decoding an Ed25519, Ed448, X25519,
+//! X448 or SM2 signing private key is the exception, since it computes the public key: it is
+//! gated.
+//!
+//! Generate keys and agree secrets in the module through [`ecdsa`] and [`eccdh`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -269,6 +294,7 @@ pub mod inverse_vartime;
 mod point_format;
 pub mod prelude;
 mod rng_draw;
+mod service_gate;
 pub mod sm2;
 pub mod x25519;
 pub mod x448;

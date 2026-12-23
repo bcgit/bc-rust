@@ -432,6 +432,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; BLOCK_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -446,6 +449,9 @@ where
         state: &'k Self::KeyState,
         iv: &[u8; BLOCK_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -471,6 +477,9 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CBCCSWorker::from_perm(state, *init_data)
     }
 }
@@ -589,6 +598,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         ciphertext.fill(0);
         let out_len = self.release_len(plaintext.len());
         if ciphertext.len() < out_len {
@@ -606,6 +616,7 @@ where
         &mut self,
         _token: &FinishToken,
     ) -> Result<([u8; CBC_CS_FINAL_LEN], usize), SymmetricCipherError> {
+        self.perm.assert_operational();
         let len = self.held_len;
         if len < BLOCK_LEN {
             return Err(shorter_than_a_block());
@@ -667,6 +678,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         plaintext.fill(0);
         let out_len = self.release_len(ciphertext.len());
         if plaintext.len() < out_len {
@@ -686,6 +698,7 @@ where
         _token: &FinishToken,
         out: &mut [u8; CBC_CS_FINAL_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         out.fill(0);
         let len = self.held_len;
         if len < BLOCK_LEN {

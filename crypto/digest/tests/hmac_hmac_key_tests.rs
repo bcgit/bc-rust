@@ -381,3 +381,39 @@ fn keygen_from_rng_types_any_rng_output_as_a_mac_key() {
     let from_drawn = HMACKey::<SHA256>::from_key_material(&first).unwrap();
     assert_eq!(from_drawn.mac(MSG), generated.mac(MSG));
 }
+
+/// HMAC takes a hash's output length from `HashAlgParams::OUTPUT_LEN`, not from an instance (so
+/// that hashing a long key and `generate` reach HMAC's own gate before they make a hash), so the
+/// two must agree for every hash that can be an HMAC hash. The shared hash suite asserts it for
+/// each named hash; this holds the whole list in one place, with the `hazmat` wrapper, which runs
+/// no hash suite, and the two-step relation HMAC relies on: a long key hashes to `OUTPUT_LEN`
+/// bytes.
+#[test]
+fn every_hmac_hash_reports_its_output_len_constant() {
+    use bouncycastle_core::hazmat::WithoutCollisionResistance;
+    use bouncycastle_digest::ripemd::RIPEMD160;
+    use bouncycastle_digest::sha1::SHA1;
+    use bouncycastle_digest::sha2::{SHA384, SHA512_224, SHA512_256};
+    use bouncycastle_digest::sha3::{SHA3_224, SHA3_384, SHA3_512};
+    use bouncycastle_digest::sm3::SM3;
+
+    fn check<H: HMACParams>() {
+        assert_eq!(H::default().output_len(), H::OUTPUT_LEN, "{}", H::HMAC_ALG_NAME);
+        assert_eq!(H::default().do_final().len(), H::OUTPUT_LEN, "{}", H::HMAC_ALG_NAME);
+    }
+    check::<SHA1>();
+    check::<SHA224>();
+    check::<SHA256>();
+    check::<SHA384>();
+    check::<SHA512>();
+    check::<SHA512_224>();
+    check::<SHA512_256>();
+    check::<SHA3_224>();
+    check::<SHA3_256>();
+    check::<SHA3_384>();
+    check::<SHA3_512>();
+    check::<SM3>();
+    check::<RIPEMD160>();
+    check::<WithoutCollisionResistance<RIPEMD160>>();
+    check::<WithoutCollisionResistance<SHA256>>();
+}

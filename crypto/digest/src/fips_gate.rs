@@ -7,8 +7,8 @@ use bouncycastle_core::fips::{SelfTestStatus, error_state};
 /// An argument of the `fips_hash_gate` hooks on [`HMACParams`](crate::hmac::HMACParams),
 /// [`ConcatKDFParams`](crate::concatkdf::ConcatKDFParams) and
 /// [`X963KDFParams`](crate::x963kdf::X963KDFParams). It is public in a private module, so no other
-/// crate can name it: another crate's hash cannot override a hook, and keeps its default, which
-/// admits; only this crate's hashes run their self-test through it.
+/// crate can name it: another crate's hash cannot override a hook, and keeps its default, the
+/// module-wide gate; only this crate's hashes run their self-test through it.
 pub struct HashGateToken(());
 
 impl HashGateToken {

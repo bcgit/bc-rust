@@ -28,11 +28,15 @@ const WNAF_LEN: usize = 385;
 const ODD_MULTIPLE_COUNT: usize = 1 << (WIDTH - 2);
 
 /// `[u]G + [v]Q`.
+///
+/// # Panics
+/// With the `fips` feature, if the FIPS 140-3 module is [not operational](super#the-fips-feature).
 pub fn shamir_multiply(
     u: &Bp384r1PublicScalar,
     v: &Bp384r1PublicScalar,
     q: &Bp384r1JacobianPoint,
 ) -> Bp384r1JacobianPoint {
+    crate::service_gate::require("brainpoolP384r1 scalar multiplication");
     let du = compute_wnaf(u.to_limbs(), G_WIDTH);
     let dv = compute_wnaf(v.to_limbs(), WIDTH);
 

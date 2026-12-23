@@ -384,7 +384,7 @@ impl KeccakInternal {
     /// a sponge made before it stops: called before every step that takes in or gives out data,
     /// suspending included. The self-test's own sponges are not checked.
     #[inline(always)]
-    fn assert_operational(&self) {
+    pub(super) fn assert_operational(&self) {
         #[cfg(feature = "fips")]
         if self.gated {
             bouncycastle_core::fips::assert_operational(

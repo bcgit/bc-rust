@@ -100,6 +100,11 @@ pub enum TSS1Error {
     /// The RNG failed or delivered short, or is weaker than 256 bits
     /// ([`RNGError::SecurityStrengthInsufficientForAlgorithm`]).
     RNGError(RNGError),
+    /// Only with the `fips` cargo feature: the FIPS 140-3 module-wide gate refused the call,
+    /// because the module is in the error state or the software integrity test of a program built
+    /// with it failed. Nothing is split or recombined; the status is `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(bouncycastle_core::fips::SelfTestStatus),
 }
 
 impl fmt::Display for TSS1Error {
@@ -117,6 +122,8 @@ impl fmt::Display for TSS1Error {
             Self::ShareLengthMismatch => f.write_str("the shares are not all of one length"),
             Self::DuplicateShareId => f.write_str("two shares have the same ID"),
             Self::RNGError(_) => f.write_str("the RNG failed or is weaker than 256 bits"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -163,6 +170,8 @@ impl<P: TSS1Polynomial> TSS1<P> {
     /// * [`TSS1Error::RNGError`] if `rng` fails or delivers short, and with
     ///   [`RNGError::SecurityStrengthInsufficientForAlgorithm`] if the split draws from it and its
     ///   strength is below [`SecurityStrength::_256bit`].
+    /// * With the `fips` cargo feature, `TSS1Error::SelfTestNotPassed`, before any other check,
+    ///   if the FIPS 140-3 module-wide gate refuses; see [the module docs](crate::tss1#the-fips-feature).
     pub fn split_out(
         secret: &[u8],
         threshold: NonZeroU8,
@@ -172,6 +181,7 @@ impl<P: TSS1Polynomial> TSS1<P> {
         for share in shares.iter_mut() {
             share.fill(0);
         }
+        crate::service_gate::admit_sharing()?;
         let share_len = check_split(secret.len(), threshold, shares.len())?;
         if shares.iter().any(|share| share.len() < share_len) {
             return Err(TSS1Error::OutputBufferTooSmall(share_len));
@@ -197,7 +207,7 @@ impl<P: TSS1Polynomial> TSS1<P> {
     ///
     /// # Errors
     /// As [`split_out`](Self::split_out), [`TSS1Error::InvalidShareCount`] for an `n` below
-    /// `threshold`.
+    /// `threshold`, and `TSS1Error::SelfTestNotPassed` before anything is allocated.
     #[cfg(feature = "alloc")]
     pub fn split(
         secret: &[u8],
@@ -205,6 +215,7 @@ impl<P: TSS1Polynomial> TSS1<P> {
         n: NonZeroU8,
         rng: &mut dyn RNG,
     ) -> Result<Vec<SecretVec>, TSS1Error> {
+        crate::service_gate::admit_sharing()?;
         // Checked before anything is allocated, then again by `split_out`.
         let share_len = check_split(secret.len(), threshold, usize::from(n.get()))?;
         let mut shares: Vec<SecretVec> = (0..n.get()).map(|_| SecretVec::new(share_len)).collect();
@@ -240,12 +251,15 @@ impl<P: TSS1Polynomial> TSS1<P> {
     /// * [`TSS1Error::ShareLengthMismatch`] if they are not all of one length.
     /// * [`TSS1Error::DuplicateShareId`] if two have the same ID.
     /// * [`TSS1Error::OutputBufferTooSmall`] if `out` is shorter than the secret.
+    /// * With the `fips` cargo feature, `TSS1Error::SelfTestNotPassed`, before any other check,
+    ///   if the FIPS 140-3 module-wide gate refuses; see [the module docs](crate::tss1#the-fips-feature).
     pub fn recombine_out(
         shares: &[&[u8]],
         threshold: NonZeroU8,
         out: &mut [u8],
     ) -> Result<usize, TSS1Error> {
         out.fill(0);
+        crate::service_gate::admit_sharing()?;
         let (used, secret_len) = check_recombine(shares, threshold)?;
         let Some(secret) = out.get_mut(..secret_len) else {
             return Err(TSS1Error::OutputBufferTooSmall(secret_len));
@@ -262,6 +276,7 @@ impl<P: TSS1Polynomial> TSS1<P> {
     /// As [`recombine_out`](Self::recombine_out), but for the buffer.
     #[cfg(feature = "alloc")]
     pub fn recombine(shares: &[&[u8]], threshold: NonZeroU8) -> Result<SecretVec, TSS1Error> {
+        crate::service_gate::admit_sharing()?;
         let (used, secret_len) = check_recombine(shares, threshold)?;
         let mut secret = SecretVec::new(secret_len);
         in_wiped_frame::<WIPED_STACK_WORDS, _>(|| interpolate::<P>(used, &mut secret));

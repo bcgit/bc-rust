@@ -12,7 +12,8 @@
 pub enum SelfTestStatus {
     /// The self-test has not been run since the program started.
     NotRun = 0,
-    /// The self-test is being run for the first time.
+    /// The self-test is being run for the first time, or, for a pre-operational self-test, run
+    /// again.
     Running = 1,
     /// The last run of the self-test produced its known answer.
     Passed = 2,

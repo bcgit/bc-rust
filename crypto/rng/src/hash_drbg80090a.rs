@@ -129,12 +129,11 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     /// If the operating system's RNG fails. With the `fips` feature, also if the Hash_DRBG
     /// self-test (`self_test`) fails or has failed, or the module is in the FIPS 140-3 error
     /// state; see [`NewUninitialized::new_uninitialized`], which this calls.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate#the-fips-feature).
     pub fn new_from_os() -> Self {
+        // First, so that with the `fips` feature its gate is asked before any entropy is drawn.
+        let mut rng = Self::new_uninitialized();
         let mut seed = KeyMaterial512::new();
         do_hazardous_operations(&mut seed, |seed| {
             seed.set_key_type(KeyType::Seed).unwrap();
@@ -154,7 +153,6 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
         })
         .unwrap();
 
-        let mut rng = Self::new_uninitialized();
         let ss = seed.security_strength();
         rng.instantiate(false, seed, &KeyMaterial512::new(), "new_from_os".as_bytes(), ss).unwrap();
         rng
@@ -171,11 +169,8 @@ impl<H: HashDRBG80090AParams> NewUninitialized for HashDRBG80090A<H> {
     /// With the `fips` feature, if the Hash_DRBG self-test (`self_test`) fails or has failed, or
     /// the module is in the FIPS 140-3 error state. The first Hash_DRBG created runs the
     /// self-test if it has not run (see the crate docs).
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate#the-fips-feature).
     fn new_uninitialized() -> Self {
         #[cfg(feature = "fips")]
         crate::self_test::require_passed();
@@ -226,6 +221,13 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         personalization_string: &[u8],
         security_strength: SecurityStrength,
     ) -> Result<(), RNGError> {
+        // FIPS 140-3: no seed is taken in the error state, asked before any argument is looked
+        // at.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::Hash_DRBG,
+        );
+
         // Hash_DRBG Instantiate Process:
         // 1. seed_material = entropy_input || nonce || personalization_string.
         // 2. seed = Hash_df (seed_material, seedlen).
@@ -343,6 +345,13 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         seed: &K,
         additional_input: &[u8],
     ) -> Result<(), RNGError> {
+        // FIPS 140-3: no seed is taken in the error state, asked before any argument is looked
+        // at.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::Hash_DRBG,
+        );
+
         // Hash_DRBG Reseed Process:
         // 1. seed_material = 0x01 || V || entropy_input || additional_input.
         // 2. seed = Hash_df (seed_material, seedlen).

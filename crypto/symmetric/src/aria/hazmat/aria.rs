@@ -66,7 +66,12 @@ impl<P: ARIAParams> ARIAInternal<P> {
     /// Takes `&dyn KeyMaterialTrait` so the three constructors, whose `KeyMaterial<N>` capacities
     /// differ, can share one implementation. `allow_weak` skips the strength check and no
     /// other.
+    ///
+    /// With the `fips` cargo feature the FIPS 140-3 module-wide gate comes first, before any
+    /// check of the key: `SymmetricCipherError::SelfTestNotPassed` in the error state, or if
+    /// the software integrity test of a program built with it fails.
     fn validate(key: &dyn KeyMaterialTrait, allow_weak: bool) -> Result<(), SymmetricCipherError> {
+        crate::service_gate::admit_key()?;
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "ARIA requires a key of type KeyType::SymmetricCipherKey.",
@@ -95,8 +100,13 @@ impl<P: ARIAParams> ARIAInternal<P> {
     /// the `BlockPermutation` four-block batch; CBC encryption cannot, since its blocks
     /// are serially dependent.
     ///
-    /// Infallible: a constructed [`ARIAInternal`] is always usable and every input length is fixed.
+    /// Every input length is fixed, so there is no error to return.
+    ///
+    /// # Panics
+    /// With the `fips` cargo feature, once the module is in the FIPS 140-3 error state: data
+    /// output is inhibited in it, and ARIA has no self-test of its own to stop it sooner.
     pub fn encrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
+        crate::service_gate::assert_operational(P::ALG_NAME);
         let s = self.schedule.as_ref();
         rounds(blocks, P::ROUNDS, |i| ek(s, i));
     }
@@ -104,8 +114,10 @@ impl<P: ARIAParams> ARIAInternal<P> {
     /// Decrypts four independent blocks in place (Sec 2.3.2): "the same as the encryption process
     /// except that encryption round keys are replaced by decryption round keys", with Sec 2.2's
     /// `dk1 = ek{n+1}`, `dk{i} = A(ek{n+2-i})` for `i = 2 .. n`, and `dk{n+1} = ek1`, each derived
-    /// from the stored encryption keys as the round needs it. See [`ARIAInternal::encrypt_4blocks`].
+    /// from the stored encryption keys as the round needs it. See [`ARIAInternal::encrypt_4blocks`], for the panic
+    /// too.
     pub fn decrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
+        crate::service_gate::assert_operational(P::ALG_NAME);
         let s = self.schedule.as_ref();
         let n = P::ROUNDS;
         rounds(blocks, n, |i| -> RoundKey {
@@ -273,6 +285,9 @@ impl BlockPermutation<BLOCK_LEN> for ARIA128Internal {
     fn decrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
         ARIAInternal::decrypt_4blocks(self, blocks)
     }
+    fn assert_operational(&self) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
+    }
 }
 
 impl KeyExpansion<24> for ARIA192Internal {
@@ -304,6 +319,9 @@ impl BlockPermutation<BLOCK_LEN> for ARIA192Internal {
     fn decrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
         ARIAInternal::decrypt_4blocks(self, blocks)
     }
+    fn assert_operational(&self) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
+    }
 }
 
 impl KeyExpansion<32> for ARIA256Internal {
@@ -334,6 +352,9 @@ impl BlockPermutation<BLOCK_LEN> for ARIA256Internal {
     }
     fn decrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
         ARIAInternal::decrypt_4blocks(self, blocks)
+    }
+    fn assert_operational(&self) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
     }
 }
 

@@ -174,7 +174,24 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
     fn private_key_from_bytes(sk: &[u8; N_SK]) -> Option<Self::PrivateKey>;
 
     /// `pk(skX)` (RFC 9180 Section 4): the public key of `sk`.
+    ///
+    /// A group whose key generation is gated on a FIPS 140-3 self-test may panic here when that
+    /// self-test has not passed, as an infallible constructor does; [`DHKEM`] calls
+    /// [`require_self_test_passed`](Self::require_self_test_passed) first wherever it reaches
+    /// this from a function that returns a `Result`.
     fn pk(sk: &Self::PrivateKey) -> Self::PublicKey;
+
+    /// With the `fips` feature, asks the group's gate in the FIPS 140-3 module: `Ok` where it
+    /// admits, and otherwise `KEMError::SelfTestNotPassed`. For a group whose operations are a self-tested algorithm
+    /// it is `Ok` once that self-test has passed, after running it if it has not run. The
+    /// default, for a group with no self-test (X25519 and X448 here), is the module-wide gate:
+    /// `Ok` unless the module is in the error state or, in a program built with
+    /// `--cfg bouncycastle_fips_integrity`, its software integrity test fails. [`DHKEM`] calls
+    /// it first in every operation, before anything is drawn and before [`pk`](Self::pk), which
+    /// refuses only by panicking. Without the feature the default admits.
+    fn require_self_test_passed() -> Result<(), KEMError> {
+        crate::service_gate::admit_kem()
+    }
 
     /// Accepts or refuses a pair [`DHKEM::derive_key_pair`] has just derived, before it is
     /// returned; on an `Err`, `derive_key_pair` returns it, and `sk` must be left zeroized. The
@@ -203,6 +220,17 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
 
     /// `DeserializePublicKey(pkXm)` (RFC 9180 Section 7.1.1).
     fn deserialize_public_key(pkm: &[u8; N_PK]) -> Result<Self::PublicKey, KEMError>;
+}
+
+/// The error a DHKEM operation reports for a refusal of [`DHKEMParams::dh_into`]: a FIPS 140-3
+/// self-test refusal as itself, so that it does not read as a property of the inputs, and any
+/// other as `other`.
+pub(crate) fn dh_refusal(e: KeyAgreementError, other: KEMError) -> KEMError {
+    match e {
+        #[cfg(feature = "fips")]
+        KeyAgreementError::SelfTestNotPassed(status) => KEMError::SelfTestNotPassed(status),
+        _ => other,
+    }
 }
 
 /// The DHKEM of RFC 9180 Section 4.1 over the group `G`.
@@ -278,6 +306,8 @@ impl<
     /// * [`KEMError::RNGError`] if `rng`'s security strength is below the group's.
     /// * [`KEMError::InvalidPublicKey`] if `pk_r` fails the group's validation (RFC 9180 Section
     ///   7.1.4), such as an all-zero X25519 output.
+    /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
+    ///   passed ([`DHKEMParams::require_self_test_passed`]).
     pub fn encap_rng_out(
         pk_r: &G::PublicKey,
         rng: &mut dyn RNG,
@@ -287,6 +317,9 @@ impl<
         let () = Self::PARAMS_CHECK;
         enc.fill(0);
         shared_secret.zeroize();
+        // Before the strength check and the draw: a module that is not operational reports
+        // that, whatever the arguments.
+        G::require_self_test_passed()?;
         if rng.security_strength() < G::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
         }
@@ -299,8 +332,11 @@ impl<
             *enc = G::serialize_public_key(pk_e);
             Ok(())
         })?
-        .map_err(|_: KeyAgreementError| {
-            KEMError::InvalidPublicKey("The recipient's public key failed validation")
+        .map_err(|e: KeyAgreementError| {
+            dh_refusal(
+                e,
+                KEMError::InvalidPublicKey("The recipient's public key failed validation"),
+            )
         })?;
         // pkRm = SerializePublicKey(pkR); kem_context = concat(enc, pkRm)
         let pk_rm = G::serialize_public_key(pk_r);
@@ -326,13 +362,18 @@ impl<
     /// bytes written to it, always Nsecret.
     ///
     /// # Errors
-    /// [`KEMError::DecapsulationFailed`] if `enc` does not deserialize or the DH output fails the
-    /// group's validation.
+    /// * [`KEMError::DecapsulationFailed`] if `enc` does not deserialize or the DH output fails
+    ///   the group's validation.
+    /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
+    ///   passed ([`DHKEMParams::require_self_test_passed`]).
     pub fn decap_out(
         enc: &[u8; N_PK],
         sk_r: &G::PrivateKey,
         shared_secret: &mut KeyMaterial<N_SECRET>,
     ) -> Result<usize, KEMError> {
+        shared_secret.zeroize();
+        // Before pk(skR), which refuses only by panicking.
+        G::require_self_test_passed()?;
         Self::decap_with_pk_out(enc, sk_r, &G::pk(sk_r), shared_secret)
     }
 
@@ -351,11 +392,15 @@ impl<
     ) -> Result<usize, KEMError> {
         let () = Self::PARAMS_CHECK;
         shared_secret.zeroize();
+        // Before `enc` is looked at: a module that is not operational reports that, whatever
+        // the arguments.
+        G::require_self_test_passed()?;
         // pkE = DeserializePublicKey(enc)
         let pk_e = G::deserialize_public_key(enc).map_err(|_| KEMError::DecapsulationFailed)?;
         // dh = DH(skR, pkE)
         let mut dh = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_r, &pk_e, &mut dh).map_err(|_| KEMError::DecapsulationFailed)?;
+        G::dh_into(sk_r, &pk_e, &mut dh)
+            .map_err(|e| dh_refusal(e, KEMError::DecapsulationFailed))?;
         // pkRm = SerializePublicKey(pk(skR)); kem_context = concat(enc, pkRm)
         let pk_rm = G::serialize_public_key(pk_r);
         // shared_secret = ExtractAndExpand(dh, kem_context)
@@ -384,6 +429,8 @@ impl<
     /// * [`KEMError::RNGError`] if `rng`'s security strength is below the group's.
     /// * [`KEMError::InvalidPublicKey`] if `pk_r` fails the group's validation (RFC 9180 Section
     ///   7.1.4), or `sk_s` is a key the group's DH refuses.
+    /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
+    ///   passed ([`DHKEMParams::require_self_test_passed`]).
     pub fn auth_encap_rng_out(
         pk_r: &G::PublicKey,
         sk_s: &G::PrivateKey,
@@ -394,6 +441,8 @@ impl<
         let () = Self::PARAMS_CHECK;
         enc.fill(0);
         shared_secret.zeroize();
+        // Before the strength check, the DH and pk(skS), which refuses only by panicking.
+        G::require_self_test_passed()?;
         if rng.security_strength() < G::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
         }
@@ -401,9 +450,12 @@ impl<
         // The static DH is computed first, so that a refused pkR or skS is reported before an
         // ephemeral key is drawn and before `enc` is written.
         let mut dh_s = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_s, pk_r, &mut dh_s).map_err(|_| {
-            KEMError::InvalidPublicKey(
-                "The Diffie-Hellman of the sender's private key and the recipient's public key was refused",
+        G::dh_into(sk_s, pk_r, &mut dh_s).map_err(|e| {
+            dh_refusal(
+                e,
+                KEMError::InvalidPublicKey(
+                    "The Diffie-Hellman of the sender's private key and the recipient's public key was refused",
+                ),
             )
         })?;
         // skE, pkE = GenerateKeyPair(); skE stays in the group's frame and is dropped there.
@@ -414,8 +466,11 @@ impl<
             *enc = G::serialize_public_key(pk_e);
             Ok(())
         })?
-        .map_err(|_: KeyAgreementError| {
-            KEMError::InvalidPublicKey("The recipient's public key failed validation")
+        .map_err(|e: KeyAgreementError| {
+            dh_refusal(
+                e,
+                KEMError::InvalidPublicKey("The recipient's public key failed validation"),
+            )
         })?;
         // pkRm = SerializePublicKey(pkR); pkSm = SerializePublicKey(pk(skS))
         // kem_context = concat(enc, pkRm, pkSm)
@@ -437,12 +492,17 @@ impl<
     /// * [`KEMError::InvalidPublicKey`] if `pk_s` fails the group's validation (RFC 9180 Section
     ///   7.1.4: "in authenticated modes, the recipient MUST validate the sender's static public
     ///   key pkS").
+    /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
+    ///   passed ([`DHKEMParams::require_self_test_passed`]).
     pub fn auth_decap_out(
         enc: &[u8; N_PK],
         sk_r: &G::PrivateKey,
         pk_s: &G::PublicKey,
         shared_secret: &mut KeyMaterial<N_SECRET>,
     ) -> Result<usize, KEMError> {
+        shared_secret.zeroize();
+        // Before pk(skR), which refuses only by panicking.
+        G::require_self_test_passed()?;
         Self::auth_decap_with_pk_out(enc, sk_r, &G::pk(sk_r), pk_s, shared_secret)
     }
 
@@ -461,14 +521,19 @@ impl<
     ) -> Result<usize, KEMError> {
         let () = Self::PARAMS_CHECK;
         shared_secret.zeroize();
+        // Before `enc` is looked at: a module that is not operational reports that, whatever
+        // the arguments.
+        G::require_self_test_passed()?;
         // pkE = DeserializePublicKey(enc)
         let pk_e = G::deserialize_public_key(enc).map_err(|_| KEMError::DecapsulationFailed)?;
         // dh = concat(DH(skR, pkE), DH(skR, pkS))
         let mut dh_e = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_r, &pk_e, &mut dh_e).map_err(|_| KEMError::DecapsulationFailed)?;
+        G::dh_into(sk_r, &pk_e, &mut dh_e)
+            .map_err(|e| dh_refusal(e, KEMError::DecapsulationFailed))?;
         let mut dh_s = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_r, pk_s, &mut dh_s)
-            .map_err(|_| KEMError::InvalidPublicKey("The sender's public key failed validation"))?;
+        G::dh_into(sk_r, pk_s, &mut dh_s).map_err(|e| {
+            dh_refusal(e, KEMError::InvalidPublicKey("The sender's public key failed validation"))
+        })?;
         // pkRm = SerializePublicKey(pk(skR)); pkSm = SerializePublicKey(pkS)
         // kem_context = concat(enc, pkRm, pkSm)
         let pk_rm = G::serialize_public_key(pk_r);
@@ -492,11 +557,15 @@ impl<
     /// [`KEMError::KeyGenError`] if `ikm` does not meet those requirements, or, in the candidate
     /// form, if 256 candidates are all refused (the RFC's `DeriveKeyPairError`, whose likelihood
     /// "is negligibly small in all cases"); and the group's refusal of the derived pair
-    /// ([`DHKEMParams::accept_derived_pair`]).
+    /// ([`DHKEMParams::accept_derived_pair`]). With the `fips` feature,
+    /// `KEMError::SelfTestNotPassed` if the group's self-test has not passed
+    /// ([`DHKEMParams::require_self_test_passed`]).
     pub fn derive_key_pair(
         ikm: &impl KeyMaterialTrait,
     ) -> Result<(G::PublicKey, G::PrivateKey), KEMError> {
         let () = Self::PARAMS_CHECK;
+        // Before pk(sk), which refuses only by panicking.
+        G::require_self_test_passed()?;
 
         if !(ikm.key_type() == KeyType::Seed || ikm.key_type() == KeyType::CryptographicRandom) {
             return Err(KEMError::KeyGenError(

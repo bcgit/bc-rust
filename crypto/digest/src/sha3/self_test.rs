@@ -119,6 +119,13 @@ const KAT: Kat = Kat {
 /// let digest = SHA3_256::hash(b"abc");
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        crate::integrity::require_passed()?;
+    }
     STATUS.run(|| kat_matches(&KAT))
 }
 
@@ -152,9 +159,12 @@ pub(crate) fn require_passed() {
 /// The status, never `Passed`, if the self-test has not passed.
 pub(crate) fn passed() -> Result<(), SelfTestStatus> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => crate::integrity::module_gate(),
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => crate::integrity::module_gate(),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(STATUS.get()),
         },

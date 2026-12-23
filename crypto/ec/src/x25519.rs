@@ -110,6 +110,29 @@
 //! eavesdroppers. An active attacker who can substitute public keys in transit can sit in the
 //! middle, so a protocol must authenticate them, for example by signing them.
 //!
+//! # The `fips` feature
+//!
+//! X25519 is not an approved service of the FIPS 140-3 module of `bouncycastle-fips` (SP 800-56A Rev. 3 does not include it) and
+//! has no self-test. It is inside the module's boundary all the same, so with the crate's
+//! off-by-default `fips` cargo feature it is behind the module-wide gate
+//! (`bouncycastle_digest::integrity::module_gate`): it does not run while the module is in the
+//! error state nor, in a program built with `--cfg bouncycastle_fips_integrity`, unless the
+//! software integrity test has passed, which the first call runs.
+//!
+//! * Key generation (`generate`, `generate_out`, `from_seed`, `from_seed_out`), `pub_key`, both
+//!   `create_agreement`s, and the DHKEM (`create_encapsulator`, `create_decapsulator`, every
+//!   encapsulation and decapsulation, `DHKEMParams::dh_into`) refuse with the
+//!   `SelfTestNotPassed` of their error type, before anything is drawn or checked.
+//! * What returns no `Result`, or is a step of a worker made earlier, panics: an agreement's
+//!   `agree_out`, with its output zeroized, a private key's `encode` and `encode_out`, and
+//!   `DHKEMParams::pk`. `bouncycastle_fips::power_on_self_tests()` at startup reports the
+//!   failure as an `Err` instead.
+//! * Decoding a private key, which computes the public key, refuses with a `KeyDecodingError`,
+//!   the one error it has, and `DHKEMParams::private_key_from_bytes` with `None`.
+//! * Decoding and encoding a public key are not gated, and `Debug` shows a private key's
+//!   identifier in every state of the module.
+//! * The HKDF-SHA256 forms and the DHKEM also go through HKDF's own self-test and gate.
+//!
 //! # Memory Usage
 //!
 //! There are no lookup tables and no heap allocation, and no state is held between calls other
@@ -327,6 +350,8 @@ pub(crate) fn keygen_out(
     sk: &mut X25519PrivateKey,
 ) -> Result<(), KeyAgreementError> {
     sk.clear();
+    // The module-wide gate of the `fips` feature, before the strength check and the draw.
+    crate::service_gate::admit_agreement()?;
     if rng.security_strength() < X25519::MAX_SECURITY_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
     }
@@ -373,6 +398,8 @@ pub(crate) fn keygen_from_seed_out(
     sk: &mut X25519PrivateKey,
 ) -> Result<(), KeyAgreementError> {
     sk.clear();
+    // The module-wide gate of the `fips` feature, before any check of the seed.
+    crate::service_gate::admit_agreement()?;
     if seed.key_type() == KeyType::Zeroized {
         return Err(KeyMaterialError::ActingOnZeroizedKey.into());
     }
@@ -451,6 +478,9 @@ impl KeyAgreement<X25519PublicKey, SS_LEN> for X25519Agreement<'_> {
         ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KeyAgreementError> {
         ss.zeroize();
+        // With the `fips` feature, a worker that exists when the module enters the error state
+        // stops here, with `ss` zeroized: a panic, as ECC CDH's workers refuse.
+        crate::service_gate::assert_operational(X25519::ALG_NAME);
         // `K` is computed into this frame's one Secret, which is wiped when it drops; the field
         // elements of the ladder and the inversion below it wipe themselves the same way.
         let mut k = Secret::<[u8; SS_LEN]>::new();
@@ -478,6 +508,7 @@ impl AgreementKey<RawSharedSecret, SS_LEN> for X25519PrivateKey {
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
+        crate::service_gate::admit_agreement()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -555,6 +586,7 @@ impl<'p, 's, const LEN: usize> AgreementKey<KDFParams<'p, HKDFDescription<'s, SH
         &'k self,
         params: KDFParams<'p, HKDFDescription<'s, SHA256>, LEN>,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
+        crate::service_gate::admit_agreement()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -613,9 +645,18 @@ impl X25519PrivateKey {
     ///
     /// # Errors
     ///
-    /// [`KeyDecodingError`] if `bytes` is not 32 bytes.
+    /// [`KeyDecodingError`] if `bytes` is not 32 bytes, or, with the `fips` feature, if the
+    /// module is not operational; see [the `fips` feature](crate::x25519#the-fips-feature).
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
+        // The module-wide gate of the `fips` feature, before the length check: decoding
+        // computes the public key.
+        crate::service_gate::admit_decoding()?;
+        Self::fill_from_bytes(bytes, sk)
+    }
+
+    /// [`Self::from_bytes_out`] after its gate, into a key that is zeroized.
+    fn fill_from_bytes(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("An X25519 private key must be 32 bytes"));
         }
@@ -632,10 +673,15 @@ impl X25519PrivateKey {
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled
     /// ([`zeroized`](Self::zeroized)).
     pub fn pub_key(&self) -> Result<X25519PublicKey, KeyAgreementError> {
-        if !self.is_filled() {
-            return Err(KeyMaterialError::ActingOnZeroizedKey.into());
-        }
-        Ok(self.pk)
+        crate::service_gate::admit_agreement()?;
+        self.stored_pub_key().ok_or_else(|| KeyMaterialError::ActingOnZeroizedKey.into())
+    }
+
+    /// The stored public key, or `None` for a key that was never filled: [`pub_key`](Self::pub_key)
+    /// without the gate of the `fips` feature, for `Debug`, which shows the key's identifier in
+    /// every state of the module.
+    fn stored_pub_key(&self) -> Option<X25519PublicKey> {
+        self.is_filled().then_some(self.pk)
     }
 
     /// The key bytes, [`clamp`]ed, into `out`.
@@ -662,9 +708,9 @@ fn clamp(k: &mut [u8; SK_LEN]) {
 /// ([`bouncycastle_core::key_id::public_key_id`]); nothing of the private key.
 impl core::fmt::Debug for X25519PrivateKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.pub_key() {
-            Ok(pk) => fmt_private_key(f, "X25519PrivateKey", Some(&pk.encode())),
-            Err(_) => fmt_private_key(f, "X25519PrivateKey", None),
+        match self.stored_pub_key() {
+            Some(pk) => fmt_private_key(f, "X25519PrivateKey", Some(&pk.0)),
+            None => fmt_private_key(f, "X25519PrivateKey", None),
         }
     }
 }
@@ -676,13 +722,25 @@ impl core::fmt::Debug for X25519PrivateKey {
 impl PrivateKey<SK_LEN> for X25519PrivateKey {
     /// The clamped scalar as a plain array, the trait's contract; prefer `encode_out` into a
     /// buffer you own, since the array is moved out unwiped.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](self#the-fips-feature).
     fn encode(&self) -> [u8; SK_LEN] {
+        crate::service_gate::require(X25519::ALG_NAME);
         let mut out = [0u8; SK_LEN];
         self.clamped_into(&mut out);
         out
     }
 
+    /// The clamped scalar into `out`, which is zeroized first.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](self#the-fips-feature).
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
+        out.fill(0);
+        crate::service_gate::require(X25519::ALG_NAME);
         self.clamped_into(out);
         SK_LEN
     }
@@ -691,11 +749,14 @@ impl PrivateKey<SK_LEN> for X25519PrivateKey {
     ///
     /// # Errors
     ///
-    /// [`KeyDecodingError`] if `bytes` is not 32 bytes.
+    /// [`KeyDecodingError`] if `bytes` is not 32 bytes, or, with the `fips` feature, if the
+    /// module is not operational; see [the `fips` feature](crate::x25519#the-fips-feature).
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        // The gate of `from_bytes_out`, above the wiped frame.
+        crate::service_gate::admit_decoding()?;
         in_wiped_frame_scaled::<u64, 0, BY_VALUE_STACK_WORDS, _>(|| {
             let mut sk = Self::zeroized();
-            Self::from_bytes_out(bytes, &mut sk)?;
+            Self::fill_from_bytes(bytes, &mut sk)?;
             Ok(sk)
         })
     }
@@ -1111,7 +1172,9 @@ impl DHKEMParams<PK_LEN, SK_LEN, SS_LEN> for X25519 {
         // keygen_out fails only through the RNG.
         keygen_out(rng, &mut sk).map_err(|e| match e {
             KeyAgreementError::RNGError(e) => KEMError::RNGError(e),
-            _ => KEMError::GenericError("X25519 key generation failed"),
+            e => {
+                crate::dhkem::dh_refusal(e, KEMError::GenericError("X25519 key generation failed"))
+            }
         })?;
         let pk = sk.pk;
         Ok(f(&pk, &sk))
@@ -1119,8 +1182,10 @@ impl DHKEMParams<PK_LEN, SK_LEN, SS_LEN> for X25519 {
 
     const DERIVE_KEY_PAIR: DeriveKeyPairForm = DeriveKeyPairForm::Expand;
 
-    // Every 32 bytes are an X25519 private key (RFC 7748 Section 5), so this is never `None`.
+    // Every 32 bytes are an X25519 private key (RFC 7748 Section 5), so this is `None` only
+    // where the module-wide gate of the `fips` feature refuses: it computes the public key.
     fn private_key_from_bytes(sk: &[u8; SK_LEN]) -> Option<X25519PrivateKey> {
+        crate::service_gate::admit_decoding().ok()?;
         let mut key = X25519PrivateKey { k: Secret::new(), pk: X25519PublicKey([0; PK_LEN]) };
         *key.k = *sk;
         key.pk = scalar_mult_base(&key.k);
@@ -1129,7 +1194,14 @@ impl DHKEMParams<PK_LEN, SK_LEN, SS_LEN> for X25519 {
 
     /// The stored public key. For a key that was never filled that is the all-zero key, not a
     /// public key of `sk`; `dh_into` is what refuses such a key.
+    ///
+    /// # Panics
+    /// With the `fips` feature, unless the FIPS 140-3 module is operational, as an infallible constructor
+    /// refuses; [`DHKEM`] calls [`require_self_test_passed`](DHKEMParams::require_self_test_passed)
+    /// first, and so reports the refusal as an error; see
+    /// [the `fips` feature](self#the-fips-feature).
     fn pk(sk: &X25519PrivateKey) -> X25519PublicKey {
+        crate::service_gate::require(X25519::ALG_NAME);
         sk.pk
     }
 
@@ -1138,6 +1210,11 @@ impl DHKEMParams<PK_LEN, SK_LEN, SS_LEN> for X25519 {
         pk: &X25519PublicKey,
         out: &mut Secret<[u8; SS_LEN]>,
     ) -> Result<(), KeyAgreementError> {
+        // The module-wide gate of the `fips` feature, before any check of the key.
+        if let Err(e) = crate::service_gate::admit_agreement() {
+            zeroize_in_place(&mut **out);
+            return Err(e);
+        }
         // The group functions are reachable without a key's role (`DHKEM::decap_out`), so the
         // key that has not been filled is refused here as its roles refuse it.
         if !sk.is_filled() {
@@ -1204,6 +1281,7 @@ impl KEMEncapsulator<PK_LEN, DHKEM_SS_LEN> for X25519Encapsulator<'_> {
     ) -> Result<usize, KEMError> {
         ct.fill(0);
         ss.zeroize();
+        // The DHKEM asks the gate of the `fips` feature first.
         X25519DHKEM::encap_rng_out(self.pk, rng, ct, ss)
     }
 }
@@ -1214,6 +1292,7 @@ impl EncapsulatingKey<(), PK_LEN, DHKEM_SS_LEN> for X25519PublicKey {
     type Encapsulator<'k> = X25519Encapsulator<'k>;
 
     fn create_encapsulator<'k>(&'k self, _params: ()) -> Result<X25519Encapsulator<'k>, KEMError> {
+        crate::service_gate::admit_kem()?;
         Ok(X25519Encapsulator { pk: self })
     }
 }
@@ -1237,6 +1316,7 @@ impl AuthEncapsulatingKey<PK_LEN, DHKEM_SS_LEN> for X25519PublicKey {
     ) -> Result<usize, KEMError> {
         enc.fill(0);
         ss.zeroize();
+        crate::service_gate::admit_kem()?;
         if !sk_s.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -1261,6 +1341,7 @@ impl AuthDecapsulatingKey<PK_LEN, DHKEM_SS_LEN> for X25519PrivateKey {
         ss: &mut KeyMaterial<DHKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
         ss.zeroize();
+        crate::service_gate::admit_kem()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -1291,6 +1372,7 @@ impl KEMDecapsulator<PK_LEN, DHKEM_SS_LEN> for X25519Decapsulator<'_> {
         ss: &mut KeyMaterial<DHKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
         ss.zeroize();
+        // The DHKEM asks the gate of the `fips` feature first.
         X25519DHKEM::decap_out(ct, self.sk, ss)
     }
 }
@@ -1301,6 +1383,7 @@ impl DecapsulatingKey<(), PK_LEN, DHKEM_SS_LEN> for X25519PrivateKey {
     type Decapsulator<'k> = X25519Decapsulator<'k>;
 
     fn create_decapsulator<'k>(&'k self, _params: ()) -> Result<X25519Decapsulator<'k>, KEMError> {
+        crate::service_gate::admit_kem()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }

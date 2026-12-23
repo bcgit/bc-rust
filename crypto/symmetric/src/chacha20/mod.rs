@@ -97,6 +97,17 @@
 //!   plaintexts is revealed.
 //! - ChaCha20 provides no authentication: flipping a ciphertext bit flips the same plaintext bit.
 //!   Use ChaCha20-Poly1305 unless the ciphertext is authenticated by other means.
+//!
+//! # The `fips` feature
+//!
+//! ChaCha20 is not a FIPS-approved algorithm and has no self-test. It is a service of the FIPS
+//! 140-3 module all the same, so with the crate's off-by-default `fips` cargo feature it is
+//! behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`):
+//! [`ChaCha20Key`]'s constructors return `SymmetricCipherError::SelfTestNotPassed`, before any
+//! check of the key, in the error state, and in a program built with
+//! `--cfg bouncycastle_fips_integrity` unless its software integrity test passes. A key or
+//! cipher that exists when the module enters the error state panics before it generates
+//! keystream or uses what an earlier call left: data output is inhibited in that state.
 
 pub mod hazmat;
 
@@ -110,7 +121,7 @@ use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, KeyStrength, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
-use bouncycastle_core::traits::{RNG, RNGExt};
+use bouncycastle_core::traits::{Algorithm, RNG, RNGExt};
 use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use hazmat::{ChaCha20KeyState, ChaCha20KeyStream};
 
@@ -173,7 +184,14 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Key {
     ///   if the key is not a `SymmetricCipherKey`.
     /// * [`KeyMaterialError::SecurityStrength`](bouncycastle_core::errors::KeyMaterialError::SecurityStrength)
     ///   if the key carries a strength below 256 bits.
+    /// * With the `fips` cargo feature, `SymmetricCipherError::SelfTestNotPassed`, before any
+    ///   check of the key, if the module is in the FIPS 140-3 error state or the software
+    ///   integrity test of a program built with it fails; see
+    ///   [the module docs](crate::chacha20#the-fips-feature).
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: ChaCha20 has no self-test, so its key passes the module-wide gate, before
+        // any check of the key and above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::from_key_material_unwiped(key, false))
     }
 
@@ -182,6 +200,9 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Key {
     fn from_key_material_allow_weak(
         key: &KeyMaterial<KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: ChaCha20 has no self-test, so its key passes the module-wide gate, before
+        // any check of the key and above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::from_key_material_unwiped(key, true))
     }
 }
@@ -190,7 +211,9 @@ impl ChaCha20Key {
     /// The construction without its wipe, which leaves the key's words in its frames: for a
     /// caller that runs it in a wiped frame of its own, of [`KEY_WIPED_STACK_WORDS`], as
     /// [`FromKeyMaterial`]'s two constructors here and the ChaCha20-Poly1305 key's do.
-    /// `allow_weak` skips the strength check and no other.
+    /// `allow_weak` skips the strength check and no other. The caller asks the module-wide
+    /// gate of the `fips` feature first (`service_gate::admit_key`), above its frame: nothing
+    /// here does.
     pub(crate) fn from_key_material_unwiped(
         key: &KeyMaterial<KEY_LEN>,
         allow_weak: bool,
@@ -215,6 +238,8 @@ impl SymmetricEncryptionKey<KEY_LEN, NONCE_LEN, 0> for ChaCha20Key {
         &'k self,
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        // FIPS 140-3: before the draw.
+        crate::service_gate::assert_operational(ChaCha20KeyStream::ALG_NAME);
         let nonce = rng.next_array::<NONCE_LEN>()?;
         Ok((nonce, stream_cipher_over(ChaCha20KeyStream::start_at(&self.state, &nonce, 0))))
     }

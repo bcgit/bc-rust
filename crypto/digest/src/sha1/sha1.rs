@@ -187,11 +187,8 @@ impl SHA1 {
     /// With the `fips` feature, if the SHA-1 self-test (`sha1::self_test`) fails or has failed,
     /// or the module is in the FIPS 140-3 error state. The first SHA-1 hash runs the self-test
     /// if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha1#the-fips-feature).
     pub fn new() -> Self {
         // FIPS 140-3 IG 10.3.A: no SHA-1 hash before the SHA-1 self-test has passed. Every hash
         // is made here (`Default` and the one-shots call it) or in `from_suspended`.

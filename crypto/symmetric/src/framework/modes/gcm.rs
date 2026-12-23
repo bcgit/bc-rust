@@ -254,6 +254,8 @@ where
     const ALG_NAME: &'static str = P::GCM_ALG_NAME;
 
     fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
+        // FIPS 140-3: the hash subkey is a block enciphered, over whatever permutation.
+        perm.assert_operational();
         GCMKeyState::new(perm)
     }
 }
@@ -272,6 +274,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; GCM_NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)
     }
 
@@ -279,6 +284,9 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce)
     }
 }
@@ -297,6 +305,9 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         GCMWorker::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce)
     }
 }
@@ -312,6 +323,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; GCM_NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         let nonce = crate::modes::iv::random_iv::<GCM_NONCE_LEN>(rng)?;
         let (written, tag) = Self::encrypt_detached_inplace_nonce(state, &nonce, aad, buf)?;
         Ok((nonce, written, tag))
@@ -323,6 +337,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
             let mut enc = GCMWorker::<P, Encrypting, TAG_LEN>::setup_from_state(state, *nonce);
             enc.absorb_aad_unwiped(aad)?;
@@ -344,6 +361,9 @@ where
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         let result = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
             let mut dec = GCMWorker::<P, Decrypting, TAG_LEN>::setup_from_state(state, *nonce);
             dec.absorb_aad_unwiped(aad)?;
@@ -390,6 +410,16 @@ impl<P: PartialEq> PartialEq for GCMKeyState<P> {
 impl<P: Eq> Eq for GCMKeyState<P> {}
 
 impl<P> GCMKeyState<P> {
+    /// The permutation's `BlockPermutation::assert_operational`, for [`GCM`]'s and
+    /// [`GMAC`](super::GMAC)'s mode impls, which make a worker over this state.
+    #[inline]
+    pub(in crate::framework::modes) fn assert_operational(&self)
+    where
+        P: BlockPermutation<16>,
+    {
+        self.perm.assert_operational();
+    }
+
     /// Derives `H` from `perm`.
     pub(in crate::framework::modes) fn new(perm: P) -> Self
     where
@@ -460,6 +490,13 @@ where
         };
     }
 
+    /// The permutation's `BlockPermutation::assert_operational`: the first statement of every
+    /// step that takes in or gives out data.
+    #[inline]
+    fn assert_operational(&self) {
+        self.ctr.keystream().assert_operational();
+    }
+
     /// Algorithm 4 steps 2 and 3, over a key state that already holds step 1's `H`, which the
     /// worker borrows for `'k`. Nothing here depends on the key: the first block call is the
     /// first of the key stream, or the tag's.
@@ -491,6 +528,8 @@ where
         &mut self,
         aad: &[u8],
     ) -> Result<(), SymmetricCipherError> {
+        // Ahead of the shortcut: a step that only buffers stops too.
+        self.assert_operational();
         // Bytes that only wait for the rest of their block are multiplied by nothing.
         if self.ghash.only_buffers(aad.len()) {
             return self.absorb_aad_unwiped(aad);
@@ -575,7 +614,7 @@ where
     fn tag_block(&mut self, token: &FinishToken, out: &mut Secret<[u8; 16]>) {
         // A permutation that has stopped (a FIPS module in its error state) is asked here, so
         // neither direction releases a tag or a verdict.
-        self.ctr.keystream().assert_operational();
+        self.assert_operational();
         self.ghash.pad_to_block();
         let aad_bits = self.aad_len * 8;
         let data_bits = self.data_len * 8;
@@ -675,6 +714,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.assert_operational();
         ciphertext.fill(0);
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
@@ -806,6 +846,7 @@ where
         tag: &[u8; TAG_LEN],
         plaintext: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.assert_operational();
         plaintext.fill(0);
         if self.aad_len != 0 {
             return Err(SymmetricCipherError::StateError(
@@ -859,6 +900,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.assert_operational();
         plaintext.fill(0);
         let release = self.do_decrypt_out_len(ciphertext.len());
         if plaintext.len() < release {
@@ -913,6 +955,7 @@ where
         token: &FinishToken,
         out: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.assert_operational();
         out.fill(0);
         if self.tail_len < TAG_LEN {
             return Err(SymmetricCipherError::DecryptionFailed);
@@ -948,6 +991,8 @@ where
         tag: &[u8; TAG_LEN],
         plaintext: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        // Asked here because a message over the limit returns before the permutation is.
+        self.assert_operational();
         plaintext.fill(0);
         let n = self.tail_len;
         self.accepts_data(n)?;
@@ -1595,5 +1640,90 @@ mod tests {
         assert_eq!(dec.do_decrypt_out(&stream[16..], &mut out).unwrap(), 16);
         assert_eq!(out, plaintext[..16]);
         assert!(dec.do_decrypt_final().is_ok());
+    }
+
+    /// A decryptor at the data limit that holds bytes back answers its detached final with
+    /// `DataLimitExceeded` before it reaches the permutation, so the final asks the
+    /// permutation's `assert_operational` first: over one that has stopped it panics.
+    #[test]
+    fn the_detached_final_of_a_stopped_decryptor_at_the_limit_asks_first() {
+        extern crate std;
+        use core::sync::atomic::{AtomicBool, Ordering};
+        use std::string::String;
+
+        static STOPPED: AtomicBool = AtomicBool::new(false);
+        const HOOK_PANIC: &str = "StoppedToy: assert_operational after stop";
+
+        /// [`Toy`], whose `assert_operational` panics once `STOPPED` is set.
+        #[derive(Clone)]
+        struct StoppedToy(Toy);
+        impl Algorithm for StoppedToy {
+            const ALG_NAME: &'static str = "StoppedToy";
+            const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
+        }
+        impl ModeNames for StoppedToy {
+            const CBC_ALG_NAME: &'static str = "StoppedToy_CBC";
+            const CCM_ALG_NAME: &'static str = "StoppedToy_CCM";
+            const CFB_ALG_NAME: &'static str = "StoppedToy_CFB";
+            const CFB8_ALG_NAME: &'static str = "StoppedToy_CFB8";
+            const CMAC_ALG_NAME: &'static str = "StoppedToy_CMAC";
+            const CTR_ALG_NAME: &'static str = "StoppedToy_CTR";
+            const ECB_ALG_NAME: &'static str = "StoppedToy_ECB";
+            const GCM_ALG_NAME: &'static str = "StoppedToy_GCM";
+            const GMAC_ALG_NAME: &'static str = "StoppedToy_GMAC";
+            const OFB_ALG_NAME: &'static str = "StoppedToy_OFB";
+        }
+        impl BlockPermutation<16> for StoppedToy {
+            fn encrypt_block(&self, block: &mut [u8; 16]) {
+                self.0.encrypt_block(block)
+            }
+            fn decrypt_block(&self, block: &mut [u8; 16]) {
+                self.0.decrypt_block(block)
+            }
+            fn encrypt_2blocks(&self, blocks: &mut [[u8; 16]; 2]) {
+                self.0.encrypt_2blocks(blocks)
+            }
+            fn decrypt_2blocks(&self, blocks: &mut [[u8; 16]; 2]) {
+                self.0.decrypt_2blocks(blocks)
+            }
+            fn encrypt_4blocks(&self, blocks: &mut [[u8; 16]; 4]) {
+                self.0.encrypt_4blocks(blocks)
+            }
+            fn decrypt_4blocks(&self, blocks: &mut [[u8; 16]; 4]) {
+                self.0.decrypt_4blocks(blocks)
+            }
+            fn assert_operational(&self) {
+                assert!(!STOPPED.load(Ordering::SeqCst), "{HOOK_PANIC}");
+            }
+        }
+
+        let state = <GCM<16> as Mode<StoppedToy>>::key_state(
+            StoppedToy(Toy::new(&toy_key()).unwrap()),
+            SecurityStrength::_128bit,
+        );
+        let at_the_limit = || {
+            let mut dec =
+                GCMWorker::<'_, StoppedToy, Decrypting, 16>::setup_from_state(&state, [0x24; 12]);
+            assert_eq!(dec.do_decrypt_out(&[0x70; 3], &mut [0u8; 3]), Ok(0));
+            dec.data_len = MAX_DATA_LEN;
+            dec
+        };
+        // While the permutation runs, the limit is what the final answers with.
+        let mut out = [0xEEu8; 16];
+        assert_eq!(
+            at_the_limit().do_decrypt_final_detached_out(&[0u8; 16], &mut out),
+            Err(SymmetricCipherError::DataLimitExceeded)
+        );
+        assert_eq!(out, [0u8; 16]);
+
+        let dec = at_the_limit();
+        STOPPED.store(true, Ordering::SeqCst);
+        let mut out = [0xEEu8; 16];
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            dec.do_decrypt_final_detached_out(&[0u8; 16], &mut out)
+        }))
+        .expect_err("the final of a stopped decryptor panics");
+        assert_eq!(payload.downcast_ref::<String>().map(String::as_str), Some(HOOK_PANIC));
+        assert_eq!(out, [0xEE; 16], "nothing was written");
     }
 }

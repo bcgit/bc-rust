@@ -180,6 +180,25 @@ pub(crate) fn key_object<K: FromKeyMaterial<KEY_LEN>, const KEY_LEN: usize>(
     }
 }
 
+/// In the approved-mode CLI, refuses a GCM IV the caller supplied for `service`, an encryption or
+/// a GMAC generation, before any input is read; decryption and GMAC verification still take one.
+/// IG C.H accepts only IVs the module constructs: "The methods presented in this IG apply to the
+/// module's generation of an IV parameter for the AES GCM encryption. When an IV is used for
+/// decryption, the responsibility for the IV generation lies with the party that performs the AES
+/// GCM encryption therefore none of the SP 800-38D requirements and none of the Scenarios presented
+/// in this Guidance are applicable to the module performing the decryption." (Additional Comment
+/// 7). Without `--iv` the IV is drawn from the DRBG, its Scenario 2: "The IV may be generated
+/// internally at its entirety randomly".
+#[cfg(bc_approved_only)]
+pub(crate) fn refuse_caller_iv(supplied: bool, service: &str) -> Result<(), CliError> {
+    if supplied {
+        return Err(CliError::Error(format!(
+            "{service} in approved mode generates its own IV (FIPS 140-3 IG C.H); `--iv` and `--iv-file` are for decryption and verification only."
+        )));
+    }
+    Ok(())
+}
+
 /// Loads `--iv-file` (raw bytes; hex with `--hex-input`) or `--iv` (hex); the file wins if
 /// both are given, as for `--key-file`. `None` when neither is given, which selects the
 /// generated, in-band IV. The IV must be exactly `INIT_DATA_LEN` bytes.

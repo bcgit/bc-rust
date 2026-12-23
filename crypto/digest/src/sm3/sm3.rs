@@ -1,4 +1,6 @@
+use super::SM3_NAME;
 use crate::padding::{USIZE_PAD, UsizePad, field};
+use crate::service_gate;
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::traits::{FinishToken, Hash, HashOneShot, Suspendable};
 use bouncycastle_utils::stack_wipe::wipe_stack_below;
@@ -117,7 +119,15 @@ const _: () = assert!(
 
 impl SM3 {
     /// Creates a new SM3 instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state, or, in a program
+    /// built with `--cfg bouncycastle_fips_integrity`, if its software integrity test fails:
+    /// SM3 has no self-test of its own and passes the module-wide gate (`module_gate` in
+    /// this crate's `integrity` module). `bouncycastle_fips::power_on_self_tests()` at startup
+    /// reports either as an `Err` instead.
     pub fn new() -> Self {
+        service_gate::require(SM3_NAME);
         let mut v = Secret::<[u32; 8]>::new();
         v.copy_from_slice(&SM3_IV);
         Self { v, byte_count: 0, x_buf: Secret::new(), x_buf_off: 0, _pad: USIZE_PAD }
@@ -293,6 +303,7 @@ impl Hash for SM3 {
     }
 
     fn do_update(&mut self, block: &[u8]) {
+        service_gate::assert_operational(SM3_NAME);
         let len = block.len();
 
         // GB/T 32905-2016 s. 5.2: do_final_internal encodes l in a 64-bit field as
@@ -330,6 +341,7 @@ impl Hash for SM3 {
     }
 
     fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
+        service_gate::assert_operational(SM3_NAME);
         // A whole-byte message is the zero-partial-bits case of the general padding.
         self.do_final_internal(0, 0, output)
     }
@@ -345,8 +357,9 @@ impl Hash for SM3 {
         num_partial_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
-        // Cleared before the check, so that a refused call leaves nothing stale in the buffer.
+        // Cleared before the checks, so that a refused call leaves nothing stale in the buffer.
         output.fill(0);
+        service_gate::hash_operational()?;
         if num_partial_bits > 7 {
             return Err(HashError::InvalidLength("num_partial_bits must be in the range [0,7]"));
         }
@@ -371,6 +384,7 @@ pub const SUSPENDED_SM3_STATE_LEN: usize = 3 + 105;
 
 impl Suspendable<SUSPENDED_SM3_STATE_LEN> for SM3 {
     fn suspend(self) -> [u8; SUSPENDED_SM3_STATE_LEN] {
+        service_gate::assert_operational(SM3_NAME);
         let mut out_to_return = [0u8; SUSPENDED_SM3_STATE_LEN];
 
         // infallible: add_lib_ver returns a slice of exactly SUSPENDED_SM3_STATE_LEN - 3 = 105 bytes.
@@ -390,6 +404,8 @@ impl Suspendable<SUSPENDED_SM3_STATE_LEN> for SM3 {
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_SM3_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a hash, so it goes through the same gate as `new`, returning its refusal.
+        service_gate::admit_resumed()?;
         // check the version tag. At the moment, we have no not_before version to specify.
         // infallible: check_lib_ver returns a slice of exactly SUSPENDED_SM3_STATE_LEN - 3 = 105 bytes.
         let input: &[u8; 105] = check_lib_ver(&serialized_state, None)?.try_into().unwrap();

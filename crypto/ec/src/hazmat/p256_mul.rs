@@ -59,7 +59,11 @@ const TABLE_SIZE: usize = 1 << WIDTH;
 /// then gives away `k` modulo the small factors of that curve's order (the invalid-curve attack).
 /// The key-agreement layer validates the peer's key before calling this; see the crate's Security
 /// Considerations.
+///
+/// # Panics
+/// With the `fips` feature, if the FIPS 140-3 module is [not operational](super#the-fips-feature).
 pub fn multiply_point(k: &P256Scalar, q: &P256JacobianPoint) -> P256JacobianPoint {
+    crate::service_gate::require("P-256 scalar multiplication");
     debug_assert!(
         q.to_affine().is_none_or(|(x, y)| P256JacobianPoint::is_on_curve(&x, &y)),
         "Q is not on the curve"

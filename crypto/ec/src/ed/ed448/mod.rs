@@ -91,6 +91,29 @@
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
+//! # The `fips` feature
+//!
+//! FIPS 186-5 approves Ed448, but it has no FIPS 140-3 self-test here yet, so it is not an approved
+//! service of the module of `bouncycastle-fips`. It is inside the module's boundary all the
+//! same, so with the crate's off-by-default `fips` cargo feature it is behind the module-wide
+//! gate (`bouncycastle_digest::integrity::module_gate`): it does not run while the module is in
+//! the error state nor, in a program built with `--cfg bouncycastle_fips_integrity`, unless the
+//! software integrity test has passed, which the first call runs.
+//!
+//! * Key generation (`generate`, `generate_out`), `pub_key`, `keypair_consistency_check`, the
+//!   one-shot signing and verifying of both forms, `create_verifier_for`, and the pre-hash
+//!   form's `create_signer_deterministic` and `create_verifier` refuse with
+//!   `SignatureError::SelfTestNotPassed`, before anything is drawn or checked. Decoding a
+//!   private key, which runs SHAKE256 to derive the public key, refuses with a
+//!   `KeyDecodingError`, the one error it has.
+//! * What returns no `Result`, or is a step of a worker made earlier, panics: the updates and
+//!   finals of a signer or verifier, and a private key's `encode` and `encode_out`.
+//!   `bouncycastle_fips::power_on_self_tests()` at startup reports the failure as an `Err`
+//!   instead.
+//! * Decoding and encoding a public key are not gated, and `Debug` shows a private key's
+//!   identifier, which is not a hash, in every state of the module.
+//! * SHAKE256 keeps its own self-test and gate, which the first use runs.
+//!
 //! # Memory Usage
 //!
 //! The base-point tables are constants, about 18 kB of them, and nothing is allocated.

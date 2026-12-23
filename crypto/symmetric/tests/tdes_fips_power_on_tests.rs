@@ -33,7 +33,7 @@ fn material(key_type: KeyType) -> KeyMaterial<KEY_LEN> {
     KeyMaterial::from_bytes_as_type(&KEY3, key_type).unwrap()
 }
 
-/// Two-key TDEA is outside the gate: NIST CAVP TCBCMMT2.rsp, [DECRYPT] COUNT = 0.
+/// Two-key TDEA is outside the Triple-DES gate: NIST CAVP TCBCMMT2.rsp, [DECRYPT] COUNT = 0.
 fn assert_two_key_decrypts() {
     let material = KeyMaterial::<16>::from_bytes_as_type(
         &[
@@ -43,7 +43,7 @@ fn assert_two_key_decrypts() {
         KeyType::SymmetricCipherKey,
     )
     .unwrap();
-    let key = TDES2Key::<CBC<NoPadding>>::from_key_material(&material).expect("two-key is ungated");
+    let key = TDES2Key::<CBC<NoPadding>>::from_key_material(&material).expect("a two-key key");
     let iv = [0xf2, 0x9d, 0x4b, 0xa5, 0x17, 0x2f, 0xd2, 0x97];
     let ct = [0x1b, 0x38, 0x89, 0xc9, 0xdb, 0xe1, 0x0d, 0x03];
     assert_eq!(key.decrypt(&iv, &ct).unwrap(), [0x06, 0x11, 0xa4, 0x74, 0xfb, 0x09, 0x09, 0x78]);
@@ -74,7 +74,7 @@ fn assert_three_key_works() -> TDES3Key<CBC<PKCS7>> {
 
 #[test]
 fn keys_on_first_use_and_through_a_re_run() {
-    // Two-key TDEA is not gated, so using it does not run the self-test.
+    // Two-key TDEA passes the module-wide gate only, so using it does not run the self-test.
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
     assert_two_key_decrypts();
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);

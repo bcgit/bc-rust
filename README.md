@@ -53,8 +53,9 @@ rust code by placing:
 #![forbid(unsafe_code)]
 ```
 
-at the top of every sub-crate, with one exception: `bouncycastle-utils` holds the constant-time and secure-zeroization
-code that cannot be accomplished reliably within safe rust, jailed to two of its modules. We also avoid (except where
+at the top of every sub-crate, with two exceptions: `bouncycastle-utils` holds the constant-time and secure-zeroization
+code that cannot be accomplished reliably within safe rust, jailed to two of its modules, and `bouncycastle-fips-image`
+reads the running program's own loaded segments for the FIPS software integrity test, in its `program` module. We also avoid (except where
 absolutely necessary) third-party dependencies which could themselves introduce unsafe code.
 
 This gives maximum portability because our code will compile on any platform supported by the Rust compiler. It also

@@ -24,7 +24,7 @@
 
 use crate::curve::FILLED_STACK_WORDS;
 use crate::hazmat::sm2::SM2FieldElement;
-use crate::hazmat::sm2_comb::comb_multiply_base_point;
+use crate::hazmat::sm2_comb::comb_multiply_base_point_ungated;
 use crate::hazmat::sm2_scalar::SM2Scalar;
 use crate::hazmat::sm2_sec1;
 use crate::sm2::encryption_core::{self, KEY_WIPED_STACK_WORDS};
@@ -35,12 +35,11 @@ use alloc::{vec, vec::Vec};
 use bouncycastle_core::errors::{
     KeyDecodingError, KeyMaterialError, PublicKeyEncryptionError, RNGError,
 };
-use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
+use bouncycastle_core::key_id::fmt_private_key;
 #[cfg(feature = "alloc")]
 use bouncycastle_core::key_material::SecretVec;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{HashOneShot, PrivateKey, PublicKey, RNG};
-use bouncycastle_digest::sm3::SM3;
+use bouncycastle_core::traits::{PrivateKey, PublicKey, RNG};
 use bouncycastle_utils::nat;
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 use bouncycastle_utils::stack_wipe::{WipeStackBelowOnDrop, in_wiped_frame, wipe_stack_below};
@@ -102,6 +101,8 @@ impl SM2EncryptionPublicKey {
         rng: &mut dyn RNG,
         buf: &mut [u8],
     ) -> Result<([u8; C1_LEN], usize, [u8; C3_LEN]), PublicKeyEncryptionError> {
+        // The module-wide gate of the `fips` feature, before anything is looked at or drawn.
+        crate::service_gate::admit_encryption()?;
         let (c1, c3) = encryption_core::encrypt_detached_inplace(&self.x, &self.y, rng, buf)?;
         Ok((c1, buf.len(), c3))
     }
@@ -179,6 +180,7 @@ impl SM2EncryptionPublicKey {
         rng: &mut dyn RNG,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, PublicKeyEncryptionError> {
+        crate::service_gate::admit_encryption()?;
         // Before the allocation, which a length out of range could not be given.
         encryption_core::check_length(plaintext.len())?;
         let mut out = vec![0u8; self.encrypt_out_len(plaintext.len())];
@@ -195,6 +197,7 @@ impl SM2EncryptionPublicKey {
         out: &mut [u8],
     ) -> Result<usize, PublicKeyEncryptionError> {
         out.fill(0);
+        crate::service_gate::admit_encryption()?;
         encryption_core::check_length(plaintext.len())?;
         // Saturated only where no buffer is that long, and then refused as too small.
         let len = self.encrypt_out_len(plaintext.len());
@@ -282,6 +285,13 @@ impl SM2EncryptionPrivateKey {
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled
     /// ([`zeroized`](Self::zeroized)).
     pub fn pub_key(&self) -> Result<SM2EncryptionPublicKey, PublicKeyEncryptionError> {
+        crate::service_gate::admit_encryption()?;
+        self.pub_key_ungated()
+    }
+
+    /// [`pub_key`](Self::pub_key) without the gate of the `fips` feature, for `Debug`, which
+    /// shows the key's identifier in every state of the module.
+    fn pub_key_ungated(&self) -> Result<SM2EncryptionPublicKey, PublicKeyEncryptionError> {
         self.check_filled()?;
         let pk = public_key_in_own_frame(&self.d);
         wipe_stack_below::<KEY_WIPED_STACK_WORDS>();
@@ -308,6 +318,11 @@ impl SM2EncryptionPrivateKey {
         c3: &[u8; C3_LEN],
         buf: &mut [u8],
     ) -> Result<usize, PublicKeyEncryptionError> {
+        // The module-wide gate of the `fips` feature, before the key and the ciphertext.
+        if let Err(e) = crate::service_gate::admit_encryption() {
+            encryption_core::wipe(buf);
+            return Err(e);
+        }
         if let Err(e) = self.check_filled() {
             encryption_core::wipe(buf);
             return Err(e);
@@ -382,6 +397,7 @@ impl SM2EncryptionPrivateKey {
         order: Order,
         ciphertext: &[u8],
     ) -> Result<SecretVec, PublicKeyEncryptionError> {
+        crate::service_gate::admit_encryption()?;
         let mut out = SecretVec::new(self.decrypt_out_len(ciphertext.len()));
         let written = self.decrypt_ordered_out(order, ciphertext, &mut out)?;
         out.truncate(written);
@@ -395,6 +411,7 @@ impl SM2EncryptionPrivateKey {
         out: &mut [u8],
     ) -> Result<usize, PublicKeyEncryptionError> {
         out.fill(0);
+        crate::service_gate::admit_encryption()?;
         if ciphertext.len() <= OVERHEAD_LEN {
             return Err(PublicKeyEncryptionError::InvalidInputLength(
                 "an SM2 ciphertext is C1, C3 and at least one byte of C2",
@@ -414,28 +431,35 @@ impl SM2EncryptionPrivateKey {
     }
 }
 
-/// The key's type and an identifier of its public key, which is computed for it: the first 20
-/// bytes of SM3 over the public key's encoding. Nothing of the private key; a key never filled
-/// shows `no key`.
+/// The key's type and the identifier of its public key, which is computed for it
+/// ([`bouncycastle_core::key_id::public_key_id`] of its encoding). Nothing of the private key;
+/// a key never filled shows `no key`. No hash is run and no gate of the `fips` feature passed,
+/// so a key can be printed in every state of the FIPS 140-3 module.
 impl core::fmt::Debug for SM2EncryptionPrivateKey {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.pub_key() {
-            Ok(pk) => {
-                let mut id = [0u8; KEY_ID_LEN];
-                SM3::hash_out(&pk.encode(), &mut id);
-                fmt_private_key_with_id(f, "SM2EncryptionPrivateKey", Some(&id))
-            }
-            Err(_) => fmt_private_key_with_id(f, "SM2EncryptionPrivateKey", None),
-        }
+        let encoded = self.pub_key_ungated().ok().map(|pk| pk.encode());
+        fmt_private_key(f, "SM2EncryptionPrivateKey", encoded.as_ref().map(|e| e.as_slice()))
     }
 }
 
 impl PrivateKey<SK_LEN> for SM2EncryptionPrivateKey {
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::sm2#the-fips-feature).
     fn encode(&self) -> [u8; SK_LEN] {
+        crate::service_gate::require("SM2 encryption");
         self.d.to_be_bytes()
     }
 
+    /// `dB` into `out`, which is zeroized first.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::sm2#the-fips-feature).
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
+        out.fill(0);
+        crate::service_gate::require("SM2 encryption");
         *out = self.d.to_be_bytes();
         SK_LEN
     }
@@ -463,7 +487,9 @@ impl PrivateKey<SK_LEN> for SM2EncryptionPrivateKey {
 /// infinity, and the conversion that does not branch on it applies.
 #[inline]
 fn public_key(d: &SM2Scalar) -> SM2EncryptionPublicKey {
-    let mut point = comb_multiply_base_point(d);
+    // Without the gate of the `fips` feature: the callers that give the key out have passed it,
+    // and `Debug` shows only its identifier.
+    let mut point = comb_multiply_base_point_ungated(d);
     let (x, y) = point.affine_of_nonidentity();
     point.zeroize();
     SM2EncryptionPublicKey { x, y }
@@ -529,6 +555,8 @@ pub(crate) fn keygen_out(
     sk: &mut SM2EncryptionPrivateKey,
 ) -> Result<(), PublicKeyEncryptionError> {
     *sk = SM2EncryptionPrivateKey::zeroized();
+    // The module-wide gate of the `fips` feature, before the strength check and the draw.
+    crate::service_gate::admit_encryption()?;
     if rng.security_strength() < SecurityStrength::_128bit {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
     }

@@ -54,10 +54,19 @@ use bouncycastle::core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEnc
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::CCM;
 use bouncycastle::symmetric::modes::ModeNames;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 
 use crate::error::CliError;
 use crate::helpers;
 use crate::helpers::block_mode_helpers::{CipherDirection, key_object, load_key};
+
+/// The parser of `--tag-len`: Appendix A.1's tag lengths, in bytes, and no other. clap refuses
+/// any other value as a usage error before the command runs, and lists these in `-h`, so the
+/// approved-mode CLI's test of its options sees them.
+pub(crate) fn tag_len_parser() -> impl TypedValueParser<Value = usize> {
+    PossibleValuesParser::new(["4", "6", "8", "10", "12", "14", "16"])
+        .map(|len| len.parse::<usize>().expect("each possible value is a number"))
+}
 
 /// CCM under a `KEY_LEN`-byte key for the permutation `P`, at the nonce and tag lengths the
 /// flags select; `alg` names the cipher and key length in messages. See the module docs and the
@@ -173,7 +182,8 @@ where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     // Reject this before opening nonce/AAD files or waiting for stdin. Appendix A.1: "t is an
-    // element of {4, 6, 8, 10, 12, 14, 16}".
+    // element of {4, 6, 8, 10, 12, 14, 16}". `tag_len_parser` refuses any other value first;
+    // this keeps the dispatch below from reaching its `unreachable!` for any caller.
     if !matches!(tag_len, 4 | 6 | 8 | 10 | 12 | 14 | 16) {
         return Err(CliError::Error(format!(
             "--tag-len is {tag_len}; CCM requires one of 4, 6, 8, 10, 12, 14, 16 \

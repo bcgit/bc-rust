@@ -28,7 +28,11 @@ const TABLE_SIZE: usize = 1 << WIDTH;
 /// the same constant time, on whichever curve `y^2 = x^3 + ax + b'` it does lie on, and the result
 /// then gives away `k` modulo the small factors of that curve's order (the invalid-curve attack).
 /// The caller validates a peer's point before calling this.
+///
+/// # Panics
+/// With the `fips` feature, if the FIPS 140-3 module is [not operational](super#the-fips-feature).
 pub fn multiply_point(k: &SM2Scalar, q: &SM2JacobianPoint) -> SM2JacobianPoint {
+    crate::service_gate::require("SM2 curve scalar multiplication");
     debug_assert!(
         q.to_affine().is_none_or(|(x, y)| SM2JacobianPoint::is_on_curve(&x, &y)),
         "Q is not on the curve"

@@ -235,6 +235,13 @@ where
         };
     }
 
+    /// The permutation's `BlockPermutation::assert_operational`: the first statement of every
+    /// step of the public workers that takes in or gives out data.
+    #[inline]
+    fn assert_operational(&self) {
+        self.ctr.keystream().perm.assert_operational();
+    }
+
     /// From a key schedule that has already been expanded: the constructor a mode-bound key's
     /// in-place one-shots use, where the key was validated once at construction.
     ///
@@ -1272,6 +1279,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.0.ccm.assert_operational();
         ciphertext.fill(0);
         if plaintext.is_empty() {
             return Ok(0);
@@ -1312,6 +1320,7 @@ where
         &mut self,
         token: &FinishToken,
     ) -> Result<([u8; TAG_LEN], usize), SymmetricCipherError> {
+        self.0.ccm.assert_operational();
         Ok((self.finish(token)?, TAG_LEN))
     }
 
@@ -1343,6 +1352,7 @@ where
     /// [`do_encrypt_out`](SymmetricCipherEncryptor::do_encrypt_out), and
     /// [`SymmetricCipherError::GenericError`] if the total would exceed `AAD_LEN`.
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
+        self.0.ccm.assert_operational();
         self.0.do_update_aad(aad)
     }
 
@@ -1355,6 +1365,7 @@ where
         token: &FinishToken,
         ciphertext: &mut [u8; TAG_LEN],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        self.0.ccm.assert_operational();
         ciphertext.fill(0);
         Ok((0, self.finish(token)?))
     }
@@ -1492,6 +1503,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.inner.ccm.assert_operational();
         plaintext.fill(0);
         if ciphertext.is_empty() {
             return Ok(0);
@@ -1538,6 +1550,7 @@ where
         token: &FinishToken,
         out: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.inner.ccm.assert_operational();
         out.fill(0);
         // Tag bytes are only held once the whole payload has been released, so a full tag means
         // a full payload too; a short payload shows up here as no tag at all.
@@ -1574,6 +1587,7 @@ where
     /// As [`CCMPacketEncryptor::do_update_aad`](AEADCipherEncryptor::do_update_aad); the concatenation
     /// must match the encryptor's byte for byte or the tag check fails.
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
+        self.inner.ccm.assert_operational();
         self.inner.do_update_aad(aad)
     }
 
@@ -1591,6 +1605,7 @@ where
         tag: &[u8; TAG_LEN],
         plaintext: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.inner.ccm.assert_operational();
         plaintext.fill(0);
         if self.tag_len != 0 || self.inner.ccm.owed != 0 {
             return Err(SymmetricCipherError::DecryptionFailed);
@@ -1683,6 +1698,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.0.assert_operational();
         ciphertext.fill(0);
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
@@ -1704,6 +1720,7 @@ where
         &mut self,
         token: &FinishToken,
     ) -> Result<([u8; TAG_LEN], usize), SymmetricCipherError> {
+        self.0.assert_operational();
         let tag = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
             self.0.absorb_owed_header();
             self.0.finish_tag(token)
@@ -1722,6 +1739,7 @@ where
     P: BlockPermutation<16> + ModeNames,
 {
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
+        self.0.assert_operational();
         in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
             self.0.absorb_owed_header();
             self.0.do_update_aad(aad)
@@ -1733,6 +1751,7 @@ where
         token: &FinishToken,
         ciphertext: &mut [u8; TAG_LEN],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        self.0.assert_operational();
         ciphertext.fill(0);
         let tag = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
             self.0.absorb_owed_header();
@@ -1770,6 +1789,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.ccm.assert_operational();
         plaintext.fill(0);
         let take = ciphertext.len().min(self.ccm.owed);
         let rest = ciphertext.len() - take;
@@ -1801,6 +1821,7 @@ where
         token: &FinishToken,
         out: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.ccm.assert_operational();
         out.fill(0);
         if self.ccm.owed != 0 || self.tag_len != TAG_LEN {
             return Err(SymmetricCipherError::DecryptionFailed);
@@ -1824,6 +1845,7 @@ where
     P: BlockPermutation<16> + ModeNames,
 {
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
+        self.ccm.assert_operational();
         in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
             self.ccm.absorb_owed_header();
             self.ccm.do_update_aad(aad)
@@ -1837,6 +1859,7 @@ where
         tag: &[u8; TAG_LEN],
         plaintext: &mut [u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        self.ccm.assert_operational();
         plaintext.fill(0);
         if self.ccm.owed != 0 || self.tag_len != 0 {
             return Err(SymmetricCipherError::DecryptionFailed);
@@ -1884,6 +1907,9 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         let nonce = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::random_nonce(rng)?;
         Ok((nonce, Self::encrypt_init_nonce(state, &nonce, aad_len, payload_len)?))
     }
@@ -1894,6 +1920,9 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<Self::Encryptor<'k>, SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         Ok(CCMEncryptor(CCMWorker::from_perm_with_lengths_deferred(
             state, nonce, aad_len, payload_len,
         )?))
@@ -1916,6 +1945,9 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<Self::Decryptor<'k>, SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         Ok(CCMDecryptor {
             ccm: CCMWorker::from_perm_with_lengths_deferred(state, nonce, aad_len, payload_len)?,
             tag: [0u8; TAG_LEN],
@@ -1938,6 +1970,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         let nonce = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::random_nonce(rng)?;
         let (written, tag) = <Self as AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>>::encrypt_detached_inplace_nonce(state, &nonce, aad, buf)?;
         Ok((nonce, written, tag))
@@ -1949,6 +1984,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
             let mut ccm = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
                 state,
@@ -1977,6 +2015,9 @@ where
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         if buf.len() as u64 > Self::MAX_PAYLOAD_LEN {
             return Err(CCMWorker::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::payload_too_long());
         }
@@ -2049,6 +2090,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         CCMPacketEncryptor::from_perm(state, rng)
     }
 
@@ -2056,6 +2100,9 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; NONCE_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CCMPacketEncryptor::from_perm_nonce(state, nonce)
     }
 }
@@ -2078,6 +2125,9 @@ where
         P: 'k;
 
     fn decrypt_init<'k>(state: &'k Self::KeyState, nonce: &[u8; NONCE_LEN]) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CCMPacketDecryptor::from_perm(state, nonce)
     }
 }
@@ -2104,6 +2154,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         CCMPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::check_random_nonce();
         let nonce = random_iv::<NONCE_LEN>(rng)?;
         let (written, tag) = <Self as AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>>::encrypt_detached_inplace_nonce(state, &nonce, aad, buf)?;
@@ -2116,6 +2169,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         CCMAdapter::<P, Encrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::check_shape();
         if aad.len() > AAD_LEN {
             return Err(CCMAdapter::<P, Encrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::aad_too_long());
@@ -2154,6 +2210,9 @@ where
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         CCMAdapter::<P, Decrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::check_shape();
         let result = if aad.len() > AAD_LEN {
             Err(CCMAdapter::<P, Decrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::aad_too_long())

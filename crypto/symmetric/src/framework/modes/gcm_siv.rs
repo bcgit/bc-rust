@@ -194,6 +194,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; GCM_SIV_NONCE_LEN], usize, [u8; GCM_SIV_TAG_LEN]), SymmetricCipherError> {
+        state.perm.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         check_lengths(aad.len(), buf.len())?;
         let nonce = random_iv::<GCM_SIV_NONCE_LEN>(rng)?;
         let tag = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| encrypt(state, &nonce, aad, buf))?;
@@ -207,6 +210,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; GCM_SIV_TAG_LEN]), SymmetricCipherError> {
+        state.perm.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         let tag = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| encrypt(state, nonce, aad, buf))?;
         Ok((buf.len(), tag))
     }
@@ -225,6 +231,9 @@ where
         buf: &mut [u8],
         tag: &[u8; GCM_SIV_TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        state.perm.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         in_wiped_frame::<WIPED_STACK_WORDS, _>(|| decrypt(state, nonce, aad, buf, tag))?;
         Ok(buf.len())
     }

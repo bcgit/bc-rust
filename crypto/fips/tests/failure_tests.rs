@@ -1,13 +1,15 @@
 //! After a self-test failure: neither entry point runs anything or clears it, every call names
 //! the algorithm whose failure entered the error state, every self-tested algorithm reports
 //! `Failed`, and no SHA-1, SHA-2, SHA-3 or Ascon hash, no HMAC, KMAC, AES, three-key Triple-DES or
-//! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA or ECC CDH key pair is made. A
-//! failing
+//! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA or ECC CDH key pair is made. Nor
+//! is a service with no self-test, behind the module-wide gate: one of each crate's kinds is
+//! tried here, and each crate's `module_gate_fips_failure_tests` tries them all. A failing
 //! known-answer test enters the error state through `bouncycastle_core::fips`, as this test does
 //! directly, naming its algorithm.
 
 use bouncycastle_core::errors::{
-    KDFError, KeyAgreementError, MACError, SignatureError, SymmetricCipherError,
+    KDFError, KeyAgreementError, MACError, PublicKeyEncryptionError, SignatureError,
+    SymmetricCipherError,
 };
 use bouncycastle_core::fips::{enter_error_state, error_state};
 use bouncycastle_core::hazmat::FixedSeedRNG;
@@ -15,26 +17,40 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
 use bouncycastle_core::traits::{KDF, KeyPairGenerator};
+use bouncycastle_digest::blake3::BLAKE3;
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::{KMAC128Key, SHA3_256, SHAKE128};
+use bouncycastle_digest::sm3::SM3;
 use bouncycastle_digest::x963kdf::X963KDF_SHA256;
-use bouncycastle_ec::P256;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+use bouncycastle_ec::ed448::Ed448PrivateKey;
+use bouncycastle_ec::ed25519::Ed25519PrivateKey;
+use bouncycastle_ec::hazmat::p256_comb::comb_multiply_base_point;
+use bouncycastle_ec::hazmat::p256_keygen::public_point;
+use bouncycastle_ec::hazmat::p256_scalar::P256Scalar;
+use bouncycastle_ec::sm2::SM2PrivateKey;
+use bouncycastle_ec::sm2::encryption::SM2EncryptionPrivateKey;
+use bouncycastle_ec::x448::X448PrivateKey;
+use bouncycastle_ec::x25519::X25519PrivateKey;
+use bouncycastle_ec::{P256, Secp256K1};
 use bouncycastle_fips::{
     SELF_TESTED, SelfTestError, SelfTestStatus, SelfTestedAlgorithm, power_on_self_tests,
-    run_self_tests, self_test_status,
+    pre_operational_self_tests, run_self_tests, self_test_status,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256, AsconXOF128};
+use bouncycastle_symmetric::chacha20::ChaCha20Key;
+use bouncycastle_symmetric::modes::CTR;
 use bouncycastle_symmetric::modes::{CBC, GCM};
 use bouncycastle_symmetric::padding::PKCS7;
+use bouncycastle_symmetric::sm4::SM4Key;
 use bouncycastle_symmetric::tdes::{KEY_LEN, TDES3Key};
 
 #[test]
@@ -49,6 +65,7 @@ fn one_failure_stops_the_module_until_restart() {
     let expected = Err(SelfTestError::NotPassed(failed, SelfTestStatus::Failed));
     assert_eq!(run_self_tests(), expected);
     assert_eq!(power_on_self_tests(), expected);
+    assert_eq!(pre_operational_self_tests(), expected);
     assert_eq!(run_self_tests(), expected);
     assert!(SELF_TESTED.iter().all(|a| self_test_status(*a) == SelfTestStatus::Failed));
 
@@ -104,4 +121,29 @@ fn one_failure_stops_the_module_until_restart() {
         ECCDHPrivateKey::<P256>::generate(&mut rng).err(),
         Some(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+
+    // The services with no self-test, behind the module-wide gate.
+    assert!(std::panic::catch_unwind(SM3::new).is_err());
+    assert!(std::panic::catch_unwind(BLAKE3::new).is_err());
+    assert_eq!(SM4Key::<CTR>::from_key_material(&aes).err(), refused);
+    let chacha = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey)
+        .expect("a 32-byte symmetric cipher key");
+    assert_eq!(ChaCha20Key::from_key_material(&chacha).err(), refused);
+
+    let sig_refused = Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed));
+    let dh_refused = Some(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed));
+    assert_eq!(Ed25519PrivateKey::generate(&mut rng).err(), sig_refused);
+    assert_eq!(Ed448PrivateKey::generate(&mut rng).err(), sig_refused);
+    assert_eq!(SM2PrivateKey::generate(&mut rng).err(), sig_refused);
+    assert_eq!(ECDSAPrivateKey::<P256, SM3>::generate(&mut rng).err(), sig_refused);
+    assert_eq!(X25519PrivateKey::generate(&mut rng).err(), dh_refused);
+    assert_eq!(X448PrivateKey::generate(&mut rng).err(), dh_refused);
+    assert_eq!(ECCDHPrivateKey::<Secp256K1>::generate(&mut rng).err(), dh_refused);
+    assert_eq!(
+        SM2EncryptionPrivateKey::generate(&mut rng).err(),
+        Some(PublicKeyEncryptionError::SelfTestNotPassed(SelfTestStatus::Failed))
+    );
+    let one = P256Scalar::from_limbs([1, 0, 0, 0]);
+    assert!(std::panic::catch_unwind(|| comb_multiply_base_point(&one)).is_err());
+    assert!(std::panic::catch_unwind(|| public_point(&one)).is_err());
 }

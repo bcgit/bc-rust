@@ -55,6 +55,17 @@
 //!   so it cannot authenticate a second message, but nothing stops a second key being made from
 //!   the same bytes: that is the caller's to prevent, which is why the constructor is in
 //!   [`hazmat`].
+//!
+//! # The `fips` feature
+//!
+//! Poly1305 is not a FIPS-approved algorithm and has no self-test. It is a service of the FIPS
+//! 140-3 module all the same, so with the crate's off-by-default `fips` cargo feature it is
+//! behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`):
+//! [`hazmat::key_from_bytes`], which cannot return an error, panics in the error state, and in a
+//! program built with `--cfg bouncycastle_fips_integrity` unless its software integrity test
+//! passes; `bouncycastle_fips::power_on_self_tests()` at startup reports either as an `Err`
+//! instead. A worker that exists when the module enters the error state panics at its next
+//! update or final.
 
 pub mod hazmat;
 
@@ -200,14 +211,19 @@ pub struct Poly1305<Dir> {
     dir: PhantomData<Dir>,
 }
 
+/// The name the worker reports, and the FIPS 140-3 gate's refusals name.
+pub(crate) const ALG_NAME: &str = "Poly1305";
+
 impl<Dir> Algorithm for Poly1305<Dir> {
-    const ALG_NAME: &'static str = "Poly1305";
+    const ALG_NAME: &'static str = ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
 }
 
 impl<Dir> Poly1305<Dir> {
     /// A fresh message under `key`.
     fn from_key(key: Poly1305Key) -> Self {
+        // No FIPS 140-3 check here: one between a key's making and this move has the caller
+        // keep a copy of the key on its stack. `absorb` and `finalize` ask.
         Self {
             key,
             h: Secret::new(),
@@ -255,6 +271,8 @@ impl<Dir> Poly1305<Dir> {
     /// Both directions' `do_update`: a partial block left by an earlier call is topped up first,
     /// and is the only data that goes through the buffer apart from this call's own tail.
     fn absorb(&mut self, mut data: &[u8]) {
+        // FIPS 140-3: a worker made before the module entered the error state takes in nothing.
+        crate::service_gate::assert_operational(ALG_NAME);
         if self.buffered != 0 {
             let n = (BLOCK_LEN - self.buffered).min(data.len());
             self.buffer[self.buffered..self.buffered + n].copy_from_slice(&data[..n]);
@@ -278,6 +296,8 @@ impl<Dir> Poly1305<Dir> {
     /// Finishes this message and returns its full authentication tag: the body of both finals,
     /// whose token it takes.
     fn finalize(&mut self, _token: &FinishToken) -> [u8; TAG_LEN] {
+        // FIPS 140-3: nor does it give out, or compare, a tag.
+        crate::service_gate::assert_operational(ALG_NAME);
         if self.buffered != 0 {
             // The last, partial block: Sec 2.5.1's `| [0x01]` after its bytes, then zeros.
             // The bytes past `buffered` are already zero: the buffer is a fresh `Secret`

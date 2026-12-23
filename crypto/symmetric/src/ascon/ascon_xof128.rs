@@ -36,11 +36,8 @@ impl AsconXOF128 {
     /// covers Ascon-XOF128, fails or has failed, or the module is in the FIPS 140-3 error state.
     /// The first Ascon-Hash256, Ascon-XOF128 or Ascon-CXOF128 runs the self-test if it has not
     /// run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::ascon#the-fips-feature).
     pub fn new() -> Self {
         // Precomputed state after the initialization permutation
         // (SP 800-232 Table 12).
@@ -168,6 +165,8 @@ impl XOF for AsconXOF128 {
         partial_byte: u8,
         num_bits: usize,
     ) -> Result<Self::Squeezer, HashError> {
+        // FIPS 140-3: before the argument checks.
+        self.sponge.assert_operational();
         if num_bits > 7 {
             return Err(HashError::InvalidLength("num_bits must be in the range [0,7]"));
         }
@@ -205,6 +204,8 @@ const XOF128_STATE_TAG: u8 = 0x02;
 fn deserialize_sponge(
     serialized_state: [u8; SUSPENDED_ASCON_XOF128_STATE_LEN],
 ) -> Result<Sponge, SuspendableError> {
+    // FIPS 140-3: the gate first, then the format, as SHA-2 and SHA-3 resume.
+    Sponge::admit_resumed()?;
     // Infallible: check_lib_ver returns exactly 51 bytes after removing
     // the three-byte library-version prefix.
     let input: &[u8; SUSPENDED_ASCON_XOF128_STATE_LEN - 3] =

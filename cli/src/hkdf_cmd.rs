@@ -9,14 +9,18 @@ use bouncycastle::core::hazmat::do_hazardous_operations;
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::digest::hkdf;
 use bouncycastle::digest::hkdf::{HKDF, HKDFParams};
-use bouncycastle::digest::hkdf::{HKDF_RIPEMD160, HKDF_SHA256, HKDF_SHA384, HKDF_SHA512, HKDF_SM3};
+#[cfg(not(bc_approved_only))]
+use bouncycastle::digest::hkdf::{HKDF_RIPEMD160, HKDF_SM3};
+use bouncycastle::digest::hkdf::{HKDF_SHA256, HKDF_SHA384, HKDF_SHA512};
 
 #[allow(non_camel_case_types)]
 pub(crate) enum HKDFVariant {
     SHA256,
     SHA384,
     SHA512,
+    #[cfg(not(bc_approved_only))]
     SM3,
+    #[cfg(not(bc_approved_only))]
     RIPEMD160,
 }
 
@@ -67,7 +71,9 @@ pub(crate) fn hkdf_cmd(
         HKDFVariant::SHA256 => run(HKDF_SHA256::new(), &salt, &ikm, &info, len, &mut out_key),
         HKDFVariant::SHA384 => run(HKDF_SHA384::new(), &salt, &ikm, &info, len, &mut out_key),
         HKDFVariant::SHA512 => run(HKDF_SHA512::new(), &salt, &ikm, &info, len, &mut out_key),
+        #[cfg(not(bc_approved_only))]
         HKDFVariant::SM3 => run(HKDF_SM3::new(), &salt, &ikm, &info, len, &mut out_key),
+        #[cfg(not(bc_approved_only))]
         HKDFVariant::RIPEMD160 => run(HKDF_RIPEMD160::new(), &salt, &ikm, &info, len, &mut out_key),
     };
     if let Err(e) = result {

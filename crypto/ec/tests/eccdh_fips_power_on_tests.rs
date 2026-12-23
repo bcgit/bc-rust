@@ -1,5 +1,5 @@
-//! With the `fips` feature: ECC CDH outside the module (secp256k1, the DHKEM) never runs the ECC
-//! CDH self-test; the first use of ECC CDH in the module runs it, and is admitted once it has
+//! With the `fips` feature: ECC CDH outside the module (secp256k1) never runs the ECC CDH
+//! self-test; the first use of ECC CDH in the module runs it, and is admitted once it has
 //! passed; several threads using it first at once all wait for the one run; on-demand re-runs
 //! pass again while ECC CDH stays usable. One test in its own binary, as the self-test status is
 //! process-global.
@@ -16,17 +16,18 @@ use bouncycastle_core::traits::{KeyAgreement, KeyPairGenerator};
 use bouncycastle_ec::P256;
 use bouncycastle_ec::eccdh::{ECCDHPrivateKey, self_test, self_test_status};
 use eccdh_fips_common::{
-    assert_every_service_admitted, assert_outside_the_module_admitted, p256_peer, p256_sk, rng,
+    assert_every_service_admitted, assert_outside_the_module_admitted, assert_private_keys_encode,
+    p256_peer, p256_sk, rng,
 };
 use std::sync::Barrier;
 
 #[test]
 fn eccdh_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
-    // Outside the module, nothing runs the self-test: secp256k1, and the DHKEM, whose ephemeral
-    // P-256 pair is drawn outside the module.
+    // Outside the module, nothing runs the self-test: secp256k1 and the SM2 curve. Nor does
+    // encoding a decoded private key in the module, which is not gated.
     assert_outside_the_module_admitted();
-    assert!(EncapsulatingKey::<(), 65, 32>::encaps(&p256_peer(), &mut rng(), ()).is_ok());
+    assert_private_keys_encode();
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
 
     // First use, from several threads at once: one runs the self-test (the KAT calls the
@@ -43,7 +44,10 @@ fn eccdh_on_first_use_and_through_re_runs() {
         }
     });
     assert_eq!(error_state(), None);
+    // The DHKEM over P-256 among them: its encapsulation draws a pair that passes the pair-wise
+    // consistency test.
     assert_every_service_admitted();
+    assert!(EncapsulatingKey::<(), 65, 32>::encaps(&p256_peer(), &mut rng(), ()).is_ok());
 
     // A worker made before an on-demand re-run still agrees after it, and the same as the
     // one-shot.

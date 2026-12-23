@@ -1,0 +1,18 @@
+# The test program `tests/approved_mode_tests.rs` builds with and without `approved-only` and runs:
+# it powers on and prints the module info of the bouncycastle-fips it links. A workspace of its
+# own, so that the features it turns on never reach the tests of bouncycastle-fips itself.
+[package]
+name = "fips-approved-mode-consumer"
+version = "0.1.5"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[features]
+approved-only = ["bouncycastle-fips/approved-only"]
+
+[dependencies]
+bouncycastle-fips = { path = "../.." }
+
+[workspace]
+resolver = "3"

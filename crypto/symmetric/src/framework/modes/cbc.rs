@@ -172,6 +172,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; BLOCK_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -186,6 +189,9 @@ where
         state: &'k Self::KeyState,
         iv: &[u8; BLOCK_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -216,6 +222,9 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         PaddedBlockCipherDecryptor::from_inner(CBCWorker::from_perm(state, *init_data))
     }
 }
@@ -234,6 +243,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; BLOCK_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -248,6 +260,9 @@ where
         state: &'k Self::KeyState,
         iv: &[u8; BLOCK_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -272,6 +287,9 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CBCWorker::from_perm(state, *init_data)
     }
 }
@@ -407,6 +425,7 @@ where
         &mut self,
         blocks: &mut [[u8; BLOCK_LEN]],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         for block in blocks.iter_mut() {
             self.encrypt_one(block);
         }
@@ -429,6 +448,7 @@ where
         &mut self,
         blocks: &mut [[u8; BLOCK_LEN]],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         let len = blocks.len() * BLOCK_LEN;
         let (fours, rest) = blocks.as_chunks_mut::<4>();
         for four in fours.iter_mut() {

@@ -94,7 +94,8 @@ pub(crate) fn cxof128_cmd(
 /// convention `block_mode_cmd`/`stream_mode_cmd` use for their IV, so an encrypt and a decrypt
 /// compose in a pipeline with nothing but the key passed between them. A caller-supplied `nonce`
 /// overrides that and is kept out of the stream in both directions; it is there for known-answer
-/// vectors, and repeating one under a given key breaks Ascon-AEAD128 outright.
+/// vectors, and repeating one under a given key breaks Ascon-AEAD128 outright. The approved-mode
+/// CLI takes one for decryption only, and refuses it for encryption before any input is read.
 ///
 /// Both directions stream stdin in fixed-size chunks (no full-buffer slurp). Encryption emits
 /// ciphertext eagerly, before the tag is known; note that in the decryption direction, plaintext
@@ -112,6 +113,14 @@ pub(crate) fn aead128_cmd(
     decrypt: bool,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    #[cfg(bc_approved_only)]
+    if !decrypt && (nonce.is_some() || nonce_file.is_some()) {
+        // SP 800-232 Sec 4.3 R3: "Nonces shall be distinct for each encryption algorithm for a
+        // given key"; only a nonce the module draws from its DRBG is known to be.
+        return Err(CliError::Error(
+            "Ascon-AEAD128 encryption in approved mode generates its own nonce (SP 800-232 Sec 4.3 R3); `--nonce` and `--nonce-file` are for decryption only.".into(),
+        ));
+    }
     let key = load_aead_key(key, key_file)?;
     let nonce = load_nonce(nonce, nonce_file)?;
     let aad_bytes = match (aad_file, aad) {

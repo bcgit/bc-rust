@@ -22,7 +22,17 @@ const FULL_COMB: usize = D * WIDTH;
 const TABLE_SIZE: usize = 1 << WIDTH;
 
 /// `[k]G`, branch-free in `k`.
+///
+/// # Panics
+/// With the `fips` feature, if the FIPS 140-3 module is [not operational](super#the-fips-feature).
 pub fn comb_multiply_base_point(k: &Bp384r1Scalar) -> Bp384r1JacobianPoint {
+    crate::service_gate::require("brainpoolP384r1 scalar multiplication");
+    comb_multiply_base_point_ungated(k)
+}
+
+/// [`comb_multiply_base_point`] without the module-wide gate, for the services of this crate,
+/// which pass a gate of their own first, and for a private key's `Debug`.
+pub(crate) fn comb_multiply_base_point_ungated(k: &Bp384r1Scalar) -> Bp384r1JacobianPoint {
     let limbs = k.limbs();
     let mut r = Bp384r1JacobianPoint::INFINITY;
     // The lookup's copy of the selected entry; declared here so one scrub after the loop covers it.

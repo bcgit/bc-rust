@@ -176,7 +176,8 @@ impl KeyExpansion<KEY_LEN> for TDESInternal {
     /// `SymmetricCipherError::SelfTestNotPassed` is returned if it fails, and for good once the
     /// module is in the error state. Every three-key TDEA key of every mode -- the
     /// `TDES3Key` aliases, `BlockCipherKey<TDESInternal, _>` and this engine on its own -- is
-    /// built through here. The two-key [`TDES2Internal`](super::TDES2Internal) is not gated.
+    /// built through here. The two-key [`TDES2Internal`](super::TDES2Internal) has no self-test
+    /// and passes the module-wide gate instead.
     fn new(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
         // FIPS 140-3 IG 10.3.A: no three-key TDEA key before the Triple-DES self-test has passed;
         // the gate runs it on first use. The self-test's own key is not built here

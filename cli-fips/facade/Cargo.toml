@@ -1,0 +1,26 @@
+# The `bouncycastle` umbrella crate restricted to the crates of the FIPS module boundary, for the
+# approved-mode CLI in `cli-fips`. The `cli/src` modules that `cli-fips` shares name their library
+# `bouncycastle`; `cli-fips` depends on this crate under that name, so they compile unchanged, and
+# a command that names a crate outside the boundary fails to compile instead of being offered.
+[package]
+name = "bouncycastle-approved-facade"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# The library keeps its package name, `bouncycastle_approved_facade`, so that its outputs do not
+# collide with the root umbrella's `libbouncycastle`; `cli-fips` renames the dependency to
+# `bouncycastle`. This crate has no tests or doctests of its own.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+bouncycastle-core = { workspace = true, features = ["std"] }
+bouncycastle-digest = { workspace = true, features = ["std"] }
+bouncycastle-ec = { workspace = true, features = ["std"] }
+bouncycastle-rng = { workspace = true, features = ["std"] }
+bouncycastle-symmetric = { workspace = true, features = ["std"] }

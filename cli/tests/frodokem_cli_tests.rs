@@ -240,12 +240,16 @@ fn keygen_from_seed_reads_hex_and_refuses_a_wrong_length() {
     for (cmd, seed_len) in SEED_LENS {
         let mut seed = vec![0u8; seed_len + 1];
         rng.next_bytes_out(&mut seed).unwrap();
+        // The byte too many is not a newline: one trailing newline is tolerated (below).
+        seed[seed_len] = 0xA5;
         let seed_hex = hex::encode(&seed[..seed_len]);
 
         let raw = run_ok(&[cmd, "keygen-from-seed"], &seed[..seed_len]);
         let from_hex = run_ok(&["--hex-input", cmd, "keygen-from-seed"], seed_hex.as_bytes());
         assert_eq!(raw, from_hex, "{cmd}: the same seed, raw and as hex");
         assert_eq!(raw, run_ok(&[cmd, "keygen-from-seed"], &seed[..seed_len]), "{cmd}: repeat");
+        let with_newline = [&seed[..seed_len], b"\n"].concat();
+        assert_eq!(raw, run_ok(&[cmd, "keygen-from-seed"], &with_newline), "{cmd}: a newline");
 
         for wrong in [seed_len - 1, seed_len + 1] {
             let err = run_refused(&[cmd, "keygen-from-seed"], &seed[..wrong]);

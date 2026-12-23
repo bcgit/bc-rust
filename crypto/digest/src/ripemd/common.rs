@@ -12,6 +12,7 @@
 
 use crate::padding::{USIZE_PAD, UsizePad, field};
 use crate::ripemd::sealed::RIPEMDFamily;
+use crate::service_gate;
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, FinishToken, Hash, HashOneShot};
@@ -478,16 +479,25 @@ impl<PARAMS: RIPEMDFamily> Clone for RIPEMDInternal<PARAMS> {
 
 impl<PARAMS: RIPEMDFamily> RIPEMDInternal<PARAMS> {
     /// Creates a new instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state, or, in a program
+    /// built with `--cfg bouncycastle_fips_integrity`, if its software integrity test fails:
+    /// RIPEMD has no self-test of its own and passes the module-wide gate (`module_gate` in
+    /// this crate's `integrity` module). `bouncycastle_fips::power_on_self_tests()` at startup
+    /// reports either as an `Err` instead.
     // Never inlined, for `HMACKey::from_key_material` with a key longer than a block: inlined
     // there, the state that hashes the key is built in a temporary and copied, a second copy in
     // that frame.
     #[inline(never)]
     pub fn new() -> Self {
+        service_gate::require(PARAMS::ALG_NAME);
         Self { _params: PhantomData, core: Core::new(PARAMS::H0) }
     }
 
     /// The `suspend` of the four concrete types, whose state lengths `N` differ.
     pub(in crate::ripemd) fn suspend_state<const N: usize>(&self) -> [u8; N] {
+        service_gate::assert_operational(PARAMS::ALG_NAME);
         self.core.suspend()
     }
 
@@ -495,6 +505,8 @@ impl<PARAMS: RIPEMDFamily> RIPEMDInternal<PARAMS> {
     pub(in crate::ripemd) fn resume_state<const N: usize>(
         serialized_state: &[u8; N],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a hash, so it goes through the same gate as `new`, returning its refusal.
+        service_gate::admit_resumed()?;
         Ok(Self { _params: PhantomData, core: Core::resume(serialized_state)? })
     }
 }
@@ -521,10 +533,12 @@ impl<PARAMS: RIPEMDFamily> Hash for RIPEMDInternal<PARAMS> {
     }
 
     fn do_update(&mut self, data: &[u8]) {
+        service_gate::assert_operational(PARAMS::ALG_NAME);
         self.core.update(data, compress::<PARAMS>);
     }
 
     fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
+        service_gate::assert_operational(PARAMS::ALG_NAME);
         // A whole-byte message is the zero-partial-bits case of the general padding.
         self.core.finish(0, 0, PARAMS::OUTPUT_LEN, output, compress::<PARAMS>)
     }
@@ -540,8 +554,9 @@ impl<PARAMS: RIPEMDFamily> Hash for RIPEMDInternal<PARAMS> {
         num_partial_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
-        // Cleared before the check, so that a refused call leaves nothing stale in the buffer.
+        // Cleared before the checks, so that a refused call leaves nothing stale in the buffer.
         output.fill(0);
+        service_gate::hash_operational()?;
         if num_partial_bits > 7 {
             return Err(HashError::InvalidLength("num_partial_bits must be in the range [0,7]"));
         }

@@ -50,10 +50,15 @@ impl SM4Internal {
     /// Returns the key bytes as a fixed-size array, so that the length check and the conversion
     /// the schedule needs are one and the same operation. `allow_weak` skips the strength check
     /// and no other.
+    ///
+    /// With the `fips` cargo feature the FIPS 140-3 module-wide gate comes first, before any
+    /// check of the key: `SymmetricCipherError::SelfTestNotPassed` in the error state, or if
+    /// the software integrity test of a program built with it fails.
     fn validate(
         key: &KeyMaterial<KEY_LEN>,
         allow_weak: bool,
     ) -> Result<&[u8; KEY_LEN], SymmetricCipherError> {
+        crate::service_gate::admit_key()?;
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "SM4 requires a key of type KeyType::SymmetricCipherKey.",
@@ -101,15 +106,21 @@ impl SM4Internal {
     /// and CFB -- reach it as the `BlockPermutation` four-block batch; CBC encryption cannot,
     /// since its blocks are serially dependent.
     ///
-    /// Infallible: a constructed [`SM4Internal`] is always usable and every input length is fixed.
+    /// Every input length is fixed, so there is no error to return.
+    ///
+    /// # Panics
+    /// With the `fips` cargo feature, once the module is in the FIPS 140-3 error state: data
+    /// output is inhibited in it, and SM4 has no self-test of its own to stop it sooner.
     pub fn encrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         rounds(blocks, |i| self.rk[i]);
     }
 
     /// Decrypts four independent blocks in place (Sec 7.2): "an identical process as encryption,
     /// with the only difference the order of the round key sequence", `rk_31, rk_30, ..., rk_0`.
-    /// See [`SM4Internal::encrypt_4blocks`].
+    /// See [`SM4Internal::encrypt_4blocks`], for the panic too.
     pub fn decrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         rounds(blocks, |i| self.rk[31 - i]);
     }
 
@@ -261,6 +272,9 @@ impl BlockPermutation<BLOCK_LEN> for SM4Internal {
     }
     fn decrypt_4blocks(&self, blocks: &mut [Block; LANES]) {
         SM4Internal::decrypt_4blocks(self, blocks)
+    }
+    fn assert_operational(&self) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
     }
 }
 

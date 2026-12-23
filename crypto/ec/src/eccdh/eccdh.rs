@@ -21,10 +21,11 @@ use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::marker::PhantomData;
 
-/// With the `fips` feature, the gate of every ECC CDH service of the module (key generation, the
-/// public key, and creating an agreement, raw or with a KDF): `Ok` once the ECC CDH self-test has
-/// passed, after running it if it has not run. A curve outside the module (see
-/// `self_test::gated`) is admitted at once, as everything is without the feature.
+/// With the `fips` feature, the gate of every ECC CDH service (key generation, the public key,
+/// and creating an agreement, raw or with a KDF): on a curve in the module (see
+/// `self_test::gated`), `Ok` once the ECC CDH self-test has passed, after running it if it has
+/// not run; on secp256k1 and the SM2 curve, which have no self-test, the module-wide gate.
+/// Everything is admitted without the feature.
 // `C` chooses the gate, which only the `fips` feature has.
 #[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
 pub(in crate::eccdh) fn require_self_test_passed<C: Curve>() -> Result<(), KeyAgreementError> {
@@ -32,7 +33,45 @@ pub(in crate::eccdh) fn require_self_test_passed<C: Curve>() -> Result<(), KeyAg
     if crate::eccdh::self_test::gated::<C>() {
         return crate::eccdh::self_test::require_passed();
     }
-    Ok(())
+    crate::service_gate::admit_agreement()
+}
+
+/// With the `fips` feature, the check an ECC CDH worker or private key makes before it gives out
+/// a shared secret or the key's encoding, so that one that exists when the module enters the
+/// error state stops: the ECC CDH check on a curve in the module, the module-wide one on
+/// secp256k1 and the SM2 curve.
+///
+/// # Panics
+/// With the `fips` feature, in the FIPS 140-3 error state.
+#[inline(always)]
+pub(in crate::eccdh) fn assert_operational<C: Curve>() {
+    #[cfg(feature = "fips")]
+    if crate::eccdh::self_test::gated::<C>() {
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::ECC_CDH,
+        );
+        return;
+    }
+    crate::service_gate::assert_operational(ECCDH::<C>::ALG_NAME);
+}
+
+/// [`require_self_test_passed`] for a call that returns no `Result` (the DHKEM's `pk`).
+///
+/// # Panics
+/// With the `fips` feature, on a curve in the module, unless the ECC CDH self-test, which this
+/// runs if it has not run, has passed: in the error state naming the algorithm whose failure
+/// entered it.
+#[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
+pub(in crate::eccdh) fn assert_self_test_passed<C: Curve>() {
+    if let Err(e) = require_self_test_passed::<C>() {
+        // The gate refuses only with `SelfTestNotPassed(Failed)`, which a self-test failure, and
+        // so the error state, has caused: this names it.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::ECC_CDH,
+        );
+        panic!("ECC CDH cannot be used: {e}");
+    }
 }
 
 /// ECC CDH over the curve `C`: the algorithm an [`ECCDHPrivateKey<C>`] runs when made into a
@@ -68,6 +107,11 @@ impl<C: Curve> KeyAgreementAlgorithm for ECCDH<C> {}
 
 /// The worker [`AgreementKey::create_agreement`] hands out: the own key, borrowed. Reusable
 /// against any number of peers, as a static key is in SP 800-56A Rev. 3 Section 6.2's schemes.
+///
+/// # Panics
+/// With the `fips` feature, on a curve in the module, `agree_out` once the module is in the FIPS
+/// 140-3 error state, with the output buffer zeroized; see
+/// [the `fips` feature](crate::eccdh#the-fips-feature).
 pub struct ECCDHAgreement<'k, C: Curve> {
     sk: &'k ECCDHPrivateKey<C>,
 }
@@ -90,15 +134,10 @@ where
     C: Curve<FeBytes = [u8; SS_LEN]>,
 {
     ss.zeroize();
-    // With the `fips` feature, a worker of a curve in the module that exists when the module
-    // enters the error state stops here, with `ss` zeroized. A panic, as the other algorithms'
-    // workers refuse, so that a worker stops the same way whichever call comes next.
-    #[cfg(feature = "fips")]
-    if crate::eccdh::self_test::gated::<C>() {
-        bouncycastle_core::fips::assert_operational(
-            bouncycastle_core::fips::SelfTestedAlgorithm::ECC_CDH,
-        );
-    }
+    // With the `fips` feature, a worker that exists when the module enters the error state
+    // stops here, with `ss` zeroized. A panic, as the other algorithms' workers refuse, so that
+    // a worker stops the same way whichever call comes next.
+    assert_operational::<C>();
     // In a frame whose stack is overwritten afterwards: the multiplier's intermediates depend on
     // d and on P. Z leaves it only in the caller's buffer.
     in_wiped_frame_scaled::<C::Limbs, AGREE_STACK_PER_LIMB, AGREE_STACK_FIXED, _>(|| {
@@ -332,6 +371,11 @@ impl<C: MatchedHash, const SS_LEN: usize> KDFPairing<ConcatKDF<C::Hash>, SS_LEN>
 
 /// The worker [`AgreementKey::create_agreement`] hands out over [`KDFParams`]: the own key and
 /// the KDF's parameters, borrowed separately. Reusable against any number of peers.
+///
+/// # Panics
+/// With the `fips` feature, on a curve in the module, `agree_out` once the module is in the FIPS
+/// 140-3 error state, with the output buffer zeroized; see
+/// [the `fips` feature](crate::eccdh#the-fips-feature).
 pub struct ECCDHKDFAgreement<
     'k,
     'p,

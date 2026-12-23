@@ -22,7 +22,7 @@ fn power_on_in_the_error_state_refuses() {
     assert_eq!(hash_self_test_status(), SelfTestStatus::Failed);
     assert_eq!(aead_self_test_status(), SelfTestStatus::Failed);
     // First use does not run the self-tests either, and a well-formed suspended state is not
-    // resumed.
+    // resumed: each `from_suspended` returns `SuspendableError::SelfTestNotPassed(Failed)`.
     assert_every_ascon_hash_object_refused();
     assert_every_aead_key_refused(SelfTestStatus::Failed);
     assert_eq!(

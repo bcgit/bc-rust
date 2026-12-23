@@ -9,6 +9,8 @@ pub mod padding;
 pub mod stream;
 
 pub use key::BlockCipherKey;
+#[cfg(feature = "fips")]
+pub(crate) use key::ProvidedOneShots;
 pub(crate) use key::{KEY_WIPED_STACK_WORDS, STRENGTH_PAD, field};
 
 pub(in crate::framework) mod sealed {

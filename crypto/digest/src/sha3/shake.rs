@@ -38,11 +38,8 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
     /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
     /// self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha3#the-fips-feature).
     pub fn new() -> Self {
         Self { _phantomdata: core::marker::PhantomData, keccak: KeccakInternal::new(PARAMS::SIZE) }
     }
@@ -108,6 +105,11 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
         self.keccak.check_operational()
     }
 
+    /// [`KeccakInternal::assert_operational`] on this sponge.
+    pub(in crate::sha3) fn assert_operational(&self) {
+        self.keccak.assert_operational()
+    }
+
     /// [`Self::into_squeezer_with_suffix`] where the sponge sits: it is squeezing afterwards, and
     /// [`Self::squeeze_internal_out`] reads from it.
     pub(in crate::sha3) fn end_absorbing_with_suffix(&mut self, suffix: u8, num_bits: usize) {
@@ -167,6 +169,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
         suffix: u8,
         num_bits: usize,
     ) -> SHAKEBorrowedSqueezer<'_, PARAMS> {
+        self.keccak.assert_operational();
         // A sponge that is already squeezing has its separator in: the squeezer goes on from
         // where the last one stopped.
         if !self.keccak.squeezing.value {
@@ -183,6 +186,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
         suffix: u8,
         suffix_bits: usize,
     ) -> Result<SHAKEBorrowedSqueezer<'_, PARAMS>, HashError> {
+        self.keccak.check_operational()?;
         if num_bits > 7 {
             return Err(HashError::InvalidLength("num_bits must be in the range [0,7]"));
         }
@@ -217,6 +221,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKEInterna
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_SHA3_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         // check the version tag. At the moment, we have no not_before version to specify.
         let input: &[u8; SHA3_FAMILY_STATE_LEN] =
             check_lib_ver(&serialized_state, None)?.try_into().unwrap();
@@ -323,6 +328,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKESqueeze
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_SHA3_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         let input: &[u8; SHA3_FAMILY_STATE_LEN] =
             check_lib_ver(&serialized_state, None)?.try_into().unwrap();
         let rate = PARAMS::SIZE.rate_bits();
@@ -480,6 +486,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
         suffix: u8,
         suffix_bits: usize,
     ) -> Result<(), HashError> {
+        self.keccak.check_operational()?;
         // A partial byte has at most 7 bits; 0 means the message ends on a byte boundary.
         // Checked before any state change, so a rejected call leaves the sponge untouched.
         if num_bits > 7 {

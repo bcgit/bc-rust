@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-symmetric"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_symmetric"
 description = "Symmetric algorithms: the block cipher modes and padding, the AES, ARIA, Camellia, SM4 and Triple DES block ciphers, Ascon (NIST SP 800-232), ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs and TSS1 threshold secret sharing (OASIS SAM TSS v1.0)"
 version.workspace = true
 edition.workspace = true
@@ -20,11 +23,16 @@ alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
 # Triple-DES (`tdes::self_test`), the Ascon hashes (`ascon::hash_self_test`) and Ascon-AEAD128
 # (`ascon::aead_self_test`), and gates every AES key, every three-key TDEA key, every Ascon hash
 # and XOF and every Ascon-AEAD128 key on its algorithm's self-test having passed; the first use
-# runs the self-test if it has not run. Off by default, for `bouncycastle-fips` to turn on.
+# runs the self-test if it has not run. Every other service of the crate (SM4, ARIA, Camellia,
+# two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs, TSS1) has no
+# self-test and passes the module-wide gate of `bouncycastle-digest` instead, which refuses in
+# the FIPS 140-3 error state. Off by default, for `bouncycastle-fips` to turn on.
 # Additive: every test of the crate passes with it on (`cargo test --all-features`); the
-# `aes_fips_*`, `tdes_fips_*` and `ascon_fips_*` tests, one binary per process-global scenario,
-# test the self-tests and the gates.
-fips = ["bouncycastle-core/fips"]
+# `aes_fips_*`, `tdes_fips_*`, `ascon_fips_*` and `module_gate_fips_*` tests, one binary per
+# process-global scenario, test the self-tests and the gates. It turns on `bouncycastle-digest`'s `fips` too, whose software
+# integrity test every self-test here runs first in a program built with
+# `--cfg bouncycastle_fips_integrity`.
+fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -193,6 +201,12 @@ path = "tests/modes/stopped_permutation_tests.rs"
 name = "aes_fips_power_on_tests"
 required-features = ["fips"]
 
+# A real known-answer mismatch through the gate, in a build with
+# `--cfg 'bouncycastle_fips_corrupt_kat="aes"'`; empty without.
+[[test]]
+name = "aes_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
 [[test]]
 name = "aes_fips_raw_key_power_on_tests"
 required-features = ["fips"]
@@ -231,4 +245,28 @@ required-features = ["fips"]
 
 [[test]]
 name = "ascon_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The FIPS 140-3 module-wide gate of the services with no self-test of their own: SM4, ARIA,
+# Camellia, two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs and TSS1.
+[[test]]
+name = "module_gate_fips_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The same gate in a build with `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "integrity_fips_module_gate_tests"
+required-features = ["fips"]
+
+# The modes over a permutation from outside the crate in such a build; empty without.
+[[test]]
+name = "integrity_fips_foreign_cipher_tests"
 required-features = ["fips"]

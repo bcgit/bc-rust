@@ -13,10 +13,13 @@
 //! the tag 16 (128-bit, the maximum Sec 5.2.1.2 allows); a fresh IV is generated per `encrypt`
 //! unless `--iv` supplies one, in which case uniqueness is the caller's to guarantee -- and it
 //! matters more here than in the other modes, since a repeated GCM IV also lets an attacker
-//! recover the hash subkey (Appendix A).
+//! recover the hash subkey (Appendix A). The approved-mode CLI takes `--iv` for `decrypt` only,
+//! see `helpers::block_mode_helpers::refuse_caller_iv`.
 
 use crate::error::CliError;
 use crate::helpers::aead_cipher_helpers::{decrypt_aead, encrypt_aead, load_aad};
+#[cfg(bc_approved_only)]
+use crate::helpers::block_mode_helpers::refuse_caller_iv;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey};
@@ -41,6 +44,11 @@ pub(crate) fn gcm_cmd<P, const KEY_LEN: usize>(
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
+    // Before the key is made: a request that is refused runs no self-test.
+    #[cfg(bc_approved_only)]
+    if matches!(action, CipherDirection::Encrypt) {
+        refuse_caller_iv(iv.is_some() || iv_file.is_some(), "GCM encryption")?;
+    }
     run::<BlockCipherKey<P, GCM>, KEY_LEN>(
         action,
         &load_key_object::<_, KEY_LEN>(key, key_file, alg)?,

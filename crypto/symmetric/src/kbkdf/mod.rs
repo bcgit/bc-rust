@@ -105,6 +105,17 @@
 //!   bits), where Section 4 allows any size from 1 to 32 bits; with a counter of `r` bits a
 //!   derivation is held to `2^r - 1` PRF outputs in every mode; and `L` is a whole number of
 //!   bytes.
+//!
+//! # The `fips` feature
+//!
+//! These KDFs have no self-test of their own. With the crate's off-by-default `fips` cargo
+//! feature a derivation first passes the FIPS 140-3 module-wide gate
+//! (`bouncycastle_digest::integrity::module_gate`), before any check of the request, and then
+//! the gate of its PRF: the HMAC, AES (for CMAC) or KMAC self-test. A refusal by either is
+//! `KDFError::SelfTestNotPassed`, with the output zeroized: nothing is derived in the error
+//! state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before the software
+//! integrity test has passed. A derivation that is running when the module enters the error
+//! state panics in its next PRF call.
 
 mod counter;
 mod double_pipeline;
@@ -231,7 +242,8 @@ pub(in crate::kbkdf) fn max_len<P: PRF>(r: Option<CounterSize>) -> usize {
 }
 
 /// The checks the three iterated modes make of a request before any PRF call, in this order,
-/// with `dkm` zeroized first: `len` is not zero, there is a key, `len` is at most `max_len`
+/// with `dkm` zeroized first: the FIPS 140-3 module-wide gate (with the `fips` feature), `len`
+/// is not zero, there is a key, `len` is at most `max_len`
 /// (step 2 of Sections 4.1 to 4.3, refused with `too_long`), and `dkm` can hold `len` bytes.
 pub(in crate::kbkdf) fn check_request<P: PRF, K: KeyMaterialTrait + ?Sized>(
     keys: &[&K],
@@ -245,6 +257,9 @@ pub(in crate::kbkdf) fn check_request<P: PRF, K: KeyMaterialTrait + ?Sized>(
 
     // The `_out` rule: nothing stale survives, whichever way this returns.
     dkm.zeroize();
+
+    // FIPS 140-3: the module-wide gate, before any check of the request.
+    crate::service_gate::admit_derivation()?;
 
     if len == 0 {
         return Err(KDFError::InvalidLength("a zero-length derivation is refused"));

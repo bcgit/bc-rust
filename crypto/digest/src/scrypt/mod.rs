@@ -54,6 +54,16 @@
 //! is 5544 bytes, whatever the parameters (x86-64, release, rustc 1.97.0-nightly, the deepest
 //! frame chain of `bench_scrypt_mem_usage`).
 //!
+//! # The `fips` feature
+//!
+//! scrypt has no FIPS 140-3 self-test, and is not an approved service. With the crate's
+//! off-by-default `fips` cargo feature a derivation first passes the gate of HMAC-SHA256, which
+//! its first and last steps run through ([`crate::hmac`], "The `fips` feature"): a refusal is
+//! `KDFError::SelfTestNotPassed`, with the output zeroized, so nothing is derived in the FIPS
+//! 140-3 error state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before
+//! the software integrity test has passed. A derivation that is running when the module
+//! enters the error state panics in its last step.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - **A password is not a key.** As with PBKDF2, the derived key is typed `Unknown`, with no
@@ -223,6 +233,8 @@ impl Scrypt {
     /// # Errors
     /// [`KDFError::InvalidLength`] if `work` is too short, or if `len` is zero, exceeds
     /// `(2^32 - 1) * 32` or exceeds `dk`'s capacity; `dk` is left zeroized.
+    /// With the `fips` feature, `KDFError::SelfTestNotPassed` if the FIPS 140-3 gate of
+    /// HMAC-SHA256 refuses (see "The `fips` feature" in the module docs); checked first.
     pub fn derive_key_with_memory_out(
         &self,
         password: &dyn KeyMaterialTrait,
@@ -233,6 +245,7 @@ impl Scrypt {
     ) -> Result<usize, KDFError> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dk.zeroize();
+        Self::fips_gate()?;
 
         let Some(work) = work.get_mut(..self.params.work_len) else {
             return Err(KDFError::InvalidLength("the working memory is shorter than work_len"));
@@ -246,6 +259,19 @@ impl Scrypt {
             dk.zeroize();
         }
         derived
+    }
+
+    /// With the `fips` feature, the FIPS 140-3 gate of a derivation, before anything else is
+    /// checked, allocated or derived: scrypt has no self-test of its own, and the gate of
+    /// HMAC-SHA256, which its first and last steps run through, covers it.
+    ///
+    /// # Errors
+    /// `KDFError::SelfTestNotPassed` if that gate refuses.
+    #[inline(always)]
+    fn fips_gate() -> Result<(), KDFError> {
+        #[cfg(feature = "fips")]
+        crate::hmac::require_self_tests_passed::<SHA256>().map_err(KDFError::SelfTestNotPassed)?;
+        Ok(())
     }
 
     /// The derivation over working memory of exactly `work_len` bytes, which the caller wipes.
@@ -298,7 +324,8 @@ impl Scrypt {
     /// [`KDFError::InvalidLength`] if the parameters need more than [`Scrypt::max_work_len`]
     /// bytes of working memory, or if `len` is zero, exceeds `(2^32 - 1) * 32` or exceeds `dk`'s
     /// capacity; [`KDFError::GenericError`] if the working memory cannot be allocated. `dk` is
-    /// left zeroized.
+    /// left zeroized. With the `fips` feature, `KDFError::SelfTestNotPassed` as for
+    /// [`Scrypt::derive_key_with_memory_out`], checked first.
     #[cfg(feature = "alloc")]
     pub fn derive_key_out(
         &self,
@@ -308,6 +335,7 @@ impl Scrypt {
         dk: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError> {
         dk.zeroize();
+        Self::fips_gate()?;
         if self.params.work_len > self.max_work_len {
             return Err(KDFError::InvalidLength(
                 "the parameters need more working memory than this instance allows",

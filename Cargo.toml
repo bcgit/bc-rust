@@ -1,5 +1,5 @@
 [workspace]
-members = ["cli", "pkix", "pkix/derive", "pkix/no-alloc-check", "tls", "crypto/*", "mem_usage_benches"]
+members = ["cli", "cli-fips", "cli-fips/facade", "pkix", "pkix/derive", "pkix/no-alloc-check", "tls", "crypto/*", "mem_usage_benches"]
 
 [workspace.package]
 edition = "2024"
@@ -10,8 +10,21 @@ version = "0.1.5"
 # Every member takes these through `[lints] workspace = true`.
 [workspace.lints.rust]
 # `bouncycastle_rsa_ct_harness` is set by dev_scripts/check_rsa_ct.sh alone; see `ct_harness`
-# in crypto/modexp/src/rsa/mod.rs.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bouncycastle_rsa_ct_harness)'] }
+# in crypto/modexp/src/rsa/mod.rs. `bouncycastle_fips_integrity` turns on the FIPS 140-3 software
+# integrity test (`bouncycastle_digest::integrity`), and `bouncycastle_fips_validated` holds the
+# module HMAC to the published constant (`bouncycastle_fips`, "The module source pin").
+# `bouncycastle_fips_corrupt_kat="<algorithm>"` is for fault-induction tests alone: it makes
+# that algorithm's compiled-in known answer wrong, so that its self-test fails (`bouncycastle_fips`,
+# "Inducing a self-test failure"); the value-less form is declared so that
+# `bouncycastle_core::fips` can refuse it.
+# `bc_approved_only` is set by cli-fips/build.rs alone, on the `cli/src` modules it compiles in.
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(bouncycastle_rsa_ct_harness)',
+    'cfg(bouncycastle_fips_integrity)',
+    'cfg(bouncycastle_fips_validated)',
+    'cfg(bouncycastle_fips_corrupt_kat, values(none(), "sha256", "aes", "hash_drbg", "ecdsa"))',
+    'cfg(bc_approved_only)',
+] }
 
 [workspace.lints.clippy]
 # Arithmetic code indexes the way its specification does, so that the two can be read side by side.
@@ -43,6 +56,8 @@ bouncycastle-modexp = { path = "./crypto/modexp", default-features = false }
 bouncycastle-pqc = { path = "./crypto/pqc", default-features = false }
 bouncycastle-rng = { path = "./crypto/rng", default-features = false }
 bouncycastle-utils = { path = "./crypto/utils" }
+bouncycastle-fips = { path = "./crypto/fips", default-features = false }
+bouncycastle-fips-image = { path = "./crypto/fips-image" }
 
 
 # *** External Dependencies ***

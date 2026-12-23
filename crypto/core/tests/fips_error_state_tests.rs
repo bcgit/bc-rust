@@ -4,7 +4,7 @@
 
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, assert_operational,
-    enter_error_state, error_state,
+    assert_service_operational, check_operational, enter_error_state, error_state,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -18,6 +18,9 @@ fn a_failure_enters_the_error_state_for_every_cell_for_good() {
     assert_eq!(error_state(), None);
     // The check an existing key or worker makes: nothing to refuse yet.
     assert_operational(SelfTestedAlgorithm::AES);
+    // The same check for a service with no self-test of its own, in its two forms.
+    assert_service_operational("SM3");
+    assert_eq!(check_operational(), Ok(()));
     assert_eq!(AES.run(|| true), Ok(()));
 
     // A KAT that panics is recorded as a failure of its algorithm, not left Running.
@@ -42,6 +45,16 @@ fn a_failure_enters_the_error_state_for_every_cell_for_good() {
             )
         );
     }
+
+    // So is a service with no self-test: by a panic that names it and the cause, or by the
+    // status for a caller that returns it.
+    let refused = catch_unwind(|| assert_service_operational("SM3")).unwrap_err();
+    assert_eq!(
+        *refused.downcast_ref::<String>().expect("a formatted panic message"),
+        "SM3 cannot be used: the module is in the FIPS 140-3 error state since the Triple-DES \
+         self-test failed"
+    );
+    assert_eq!(check_operational(), Err(SelfTestStatus::Failed));
 
     // No cell runs its KAT again.
     for (cell, algorithm) in [

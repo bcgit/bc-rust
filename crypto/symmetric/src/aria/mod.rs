@@ -294,6 +294,22 @@
 //! with an independent analysis by the COSIC group finding no flaw. Each variant's
 //! `MAX_SECURITY_STRENGTH` is its key length: 128, 192 or 256 bits.
 //!
+//! # The `fips` feature
+//!
+//! ARIA is not a FIPS-approved algorithm and has no self-test. It is a service of the FIPS
+//! 140-3 module all the same, so with the crate's off-by-default `fips` cargo feature it is
+//! behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`), as
+//! every service with no self-test of its own is:
+//!
+//! * No ARIA key of any kind -- every mode, every key length and the raw permutation under
+//!   [`hazmat`] -- is made in the error state (`bouncycastle_core::fips::error_state()`), nor,
+//!   in a program built with `--cfg bouncycastle_fips_integrity`, unless its software integrity
+//!   test passes; the first such constructor runs that test. The constructors return
+//!   `SymmetricCipherError::SelfTestNotPassed`, before any check of the key.
+//! * A key or worker that exists when the module enters the error state panics on its next block
+//!   operation, or before it releases buffered keystream or a GCM or GMAC tag
+//!   (`BlockPermutation::assert_operational`): data output is inhibited in that state.
+//!
 //! # Provenance
 //!
 //! * **Source engine.** The constants, byte-array `A`, `SL1`/`SL2`, `FO`/`FE` and key schedule

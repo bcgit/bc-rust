@@ -29,11 +29,8 @@ impl AsconHash256 {
     /// With the `fips` feature, if the Ascon-Hash256 self-test (`ascon::hash_self_test`) fails
     /// or has failed, or the module is in the FIPS 140-3 error state. The first Ascon-Hash256,
     /// Ascon-XOF128 or Ascon-CXOF128 runs the self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::ascon#the-fips-feature).
     pub fn new() -> Self {
         Self::new_with(Sponge::from_state)
     }
@@ -116,6 +113,8 @@ impl Hash for AsconHash256 {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        // FIPS 140-3: before the argument checks.
+        self.sponge.assert_operational();
         output.fill(0);
         if num_bits > 7 {
             return Err(HashError::InvalidLength("num_bits must be in the range [0,7]"));
@@ -164,6 +163,8 @@ impl Suspendable<SUSPENDED_ASCON_HASH256_STATE_LEN> for AsconHash256 {
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_ASCON_HASH256_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // FIPS 140-3: the gate first, then the format, as SHA-2 and SHA-3 resume.
+        Sponge::admit_resumed()?;
         // infallible: check_lib_ver returns a slice of exactly SUSPENDED_ASCON_HASH256_STATE_LEN - 3 = 50 bytes.
         let input: &[u8; SUSPENDED_ASCON_HASH256_STATE_LEN - 3] =
             check_lib_ver(&serialized_state, None)?.try_into().unwrap();

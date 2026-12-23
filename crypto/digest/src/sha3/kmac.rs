@@ -287,6 +287,9 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> FromAnyKeyMaterial
     /// [`MACError::KeyMaterialError`] if the RNG fails, or with
     /// [`KeyMaterialError::SecurityStrength`] if its strength is below the KMAC's.
     fn generate(rng: &mut dyn RNG) -> Result<Self, MACError> {
+        // The SHA-3 gate, before anything is drawn.
+        #[cfg(feature = "fips")]
+        crate::sha3::self_test::passed().map_err(MACError::SelfTestNotPassed)?;
         // A key of the parameter set's strength in bytes, at the RNG's strength capped by the
         // length: a 16-byte KMAC128 key from a 256-bit DRBG is a 128-bit key.
         let key =
@@ -304,6 +307,7 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MACGenerationKey<MAC_LEN>
         Self: 'k;
 
     fn create_generator<'k>(&'k self) -> Self::Generator<'k> {
+        self.cshake.assert_operational();
         KMACInternal { cshake: self.cshake.clone(), dir: PhantomData }
     }
 }
@@ -317,6 +321,7 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MACVerificationKey<MAC_LEN>
         Self: 'k;
 
     fn create_verifier<'k>(&'k self) -> Self::Verifier<'k> {
+        self.cshake.assert_operational();
         KMACInternal { cshake: self.cshake.clone(), dir: PhantomData }
     }
 }
@@ -416,6 +421,7 @@ impl<PARAMS: SHAKEParams, Dir, const MAC_LEN: usize> Suspendable<SUSPENDED_KMAC_
     }
 
     fn from_suspended(state: [u8; SUSPENDED_KMAC_STATE_LEN]) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         resume_component(&state, &())
     }
 }
@@ -539,6 +545,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_KMACXOF_STATE_LEN> for KMACXOFIn
     }
 
     fn from_suspended(state: [u8; SUSPENDED_KMACXOF_STATE_LEN]) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         resume_component(&state, &())
     }
 }
@@ -629,6 +636,7 @@ impl<PARAMS: SHAKEParams> XOF for KMACXOFInternal<PARAMS> {
     /// If the value has been finished already, through
     /// [`finish_squeezer`](KMACXOFInternal::finish_squeezer).
     fn into_squeezer(self) -> Self::Squeezer {
+        self.cshake.assert_operational();
         self.cshake.assert_not_finished();
         CSHAKESqueezer::new(&self.cshake)
     }
@@ -638,6 +646,7 @@ impl<PARAMS: SHAKEParams> XOF for KMACXOFInternal<PARAMS> {
         _partial_byte: u8,
         num_bits: usize,
     ) -> Result<Self::Squeezer, HashError> {
+        self.cshake.check_operational()?;
         if num_bits != 0 {
             return Err(HashError::InvalidLength(
                 "KMACXOF cannot take a partial final byte: right_encode(0) must follow the message",

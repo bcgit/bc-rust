@@ -85,6 +85,8 @@ where
     const ALG_NAME: &'static str = P::GMAC_ALG_NAME;
 
     fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
+        // FIPS 140-3: the hash subkey is a block enciphered, over whatever permutation.
+        perm.assert_operational();
         GCMKeyState::new(perm)
     }
 }
@@ -106,6 +108,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; GCM_NONCE_LEN], Self::Generator<'k>), MACError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mac()?;
         GMACWorker::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)
     }
 
@@ -113,6 +118,9 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self::Generator<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         GMACWorker::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce)
     }
 
@@ -120,6 +128,9 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self::Verifier<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         GMACWorker::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce)
     }
 }

@@ -76,6 +76,22 @@
 //! | `HMACKey::<SM3>::from_key_material` / `mac_out` | 3120 / 1248 B |
 //! | `HKDF_SM3::extract_and_expand_out`              | 4688 B        |
 //!
+//! # The `fips` feature
+//!
+//! SM3 has no FIPS 140-3 self-test, and is not an approved service. With the crate's
+//! off-by-default `fips` cargo feature it passes the module-wide gate of such a service
+//! (`integrity::module_gate`; that module's docs quote the requirement):
+//!
+//! * Nothing is made while the module is in the error state
+//!   (`bouncycastle_core::fips::error_state()`), nor, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed, which
+//!   the first use runs. `new`, `Default` and the one-shots panic; `from_suspended` returns
+//!   `SuspendableError::SelfTestNotPassed`.
+//! * What was made before the module entered the error state panics at its next update, final
+//!   or suspend, except that a partial-bit final returns `HashError::SelfTestNotPassed`.
+//! * Without the `cfg` the gate is one atomic load and runs no self-test; without the feature
+//!   it is not compiled.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! * SM3 offers 128 bits of collision resistance and 256 bits of preimage resistance.

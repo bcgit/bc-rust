@@ -91,10 +91,10 @@ jobs:
       # one, where it does not.
       - name: Check the library crates without std
         run: |
-          for crate in utils core digest symmetric ec pqc modexp hybrid rng pkix tls; do
+          for crate in utils core digest symmetric ec pqc modexp hybrid rng fips fips-image pkix tls; do
             cargo check -p "bouncycastle-$crate" --no-default-features
           done
-          for crate in core digest symmetric ec pqc modexp hybrid rng pkix tls; do
+          for crate in core digest symmetric ec pqc modexp hybrid rng fips pkix tls; do
             cargo check -p "bouncycastle-$crate" --no-default-features --features alloc
           done
 
@@ -128,8 +128,9 @@ jobs:
       # bouncycastle-fips is a workspace member, so every workspace build and test turns on the
       # algorithm crates' `fips` features (see "Feature unification" in its crate docs), and the
       # workspace test run covers the self-tests and the gates. This step covers what that run
-      # does not: the self-tested crates without `fips`, as most users build them, and the
-      # self-tests without std.
+      # does not: the self-tested crates without `fips`, as most users build them, the
+      # self-tests without std, and the approved facade's tests, which need `approved-only` and
+      # run in the workspace run only because `cli-fips` happens to turn it on.
       - name: Test with and without the FIPS self-tests
         run: |
           cargo test -p bouncycastle-digest
@@ -138,6 +139,82 @@ jobs:
           cargo test -p bouncycastle-ec
           cargo test -p bouncycastle-core --no-default-features --features fips
           cargo test -p bouncycastle-fips --no-default-features
+          cargo test -p bouncycastle-fips --features approved-only --test approved_tests
+
+      # The workspace runs build `cli` without its `fips` feature, so they run none of the
+      # self-test, failure-hook, `fips-info` and integrity-build tests in
+      # cli/tests/fips_cli_tests.rs. The first run is the `fips` build a user gets, which has no
+      # failure hook, and checks that; the second adds the hook (`fips-failure-hook`) and the
+      # tests of a module that has failed before a command starts. The tests that build a CLI
+      # again with a FIPS `cfg` (the integrity test in both CLIs, a corrupt known answer in
+      # `bc-rust-fips`) are `#[ignore]`d, and run here.
+      - name: Test the CLI with the FIPS self-tests
+        run: |
+          cargo test -p cli --features fips
+          cargo test -p cli --features fips-failure-hook --test fips_cli_tests
+          dev_scripts/test_nonempty.sh cargo test -p cli --features fips --test fips_cli_tests -- --ignored
+          dev_scripts/test_nonempty.sh cargo test -p cli-fips --test fips_cli_tests -- --ignored
+
+      # The software integrity test and the validated-build gate are `cfg`s, not features, so no
+      # other step compiles them. With `bouncycastle_fips_integrity`, these are the tests that pass
+      # in a test binary, whose slot the post-link tool never wrote: every other test binary of
+      # digest and fips fails closed in that build, as it should.
+      # `dev_scripts/test_nonempty.sh` fails a named test binary that held no test, which is what
+      # one is when the `cfg` it needs is not the one the build has.
+      - name: Test with the FIPS integrity cfg
+        run: |
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" cargo test -p bouncycastle-fips-image
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test integrity_fips_unwritten_slot_tests --test integrity_fips_module_gate_tests --test integrity_fips_sha1_gate_tests --test integrity_fips_sha3_gate_tests --test integrity_fips_concatkdf_gate_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test integrity_fips_module_gate_tests --test integrity_fips_foreign_cipher_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test integrity_fips_module_gate_tests --test integrity_fips_encode_gate_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test integrity_unwritten_slot_tests
+
+      # A real known-answer mismatch through a gate. `bouncycastle_fips_corrupt_kat="<algorithm>"`
+      # flips one bit of that algorithm's compiled-in known answer, so its self-test fails by
+      # itself; each of these test binaries is empty without its value, and every other test of
+      # these crates fails under it, as it should. The CLI tests build `bc-rust-fips` this way
+      # themselves.
+      - name: Test with the FIPS corrupt-KAT cfg
+        run: |
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test sha2_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hash_drbg_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ecdsa_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+
+      # With `bouncycastle_fips_validated`, the build fails unless the module HMAC of the boundary
+      # crates equals the value in crypto/fips/expected_module_hmac.hex. No version of
+      # the module is frozen yet, so CI does not hold the checked-in value to the sources: it
+      # computes the module HMAC of this checkout with the independent script, which prints the
+      # table and the value here, writes the value over this job's copy of that file, as its
+      # 128 hex digits (`--write-expected`), and then builds and tests with the cfg, so that the gate's code and
+      # tests are compiled and run. The script needs the lock of a program that uses the module
+      # alone, made as crypto/fips/tests/common/module_lock.rs makes it, from the Cargo.lock the
+      # steps above resolved.
+      - name: Test with the FIPS validated cfg, against the module HMAC of this checkout
+        run: |
+          lock_dir="$(mktemp -d)"
+          mkdir "$lock_dir/src"
+          : > "$lock_dir/src/lib.rs"
+          printf '[package]\nname = "fips-module-lock"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[dependencies]\nbouncycastle-fips = { path = "%s/crypto/fips" }\n\n[workspace]\n' "$PWD" > "$lock_dir/Cargo.toml"
+          cp Cargo.lock "$lock_dir/Cargo.lock"
+          cargo update --workspace --offline --quiet --manifest-path "$lock_dir/Cargo.toml"
+          # First with a value that is not this checkout's, which must not build, and with the cfg
+          # where the build script does not see it, which must not either.
+          printf '%0128d\n' 0 > crypto/fips/expected_module_hmac.hex
+          if RUSTFLAGS="--cfg bouncycastle_fips_validated" cargo check -p bouncycastle-fips 2> "$lock_dir/wrong.log"; then
+            echo "a validated build with a wrong expected_module_hmac.hex built"; exit 1
+          fi
+          grep -q 'expects the published value' "$lock_dir/wrong.log" || { cat "$lock_dir/wrong.log"; exit 1; }
+          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/fips/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
+          if cargo rustc -p bouncycastle-fips --lib -- --cfg bouncycastle_fips_validated 2> "$lock_dir/unseen.log"; then
+            echo "a validated build whose build script did not see the cfg built"; exit 1
+          fi
+          grep -q 'did not reach the build script' "$lock_dir/unseen.log" || { cat "$lock_dir/unseen.log"; exit 1; }
+          RUSTFLAGS="--cfg bouncycastle_fips_validated" cargo test -p bouncycastle-fips
 
       # Without `std` the DRBG is seeded by the caller: nothing here draws from the OS.
       - name: Test bouncycastle-rng without std
@@ -186,3 +263,13 @@ jobs:
 
       - name: Check workspace
         run: cargo check --workspace --all-targets --all-features
+
+      # The code that only `--cfg bouncycastle_fips_integrity` compiles; see rust-clippy.yml.
+      - name: Check workspace with the FIPS integrity cfg
+        run: RUSTFLAGS="--cfg bouncycastle_fips_integrity" cargo check --workspace --all-targets --all-features
+
+      # A program built with the integrity test by the minimum Rust: `two_consumers_tests` builds
+      # two, installs them and runs them. What the compiler and the linker keep of a static is
+      # theirs, and the other jobs build these with stable.
+      - name: Test bouncycastle-fips
+        run: cargo test -p bouncycastle-fips

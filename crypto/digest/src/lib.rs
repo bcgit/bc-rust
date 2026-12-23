@@ -51,11 +51,14 @@ pub mod concatkdf;
 mod fips_gate;
 pub mod hkdf;
 pub mod hmac;
+#[cfg(feature = "fips")]
+pub mod integrity;
 mod padding;
 pub mod pbkdf2;
 pub mod prelude;
 pub mod ripemd;
 pub mod scrypt;
+mod service_gate;
 pub mod sha1;
 pub mod sha2;
 pub mod sha3;

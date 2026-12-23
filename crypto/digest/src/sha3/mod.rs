@@ -384,8 +384,10 @@
 //! * A failure of any self-test, SHA-3's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: making an
 //!   object panics, resuming one is refused as above, and one that already exists panics on its
-//!   next update, squeeze, final or suspend, except that a partial-bit final returns
-//!   `HashError::SelfTestNotPassed`.
+//!   next update, squeeze, final or suspend, except that a hash's partial-bit final
+//!   (`do_final_partial_bits` and its `_out` form) returns `HashError::SelfTestNotPassed`. A
+//!   XOF's partial-bit squeezer (`into_squeezer_partial_bits`, `finish_squeezer_partial_bits`)
+//!   panics like the rest.
 //! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
 //!   to the first use of SHA-3, or run every self-test up front with
 //!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.

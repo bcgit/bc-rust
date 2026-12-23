@@ -24,6 +24,10 @@ pub(crate) enum CliError {
     /// What failed has been reported as it happened (each connection of `tls-server` that
     /// failed): nothing more on stderr, and exit status -1.
     Reported,
+    /// A FIPS 140-3 self-test has not passed: the message on stderr after `Error: `, and exit
+    /// status 3.
+    #[cfg(any(feature = "fips", bc_approved_only))]
+    SelfTestFailed(String),
 }
 
 impl CliError {
@@ -40,6 +44,11 @@ impl CliError {
             }
             CliError::BrokenPipe => 0,
             CliError::Reported => -1,
+            #[cfg(any(feature = "fips", bc_approved_only))]
+            CliError::SelfTestFailed(message) => {
+                eprintln!("Error: {message}");
+                3
+            }
         }
     }
 }

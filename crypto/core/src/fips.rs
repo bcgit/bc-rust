@@ -8,11 +8,45 @@
 //! they implement.
 //!
 //! The one piece of state kept here is the module error state ([`enter_error_state`],
-//! [`error_state`]): a failure of any self-test stops every self-tested algorithm, so every
-//! algorithm's gate reads the same flag, which can be set and never cleared.
+//! [`error_state`]): a failure of any self-test stops every service of the module, so every
+//! gate reads the same flag, which can be set and never cleared.
+//!
+//! # The two kinds of gate
+//!
+//! * A **self-tested algorithm** is gated on its own [`SelfTestStatusCell`], which reads
+//!   [`SelfTestStatus::Failed`] in the error state; what exists already stops through
+//!   [`assert_operational`].
+//! * A **service with no self-test of its own** (SM3, BLAKE2, a KDF over a hash from another
+//!   crate, ...) is gated module-wide: it is admitted unless the module is in the error state
+//!   ([`check_operational`], [`assert_service_operational`]), and, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, only once the software integrity test has passed.
+//!   This crate cannot see that test, so a constructor of such a service calls
+//!   `bouncycastle_digest::integrity::module_gate`, which makes both checks; the checks here
+//!   are for the steps of an object that already exists, which only the error state can stop.
 //!
 //! The feature needs a target with atomic compare-and-swap on bytes (`target_has_atomic = "8"`),
 //! which `thumbv6m` and some other small cores lack.
+//!
+//! # Waiting on a running self-test
+//!
+//! A call that finds an algorithm's self-test running in another context waits for that run to
+//! finish ([`SelfTestStatusCell::run`]); so does the first use of a service of that algorithm.
+//! The wait has no time limit, and a run can be long: the software integrity test HMACs the
+//! whole file of the program, and the ECDSA self-test signs and verifies. A pre-operational
+//! self-test that runs again ([`SelfTestStatusCell::new_pre_operational`]) is waited on in the
+//! same way ([`SelfTestStatusCell::wait`]): every service made while it runs waits for it.
+//!
+//! * With the `std` feature the waiting thread yields (`std::thread::yield_now`) between checks,
+//!   so the thread that runs the self-test gets the processor. A thread that the scheduler never
+//!   pre-empts in favour of the running one (a real-time priority above it, on one core) is in
+//!   the case below.
+//! * **Without `std` the wait can only spin, so call `bouncycastle_fips::power_on_self_tests()`
+//!   before interrupts are enabled or tasks are started.** On one core, an interrupt handler or a
+//!   higher-priority task that pre-empts a context in the middle of a self-test, and then calls a
+//!   service of that algorithm, spins for ever: the context it waits for never runs again. Once
+//!   every self-test has passed, no service waits. `bouncycastle_fips::run_self_tests()`, the
+//!   periodic re-run, leaves the services available while it runs, but a second call to it waits
+//!   for the first: do not call it from a context that can pre-empt another one that calls it.
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
@@ -20,6 +54,15 @@ use core::sync::atomic::{AtomicU8, Ordering};
 compile_error!(
     "the `fips` feature of bouncycastle-core needs atomic compare-and-swap on bytes, \
      which this target does not have"
+);
+
+// The fault-induction cfg names the known-answer test to corrupt. Without a value it would
+// corrupt none, and a test run under it would pass for having tested nothing.
+#[cfg(bouncycastle_fips_corrupt_kat)]
+compile_error!(
+    "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
+     be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"aes\", \"hash_drbg\", \
+     \"ecdsa\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -30,21 +73,44 @@ pub use bouncycastle_utils::fips::SelfTestStatus;
 /// known-answer test returned `true`, so the crate that owns the `static` decides what passing
 /// means.
 ///
-/// Starts as [`SelfTestStatus::NotRun`]. The first run reads [`SelfTestStatus::Running`]; a re-run
-/// of a self-test that has passed keeps reading [`SelfTestStatus::Passed`] until it finishes, so
-/// the algorithm stays available while its periodic self-test runs, as FIPS 140-3 IG 10.3.E
-/// Resolution 5 permits (`bouncycastle-fips`'s crate docs quote it). Once the module is in the error state ([`error_state`]) every cell reads
-/// [`SelfTestStatus::Failed`], whichever algorithm failed.
+/// Starts as [`SelfTestStatus::NotRun`]. The first run reads [`SelfTestStatus::Running`]. A re-run
+/// of a cryptographic algorithm self-test that has passed ([`Self::new`]) keeps reading
+/// [`SelfTestStatus::Passed`] until it finishes, so the algorithm stays available while its
+/// periodic self-test runs, as FIPS 140-3 IG 10.3.E Resolution 5 permits. A re-run of a
+/// pre-operational self-test ([`Self::new_pre_operational`]) reads [`SelfTestStatus::Running`],
+/// as its first run does: the same Resolution excepts those, and AS03.07 inhibits data output
+/// while one is performed (`bouncycastle-fips`'s crate docs quote both). Once the module is in
+/// the error state ([`error_state`]) every cell reads [`SelfTestStatus::Failed`], whichever
+/// algorithm failed.
 #[derive(Debug)]
 pub struct SelfTestStatusCell {
     status: AtomicU8,
     algorithm: SelfTestedAlgorithm,
+    /// Whether a re-run reads `Running` rather than `Passed`.
+    pre_operational: bool,
 }
 
 impl SelfTestStatusCell {
-    /// A cell for `algorithm`'s self-test, holding [`SelfTestStatus::NotRun`].
+    /// A cell for `algorithm`'s cryptographic algorithm self-test, holding
+    /// [`SelfTestStatus::NotRun`]. A re-run of it reads [`SelfTestStatus::Passed`] while it runs.
     pub const fn new(algorithm: SelfTestedAlgorithm) -> Self {
-        Self { status: AtomicU8::new(SelfTestStatus::NotRun.as_u8()), algorithm }
+        Self {
+            status: AtomicU8::new(SelfTestStatus::NotRun.as_u8()),
+            algorithm,
+            pre_operational: false,
+        }
+    }
+
+    /// A cell for `algorithm`'s pre-operational self-test (the software integrity test), holding
+    /// [`SelfTestStatus::NotRun`]. Every run of it reads [`SelfTestStatus::Running`], a re-run
+    /// after a pass included, so a gate that admits only in [`SelfTestStatus::Passed`] and waits
+    /// in `Running` ([`Self::wait`]) holds its services while the test is performed.
+    pub const fn new_pre_operational(algorithm: SelfTestedAlgorithm) -> Self {
+        Self {
+            status: AtomicU8::new(SelfTestStatus::NotRun.as_u8()),
+            algorithm,
+            pre_operational: true,
+        }
     }
 
     /// The current status: [`SelfTestStatus::Failed`] in the module error state, otherwise where
@@ -67,7 +133,9 @@ impl SelfTestStatusCell {
     /// [`SelfTestStatus::Failed`] and puts the whole module in the error state
     /// ([`enter_error_state`]) naming this cell's algorithm. Only one thread runs it at a time: a
     /// call made while another thread's run is in progress waits for that run to finish and
-    /// reports its result, without running `kat` itself.
+    /// reports its result, without running `kat` itself. The wait has no time limit; see the
+    /// [module docs](self#waiting-on-a-running-self-test) for what that asks of a build without
+    /// `std`.
     ///
     /// # Errors
     /// * [`SelfTestError::KnownAnswerMismatch`] if `kat` returned `false`.
@@ -77,7 +145,7 @@ impl SelfTestStatusCell {
     pub fn run(&self, kat: impl FnOnce() -> bool) -> Result<(), SelfTestError> {
         if !self.claim()? {
             // Another thread's run finished while this call waited: its result is this call's.
-            return self.result();
+            return self.wait();
         }
         // Until `forget` disarms it, dropping the guard -- which only happens if `kat` unwinds --
         // records a failure, so a panicking KAT cannot leave the status at Running, which no
@@ -90,20 +158,36 @@ impl SelfTestStatusCell {
             return Err(SelfTestError::KnownAnswerMismatch(self.algorithm));
         }
         self.status.store(SelfTestStatus::Passed.as_u8(), Ordering::Release);
-        // Not `Ok(())`: the module may have entered the error state while `kat` ran.
-        self.result()
+        // Not `Ok(())`: the module may have entered the error state while `kat` ran. Not the
+        // status either, which another thread's re-run may already have moved on from `Passed`.
+        match error_state() {
+            Some(_) => Err(SelfTestError::NotPassed(self.algorithm, SelfTestStatus::Failed)),
+            None => Ok(()),
+        }
     }
 
-    /// `Ok` if the status is [`SelfTestStatus::Passed`], else the status as an error.
-    fn result(&self) -> Result<(), SelfTestError> {
-        match self.get() {
-            SelfTestStatus::Passed => Ok(()),
-            other => Err(SelfTestError::NotPassed(self.algorithm, other)),
+    /// Waits while the status reads [`SelfTestStatus::Running`], then reports where the
+    /// self-test stands: the gate of a service for a run in progress on another thread, the
+    /// re-run of a pre-operational self-test included. It runs nothing itself, and returns at
+    /// once on any other status. The wait is that of [`Self::run`], with no time limit; see the
+    /// [module docs](self#waiting-on-a-running-self-test).
+    ///
+    /// # Errors
+    /// [`SelfTestError::NotPassed`] with the status, [`SelfTestStatus::NotRun`] or
+    /// [`SelfTestStatus::Failed`], unless it is [`SelfTestStatus::Passed`].
+    pub fn wait(&self) -> Result<(), SelfTestError> {
+        loop {
+            match self.get() {
+                SelfTestStatus::Running => wait_a_turn(),
+                SelfTestStatus::Passed => return Ok(()),
+                other => return Err(SelfTestError::NotPassed(self.algorithm, other)),
+            }
         }
     }
 
     /// Claims the run, atomically, so that two threads calling [`Self::run`] at once do not both
-    /// run the KAT: NotRun becomes Running, Passed becomes RERUNNING. `Ok(true)` once claimed;
+    /// run the KAT: NotRun becomes Running, and Passed becomes RERUNNING, or Running again for a
+    /// pre-operational self-test. `Ok(true)` once claimed;
     /// `Ok(false)` if another thread's run was in progress, after waiting for it to finish.
     /// Failed, and the module error state, refuse.
     fn claim(&self) -> Result<bool, SelfTestError> {
@@ -117,12 +201,16 @@ impl SelfTestStatusCell {
             let current = self.status.load(Ordering::Acquire);
             let claimed = match current {
                 NOT_RUN => RUNNING,
+                PASSED if self.pre_operational => RUNNING,
                 PASSED => RERUNNING,
                 RUNNING | RERUNNING => {
-                    // A KAT takes microseconds, and the guard in `run` ends the run even if it
-                    // panics, so this spins briefly; no_std has no way to block instead.
+                    // The wait ends when the run does, whatever its result: `run` stores Passed
+                    // or Failed when `kat` returns, and its guard stores Failed if `kat` panics.
+                    // It is not short -- the software integrity test and the ECDSA self-test run
+                    // in such a cell -- and it has no time limit: see the module docs for what
+                    // that asks of a build without `std`.
                     while matches!(self.status.load(Ordering::Acquire), RUNNING | RERUNNING) {
-                        core::hint::spin_loop();
+                        wait_a_turn();
                     }
                     return Ok(false);
                 }
@@ -143,6 +231,20 @@ impl SelfTestStatusCell {
         self.status.store(SelfTestStatus::Failed.as_u8(), Ordering::Release);
         enter_error_state(self.algorithm);
     }
+}
+
+/// One turn of the wait on another context's run. With `std`, gives the processor up, so that
+/// the thread running the self-test gets it.
+#[cfg(feature = "std")]
+fn wait_a_turn() {
+    std::thread::yield_now();
+}
+
+/// One turn of the wait on another context's run. Without `std` there is no scheduler to yield
+/// to and no way to block, so this only tells the processor that the caller is spinning.
+#[cfg(not(feature = "std"))]
+fn wait_a_turn() {
+    core::hint::spin_loop();
 }
 
 /// The stored value of a re-run of a self-test that had passed, which [`SelfTestStatusCell::get`]
@@ -173,6 +275,17 @@ pub enum SelfTestedAlgorithm {
     SHA512,
     /// HMAC (FIPS 198-1), over SHA-1 and every SHA-2 and SHA-3 hash (IG 10.3.A Resolution 4).
     HMAC,
+    /// The software integrity test (ISO/IEC 19790:2012 Section 7.10.2.2): HMAC-SHA-512 of the
+    /// program's file against the value the post-link tool wrote. A pre-operational
+    /// self-test rather than a CAST; it runs only in a program built with
+    /// `--cfg bouncycastle_fips_integrity`, before the first service of every algorithm.
+    SoftwareIntegrity,
+    /// The module integrity check of a validated build: the module HMAC over the embedded table
+    /// of the module's source HMACs against the published constant. Runs once, in
+    /// `bouncycastle_fips::power_on_self_tests()`, `pre_operational_self_tests()` or
+    /// `run_self_tests()`, whichever is called first, in a program built with
+    /// `--cfg bouncycastle_fips_validated`.
+    ModuleIntegrity,
     /// SHA-3 (FIPS 202), which covers every function on the one Keccak-p sponge: SHA3-224 to
     /// SHA3-512, SHAKE128 and SHAKE256, and the SP 800-185 functions (IG 10.3.A Resolution 3).
     SHA3,
@@ -212,13 +325,17 @@ pub enum SelfTestedAlgorithm {
 impl SelfTestedAlgorithm {
     /// Every self-tested algorithm, in the order the self-tests run: SHA-1 and the SHA-2 hashes
     /// first, so that HMAC, and any later self-test built on a hash, runs over a hash that has
-    /// passed. The KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which
-    /// hashes and keys an HMAC, and ECC CDH.
-    pub const ALL: [Self; 15] = [
+    /// passed; then the software integrity test, whose HMAC-SHA-512 must first pass its
+    /// self-test, and which must pass before any other algorithm is offered. The
+    /// KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which hashes and
+    /// keys an HMAC, and ECC CDH.
+    pub const ALL: [Self; 17] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
         Self::HMAC,
+        Self::SoftwareIntegrity,
+        Self::ModuleIntegrity,
         Self::SHA3,
         Self::AES,
         Self::TDES,
@@ -239,17 +356,19 @@ impl SelfTestedAlgorithm {
             Self::SHA256 => 1,
             Self::SHA512 => 2,
             Self::HMAC => 3,
-            Self::SHA3 => 4,
-            Self::AES => 5,
-            Self::TDES => 6,
-            Self::AsconHash => 7,
-            Self::AsconAEAD => 8,
-            Self::HKDF => 9,
-            Self::ConcatKDF => 10,
-            Self::X963KDF => 11,
-            Self::Hash_DRBG => 12,
-            Self::ECDSA => 13,
-            Self::ECC_CDH => 14,
+            Self::SoftwareIntegrity => 4,
+            Self::ModuleIntegrity => 5,
+            Self::SHA3 => 6,
+            Self::AES => 7,
+            Self::TDES => 8,
+            Self::AsconHash => 9,
+            Self::AsconAEAD => 10,
+            Self::HKDF => 11,
+            Self::ConcatKDF => 12,
+            Self::X963KDF => 13,
+            Self::Hash_DRBG => 14,
+            Self::ECDSA => 15,
+            Self::ECC_CDH => 16,
         }
     }
 
@@ -260,6 +379,8 @@ impl SelfTestedAlgorithm {
             Self::SHA256 => "SHA-256",
             Self::SHA512 => "SHA-512",
             Self::HMAC => "HMAC",
+            Self::SoftwareIntegrity => "software integrity",
+            Self::ModuleIntegrity => "module integrity",
             Self::SHA3 => "SHA-3",
             Self::AES => "AES",
             Self::TDES => "Triple-DES",
@@ -300,6 +421,14 @@ const NO_ERROR: u8 = u8::MAX;
 /// Only the first cause is kept: once the module is in the error state, a later call changes
 /// nothing. Nothing can take the module out of the error state, so any code may call this to stop
 /// the module, and none can use it to start one.
+///
+/// **Not an operator service of the module.** It takes in and gives out no data, and an
+/// application has no reason to call it: a self-test that fails enters the error state by
+/// itself. It is public for the crates that implement the module's algorithms, which report a
+/// failed conditional self-test (a pair-wise consistency test) through it. To see what a real
+/// self-test failure does, use a fault-induction build
+/// (`--cfg bouncycastle_fips_corrupt_kat`, in the `bouncycastle-fips` crate docs) rather than
+/// this function.
 pub fn enter_error_state(cause: SelfTestedAlgorithm) {
     // Losing the exchange means an earlier failure is already recorded, which is the one kept.
     let _ =
@@ -322,13 +451,47 @@ pub fn error_state() -> Option<SelfTestedAlgorithm> {
 /// entered it. The operations this guards return no error for it, so a panic is the only refusal
 /// they can give.
 pub fn assert_operational(algorithm: SelfTestedAlgorithm) {
+    assert_service_operational(algorithm.name());
+}
+
+/// [`assert_operational`] for a service with no self-test of its own, named by `service`: the
+/// check each of its operations makes before it takes in or gives out data, so that what was
+/// made before the module entered the error state stops in it.
+///
+/// It is the error-state half of the module-wide gate only. A constructor of such a service
+/// calls `bouncycastle_digest::integrity::module_gate` (or `require_module_gate`) instead,
+/// which also waits on the software integrity test; see [the module docs](self#the-two-kinds-of-gate).
+///
+/// # Panics
+/// If the module is in the error state, naming `service` and the algorithm whose failure entered
+/// it.
+pub fn assert_service_operational(service: &str) {
     if let Some(cause) = error_state() {
-        panic!(
-            "{} cannot be used: the module is in the FIPS 140-3 error state since the {} \
-             self-test failed",
-            algorithm.name(),
-            cause.name()
-        );
+        refuse_in_error_state(service, cause);
+    }
+}
+
+/// The panic of [`assert_service_operational`], out of line so that the check itself is one load
+/// and a branch.
+#[cold]
+#[inline(never)]
+fn refuse_in_error_state(service: &str, cause: SelfTestedAlgorithm) -> ! {
+    panic!(
+        "{service} cannot be used: the module is in the FIPS 140-3 error state since the {} \
+         self-test failed",
+        cause.name()
+    );
+}
+
+/// [`assert_service_operational`] for a call that can return the refusal.
+///
+/// # Errors
+/// [`SelfTestStatus::Failed`] if the module is in the error state, for the caller to wrap in its
+/// own error's `SelfTestNotPassed`.
+pub fn check_operational() -> Result<(), SelfTestStatus> {
+    match error_state() {
+        Some(_) => Err(SelfTestStatus::Failed),
+        None => Ok(()),
     }
 }
 

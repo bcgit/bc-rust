@@ -3,8 +3,8 @@
 //! without calling
 //! `power_on_self_tests` first: the first use of each algorithm runs that
 //! algorithm's self-test, and only that one. `power_on_self_tests` then runs only what has not passed, and keys stay
-//! available through an on-demand re-run; two-key Triple-DES, outside the self-tests, is never
-//! gated. One test, since the statuses are process-global.
+//! available through an on-demand re-run; two-key Triple-DES, outside the self-tests, waits for
+//! none of them. One test, since the statuses are process-global.
 
 use bouncycastle_core::errors::{KDFError, MACError, SymmetricCipherError};
 use bouncycastle_core::fips::error_state;
@@ -88,6 +88,11 @@ fn this_build_self_tests_the_hashes_then_hmac_then_the_ciphers() {
             SelfTestedAlgorithm::SHA256,
             SelfTestedAlgorithm::SHA512,
             SelfTestedAlgorithm::HMAC,
+            // The pre-operational tests of a build with their `cfg`, after the HMAC they use.
+            #[cfg(bouncycastle_fips_integrity)]
+            SelfTestedAlgorithm::SoftwareIntegrity,
+            #[cfg(bouncycastle_fips_validated)]
+            SelfTestedAlgorithm::ModuleIntegrity,
             SelfTestedAlgorithm::SHA3,
             SelfTestedAlgorithm::AES,
             SelfTestedAlgorithm::TDES,

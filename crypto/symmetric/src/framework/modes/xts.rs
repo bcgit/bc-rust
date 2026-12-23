@@ -311,6 +311,7 @@ impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
         tweak: &[u8; XTS_TWEAK_LEN],
         data_unit: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.key1.assert_operational();
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -336,6 +337,7 @@ impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
         tweak: &[u8; XTS_TWEAK_LEN],
         data_unit: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.key1.assert_operational();
         check_data_unit_len(data_unit.len())?;
         decrypt(&self.key1, &self.key2, tweak, data_unit);
         Ok(data_unit.len())
@@ -409,10 +411,16 @@ where
     /// Splits the 32-byte `Key_1 | Key_2` into two 16-byte keys and expands each; see
     /// [`XTSKey`] for when it refuses.
     fn from_key_material(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: the module-wide gate, before any check of the key, as for a
+        // `BlockCipherKey`, and above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 16, 32>(key, false))
     }
 
     fn from_key_material_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: the module-wide gate, before any check of the key, as for a
+        // `BlockCipherKey`, and above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 16, 32>(key, true))
     }
 }
@@ -426,10 +434,16 @@ where
     /// Splits the 64-byte `Key_1 | Key_2` into two 32-byte keys and expands each; see
     /// [`XTSKey`] for when it refuses.
     fn from_key_material(key: &KeyMaterial<64>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: the module-wide gate, before any check of the key, as for a
+        // `BlockCipherKey`, and above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 32, 64>(key, false))
     }
 
     fn from_key_material_allow_weak(key: &KeyMaterial<64>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3: the module-wide gate, before any check of the key, as for a
+        // `BlockCipherKey`, and above the wiped frame.
+        crate::service_gate::admit_key()?;
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 32, 64>(key, true))
     }
 }

@@ -62,7 +62,11 @@
 //!   passed. If it has not run, the first derivation runs it (others made meanwhile wait for that
 //!   run) and goes ahead only if it passes; otherwise every [`KDF`] derivation returns
 //!   `KDFError::SelfTestNotPassed` with the status, its output buffer zeroized. An instance over
-//!   a hash from another crate is not gated unless its [`ConcatKDFParams`] sets `FIPS_GATED`.
+//!   a hash from another crate is not gated on the self-test unless its [`ConcatKDFParams`] sets
+//!   `FIPS_GATED`; it passes the module-wide gate of a service with no self-test instead
+//!   (`integrity::module_gate`), and returns the same error in the error state, or, in a
+//!   program built with `--cfg bouncycastle_fips_integrity`, unless the software integrity test
+//!   has passed.
 //! * The hash underneath has a gate of its own, which a gated instance runs, after its own, before
 //!   it makes a hash: an instance also waits for that hash's self-test, and a refusal by it is
 //!   the same `KDFError::SelfTestNotPassed`. Only if another thread's self-test fails between
@@ -132,11 +136,13 @@ pub trait ConcatKDFParams: HashOneShot + HashAlgParams {
     /// With the `fips` feature, the hash's own FIPS 140-3 gate, which the KDF gate runs after
     /// its own self-test so that a refusal of either is the call's error. Not for implementors:
     /// its argument cannot be named outside this crate, so a hash from another crate keeps this
-    /// default, which admits.
+    /// default, the module-wide gate of a service with no self-test of its own
+    /// (`integrity::module_gate`). Only this crate's self-tested hashes replace it with their
+    /// own gate, and only its self-test's hash with one that admits.
     #[cfg(feature = "fips")]
     #[doc(hidden)]
     fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
-        Ok(())
+        crate::integrity::module_gate()
     }
 }
 
@@ -350,10 +356,14 @@ impl<H: ConcatKDFParams> ConcatKDF<H> {
 
         // The FIPS 140-3 gate, before anything else is checked or derived.
         #[cfg(feature = "fips")]
-        if H::FIPS_GATED {
-            self_test::require_passed().map_err(KDFError::SelfTestNotPassed)?;
+        {
+            if H::FIPS_GATED {
+                self_test::require_passed().map_err(KDFError::SelfTestNotPassed)?;
+            }
             // The hash's own gate, as an error: the hash is made below, where its gate can only
             // panic. The module entering the error state between the two still panics there.
+            // For a hash with no gate of its own (one from another crate) this is the
+            // module-wide gate, so the KDF over it is refused in the error state too.
             H::fips_hash_gate(crate::fips_gate::HashGateToken::new())
                 .map_err(KDFError::SelfTestNotPassed)?;
         }

@@ -72,6 +72,25 @@
 //! | MAC, the key's `mac_out`                    | 1032 B      | 600 B       |
 //! | hash `suspend`, `from_suspended`, finish    | 1608 B      | 808 B       |
 //!
+//! # The `fips` feature
+//!
+//! BLAKE2 has no FIPS 140-3 self-test, and is not an approved service. With the crate's
+//! off-by-default `fips` cargo feature it passes the module-wide gate of such a service
+//! (`integrity::module_gate`; that module's docs quote the requirement):
+//!
+//! * Nothing is made while the module is in the error state
+//!   (`bouncycastle_core::fips::error_state()`), nor, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed, which
+//!   the first use runs. `new`, `Default` and the one-shots panic; `from_suspended` returns
+//!   `SuspendableError::SelfTestNotPassed`, and the MAC key constructors
+//!   `MACError::SelfTestNotPassed`.
+//! * What was made before the module entered the error state panics at its next update, final
+//!   or suspend, except that a partial-bit final returns `HashError::SelfTestNotPassed`.
+//!   A MAC key that exists makes no worker: `create_generator`, `create_verifier` and the
+//!   one-shots over them panic.
+//! * Without the `cfg` the gate is one atomic load and runs no self-test; without the feature
+//!   it is not compiled.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! * BLAKE2b-512 offers 256 bits and BLAKE2s-256 128 bits of collision resistance (RFC 7693 s. 4).

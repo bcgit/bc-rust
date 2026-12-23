@@ -208,8 +208,12 @@
 //!   run) and goes ahead only if it passes; otherwise [`HKDF::with_salt`],
 //!   [`HKDF::expand_out`], [`HKDF::extract_and_expand_out`] and the [`KDF`] derivations return
 //!   `KDFError::SelfTestNotPassed` with the status, and [`HKDF::extract`] and
-//!   [`HKDF::do_extract_init`] `MACError::SelfTestNotPassed`. HKDF over SM3, RIPEMD-160 or a hash
-//!   from another crate is not approved, and is not gated.
+//!   [`HKDF::do_extract_init`] `MACError::SelfTestNotPassed`.
+//! * HKDF over SM3, RIPEMD-160 or a hash from another crate is not approved and has no
+//!   self-test. It passes the gate of its HMAC, which for such a hash is the module-wide gate
+//!   (`integrity::module_gate`): the same calls return the same errors in the error state, and,
+//!   in a program built with `--cfg bouncycastle_fips_integrity`, unless the software integrity
+//!   test has passed.
 //! * The HMAC and hash underneath have gates of their own, which a gated HKDF runs, after its own,
 //!   before it makes a key or a hash: it also waits for their self-tests, and a refusal by either
 //!   is the same error. Only if another thread's self-test fails between those gates and the
@@ -217,7 +221,7 @@
 //! * A failure of any self-test, HKDF's or another algorithm's, puts the module in the error state
 //!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: no gated HKDF
 //!   derives, and a streaming extract already in progress panics on its next update or final,
-//!   through the SHA-2 or SHA-3 hash's own check.
+//!   whatever its hash and before any check of its own state.
 //! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
 //!   to the first use of HKDF, or run every self-test up front with
 //!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
@@ -554,17 +558,17 @@ impl<H: HKDFParams> HKDF<H> {
         }
     }
 
-    /// The FIPS 140-3 gate of an HKDF over an approved hash (`HMACParams::FIPS_GATED`): admits
-    /// once the HKDF self-test has passed, and then the HMAC's and the hash's, running each on
-    /// first use, and otherwise gives the status for the caller to wrap. HKDF over any other
-    /// hash, and the self-test's own, pass.
+    /// The FIPS 140-3 gate of an HKDF. Over an approved hash (`HMACParams::FIPS_GATED`) it
+    /// admits once the HKDF self-test has passed, and then the HMAC's and the hash's, running
+    /// each on first use, and otherwise gives the status for the caller to wrap. Over any other
+    /// hash it is the HMAC's gate alone, which for such a hash is the module-wide gate of a
+    /// service with no self-test of its own. The self-test's own HKDF passes ungated.
     #[cfg(feature = "fips")]
     fn require_self_test_passed() -> Result<(), bouncycastle_core::fips::SelfTestStatus> {
         if H::FIPS_GATED {
             self_test::require_passed()?;
-            crate::hmac::require_self_tests_passed::<H>()?;
         }
-        Ok(())
+        crate::hmac::require_self_tests_passed::<H>()
     }
 
     /// The struct has no padding after its fields, which a copy would carry: see
@@ -829,6 +833,9 @@ impl<H: HKDFParams> HKDF<H> {
         L: usize,
         okm: &mut (impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, KDFError> {
+        // Asked before the lengths are looked at; `expand_fill` asks for itself.
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
         Self::check_expand_len(L)?;
         if L > okm.capacity() {
             return Err(KDFError::InvalidLength(
@@ -1101,10 +1108,14 @@ impl<H: HKDFParams> HKDF<H> {
     /// In particular, this function may be called multiple times to add more than one IKM.
     ///
     /// Returns the number of bytes of entropy credited to this input key material.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state.
     pub fn do_extract_update_key(
         &mut self,
         ikm: &(impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, MACError> {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         if self.state == HKDFStates::Uninitialized {
             return Err(MACError::InvalidState(
                 "Must call do_extract_init() before calling do_extract_update_key()",
@@ -1135,7 +1146,11 @@ impl<H: HKDFParams> HKDF<H> {
     /// zero or more calls of [`HKDF::do_extract_update_key`], and before [`HKDF::do_extract_final`].
     ///
     /// Returns the number of bytes of entropy credited to this input key material, which is always 0 for this function.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state.
     pub fn do_extract_update_bytes(&mut self, ikm_chunk: &[u8]) -> Result<usize, MACError> {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         if self.state == HKDFStates::Uninitialized {
             return Err(MACError::InvalidState(
                 "Must call do_extract_init() before calling do_extract_update()",
@@ -1149,6 +1164,9 @@ impl<H: HKDFParams> HKDF<H> {
     }
 
     /// Finish the HKDF-Extract phase and produce the output `prk`.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state.
     #[allow(non_snake_case)]
     pub fn do_extract_final(self) -> Result<KeyMaterial<MAX_HMAC_OUTPUT_LEN>, MACError> {
         let mut prk = KeyMaterial::<MAX_HMAC_OUTPUT_LEN>::new();
@@ -1159,6 +1177,9 @@ impl<H: HKDFParams> HKDF<H> {
 
     /// Finish the HKDF-Extract phase and fill the provided `prk`.
     /// The PRK is `HashLen` bytes (RFC 5869 Section 2.2), which the provided KeyMaterial always holds.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state.
     #[allow(non_snake_case)]
     pub fn do_extract_final_out(
         mut self,
@@ -1179,6 +1200,7 @@ impl<H: HKDFParams> HKDF<H> {
     ) -> Result<usize, MACError> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         prk.zeroize();
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         if self.state == HKDFStates::Uninitialized {
             return Err(MACError::InvalidState(
                 "Must call do_extract_init() before calling do_extract_final().",

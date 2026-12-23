@@ -163,10 +163,14 @@
 //! a three-key key or worker that already exists panics on its next block, or before it releases
 //! keystream buffered by an earlier CTR, OFB or CFB call.
 //!
-//! **Two-key TDEA is outside the self-test and the gate.** [`TDES2Key`] and [`TDES2Internal`] are
-//! built and used as without the feature, before the self-test, and in the error state. SP
-//! 800-131A Rev 2 allows two-key TDEA for legacy decryption only, which is all this library offers
-//! of it, and it is not offered as a FIPS service, so this CAST does not cover it.
+//! **Two-key TDEA is outside the self-test, and behind the module-wide gate.** SP 800-131A Rev 2
+//! allows two-key TDEA for legacy decryption only, which is all this library offers of it; it is
+//! not an approved service, so this CAST does not cover it and making a [`TDES2Key`] or a
+//! [`TDES2Internal`] neither waits for the CAST nor runs it. It is still a service of the module,
+//! whose data output is inhibited in the error state: there its constructors return
+//! `SymmetricCipherError::SelfTestNotPassed`, as they do if the software integrity test of a
+//! program built with it fails, and a two-key key or worker that already exists panics on its
+//! next block, or before it releases buffered keystream.
 //!
 //! # Design
 //!

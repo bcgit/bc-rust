@@ -138,6 +138,19 @@ const KAT: DrbgKat = DrbgKat {
     ],
 };
 
+/// The answers [`self_test`] runs against: [`KAT`], except in a fault-induction build
+/// (`--cfg 'bouncycastle_fips_corrupt_kat="hash_drbg"'`, which no cargo feature sets; see the
+/// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where one bit of the returned
+/// bits is wrong, so that the self-test fails as it would on a fault in the implementation.
+#[cfg(not(bouncycastle_fips_corrupt_kat = "hash_drbg"))]
+const SELF_TEST_KAT: DrbgKat = KAT;
+#[cfg(bouncycastle_fips_corrupt_kat = "hash_drbg")]
+const SELF_TEST_KAT: DrbgKat = {
+    let mut kat = KAT;
+    kat.returned[0] ^= 0x01;
+    kat
+};
+
 /// Runs the Hash_DRBG self-test: instantiate, reseed and generate of a CAVP record over SHA-256
 /// against its compiled-in output, after the SHA-256 self-test if that has not passed. If it has
 /// not run when the first Hash_DRBG is created, the constructor runs it, and panics if it fails.
@@ -178,7 +191,14 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if error_state().is_none() && sha256_self_test_status() != SelfTestStatus::Passed {
         sha256_self_test()?;
     }
-    STATUS.run(|| kat_matches(&KAT))
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
+    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
 /// Where the Hash_DRBG self-test stands. A Hash_DRBG can be created only in
@@ -199,9 +219,18 @@ pub fn self_test_status() -> SelfTestStatus {
 /// Unless the self-test has passed: the constructors return no `Result`.
 pub(crate) fn require_passed() {
     let status = match STATUS.get() {
-        SelfTestStatus::Passed => return,
-        SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => match bouncycastle_digest::integrity::module_gate() {
             Ok(()) => return,
+            Err(status) => status,
+        },
+        SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => match bouncycastle_digest::integrity::module_gate() {
+                Ok(()) => return,
+                Err(status) => status,
+            },
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => STATUS.get(),
         },

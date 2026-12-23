@@ -258,6 +258,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.keystream.assert_operational();
         ciphertext.fill(0);
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
@@ -273,6 +274,8 @@ where
         &mut self,
         _token: &FinishToken,
     ) -> Result<([u8; 0], usize), SymmetricCipherError> {
+        // FIPS 140-3: asked before the return, which has no data to stop at.
+        self.keystream.assert_operational();
         Ok(([], 0))
     }
 
@@ -319,6 +322,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.keystream.assert_operational();
         plaintext.fill(0);
         if plaintext.len() < ciphertext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(ciphertext.len()));
@@ -335,6 +339,8 @@ where
         _token: &FinishToken,
         _out: &mut [u8; 0],
     ) -> Result<usize, SymmetricCipherError> {
+        // FIPS 140-3: asked before the return, which has no data to stop at.
+        self.keystream.assert_operational();
         Ok(0)
     }
 
@@ -392,6 +398,8 @@ where
     }
 
     fn seek_to(&mut self, position: u64) -> Result<(), SymmetricCipherError> {
+        // FIPS 140-3: before the range check.
+        self.keystream.assert_operational();
         let block_len = BLOCK_LEN as u64;
         let end_blocks = self.keystream.next_block() + self.keystream.remaining_blocks();
         let start = self.keystream.first_block().saturating_mul(block_len);
@@ -436,6 +444,10 @@ pub mod hazmat {
     /// The nonce and the starting counter are whatever the keystream was constructed with: no
     /// init data is drawn, and a nonce or counter range repeated under the key is the two-time
     /// pad. A key's `create_encryptor`, which draws the nonce, is the cipher to use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state or, in a program
+    /// built with `--cfg bouncycastle_fips_integrity`, its software integrity test fails.
     pub fn stream_cipher_over<KS, Dir, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>(
         keystream: KS,
     ) -> StreamCipher<KS, Dir, INIT_DATA_LEN, BLOCK_LEN>
@@ -443,6 +455,8 @@ pub mod hazmat {
         KS: KeyStream<INIT_DATA_LEN, BLOCK_LEN> + PermutationFreeKeyStream,
     {
         StreamCipher::<KS, Dir, INIT_DATA_LEN, BLOCK_LEN>::check_shape();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(keystream.alg_name());
         StreamCipher { keystream, pending: Secret::new(), used: BLOCK_LEN, _marker: PhantomData }
     }
 }

@@ -10,8 +10,10 @@ mod fips_helpers;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestedAlgorithm, enter_error_state, error_state,
 };
-use bouncycastle_core::key_material::KeyMaterial256;
+use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
+use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{
     HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG, self_test, self_test_status,
 };
@@ -24,6 +26,7 @@ fn a_failure_stops_new_and_existing_drbgs_for_good() {
     let mut sha512 = HashDRBG_SHA512::new_from_os();
     let mut out = [0u8; 16];
     assert_eq!(sha256.next_bytes_out(&mut out), Ok(16));
+    let mut uninstantiated = HashDRBG_SHA256::new_uninitialized();
 
     enter_error_state(SelfTestedAlgorithm::TDES);
 
@@ -48,4 +51,19 @@ fn a_failure_stops_new_and_existing_drbgs_for_good() {
     stopped(panic_message(|| sha512.next_int()));
     stopped(panic_message(|| sha512.generate_out(b"", &mut out)));
     stopped(panic_message(|| sha256.fill_keymaterial_out(&mut KeyMaterial256::new())));
+
+    // Nor does one take anything in: a reseed and an instantiation stop too, ahead of the
+    // error their arguments or the DRBG's state would otherwise get. Hash_DRBG is the crate's
+    // one service, so nothing of it is left running.
+    let seed = KeyMaterial256::from_bytes_as_type(&[0x5A; 32], KeyType::Seed).unwrap();
+    let not_a_seed = KeyMaterial256::from_bytes_as_type(&[0x5A; 32], KeyType::MACKey).unwrap();
+    stopped(panic_message(|| sha512.reseed(&seed, b"")));
+    stopped(panic_message(|| sha512.reseed(&not_a_seed, b"")));
+    stopped(panic_message(|| uninstantiated.reseed(&seed, b"")));
+    let strength = SecurityStrength::_128bit;
+    stopped(panic_message(|| {
+        uninstantiated.instantiate(false, seed.clone(), &seed, b"", strength)
+    }));
+    stopped(panic_message(|| uninstantiated.instantiate(true, seed.clone(), &seed, b"", strength)));
+    stopped(panic_message(|| sha256.instantiate(false, seed.clone(), &seed, b"", strength)));
 }

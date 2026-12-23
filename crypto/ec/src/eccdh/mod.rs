@@ -117,7 +117,8 @@
 //! brainpoolP512r1 and the SM2 curve, each with cofactor 1. SP 800-56A Rev. 3 approves the NIST
 //! curves for key agreement (Appendix D); secp256k1 and the brainpool curves are not in that list, so its
 //! procedures are applied to them by analogy, as SP 800-186 Appendix H allows the brainpool
-//! curves "for interoperability reasons" and secp256k1 "for blockchain-related applications".
+//! curves and secp256k1 for stated purposes (quoted in the `bouncycastle_fips::approved` module
+//! docs).
 //! Over the SM2 curve (`CurveSM2`) the primitive is the ECDHE of RFC 8998, raw `Z` only: it
 //! has no KDF variant here. Every other curve carries the X9.63 KDF and the
 //! concatenation KDF variants over the hash matched to its strength (SHA-256, SHA-384 or
@@ -173,24 +174,45 @@
 //! and `self_test()` names the CAVP vector it embeds.
 //!
 //! * ECC CDH is in the module on P-256, P-384, P-521 and the three Brainpool curves (SP 800-186
-//!   and FIPS 140-3 IG C.A). On secp256k1 and the SM2 curve it is outside the module and none
-//!   of what follows applies. The DHKEM is outside the module too, on every curve: its key pairs
-//!   and agreements are not gated. A pair from its `derive_key_pair` on a curve in the module
-//!   still passes the pair-wise consistency test below, since ECC CDH accepts its private key.
+//!   and FIPS 140-3 IG C.A).
+//! * On secp256k1 and the SM2 curve it is not an approved service and has no self-test and no
+//!   pair-wise consistency test. It is behind the module-wide gate
+//!   (`bouncycastle_digest::integrity::module_gate`) instead: key generation, `pub_key` and both
+//!   `create_agreement`s return `KeyAgreementError::SelfTestNotPassed` while the module is in
+//!   the error state and, in a program built with `--cfg bouncycastle_fips_integrity`, unless
+//!   the software integrity test has passed; an agreement that already exists panics in the
+//!   error state on its next use, and a private key's `encode` and `encode_out` panic when that
+//!   gate refuses. The ECC CDH self-test is not run for them.
+//! * The DHKEM on P-256, P-384 and P-521 (RFC 9180, [`crate::dhkem`]) is not an approved service
+//!   of the module, but it runs ECC CDH: its key pairs, the ephemeral ones of an encapsulation and
+//!   those from `derive_key_pair`, are ECC CDH key pairs and pass the pair-wise consistency test
+//!   below, and its Diffie-Hellman steps are the ECC CDH primitive. So it goes through the same
+//!   gate: its KEM roles' `create_encapsulator` and `create_decapsulator`, the `DHKEM` functions
+//!   and `DHKEMParams::dh_into` refuse with `KEMError::SelfTestNotPassed` (`KeyAgreementError`
+//!   for `dh_into`), and `DHKEMParams::pk`, which returns no `Result`, panics.
 //! * In the module, key generation (`generate`, `generate_out`), `pub_key`, and both
 //!   `create_agreement`s (raw `Z` and through a KDF) return `KeyAgreementError::SelfTestNotPassed`
 //!   until the self-test has passed. If it has not run, the first of them runs it; others called
-//!   meanwhile wait for that run. Decoding and encoding keys is not gated. A KDF keeps its own
-//!   self-test and gate.
+//!   meanwhile wait for that run. Decoding keys is not gated. A private key's `encode` and
+//!   `encode_out` do not wait for the ECC CDH self-test either, but a plaintext private key is
+//!   data output, so they pass the module-wide gate, and panic if it refuses: in the error state
+//!   or, in a program built with `--cfg bouncycastle_fips_integrity`, unless the software
+//!   integrity test, which the first call runs, has passed. A KDF keeps its own self-test and
+//!   gate.
 //! * Every generated key pair passes a pair-wise consistency test (SP 800-56A Rev. 3 Section
 //!   5.6.2.1.4, method b): the public key is recomputed from the private key by a different
 //!   scalar multiplication and compared with the one generated. A pair that fails is zeroized,
 //!   the call returns `KeyAgreementError::ConsistencyCheckFailed`, and the module enters the
-//!   error state. The test adds a variable-base scalar multiplication to key generation.
+//!   error state. The test adds a variable-base scalar multiplication to key generation, and
+//!   that multiplication panics if the module enters the error state on another thread while it
+//!   runs, so `generate` and `generate_out` do.
 //! * A failure of any self-test, ECC CDH's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: every service
 //!   above is refused, and an agreement that already exists panics on its next use, leaving the
-//!   output buffer zeroized.
+//!   output buffer zeroized. `bouncycastle_fips::power_on_self_tests()` at startup reports a
+//!   self-test failure as an `Err` instead; once it has succeeded, the panic follows only a later
+//!   failure that was itself reported as an `Err`, of `bouncycastle_fips::run_self_tests()` or of
+//!   a pair-wise consistency test.
 //! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
 //!   to the first use of ECC CDH, or run every self-test up front with
 //!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.

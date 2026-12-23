@@ -126,6 +126,13 @@ const KAT: HkdfKat = HkdfKat {
 /// let key = HKDF_SHA256::new().derive_key::<32>(&ikm, b"context").expect("HKDF is available");
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        crate::integrity::require_passed()?;
+    }
     STATUS.run(|| kat_matches(&KAT))
 }
 
@@ -147,9 +154,12 @@ pub fn self_test_status() -> SelfTestStatus {
 /// re-enters the gate.
 pub(crate) fn require_passed() -> Result<(), SelfTestStatus> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again. So does the HMAC gate, which every derivation passes next.
+        SelfTestStatus::Passed => crate::integrity::module_gate(),
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => crate::integrity::module_gate(),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(STATUS.get()),
         },
@@ -165,6 +175,12 @@ impl HMACParams for KatSHA256 {
     const HMAC_MAX_SECURITY_STRENGTH: SecurityStrength = SHA256::HMAC_MAX_SECURITY_STRENGTH;
     const HMAC_OID: &'static [u32] = SHA256::HMAC_OID;
     const HMAC_OID_DER: &'static [u8] = SHA256::HMAC_OID_DER;
+    /// The self-test's own hash passes no gate: not the module-wide one either, which, in a
+    /// program built with `--cfg bouncycastle_fips_integrity`, would wait on the integrity test
+    /// that runs over this hash.
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Ok(())
+    }
 }
 
 impl HKDFParams for KatSHA256 {

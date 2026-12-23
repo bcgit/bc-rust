@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-ec"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_ec"
 description = "Elliptic-curve cryptography: constant-time arithmetic over the NIST, Brainpool, secp256k1 and SM2 curves, ECDSA, ECC CDH, SM2 signatures, Ed25519, Ed448, X25519, X448 and the DHKEM of RFC 9180"
 version.workspace = true
 edition.workspace = true
@@ -18,11 +21,13 @@ alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
 # `fips` adds the FIPS 140-3 self-tests (CASTs) of ECDSA (`ecdsa::self_test`) and ECC CDH
 # (`eccdh::self_test`), and gates on them the ECDSA and ECC CDH services the module offers: key
 # generation, which also runs a pair-wise consistency test on every pair, signers, verifiers and
-# agreements. It turns on the `fips` features of `bouncycastle-core` and `bouncycastle-digest`,
-# whose SHA-2 and HMAC self-tests the ECDSA self-test runs first. Off by default, for
-# `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on
-# (`cargo test --all-features`); the `ecdsa_fips_*` and `eccdh_fips_*` tests, one binary per
-# process-global scenario, test the self-tests and the gates.
+# agreements. Every other service of the crate, which has no self-test of its own, goes behind
+# the module-wide gate, and so is refused in the error state. It turns on the `fips` features of
+# `bouncycastle-core` and `bouncycastle-digest`, whose SHA-2 and HMAC self-tests the ECDSA
+# self-test runs first. Off by default, for `bouncycastle-fips` to turn on. Additive: every test
+# of the crate passes with it on (`cargo test --all-features`); the `ecdsa_fips_*`, `eccdh_fips_*`
+# and `module_gate_fips_*` tests, one binary per process-global scenario, test the self-tests and
+# the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
@@ -173,6 +178,12 @@ required-features = ["alloc"]
 name = "ecdsa_fips_power_on_tests"
 required-features = ["fips"]
 
+# A real known-answer mismatch through the gate, in a build with
+# `--cfg 'bouncycastle_fips_corrupt_kat="ecdsa"'`; empty without.
+[[test]]
+name = "ecdsa_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
 [[test]]
 name = "ecdsa_fips_failure_tests"
 required-features = ["fips"]
@@ -191,4 +202,28 @@ required-features = ["fips"]
 
 [[test]]
 name = "eccdh_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The FIPS 140-3 module-wide gate of the services with no self-test of their own: X25519, X448,
+# Ed25519, Ed448, SM2, ECDSA over SM3 or RIPEMD-160, ECC CDH over secp256k1 and the SM2
+# curve, their DHKEMs, and the key generation and scalar multiplications of `hazmat` and `Curve`.
+[[test]]
+name = "module_gate_fips_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The same gate in a build with `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "integrity_fips_module_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "integrity_fips_encode_gate_tests"
 required-features = ["fips"]

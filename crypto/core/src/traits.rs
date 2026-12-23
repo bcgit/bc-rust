@@ -1270,6 +1270,12 @@ pub trait BlockCipherPadding<const BLOCK_LEN: usize> {
 ///
 /// `Debug` shows the key's type and a short identifier of its public key, through
 /// [`key_id`](crate::key_id), and nothing of the private key.
+///
+/// With the `fips` feature of the crate that implements it, the key of an algorithm in the FIPS
+/// 140-3 module may panic in [`encode`](Self::encode) and [`encode_out`](Self::encode_out) once
+/// the module is in the error state: a plaintext private key is data output, which the error
+/// state inhibits, and neither method has an error to return. Each implementation says so under
+/// `# Panics`.
 pub trait PrivateKey<const SK_LEN: usize>: PartialEq + Eq + Clone + Debug + Sized {
     /// Write it out to bytes in its standard encoding.
     fn encode(&self) -> [u8; SK_LEN];

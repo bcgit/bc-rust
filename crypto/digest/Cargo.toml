@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-digest"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_digest"
 description = "Hash functions and the MACs and key derivation functions built on them: SHA-2, SHA-3, BLAKE2, RIPEMD, SM3, HMAC, HKDF, PBKDF2, scrypt, the NIST concatenation KDF and the ANSI X9.63 KDF"
 version.workspace = true
 edition.workspace = true
@@ -18,19 +21,25 @@ std = ["alloc", "bouncycastle-core/std"]
 alloc = ["bouncycastle-core/alloc"]
 # `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of SHA-1 (`sha1::self_test`), SHA-256
 # (`sha2::sha256_self_test`), SHA-512 (`sha2::sha512_self_test`), HMAC (`hmac::self_test`), SHA-3
-# (`sha3::self_test`), HKDF (`hkdf::self_test`), the one-step KDF (`concatkdf::self_test`) and the
-# ANSI X9.63 KDF (`x963kdf::self_test`), and gates every SHA-1 and SHA-2 hash, every key of an
-# HMAC over SHA-1, SHA-2 or SHA-3, every function on the SHA-3 sponge and every derivation of
+# (`sha3::self_test`), HKDF (`hkdf::self_test`), the one-step KDF (`concatkdf::self_test`) and
+# the ANSI X9.63 KDF (`x963kdf::self_test`), and gates every SHA-1 and SHA-2 hash, every key of
+# an HMAC over SHA-1, SHA-2 or SHA-3, every function on the SHA-3 sponge and every derivation of
 # those KDFs over SHA-2 or SHA-3, on its self-test having passed; the first use runs the
-# self-test if it has not run. Off by default,
-# for `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on
-# (`cargo test --all-features`); the `*_fips_*` tests, one binary per process-global scenario,
-# test the self-tests and the gates.
-fips = ["bouncycastle-core/fips"]
+# self-test if it has not run. Every other service of the crate (SM3, RIPEMD, BLAKE2, BLAKE3,
+# PBKDF2, scrypt, HMAC or a KDF over such a hash or a foreign one) passes the module-wide gate,
+# `integrity::module_gate`, which refuses in the module error state and runs no self-test. Off
+# by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes with
+# it on (`cargo test --all-features`); the `*_fips_*` tests, one binary per process-global
+# scenario, test the self-tests and the gates. It also adds `integrity`, the binary HMAC of the
+# software integrity test; the test itself, which gates every service of the module, is only in
+# a program built with `--cfg bouncycastle_fips_integrity`, never by a feature.
+fips = ["bouncycastle-core/fips", "dep:bouncycastle-fips-image"]
 
 [dependencies]
 bouncycastle-core.workspace = true
 bouncycastle-utils.workspace = true
+# The program image the software integrity test hashes; see `integrity`.
+bouncycastle-fips-image = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The tests, benches and doc examples use the `Vec` one-shots.
@@ -56,6 +65,12 @@ required-features = ["fips"]
 
 [[test]]
 name = "sha2_fips_power_on_tests"
+required-features = ["fips"]
+
+# A real known-answer mismatch through the gate, in a build with
+# `--cfg 'bouncycastle_fips_corrupt_kat="sha256"'`; empty without.
+[[test]]
+name = "sha2_fips_corrupt_kat_tests"
 required-features = ["fips"]
 
 [[test]]
@@ -137,6 +152,45 @@ required-features = ["fips"]
 [[test]]
 name = "hkdf_key_material_vec_tests"
 required-features = ["alloc"]
+
+# The module-wide gate of the services with no self-test of their own.
+[[test]]
+name = "module_gate_fips_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The software integrity test, in a build with `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "integrity_fips_module_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "integrity_fips_sha1_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "integrity_fips_sha3_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "integrity_fips_concatkdf_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "integrity_fips_unwritten_slot_tests"
+required-features = ["fips"]
+
+# The binary HMAC of hand-built ELF images; empty with `--cfg bouncycastle_fips_integrity`.
+[[test]]
+name = "integrity_image_hmac_tests"
+required-features = ["fips"]
 
 # scrypt's allocating-path tests; `scrypt_scrypt_caller_memory_tests` runs with and without `alloc`.
 [[test]]

@@ -3,6 +3,7 @@
 //! [`Sponge`] and differs only in its initial state and (for Ascon-CXOF128) an extra
 //! customization-string absorption performed before message absorption begins.
 
+use bouncycastle_core::errors::SuspendableError;
 use bouncycastle_utils::secret::Secret;
 
 use crate::ascon::padding::{field, fill};
@@ -19,9 +20,9 @@ pub(in crate::ascon) struct Sponge {
     buf: Secret<[u8; RATE]>,
     buf_pos: usize,
     squeezing: bool,
-    // Made through the FIPS 140-3 gate (`from_state`, `from_parts`) rather than for the
-    // self-test: only then does an operation check the module error state. It takes one byte
-    // of what would be pad, so it costs no space.
+    // Made through the FIPS 140-3 gate (`from_state`, or `admit_resumed` and `from_parts`) rather
+    // than for the self-test: only then does an operation check the module error state. It takes
+    // one byte of what would be pad, so it costs no space.
     #[cfg(feature = "fips")]
     gated: bool,
     // Zero bytes where the layout would otherwise have padding: see `crate::ascon::padding`.
@@ -85,17 +86,31 @@ impl Sponge {
         }
     }
 
-    /// Reconstruct a sponge from raw parts (used by `Suspendable::from_suspended`). With the
-    /// `fips` feature this is the gate of a resumed sponge, as [`Self::from_state`] is of a fresh
-    /// one.
+    /// The FIPS 140-3 gate of a resumed sponge, as [`Self::from_state`] is of a fresh one: every
+    /// `from_suspended` calls it first, before it looks at the serialized state, and builds the
+    /// sponge with [`Self::from_parts`] only if it admits. A `from_suspended` returns a `Result`
+    /// and makes a worker, so the refusal is an error and not `from_state`'s panic. Without the
+    /// `fips` feature it admits always.
+    ///
+    /// # Errors
+    /// With the `fips` feature, `SuspendableError::SelfTestNotPassed` with the status unless
+    /// the Ascon-Hash256 self-test, run here if it has not run, has passed.
+    #[inline(always)]
+    pub(in crate::ascon) fn admit_resumed() -> Result<(), SuspendableError> {
+        #[cfg(feature = "fips")]
+        crate::ascon::self_test::hash_passed().map_err(SuspendableError::SelfTestNotPassed)?;
+        Ok(())
+    }
+
+    /// Reconstruct a sponge from raw parts (used by `Suspendable::from_suspended`, after
+    /// [`Self::admit_resumed`] has admitted it). The sponge is a gated one: its operations check
+    /// the module error state.
     pub(in crate::ascon) fn from_parts(
         s: Secret<AsconState>,
         buf: Secret<[u8; RATE]>,
         buf_pos: usize,
         squeezing: bool,
     ) -> Self {
-        #[cfg(feature = "fips")]
-        crate::ascon::self_test::require_hash_passed();
         Self {
             s,
             buf,
@@ -111,7 +126,7 @@ impl Sponge {
     /// a sponge made before it stops: called before every step that takes in or gives out data,
     /// suspending included. The self-test's own sponges are not checked.
     #[inline(always)]
-    fn assert_operational(&self) {
+    pub(in crate::ascon) fn assert_operational(&self) {
         #[cfg(feature = "fips")]
         if self.gated {
             bouncycastle_core::fips::assert_operational(

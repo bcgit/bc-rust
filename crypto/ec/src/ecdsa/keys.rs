@@ -6,7 +6,7 @@ use crate::curve::{
     KEYGEN_STACK_FIXED, KEYGEN_STACK_PER_LIMB, SecretScalar, keygen_scalar_into,
     private_key_from_be_bytes, public_point_wiped, scalar_is_filled, zero_scalar,
 };
-use crate::ecdsa::ecdsa::{ECDSACurve, ECDSAHash, require_self_test_passed};
+use crate::ecdsa::ecdsa::{ECDSACurve, ECDSAHash, require_self_test_passed_for_key};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
 use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::traits::{
@@ -62,10 +62,12 @@ impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     ///
     /// # Errors
     /// * [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
-    /// * With the `fips` feature, `SignatureError::SelfTestNotPassed` if the ECDSA self-test,
-    ///   which this runs if it has not run, has not passed, or the module is in the error state.
+    /// * With the `fips` feature, whatever the hash, `SignatureError::SelfTestNotPassed` if the
+    ///   ECDSA self-test, which this runs if it has not run, has not passed, or the module is in
+    ///   the error state.
     pub fn pub_key(&self) -> Result<ECDSAPublicKey<C, H>, SignatureError> {
-        require_self_test_passed::<C, H>()?;
+        // By curve, not by pairing: `with_hash` re-pairs the public key with any hash.
+        require_self_test_passed_for_key::<C>()?;
         self.pub_key_ungated()
     }
 
@@ -97,6 +99,9 @@ impl<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash> KeyPairGenerator
     type PublicKey = ECDSAPublicKey<C, H>;
     type Error = SignatureError;
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state while the new
+    /// pair's consistency test runs; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     // The by-value form has its own frame and wipe; the provided one would leave the key's
     // copies where `generate_out` and `pub_key` put them.
     fn generate(rng: &mut dyn RNG) -> Result<(ECDSAPublicKey<C, H>, Self), SignatureError> {
@@ -107,6 +112,9 @@ impl<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash> KeyPairGenerator
         Self::zeroized()
     }
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state while the new
+    /// pair's consistency test runs; see [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn generate_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), SignatureError> {
         keygen_out(rng, sk)
     }
@@ -116,20 +124,40 @@ impl<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash> KeyPairGenerator
     }
 }
 
+/// With the `fips` feature, the gate an ECDSA private key passes before it is written out: the
+/// module-wide one, on every curve and whatever the hash, and not the ECDSA self-test, which
+/// decoding the key did not wait for either.
+///
+/// # Panics
+/// With the `fips` feature, if the gate refuses.
+#[inline(always)]
+fn assert_encodable() {
+    crate::service_gate::require("ECDSA");
+}
+
 impl<C, H: ECDSAHash, const SK_LEN: usize> PrivateKey<SK_LEN> for ECDSAPrivateKey<C, H>
 where
     C: ECDSACurve<ScalarBytes = [u8; SK_LEN]>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::ecdsa#the-fips-feature).
     // `encode` converts in a wiped frame, whose conversion stages the bytes of `d`, and the array
     // it returns is written to the caller's slot, not staged above that frame. `encode_out`
     // writes the bytes straight into `out`, staging none.
     fn encode(&self) -> [u8; SK_LEN] {
+        assert_encodable();
         in_wiped_frame_scaled::<C::Limbs, ENCODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, _>(|| {
             self.d.to_be_bytes()
         })
     }
 
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::ecdsa#the-fips-feature).
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
+        out.fill(0);
+        assert_encodable();
         in_wiped_frame_scaled::<C::Limbs, ENCODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, _>(|| {
             self.d.to_be_bytes_into(out)
         });
@@ -256,9 +284,9 @@ impl<C: ECDSACurve, H: ECDSAHash> Display for ECDSAPublicKey<C, H> {
 ///
 /// [`keygen_out`] into a key you hold, moved out of this frame; a move wipes nothing.
 ///
-/// With the `fips` feature, a pair of a gated pairing is refused until the ECDSA self-test has
-/// passed, and a pair on a curve in the module passes a pair-wise consistency test before it is
-/// returned (see [`keygen_out`]). The public key returned is the one that test checked.
+/// With the `fips` feature, a pair on a curve in the module, whatever the hash, is refused until
+/// the ECDSA self-test has passed, and passes a pair-wise consistency test before it is returned
+/// (see [`keygen_out`]). The public key returned is the one that test checked.
 ///
 /// # Errors
 /// * [`SignatureError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
@@ -284,10 +312,10 @@ pub(crate) fn keygen<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
 /// key afterwards with [`pub_key`](ECDSAPrivateKey::pub_key), which cannot fail once this has
 /// returned `Ok`. `sk` is zeroized first and left so on every error.
 ///
-/// With the `fips` feature, for a pairing in the module: nothing is drawn until the ECDSA
-/// self-test has passed. On a curve in the module, whatever the hash, the new pair then passes
-/// the pair-wise consistency test of FIPS 140-3 IG 10.3.A Additional Comment 1, a deterministic
-/// signature under `d` that verifies under `[d]G`, before this returns: a key generated with a
+/// With the `fips` feature, on a curve in the module, whatever the hash: nothing is drawn until
+/// the ECDSA self-test has passed, and the new pair then passes the pair-wise consistency test of
+/// FIPS 140-3 IG 10.3.A Additional Comment 1, a deterministic signature under `d` that verifies
+/// under `[d]G`, before this returns. The hash does not narrow either: a key generated with a
 /// hash outside the module can be re-paired with [`with_hash`](ECDSAPrivateKey::with_hash) into
 /// one inside it.
 ///
@@ -301,6 +329,14 @@ pub(crate) fn keygen_out<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
     rng: &mut dyn RNG,
     sk: &mut ECDSAPrivateKey<C, H>,
 ) -> Result<(), SignatureError> {
+    // With `fips`, the public key the pair-wise consistency test checked comes back to this
+    // call, which drops it: in a wiped frame, so that this leaves no copy of it, as it leaves
+    // none without the feature.
+    #[cfg(feature = "fips")]
+    return in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
+        keygen_tested(rng, sk).map(|_| ())
+    });
+    #[cfg(not(feature = "fips"))]
     keygen_tested(rng, sk).map(|_| ())
 }
 
@@ -311,7 +347,9 @@ pub(in crate::ecdsa) fn keygen_tested<C: ECDSACurve, H: ECDSAHash + CollisionRes
     sk: &mut ECDSAPrivateKey<C, H>,
 ) -> Result<Option<ECDSAPublicKey<C, H>>, SignatureError> {
     sk.d = zero_scalar::<C>();
-    require_self_test_passed::<C, H>()?;
+    // By curve, not by pairing, as the pair-wise consistency test below is: `with_hash` re-pairs
+    // the new key with any hash.
+    require_self_test_passed_for_key::<C>()?;
     let result =
         in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
             keygen_scalar_into::<C>(rng, &mut sk.d)
@@ -320,8 +358,7 @@ pub(in crate::ecdsa) fn keygen_tested<C: ECDSACurve, H: ECDSAHash + CollisionRes
         sk.d = zero_scalar::<C>();
         return Err(e.into());
     }
-    // By curve, not by pairing: the test signs with `H` itself, so it needs no gate of a hash
-    // outside the module.
+    // By curve, not by pairing: the test signs with the hash of the curve's strength, not `H`.
     #[cfg(feature = "fips")]
     if crate::ecdsa::self_test::pct_required::<C>() {
         let pk = sk.pub_key_ungated()?;

@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-utils"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_utils"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

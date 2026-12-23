@@ -110,11 +110,8 @@ impl<PARAMS: SHAKEParams, const L: usize> TupleHashInternal<PARAMS, L> {
     /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
     /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
     /// self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha3#the-fips-feature).
     pub fn new(customization: &[u8]) -> Self {
         const { Self::LEN_CHECK };
         Self { cshake: CSHAKEInternal::new(TUPLEHASH_FUNCTION_NAME, customization) }
@@ -207,6 +204,7 @@ impl<PARAMS: SHAKEParams, const L: usize> Suspendable<SUSPENDED_TUPLEHASH_STATE_
     fn from_suspended(
         state: [u8; SUSPENDED_TUPLEHASH_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         resume_component(&state, &())
     }
 }
@@ -243,11 +241,8 @@ impl<PARAMS: SHAKEParams> TupleHashXOFInternal<PARAMS> {
     /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
     /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
     /// self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha3#the-fips-feature).
     pub fn new(customization: &[u8]) -> Self {
         Self { cshake: CSHAKEInternal::new(TUPLEHASH_FUNCTION_NAME, customization) }
     }
@@ -269,6 +264,7 @@ impl<PARAMS: SHAKEParams> TupleHashXOFInternal<PARAMS> {
     // The `right_encode` of Sec 5.3.1 step 4 is not absorbed here: whether it carries 0 or the
     // length of a final read is CSHAKESqueezer's decision.
     pub fn into_squeezer(self) -> CSHAKESqueezer<PARAMS> {
+        self.cshake.assert_operational();
         self.cshake.assert_not_finished();
         CSHAKESqueezer::new(&self.cshake)
     }
@@ -320,6 +316,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_TUPLEHASHXOF_STATE_LEN>
     fn from_suspended(
         state: [u8; SUSPENDED_TUPLEHASHXOF_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         resume_component(&state, &())
     }
 }

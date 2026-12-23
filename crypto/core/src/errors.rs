@@ -111,6 +111,11 @@ pub enum KEMError {
     RNGError(RNGError),
     /// The KDF an algorithm derives its output through refused the derivation.
     KDFError(KDFError),
+    /// The FIPS 140-3 self-test of an algorithm the KEM runs has not passed, so it may not be
+    /// used; the status says where it stands. The ECC CDH gate the DHKEM over P-256, P-384 and
+    /// P-521 goes through runs a self-test that has not run, so it reports only `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of the key-transport roles ([`crate::key_transport_key`]).
@@ -149,6 +154,12 @@ pub enum PublicKeyEncryptionError {
     KeyMaterialError(KeyMaterialError),
     /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
+    /// The FIPS 140-3 module the scheme belongs to is not operational, so it may not be used;
+    /// the status says where the refusing self-test stands. SM2 encryption has no self-test of
+    /// its own and reports the module-wide gate's refusal: `Failed` in the error state or after
+    /// a failed software integrity test.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of the key-agreement traits ([`crate::agreement_key`], [`crate::traits::KeyAgreement`]).
@@ -231,6 +242,12 @@ pub enum RNGError {
 
     /// The seed, nonce or output key material was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
+    /// The FIPS 140-3 module is not operational, so nothing was drawn; the status says where the
+    /// refusing self-test stands. Reported by a function that draws a key through the RNG and
+    /// has this error to report with, the key generation of `bouncycastle_ec::curve::Curve`
+    /// say: `Failed` in the error state or after a failed software integrity test.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors from [`Suspendable`](crate::traits::Suspendable). Defined in `bouncycastle-utils` next
@@ -605,6 +622,8 @@ impl fmt::Display for KEMError {
             Self::KeyMaterialError(_) => f.write_str("key material error"),
             Self::RNGError(_) => f.write_str("RNG error"),
             Self::KDFError(_) => f.write_str("KDF error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -622,6 +641,8 @@ impl Error for KEMError {
             | Self::DecodingError(_)
             | Self::InvalidPublicKey(_)
             | Self::KeyGenError(_) => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }
@@ -656,6 +677,8 @@ impl fmt::Display for PublicKeyEncryptionError {
             Self::OutputBufferTooSmall(_) => f.write_str("output buffer too small"),
             Self::KeyMaterialError(_) => f.write_str("key material error"),
             Self::RNGError(_) => f.write_str("RNG error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -669,6 +692,8 @@ impl Error for PublicKeyEncryptionError {
             | Self::EncryptionFailed
             | Self::InvalidInputLength(_)
             | Self::OutputBufferTooSmall(_) => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }
@@ -750,6 +775,8 @@ impl fmt::Display for RNGError {
                 f.write_str("RNG security strength insufficient for the algorithm")
             }
             Self::KeyMaterialError(_) => f.write_str("key material error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -763,6 +790,8 @@ impl Error for RNGError {
             | Self::InsufficientSeedEntropy
             | Self::ReseedRequired
             | Self::SecurityStrengthInsufficientForAlgorithm => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }

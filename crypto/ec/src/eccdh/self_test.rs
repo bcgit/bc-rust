@@ -34,7 +34,10 @@
 //! ECC CDH is in the module over every curve whose `Curve::FIPS_ECC_CDH` is set ([`gated`]): the
 //! NIST and Brainpool curves, not secp256k1 or the SM2 curve. On those, key generation, the public key and
 //! agreement creation go through [`require_passed`], and agreement workers that exist stop in the
-//! error state. The DHKEM over the same keys is outside the module and ungated.
+//! error state. On secp256k1 and the SM2 curve the same calls go through the module-wide gate
+//! instead (`bouncycastle_digest::integrity::module_gate`), and run no self-test. The DHKEM over P-256, P-384 and P-521 goes through the same gate: its
+//! Diffie-Hellman steps, its public keys and its key generation, whose pairs pass the pair-wise
+//! consistency test below.
 //!
 //! # The pair-wise consistency test
 //!
@@ -135,6 +138,13 @@ const KAT: Kat = Kat {
 /// assert_eq!(self_test_status(), SelfTestStatus::Passed);
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
     STATUS.run(|| kat_matches(&KAT))
 }
 
@@ -160,9 +170,14 @@ pub(crate) const fn gated<C: Curve>() -> bool {
 /// the run this starts never re-enters it.
 pub(crate) fn require_passed() -> Result<(), KeyAgreementError> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => bouncycastle_digest::integrity::module_gate()
+            .map_err(KeyAgreementError::SelfTestNotPassed),
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => bouncycastle_digest::integrity::module_gate()
+                .map_err(KeyAgreementError::SelfTestNotPassed),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(KeyAgreementError::SelfTestNotPassed(STATUS.get())),
         },

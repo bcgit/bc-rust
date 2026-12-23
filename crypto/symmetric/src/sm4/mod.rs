@@ -256,6 +256,22 @@
 //! cryptography are regulated by the State Cryptography Administration and must be approved before
 //! sale or use in China. Nothing in this module addresses that.
 //!
+//! # The `fips` feature
+//!
+//! SM4 is not a FIPS-approved algorithm and has no self-test. It is a service of the FIPS
+//! 140-3 module all the same, so with the crate's off-by-default `fips` cargo feature it is
+//! behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`), as
+//! every service with no self-test of its own is:
+//!
+//! * No SM4 key of any kind -- every mode, every key length and the raw permutation under
+//!   [`hazmat`] -- is made in the error state (`bouncycastle_core::fips::error_state()`), nor,
+//!   in a program built with `--cfg bouncycastle_fips_integrity`, unless its software integrity
+//!   test passes; the first such constructor runs that test. The constructors return
+//!   `SymmetricCipherError::SelfTestNotPassed`, before any check of the key.
+//! * A key or worker that exists when the module enters the error state panics on its next block
+//!   operation, or before it releases buffered keystream or a GCM or CCM tag
+//!   (`BlockPermutation::assert_operational`): data output is inhibited in that state.
+//!
 //! # Provenance
 //!
 //! * **Source engine.** The `FK` and `CK` tables, round structure and key schedule this module

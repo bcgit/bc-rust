@@ -23,7 +23,10 @@
 //! * `DetECDSA-SigGen-FIPS186-5`, `tgId` 12 (P-256, SHA2-256), `tcId` 111: deterministic
 //!   signature generation;
 //! * `ECDSA-SigVer-FIPS186-5`, `tgId` 8 (P-256, SHA2-256), `tcId` 54 (`testPassed: true`):
-//!   verification.
+//!   verification;
+//! * `ECDSA-SigVer-FIPS186-5`, `tgId` 8, `tcId` 53 (`testPassed: false`, `"reason": "modify s"`):
+//!   a signature the verifier must reject. Resolution 10 does not ask for it; without it, a
+//!   verifier that accepted everything would pass the self-test.
 //!
 //! # How the KAT reaches ECDSA before it is available
 //!
@@ -46,9 +49,13 @@
 //!
 //! ECDSA is in the module over every curve whose `Curve::FIPS_ECDSA` is set with a hash whose
 //! `HMACParams::FIPS_GATED` is (SHA-1 and the SHA-2 and SHA-3 hashes): [`gated`]. For those
-//! pairings, key generation, the public key, and signer and verifier creation go through
-//! [`require_passed`], and signers and verifiers that exist stop in the error state. Over any
-//! other hash (RIPEMD-160, SM3) ECDSA is outside the module and ungated.
+//! pairings, signer and verifier creation go through [`require_passed`], and signers and
+//! verifiers that exist stop in the error state. Over any other hash (RIPEMD-160, SM3) signing
+//! and verifying are not approved services: they do not wait for this self-test, and are behind
+//! the module-wide gate instead (`bouncycastle_digest::integrity::module_gate`). Key generation
+//! and the public key do not use the hash, and `ECDSAPrivateKey::with_hash` re-pairs what they
+//! return with any hash, so they go through [`require_passed`] on every such curve whatever the
+//! hash: [`key_gated`].
 //!
 //! # The pair-wise consistency test
 //!
@@ -58,6 +65,8 @@
 //! known. An ECDSA key pair is a signing pair, so the test signs a fixed message under the new
 //! private key, deterministically so that no RNG is drawn from, and verifies the signature under
 //! the new public key ([`pairwise_consistency_test`]), before key generation returns the pair.
+//! It hashes with the SHA-2 hash of the curve's strength, not the hash the key is paired with,
+//! which need not be approved (`signs_and_verifies`).
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{
@@ -96,7 +105,7 @@ struct DetSigGenKat {
     sig: [u8; 64],
 }
 
-/// A signature that verifies.
+/// A public key, a message and a signature for the verifier: one it accepts, or one it rejects.
 #[derive(Clone, Copy)]
 struct SigVerKat {
     qx: [u8; 32],
@@ -105,16 +114,20 @@ struct SigVerKat {
     sig: [u8; 64],
 }
 
-/// The three known answers.
+/// The four known answers.
 #[derive(Clone, Copy)]
 struct Kat {
     siggen: SigGenKat,
     det_siggen: DetSigGenKat,
+    /// A signature that verifies.
     sigver: SigVerKat,
+    /// A signature that does not.
+    sigver_reject: SigVerKat,
 }
 
 /// The ECDSA known answers.
-const KAT: Kat = Kat { siggen: SIGGEN, det_siggen: DET_SIGGEN, sigver: SIGVER };
+const KAT: Kat =
+    Kat { siggen: SIGGEN, det_siggen: DET_SIGGEN, sigver: SIGVER, sigver_reject: SIGVER_REJECT };
 
 const SIGGEN: SigGenKat = SigGenKat {
     d: [
@@ -243,11 +256,72 @@ const SIGVER: SigVerKat = SigVerKat {
     ],
 };
 
+/// ACVP `ECDSA-SigVer-FIPS186-5`, `tgId` 8 (P-256, SHA2-256), `tcId` 53
+/// (`testPassed: false`, `"reason": "modify s"`): `qx`, `qy`, `message`, `r || s`. The key is a
+/// point on the curve and `r` and `s` are in `[1, n-1]`, so it is the verification equation that
+/// rejects the signature.
+const SIGVER_REJECT: SigVerKat = SigVerKat {
+    qx: [
+        0xa1, 0xf3, 0x94, 0x01, 0x9a, 0x36, 0x95, 0x73, //
+        0xc5, 0x30, 0x60, 0x0b, 0x7b, 0x3e, 0x85, 0x9b, //
+        0x73, 0x49, 0x8d, 0xb0, 0xae, 0x94, 0x21, 0x13, //
+        0x7d, 0x49, 0xb5, 0xe6, 0x7a, 0x17, 0xdc, 0x20,
+    ],
+    qy: [
+        0x22, 0xdd, 0x01, 0x6d, 0x7b, 0x5b, 0xdf, 0xf5, //
+        0x4a, 0x75, 0xbd, 0x9a, 0xc0, 0x59, 0xaa, 0x1c, //
+        0xf2, 0xe7, 0x63, 0x6c, 0x44, 0x70, 0x80, 0x0b, //
+        0x28, 0x7f, 0xe1, 0xee, 0xc8, 0xc1, 0x06, 0xea,
+    ],
+    msg: [
+        0x7a, 0x4b, 0x05, 0x4d, 0x3f, 0x49, 0x1f, 0x7d, //
+        0xb0, 0x94, 0xed, 0x93, 0xf8, 0x63, 0x49, 0xc0, //
+        0x32, 0xff, 0xe4, 0x77, 0x9a, 0x92, 0x85, 0x8c, //
+        0xb1, 0x85, 0x27, 0x42, 0x87, 0xa1, 0xda, 0x0f, //
+        0xb9, 0x08, 0x75, 0xe8, 0xf4, 0xc1, 0xd6, 0xbf, //
+        0x10, 0xaa, 0xf8, 0x20, 0x82, 0xb2, 0xa5, 0x48, //
+        0x52, 0x5f, 0x01, 0xb4, 0xce, 0xc1, 0x6c, 0xef, //
+        0x33, 0xf9, 0x0f, 0x16, 0x09, 0x30, 0x27, 0xa8, //
+        0xb4, 0x6f, 0x46, 0x9e, 0xac, 0x9b, 0x20, 0x34, //
+        0xb4, 0xb3, 0x38, 0x06, 0x81, 0xb9, 0x85, 0xc0, //
+        0x9c, 0x31, 0x72, 0xaf, 0x4a, 0x8e, 0x7e, 0xff, //
+        0xa6, 0x21, 0x83, 0x14, 0xf6, 0x8a, 0x73, 0x49, //
+        0xb1, 0x7a, 0xd9, 0x08, 0x73, 0x41, 0x79, 0xc4, //
+        0x0f, 0x4c, 0x43, 0x4d, 0xc1, 0x13, 0x10, 0xb7, //
+        0x0e, 0x05, 0xa1, 0x7c, 0x79, 0xd8, 0x22, 0x8d, //
+        0x78, 0xb9, 0xdf, 0x25, 0x60, 0x2f, 0x80, 0xf7,
+    ],
+    sig: [
+        0x59, 0x4e, 0x22, 0x3c, 0x43, 0x8d, 0xad, 0x6e, //
+        0x92, 0xfb, 0x5c, 0x9f, 0x40, 0x3b, 0x6e, 0xef, //
+        0x5d, 0xda, 0xf9, 0xce, 0x33, 0xd3, 0x8f, 0xc8, //
+        0x00, 0xff, 0x9f, 0x5c, 0x37, 0x3c, 0x4e, 0xec, //
+        0xf4, 0x0e, 0xa0, 0x3c, 0xf2, 0x58, 0x63, 0xcc, //
+        0x69, 0x70, 0x4d, 0xc8, 0x58, 0x86, 0x0b, 0x5e, //
+        0x6c, 0x82, 0xa9, 0x03, 0xc5, 0x81, 0xd1, 0x50, //
+        0x10, 0xd9, 0xf6, 0xdf, 0x33, 0xbd, 0x72, 0x63,
+    ],
+};
+
 /// The message the pair-wise consistency test signs; any message would do.
 const PCT_MESSAGE: &[u8] = b"bouncycastle-ec ECDSA pair-wise consistency test";
 
+/// The answers [`self_test`] runs against: [`KAT`], except in a fault-induction build
+/// (`--cfg 'bouncycastle_fips_corrupt_kat="ecdsa"'`, which no cargo feature sets; see the
+/// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where one bit of the fixed-`k` signature is
+/// wrong, so that the self-test fails as it would on a fault in the implementation.
+#[cfg(not(bouncycastle_fips_corrupt_kat = "ecdsa"))]
+const SELF_TEST_KAT: Kat = KAT;
+#[cfg(bouncycastle_fips_corrupt_kat = "ecdsa")]
+const SELF_TEST_KAT: Kat = {
+    let mut kat = KAT;
+    kat.siggen.sig[0] ^= 0x01;
+    kat
+};
+
 /// Runs the ECDSA self-test: P-256 with SHA-256, signature generation with a fixed `k`,
 /// deterministic signature generation and verification, each against a compiled-in known answer,
+/// and the verification of a compiled-in signature that must be rejected,
 /// after the SHA-256 and HMAC self-tests if those have not passed. If it has not run when ECDSA is
 /// first used in the module, that use runs it. It may be run again at any time; once it has
 /// passed, ECDSA stays available while it runs again.
@@ -259,7 +333,8 @@ const PCT_MESSAGE: &[u8] = b"bouncycastle-ec ECDSA pair-wise consistency test";
 /// # Errors
 /// * The SHA-256 or HMAC self-test's error, naming that algorithm, if it had not passed and
 ///   fails now. The module is then in the error state.
-/// * [`SelfTestError::KnownAnswerMismatch`] if a signature differs or does not verify. The module
+/// * [`SelfTestError::KnownAnswerMismatch`] if a signature differs or does not verify, or the
+///   one that must be rejected is accepted. The module
 ///   is then in the error state, and every self-tested algorithm in [`SelfTestStatus::Failed`],
 ///   until the program restarts.
 /// * [`SelfTestError::NotPassed`] with [`SelfTestStatus::Failed`], without running anything, if
@@ -292,7 +367,14 @@ pub fn self_test() -> Result<(), SelfTestError> {
             bouncycastle_digest::hmac::self_test()?;
         }
     }
-    STATUS.run(|| kat_matches(&KAT))
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
+    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
 /// Where the ECDSA self-test stands. ECDSA in the module can be used only in
@@ -304,11 +386,21 @@ pub fn self_test_status() -> SelfTestStatus {
 
 /// Whether ECDSA over `C` with `H` is in the module, and so gated: an approved or allowed curve
 /// (`Curve::FIPS_ECDSA`) with a hash whose HMAC is gated (`HMACParams::FIPS_GATED`: SHA-1 and the
-/// SHA-2 and SHA-3 hashes), as FIPS 140-3 IG C.A asks of the allowed curves ("the algorithm
-/// implementation shall use approved underlying algorithms, such as the message digests"). SHA-1
-/// is approved here for verification only, as legacy use (SP 800-131A Rev. 2 Section 9).
+/// SHA-2 and SHA-3 hashes), as FIPS 140-3 IG C.A requirement a asks of the allowed curves (quoted
+/// in the `bouncycastle_fips::approved` module docs). SHA-1 is approved here for verification
+/// only, as legacy use (SP 800-131A Rev. 2 Section 9).
 pub(crate) const fn gated<C: Curve, H: HMACParams>() -> bool {
     C::FIPS_ECDSA && H::FIPS_GATED
+}
+
+/// Whether key generation and the public key over `C` are gated: on every curve in the module
+/// (`Curve::FIPS_ECDSA`), whatever the hash. Neither service uses the hash, and
+/// `ECDSAPrivateKey::with_hash` and `ECDSAPublicKey::with_hash` re-pair a key made with a hash
+/// outside the module into a pairing inside it, so [`gated`] here would let the module's keys be
+/// made before the self-test has passed or in the error state.
+// An equivalent mutant at `true`, as `pct_required`'s is.
+pub(crate) const fn key_gated<C: Curve>() -> bool {
+    C::FIPS_ECDSA
 }
 
 /// Whether a key pair generated over `C` passes the pair-wise consistency test: on every curve in
@@ -330,9 +422,15 @@ pub(crate) const fn pct_required<C: Curve>() -> bool {
 /// this starts never re-enters it.
 pub(crate) fn require_passed() -> Result<(), SignatureError> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => {
+            bouncycastle_digest::integrity::module_gate().map_err(SignatureError::SelfTestNotPassed)
+        }
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => bouncycastle_digest::integrity::module_gate()
+                .map_err(SignatureError::SelfTestNotPassed),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(SignatureError::SelfTestNotPassed(STATUS.get())),
         },
@@ -363,6 +461,7 @@ fn kat_matches(kat: &Kat) -> bool {
     siggen_matches(&kat.siggen)
         && det_siggen_matches(&kat.det_siggen)
         && sigver_accepts(&kat.sigver)
+        && sigver_rejects(&kat.sigver_reject)
 }
 
 type P256Sk = ECDSAPrivateKey<P256, SHA256>;
@@ -395,18 +494,30 @@ fn det_siggen_matches(kat: &DetSigGenKat) -> bool {
 /// FIPS 186-5 Section 6.4.2: `kat.sig` verifies over `kat.msg` under the uncompressed public key
 /// `04 || qx || qy`.
 fn sigver_accepts(kat: &SigVerKat) -> bool {
+    sigver(kat) == Some(Ok(()))
+}
+
+/// FIPS 186-5 Section 6.4.2: `kat.sig` is rejected over `kat.msg` under the uncompressed public
+/// key `04 || qx || qy`, by the verifier, as a signature that does not verify. Not
+/// `!sigver_accepts`: a key that does not decode never reaches the verifier, so its refusal is no
+/// rejection, and would let a verifier that accepts everything pass.
+fn sigver_rejects(kat: &SigVerKat) -> bool {
+    sigver(kat) == Some(Err(SignatureError::SignatureVerificationFailed))
+}
+
+/// What the verifier says of `kat.sig` over `kat.msg` under the uncompressed public key
+/// `04 || qx || qy`, or `None` if that is not a public key.
+fn sigver(kat: &SigVerKat) -> Option<Result<(), SignatureError>> {
     let mut encoded = [0x04u8; 65];
     encoded[1..33].copy_from_slice(&kat.qx);
     encoded[33..].copy_from_slice(&kat.qy);
-    let Ok(pk) = P256Pk::from_bytes(&encoded) else {
-        return false;
-    };
+    let pk = P256Pk::from_bytes(&encoded).ok()?;
     let mut verifier = ECDSAVerifier::new_ungated(&pk);
     verifier.do_update(&kat.msg);
-    verifier.do_verify_final(&kat.sig).is_ok()
+    Some(verifier.do_verify_final(&kat.sig))
 }
 
-// None of these tests touches STATUS or the module error state, which are process-global and
+// None of these tests fails STATUS or enters the module error state, which are process-global and
 // shared with every other unit test of the crate, except in a child process: a failed pair-wise
 // consistency test enters the error state, and only the crate can hand key generation's last
 // step a pair that does not belong together, so the last test re-runs this test binary for the
@@ -418,6 +529,10 @@ mod tests {
 
     use super::*;
     use crate::ecdsa::keys::{accept_generated, keygen, keygen_tested};
+    use bouncycastle_core::errors::HashError;
+    use bouncycastle_core::key_material::KeyMaterial;
+    use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::traits::FinishToken;
     use bouncycastle_digest::sm3::SM3;
     use bouncycastle_rng::HashDRBG_SHA512;
     use std::string::String;
@@ -462,6 +577,29 @@ mod tests {
         }
     }
 
+    // The signature that must be rejected: a flipped byte of it is still rejected, so the test
+    // above cannot show that the check is live. A signature that verifies in its place fails the
+    // KAT, as a verifier that accepts everything would.
+    #[test]
+    fn an_accepted_signature_in_the_rejected_slot_fails() {
+        assert!(sigver_rejects(&KAT.sigver_reject));
+        assert!(!sigver_accepts(&KAT.sigver_reject));
+        assert!(!sigver_rejects(&KAT.sigver));
+        let mut bad = KAT;
+        bad.sigver_reject = KAT.sigver;
+        assert!(!kat_matches(&bad));
+    }
+
+    // Only the verifier's own rejection counts: a key that does not decode never reaches it.
+    #[test]
+    fn a_key_that_does_not_decode_is_no_rejection() {
+        let mut bad = KAT;
+        bad.sigver_reject.qx[31] ^= 1;
+        assert_eq!(sigver(&bad.sigver_reject), None, "not a point on the curve");
+        assert!(!sigver_rejects(&bad.sigver_reject));
+        assert!(!kat_matches(&bad));
+    }
+
     // The pair-wise consistency test accepts a pair that belongs together and rejects one that
     // does not, on the smallest and the largest curve.
     #[test]
@@ -480,9 +618,10 @@ mod tests {
         assert!(!signs_and_verifies(&other, &pk, PCT_MESSAGE));
     }
 
-    // A pair generated with a hash outside the module (and so without its gate, which keeps this
-    // test off STATUS) still passes the consistency test, which hands back the public key it
-    // checked; `with_hash` could re-pair the key with SHA-256.
+    // A pair generated with a hash outside the module still passes the consistency test, which
+    // hands back the public key it checked; `with_hash` could re-pair the key with SHA-256. Its
+    // gate runs the self-test, which moves STATUS only to `Passed`, where no other test of this
+    // binary is affected.
     #[test]
     fn key_generation_with_a_hash_outside_the_module_runs_the_pct() {
         let mut rng = HashDRBG_SHA512::new_from_os();
@@ -524,6 +663,120 @@ mod tests {
         assert_eq!(
             keygen::<P256, SHA256>(&mut rng).err(),
             Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
+        );
+    }
+
+    /// A hash a key can be paired with and nothing may use: making one panics.
+    #[derive(Clone)]
+    struct Unused;
+
+    impl Default for Unused {
+        fn default() -> Self {
+            panic!("the hash the key is paired with was made")
+        }
+    }
+
+    impl bouncycastle_core::traits::Algorithm for Unused {
+        const ALG_NAME: &'static str = "Unused";
+        const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::None;
+    }
+
+    impl bouncycastle_core::traits::HashAlgParams for Unused {
+        const OUTPUT_LEN: usize = 32;
+        const BLOCK_LEN: usize = 64;
+    }
+
+    impl bouncycastle_core::traits::Hash for Unused {
+        fn block_bitlen(&self) -> usize {
+            512
+        }
+
+        fn output_len(&self) -> usize {
+            32
+        }
+
+        fn do_update(&mut self, _data: &[u8]) {
+            panic!("the hash the key is paired with was updated")
+        }
+
+        fn finish_into(&mut self, _token: &FinishToken, _output: &mut [u8]) -> usize {
+            panic!("the hash the key is paired with was finished")
+        }
+
+        fn finish_partial_bits_into(
+            &mut self,
+            _token: &FinishToken,
+            _partial_byte: u8,
+            _num_bits: usize,
+            _output: &mut [u8],
+        ) -> Result<usize, HashError> {
+            panic!("the hash the key is paired with was finished")
+        }
+    }
+
+    impl bouncycastle_core::traits::HashOneShot for Unused {}
+
+    impl HMACParams for Unused {
+        type MACKey = KeyMaterial<32>;
+        const HMAC_ALG_NAME: &'static str = "HMAC-Unused";
+        const HMAC_MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::None;
+        const HMAC_OID: &'static [u32] = &[];
+        const HMAC_OID_DER: &'static [u8] = &[];
+    }
+
+    // The consistency test does not hash with the hash the keys are paired with, on a curve of
+    // each of its three hashes: it tells pairs apart over one that panics when it is made.
+    #[test]
+    fn the_consistency_check_does_not_use_the_paired_hash() {
+        fn check<C: ECDSACurve<ScalarBytes = [u8; N]>, const N: usize>() {
+            let sk = ECDSAPrivateKey::<C, Unused>::from_bytes(&[1u8; N]).unwrap();
+            let mut d = [1u8; N];
+            d[N - 1] = 2;
+            let other = ECDSAPrivateKey::<C, Unused>::from_bytes(&d).unwrap();
+            let pk = sk.pub_key_ungated().unwrap();
+            assert!(signs_and_verifies(&sk, &pk, PCT_MESSAGE));
+            assert!(!signs_and_verifies(&other, &pk, PCT_MESSAGE));
+        }
+        check::<P256, 32>();
+        check::<crate::Secp256K1, 32>();
+        check::<crate::Bp256r1, 32>();
+        check::<crate::P384, 48>();
+        check::<crate::Bp384r1, 48>();
+        check::<crate::Bp512r1, 64>();
+        check::<crate::P521, 66>();
+        assert!(std::panic::catch_unwind(Unused::default).is_err());
+    }
+
+    // The gate of key generation and of the public key on a curve outside the module, which no
+    // ECDSA key has, is the module-wide gate: in a child process, as it is seen only in the error
+    // state.
+    #[test]
+    fn the_key_gate_outside_the_module_is_the_module_wide_gate() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args([
+                "--ignored",
+                "--exact",
+                "ecdsa::self_test::tests::child_the_key_gate_outside_the_module",
+            ])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    /// Run by [`the_key_gate_outside_the_module_is_the_module_wide_gate`] in a process of its own.
+    #[test]
+    #[ignore = "enters the process-wide error state; run in its own process by the test above"]
+    fn child_the_key_gate_outside_the_module() {
+        use crate::ecdsa::ecdsa::require_self_test_passed_for_key;
+        assert_eq!(require_self_test_passed_for_key::<crate::CurveSM2>(), Ok(()));
+        assert_eq!(self_test_status(), SelfTestStatus::NotRun, "not the ECDSA self-test");
+        enter_error_state(SelfTestedAlgorithm::AES);
+        assert_eq!(
+            require_self_test_passed_for_key::<crate::CurveSM2>(),
+            Err(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
         );
     }
 

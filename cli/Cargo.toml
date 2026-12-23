@@ -7,6 +7,25 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# FIPS 140-3 self-tests: every invocation runs the pre-operational ones first (the software
+# integrity test, where the binary has it), before it parses its arguments (so `--help`,
+# `--version` and usage errors need them to pass too), and each CAST at the first use of its
+# algorithm; it exits with status 3 if one fails. `fips-self-test` runs every CAST on demand, and
+# `fips-info` prints the module table, the module HMAC, the external crates, the toolchain record
+# and the self-tests' statuses. Off by default;
+# without it the CLI is unchanged. Test it with `cargo test -p cli --features fips`.
+#
+# The software integrity test is not a feature: a `bc-rust` built with
+# `RUSTFLAGS="--cfg bouncycastle_fips_integrity"` and this feature refuses to run until
+# `cargo bc-fips install` (bc-fips-tools-rust) has written its binary HMAC.
+fips = ["dep:bouncycastle-fips"]
+# For the tests of this crate alone: adds the hidden `--fips-simulate-failure` flag, which puts
+# the module in the error state before the pre-operational self-tests, so that the tests can
+# see what a module that has failed does. An ordinary `fips` build does not have the flag, and `bc-rust-fips` never has.
+# Test with `cargo test -p cli --features fips-failure-hook`.
+fips-failure-hook = ["fips"]
+
 [dependencies]
 clap = { version = "4.5.51", features = ["derive"] }
 
@@ -15,11 +34,16 @@ bouncycastle-utils.workspace = true
 # The TLS commands: the connection, and the certificates and keys it is given.
 bouncycastle-pkix = { workspace = true, features = ["std", "ecdsa", "eddsa", "mldsa", "rsa", "sm2"] }
 bouncycastle-tls = { workspace = true, features = ["std"] }
+bouncycastle-fips = { workspace = true, features = ["std"], optional = true }
 
 [dev-dependencies]
 bouncycastle-core-test-framework.workspace = true # for the test-data loaders
 # RFC 10073's key serializations, which the Composite ML-DSA vectors hold their keys in.
 bouncycastle-pkix = { workspace = true, features = ["std", "mldsa_composite"] }
+# The FIPS tests include bouncycastle-fips's installer by path (tests/common/fips_install.rs),
+# which names these two.
+bouncycastle-fips-image.workspace = true
+bouncycastle-digest.workspace = true
 
 [[bin]]
 name = "bc-rust"

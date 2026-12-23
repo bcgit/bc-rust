@@ -201,6 +201,9 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; BLOCK_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::admit_mode()?;
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -216,6 +219,9 @@ where
         state: &'k Self::KeyState,
         iv: &[u8; BLOCK_LEN],
     ) -> Self::Encryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -240,6 +246,9 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
+        state.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CFBWorker::start(state, *init_data)
     }
 }
@@ -472,6 +481,7 @@ where
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         ciphertext.fill(0);
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
@@ -487,6 +497,8 @@ where
         &mut self,
         _token: &FinishToken,
     ) -> Result<([u8; 0], usize), SymmetricCipherError> {
+        // FIPS 140-3: asked before the return, which has no data to stop at.
+        self.perm.assert_operational();
         Ok(([], 0))
     }
 
@@ -542,6 +554,7 @@ where
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        self.perm.assert_operational();
         plaintext.fill(0);
         if plaintext.len() < ciphertext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(ciphertext.len()));
@@ -558,6 +571,8 @@ where
         _token: &FinishToken,
         _out: &mut [u8; 0],
     ) -> Result<usize, SymmetricCipherError> {
+        // FIPS 140-3: asked before the return, which has no data to stop at.
+        self.perm.assert_operational();
         Ok(0)
     }
 

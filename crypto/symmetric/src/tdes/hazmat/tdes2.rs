@@ -171,7 +171,14 @@ impl KeyExpansion<KEY_LEN_2KEY> for TDES2Internal {
     ///   TDEA as well.
     /// * [`KeyMaterialError::WeakKey`] if either component is one of the 64 weak, semi-weak or
     ///   possibly weak DEA keys of Sec 3.3.2.
+    ///
+    /// # FIPS 140-3
+    /// Two-key TDEA has no self-test: it is not an approved algorithm. With the `fips` cargo
+    /// feature the module-wide gate comes first, before any check of the key:
+    /// `SymmetricCipherError::SelfTestNotPassed` in the error state, or if the software integrity
+    /// test of a program built with it fails.
     fn new(key: &KeyMaterial<KEY_LEN_2KEY>) -> Result<Self, SymmetricCipherError> {
+        crate::service_gate::admit_key()?;
         validate_wrapper(key, KEY_LEN_2KEY, Self::MAX_SECURITY_STRENGTH)?;
         let bytes: &[u8; KEY_LEN_2KEY] =
             key.ref_to_bytes().try_into().map_err(|_| KeyMaterialError::InvalidLength)?;
@@ -205,12 +212,18 @@ impl BlockPermutation<BLOCK_LEN> for TDES2Internal {
     ///
     /// Present because CFB, OFB and CTR decryption need it, and because the trait requires it; the
     /// encrypting modes will not compile over this type. See the type docs.
+    ///
+    /// # Panics
+    /// With the `fips` cargo feature, once the module is in the FIPS 140-3 error state, as
+    /// every block method of this type does: data output is inhibited in it.
     fn encrypt_block(&self, block: &mut Block) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         let [k1, k2] = &*self.schedule;
         forward(block, k1, k2, k1);
     }
     /// The inverse cipher operation with `Key3 = Key1`: `O = I_Key1(F_Key2(I_Key1(d)))`.
     fn decrypt_block(&self, block: &mut Block) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         let [k1, k2] = &*self.schedule;
         inverse(block, k1, k2, k1);
     }
@@ -235,6 +248,9 @@ impl BlockPermutation<BLOCK_LEN> for TDES2Internal {
         for block in blocks.iter_mut() {
             self.decrypt_block(block)
         }
+    }
+    fn assert_operational(&self) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
     }
 }
 

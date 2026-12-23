@@ -135,18 +135,21 @@ way when adding a harness, or `cargo test --workspace` fails to compile them.
 
 ## Workspace architecture
 
-The workspace has four top-level kinds of member:
+The workspace has five top-level kinds of member:
 
-1. `crypto/*` — the library's sub-crates, plus the spine crates `core`, `core-test-framework` and `cipher-test-framework` described below. Most are one primitive each; `pqc`, `digest`, `symmetric`, `ec`, `modexp` and `hybrid` are family crates, holding their primitives as modules (see [the layout below](#sub-crate-layout-convention)). The set changes over time, so take it from `ls crypto/` or the root `Cargo.toml` rather than from a list here. Each crate is named `bouncycastle-<name>` and depended on internally via the `workspace.dependencies` table in the root `Cargo.toml`; the two test frameworks, `cli` and `mem_usage_benches` are `publish = false`, which works because every dev-dependency is path-only and so is dropped from a packaged crate.
+1. `crypto/*` — the library's sub-crates, plus the spine crates `core`, `core-test-framework` and `cipher-test-framework` described below. Most are one primitive each; `pqc`, `digest`, `symmetric`, `ec`, `modexp` and `hybrid` are family crates, holding their primitives as modules (see [the layout below](#sub-crate-layout-convention)); `fips`, `fips-image` and `fips-build` are the FIPS 140-3 module's (crypto/fips/README.md). The set changes over time, so take it from `ls crypto/` or the root `Cargo.toml` rather than from a list here. Each crate is named `bouncycastle-<name>` and depended on internally via the `workspace.dependencies` table in the root `Cargo.toml`; the two test frameworks, `cli`, `cli-fips` and its `facade`, `mem_usage_benches` and `pkix/no-alloc-check` are `publish = false`, which works because every dev-dependency is path-only and so is dropped from a packaged crate.
 2. `src/` — the umbrella `bouncycastle` crate, which is just one `pub use` re-export per library crate (`bouncycastle::core`, `::digest`, `::rng`, `::symmetric`, `::ec`, `::pqc`, `::modexp`, `::hybrid`), so a primitive has one path, through its family (`bouncycastle::pqc::mlkem` is `bouncycastle_pqc::mlkem`); there are no flat aliases such as `bouncycastle::mlkem`. It exists so downstream users can pull the whole library with one dependency; it has no code of its own.
-3. `cli/` — the `bc-rust` binary built on top of `bouncycastle`, exposing every primitive as a streaming stdin→stdout subcommand using `clap`.
+3. `cli/` — the `bc-rust` binary built on top of `bouncycastle`, exposing every primitive as a streaming stdin→stdout subcommand using `clap`. `cli-fips/` builds the approved-mode `bc-rust-fips` from the same sources, over the `bouncycastle-approved-facade` crate in `cli-fips/facade` (cli-fips/APPROVED_MODE.md).
 4. `mem_usage_benches/` — stand-alone binary crates that measure peak stack usage of algorithms (cannot be done via criterion).
+5. `pkix/` — `bouncycastle-pkix`, with its derive macros (`pkix/derive`) and `pkix/no-alloc-check`; see below.
 
 `crypto/fips` (`bouncycastle-fips`, the FIPS 140-3 self-tests) turns on the algorithm crates' `fips` features, and as a
 workspace member it does so for every `--workspace` / `--all` build and test, which therefore run with the self-test
 gates on. That is fine: each gate runs its algorithm's self-test on first use, so the `fips` features are additive and
 every test passes with them on. The crates without `fips`, as most users build them, are tested only by a
-`-p <crate>` run, which leaves the features off.
+`-p <crate>` run, which leaves the features off. `crypto/fips-tests` (`bouncycastle-fips-tests`, `publish = false`)
+holds the tests that need both `bouncycastle-fips` and `bouncycastle-fips-build`: a dev-dependency of the second on
+the first would turn `fips` on in the digest the build script links.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
 tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under
@@ -229,7 +232,7 @@ curve added for agreement does not become an ECDSA curve by being a `Curve`; a n
 owes both impls. `CurveSM2` has only the raw shared-secret role, the KDF pairings (`MatchedHash`)
 being over SHA-2.
 
-Every library crate is `#![no_std]` (the two test frameworks are not), and the workspace dependency table takes every
+Every library crate is `#![no_std]` (the two test frameworks, the `pkix/derive` proc-macro crate and `bouncycastle-fips-build`, which runs only in `bouncycastle-fips`'s build script, are not), and the workspace dependency table takes every
 one that has features with `default-features = false`, so a `--no-default-features` build of a library crate, or of the
 umbrella, has no `std` and no allocator. Each of `core`, `digest`, `symmetric`, `ec`, `pqc`, `modexp`, `hybrid`, `rng`
 and the umbrella has `default = ["std"]`, `std` implying `alloc`, and both forwarding to the crates below, except that
@@ -273,8 +276,13 @@ Repo mechanics behind those rules, which the documents don't spell out:
   itself streamable, such as CCM (SP 800-38C Sec 3: "CCM is not designed to support partial
   processing or stream processing", because the payload length is inside the first block the MAC
   covers) -- there, read the whole input once and process it in place, rather than adding a second
-  buffer the size of the input on top of it; see `aes_ccm_cmd.rs`.
+  buffer the size of the input on top of it; see `ccm_cmd.rs`.
 - Trait → CLI is the wiring path for a new primitive; see [the workspace architecture](#the-core--core-test-framework-spine) above for the crates involved.
+- **A new subcommand that is not an approved FIPS service needs `#[cfg(not(bc_approved_only))]`** on its variant
+  and dispatch arm in `cli/src/commands.rs` (and on imports only it uses). `cli-fips/` compiles `cli/src` into the
+  approved-mode `bc-rust-fips` with that cfg set, so without it the subcommand is offered there; see
+  cli-fips/APPROVED_MODE.md, "The approved-mode CLI". `cargo test -p cli-fips` checks the offered set, and
+  `cargo test -p cli --features fips` the full CLI's startup self-tests and `fips-*` subcommands.
 - AI-drafted docs and comments run long. Before committing, check them against QUALITY_AND_STYLE.md's "Proportion"
   rule: cut duplicated material, long rationale and restated spec text rather than adding more.
 - **Comments describe the code that is there, not the road that led to it.** Do not add a comment
@@ -430,7 +438,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
   --no-default-features`, and again with `--features alloc`, for each `#![no_std]` library crate
-  under `crypto/` and for `pkix` and `tls` (host target, so it catches a use of `std`, or of `alloc` outside
+  under `crypto/` (`bouncycastle-fips` among them, and `bouncycastle-fips-image`, which has no `alloc`
+  feature, in the first) and for `pkix` and `tls` (host target, so it catches a use of `std`, or of `alloc` outside
   the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s and `tls`'s unit and integration tests with no
   feature and with `alloc` alone (each test file and example names the features it uses, in its
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
@@ -438,10 +447,24 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests; then
   `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng` and `-ec` without `fips` (the workspace runs have
-  it on), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, with bc-test-data and Wycheproof
-  checked out as in `rust-test.yml`, since those test runs include vector suites. A second
-  job, `msrv`, runs `cargo check --workspace --all-targets
-  --all-features` on the `rust-version` of the root `Cargo.toml`.
+  it on), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, and `bouncycastle-fips`'s
+  `approved_tests` with `approved-only`; `cargo test -p cli --features
+  fips`, and again with `fips-failure-hook` for the tests of a module that has failed before a command starts, and the `#[ignore]`d tests of `cli` and `cli-fips` that build a CLI again with a FIPS `cfg` (`--test fips_cli_tests -- --ignored`), which no workspace run makes; and the builds the three FIPS `cfg`s gate (the `#[ignore]`d CLI tests also build `bc-rust` with the first and `bc-rust-fips` with the first two; nothing else compiles the third): with `--cfg
+  bouncycastle_fips_integrity`, `bouncycastle-fips-image`'s tests, the unwritten-slot tests of
+  `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding (the commands are in those tests' headers; each of these and of the next runs through
+  `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg` and `ecdsa`, that algorithm
+  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests`, and with `--cfg
+  bouncycastle_fips_validated`, `cargo test -p bouncycastle-fips`, after writing the module HMAC of the checkout,
+  which `dev_scripts/fips_module_hmac.py --write-expected` computes and prints, over the job's copy of
+  `crypto/fips/expected_module_hmac.hex`: until a version is frozen, CI does not hold the checked-in value to
+  the sources. The same step first checks that the build fails with a wrong value in that file, and with the
+  `cfg` given where the build script does not see it (`cargo rustc -- --cfg`). bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
+  since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
+  --all-features` on the `rust-version` of the root `Cargo.toml`, and again with `--cfg bouncycastle_fips_integrity`,
+  then `cargo test -p bouncycastle-fips`, whose `two_consumers_tests` builds, installs and runs two programs with
+  the integrity test under that compiler (rustc 1.88's `#[used]` does not reach the linker, so a static is kept by
+  what reads it).
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
   `BC_WYCHEPROOF_DIR`; then `cargo test --profile mutants -p bouncycastle-pqc`, the optimised run:
@@ -461,7 +484,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   tests as `BC_OPENSSL`.
 - `rust-style.yml`: `cargo fmt --all --check` on **nightly** rustfmt, so format before every commit.
 - `rust-clippy.yml`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` on a
-  pinned stable toolchain; see [Common commands](#common-commands).
+  pinned stable toolchain, and again with `RUSTFLAGS="--cfg bouncycastle_fips_integrity"`, for the code only
+  that `cfg` compiles; see [Common commands](#common-commands).
 - `rust-docs.yml`: `cargo doc --all` on stable.
 - `aes-ct-asm.yml`: `dev_scripts/check_aes_ct_asm.sh` on **nightly** with `rust-src`: builds
   `dev_scripts/aes_ct_harness` for thumbv6m and riscv32i and greps the assembly of the AES round-key
@@ -475,10 +499,11 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   helpers) are not probed, and a `nat` function built for size is allowed its loop's branches
   by count. A new straight-line `Condition` method or `nat` function owes a probe there.
 - `no-std.yml`: the bare-metal build check on **nightly** with `rust-src`: `cargo check -Zbuild-std=core
-  --target thumbv6m-none-eabi --no-default-features` on the nine library crates, `pkix`, `tls` and the umbrella, which
+  --target thumbv6m-none-eabi --no-default-features` on the nine library crates, `bouncycastle-fips-image`, `pkix`, `tls` and the umbrella, which
   fails on a use of `std` or of an allocator, since `-Zbuild-std=core` builds no `alloc`, and on a path to
   `getrandom`, which has no backend for that target; then `pkix` again with its algorithm features on, which the
-  first build leaves out.
+  first build leaves out, and `bouncycastle-fips` for `thumbv7em-none-eabihf`: the `fips` features need
+  compare-and-swap on bytes, and `bouncycastle-core` stops at a `compile_error!` on thumbv6m, which has none.
 - `oaep-ct.yml`: `dev_scripts/check_oaep_ct.sh` with valgrind and **nightly** `rust-src`: runs
   `dev_scripts/oaep_ct_harness` (the EME-OAEP decode, included by path) under memcheck with the encoded
   message undefined, with a variable-time control, and greps its thumbv6m and riscv32i assembly for a
@@ -508,7 +533,9 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   of the raw agreements and of DHKEM's four operations (through the keys and `DHKEM`'s own), and, in its `ed`
   module, Ed25519's and Ed448's key generation, decoding, copies, encodings and every form of signing and X25519's
   and X448's keys and agreement, searching for the keys, `k` or EdDSA's `r` and prefix, the RNG's output, the DH
-  products and the derived secrets and comparing two runs over different keys. Its wipes scale with the curve's limb
+  products and the derived secrets and comparing two runs over different keys. The script builds and runs the
+  harness twice, without and with its `fips` feature (the gates, and key generation's pair-wise consistency
+  tests), the second with every self-test passed first. Its wipes scale with the curve's limb
   count:
   re-measure `DECODE_STACK_*`, `ENCODE_STACK_*`, `DERIVE_STACK_*`, `AGREE_STACK_*` and `KEYGEN_STACK_*` in
   `crypto/ec/src/curve.rs`, `SIGN_STACK_*` in `crypto/ec/src/ecdsa/ecdsa.rs`, and the fixed

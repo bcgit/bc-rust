@@ -193,6 +193,23 @@ pub type GeneratedKeyPair<C> = (<C as Curve>::Scalar, (<C as Curve>::Fe, <C as C
 /// A curve: the marker's view of one of the crate's `hazmat` implementations. Sealed, since an
 /// impl is a routing table into this crate's arithmetic and every length below must agree with
 /// it ([`check_lengths`]).
+///
+/// # The `fips` feature
+///
+/// The functions here that make a key pair or multiply by a scalar
+/// ([`keygen`](Curve::keygen), [`keygen_extra_bits`](Curve::keygen_extra_bits),
+/// [`public_point`](Curve::public_point), [`multiply_base_point`](Curve::multiply_base_point),
+/// [`multiply_point`](Curve::multiply_point) and [`shamir_multiply`](Curve::shamir_multiply))
+/// are behind the FIPS 140-3 module-wide gate with the `fips` feature, on every curve, as the
+/// [`hazmat`](crate::hazmat) functions they route to are: they refuse while the module is in the
+/// error state and, in a program built with `--cfg bouncycastle_fips_integrity`, until its
+/// software integrity test has passed, which the first call runs. The two key generations
+/// refuse with `RNGError::SelfTestNotPassed`, the others, which return no `Result`, by a panic;
+/// `bouncycastle_fips::power_on_self_tests()` at startup reports the same failure as an `Err`.
+/// They run no self-test and no pair-wise consistency test, on any curve: a pair or a product
+/// from here is not the output of an approved service, which [`ecdsa`](crate::ecdsa) and
+/// [`eccdh`](crate::eccdh) are. The rest of the trait is arithmetic and encodings of values the
+/// caller holds, and has no gate.
 pub trait Curve:
     sealed::Sealed + Copy + Clone + Debug + Default + PartialEq + Eq + 'static
 {
@@ -267,10 +284,22 @@ pub trait Curve:
     /// The base point `G`.
     fn base_point() -> Self::Point;
     /// `[k]G`, constant time in `k`, by the fixed-base comb.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the trait docs](Curve#the-fips-feature).
     fn multiply_base_point(k: &Self::Scalar) -> Self::Point;
     /// `[k]Q`, constant time in `k`.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the trait docs](Curve#the-fips-feature).
     fn multiply_point(k: &Self::Scalar, q: &Self::Point) -> Self::Point;
     /// `[u]G + [v]Q` in variable time, for public `u` and `v`.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the trait docs](Curve#the-fips-feature).
     fn shamir_multiply(
         u: &Self::PublicScalar,
         v: &Self::PublicScalar,
@@ -284,7 +313,9 @@ pub trait Curve:
     ///
     /// # Errors
     /// [`RNGError::SecurityStrengthInsufficientForAlgorithm`] below the strength, the RNG's own
-    /// error, or [`RNGError::GenericError`] if it writes fewer bytes than asked for.
+    /// error, or [`RNGError::GenericError`] if it writes fewer bytes than asked for. With the
+    /// `fips` feature, `RNGError::SelfTestNotPassed` if the FIPS 140-3 module is not operational,
+    /// with nothing drawn; see [the trait docs](Curve#the-fips-feature).
     fn keygen<const DRBG_LEN: usize>(rng: &mut dyn RNG)
     -> Result<GeneratedKeyPair<Self>, RNGError>;
     /// [`keygen`](Curve::keygen) at the curve's extra-bits draw,
@@ -294,7 +325,17 @@ pub trait Curve:
     /// As [`keygen`](Curve::keygen).
     fn keygen_extra_bits(rng: &mut dyn RNG) -> Result<GeneratedKeyPair<Self>, RNGError>;
     /// `[d]G` in affine form.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the trait docs](Curve#the-fips-feature).
     fn public_point(d: &Self::Scalar) -> (Self::Fe, Self::Fe);
+    /// [`public_point`](Curve::public_point) without the module-wide gate, for this crate's own
+    /// keys: a service that has passed its own gate, and a private key's `Debug`, which shows an
+    /// identifier of the public key in every state of the module. The token cannot be named
+    /// outside the crate.
+    #[doc(hidden)]
+    fn public_point_ungated(d: &Self::Scalar, token: sealed::Ungated) -> (Self::Fe, Self::Fe);
 
     /// SEC 1 Section 2.3.3, `04 || X || Y`.
     fn encode_uncompressed(x: &Self::Fe, y: &Self::Fe) -> Self::PkUncompressed;
@@ -403,14 +444,24 @@ pub(crate) const FILLED_STACK_WORDS: usize = 64;
 
 /// What the stack wipe overwrites after an ECDSA or ECC CDH private key is decoded: this many of
 /// the curve's limb arrays and this many words, 1536 bytes. Unwiped, `from_bytes` writes to at
-/// most 808 bytes below the call (P-521; 376 on the other curves; x86-64, rustc 1.97 and 1.88,
-/// `dev_scripts/ecdsa_stack_harness`).
+/// most 856 bytes below the call (P-521; 408 on the other curves; x86-64, rustc 1.100 and 1.88,
+/// with and without the `fips` feature, `dev_scripts/ecdsa_stack_harness`).
 pub(crate) const DECODE_STACK_PER_LIMB: usize = 0;
 pub(crate) const DECODE_STACK_FIXED: usize = 192;
 
 /// The same after a key pair is generated: 5120 bytes on a 256-bit curve, 6656 on a 384-bit one,
-/// 8192 on brainpoolP512r1 and 8960 on P-521. Unwiped, `keygen` writes to at most 3048, 4432,
-/// 5632 and 6104 bytes below the call, measured the same way.
+/// 8192 on brainpoolP512r1 and 8960 on P-521. Unwiped and without the `fips` feature, `keygen`
+/// writes to at most 2944, 4224, 5264 and 5704 bytes below the call (x86-64, rustc 1.88 and
+/// 1.98, `dev_scripts/ecdsa_stack_harness` with the wipes taken out).
+///
+/// With `fips` the pair-wise consistency test takes `keygen` deeper: to at most 4992, 8194, 10736
+/// and 11816 bytes for ECDSA, and 4496, 6592, 8677 and 9528 for ECC CDH (x86-64, rustc 1.100 and
+/// 1.88, a release build with thin LTO of the harness with its `fips` feature and the wipes taken
+/// out).
+/// The test runs in a wiped frame of its own, sized for it (`PCT_STACK_*` in `ecdsa::ecdsa`, and
+/// the agreement's below for ECC CDH), so this wipe is the same in both builds: it covers the
+/// draw and, around `keygen_out` with `fips`, the public key computed for the test and handed
+/// back to it.
 pub(crate) const KEYGEN_STACK_PER_LIMB: usize = 96;
 pub(crate) const KEYGEN_STACK_FIXED: usize = 256;
 
@@ -438,10 +489,11 @@ pub(crate) const AGREE_STACK_PER_LIMB: usize = 128;
 pub(crate) const AGREE_STACK_FIXED: usize = 320;
 
 /// [`Curve::public_point`] of a private scalar, in a frame of its own whose stack is overwritten
-/// afterwards: the comb's intermediates depend on `d`.
+/// afterwards: the comb's intermediates depend on `d`. Without the module-wide gate of the
+/// `fips` feature: the callers are services that have passed their own gate, and `Debug`.
 pub(crate) fn public_point_wiped<C: Curve>(d: &C::Scalar) -> (C::Fe, C::Fe) {
     in_wiped_frame_scaled::<C::Limbs, DERIVE_STACK_PER_LIMB, DERIVE_STACK_FIXED, _>(|| {
-        C::public_point(d)
+        C::public_point_ungated(d, sealed::Ungated)
     })
 }
 
@@ -491,4 +543,7 @@ pub const fn check_lengths<C: Curve>() {
 
 pub(crate) mod sealed {
     pub trait Sealed {}
+    /// What [`Curve::public_point_ungated`](super::Curve::public_point_ungated) asks for: a
+    /// value only this crate can make, so that the function cannot be called from outside it.
+    pub struct Ungated;
 }

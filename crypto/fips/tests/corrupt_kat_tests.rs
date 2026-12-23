@@ -1,0 +1,55 @@
+//! A real known-answer mismatch at power-on: in a build with
+//! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` that algorithm's compiled-in known
+//! answer is wrong, so `power_on_self_tests()` reports the mismatch itself, naming the
+//! algorithm, and leaves the module in the error state. Nothing here calls `enter_error_state`.
+//! Empty without that `cfg`; run it, for each of `sha256`, `aes`, `hash_drbg` and `ecdsa`, with
+//! `RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' cargo test -p bouncycastle-fips --test
+//! corrupt_kat_tests`. Its own test binary, as the error state is process-global and permanent.
+
+#![cfg(any(
+    bouncycastle_fips_corrupt_kat = "sha256",
+    bouncycastle_fips_corrupt_kat = "aes",
+    bouncycastle_fips_corrupt_kat = "hash_drbg",
+    bouncycastle_fips_corrupt_kat = "ecdsa"
+))]
+
+use bouncycastle_core::fips::error_state;
+use bouncycastle_fips::{
+    SELF_TESTED, SelfTestError, SelfTestStatus, SelfTestedAlgorithm, power_on_self_tests,
+    run_self_tests, self_test_status, toolchain,
+};
+
+/// The algorithm whose known answer this build corrupts, and the cfg's value for it. With more
+/// than one value given, the first in the order the self-tests run.
+fn corrupted() -> (SelfTestedAlgorithm, &'static str) {
+    if cfg!(bouncycastle_fips_corrupt_kat = "sha256") {
+        (SelfTestedAlgorithm::SHA256, "sha256")
+    } else if cfg!(bouncycastle_fips_corrupt_kat = "aes") {
+        (SelfTestedAlgorithm::AES, "aes")
+    } else if cfg!(bouncycastle_fips_corrupt_kat = "hash_drbg") {
+        (SelfTestedAlgorithm::Hash_DRBG, "hash_drbg")
+    } else {
+        (SelfTestedAlgorithm::ECDSA, "ecdsa")
+    }
+}
+
+#[test]
+fn power_on_reports_the_mismatch_and_the_module_stays_in_the_error_state() {
+    let (algorithm, name) = corrupted();
+    // The build says what it is.
+    assert!(toolchain().fips_corrupt_kat.contains(&name), "{:?}", toolchain().fips_corrupt_kat);
+    assert_eq!(error_state(), None);
+
+    assert_eq!(power_on_self_tests(), Err(SelfTestError::KnownAnswerMismatch(algorithm)));
+    assert_eq!(error_state(), Some(algorithm));
+    // Every algorithm reads Failed, those that passed before the mismatch included, and neither
+    // entry point runs anything more.
+    for tested in SELF_TESTED {
+        assert_eq!(self_test_status(*tested), SelfTestStatus::Failed, "{}", tested.name());
+    }
+    assert!(matches!(
+        power_on_self_tests(),
+        Err(SelfTestError::NotPassed(_, SelfTestStatus::Failed))
+    ));
+    assert!(matches!(run_self_tests(), Err(SelfTestError::NotPassed(_, SelfTestStatus::Failed))));
+}

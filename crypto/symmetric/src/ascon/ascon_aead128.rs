@@ -204,7 +204,25 @@ impl<Dir> Ascon_AEAD128<Dir> {
     }
 
     /// Step 1 from already-validated key words: what [`AsconAEAD128Key`] calls per message.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module is in the FIPS 140-3 error state.
     fn from_key_words(key_words: &[u64; 2], nonce: &[u8; ASCON_AEAD128_NONCE_LEN]) -> Self {
+        Self::assert_module_operational();
+        Self::initialized(key_words, nonce)
+    }
+
+    /// The error-state check of [`Self::from_key_words`], for a caller that draws a nonce first.
+    #[inline(always)]
+    fn assert_module_operational() {
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::AsconAEAD,
+        );
+    }
+
+    /// SP 800-232 §4.1.1 step 1, with no check of the module's state.
+    fn initialized(key_words: &[u64; 2], nonce: &[u8; ASCON_AEAD128_NONCE_LEN]) -> Self {
         let mut key_secret: Secret<[u64; 2]> = Secret::new();
         *key_secret = *key_words;
 
@@ -241,7 +259,7 @@ impl<Dir> Ascon_AEAD128<Dir> {
         key_words: &[u64; 2],
         nonce: &[u8; ASCON_AEAD128_NONCE_LEN],
     ) -> Self {
-        Self { gated: false, ..Self::from_key_words(key_words, nonce) }
+        Self { gated: false, ..Self::initialized(key_words, nonce) }
     }
 
     /// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
@@ -346,7 +364,6 @@ impl<Dir> Ascon_AEAD128<Dir> {
     // Finalization (SP 800-232 §4.1.1 step 4 / §4.1.2 step 4, Eq. 30-32 / 49-51): re-add the key,
     // permute with Ascon-p[12], and add the key again; the tag is the resulting last 128 bits.
     fn finish_data(&mut self, _token: &FinishToken) -> [u8; ASCON_AEAD128_TAG_LEN] {
-        self.assert_operational();
         self.state[2] ^= self.key[0];
         self.state[3] ^= self.key[1];
         p12(&mut self.state);
@@ -422,6 +439,8 @@ impl Ascon_AEAD128<Encrypting> {
     /// (possibly empty) plaintext block; no further bytes are emitted here since every
     /// plaintext/ciphertext byte was already written by `encrypt_bytes`.
     fn finish_tag(&mut self, token: &FinishToken) -> [u8; ASCON_AEAD128_TAG_LEN] {
+        // Before the associated data is closed: a refused final leaves the state as it was.
+        self.assert_operational();
         self.check_data();
         // Padding of the final (possibly empty) plaintext block (Eq. 27).
         self.xor_state_byte(self.pos, 0x01);
@@ -465,6 +484,7 @@ impl Ascon_AEAD128<Decrypting> {
         token: &FinishToken,
         tag: &[u8; ASCON_AEAD128_TAG_LEN],
     ) -> Result<(), SymmetricCipherError> {
+        self.assert_operational();
         self.check_data();
         // Padding of the final (possibly empty) ciphertext block (Eq. 47).
         self.xor_state_byte(self.pos, 0x01);
@@ -495,6 +515,8 @@ impl SymmetricCipherEncryptor<ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        #[cfg(feature = "fips")]
+        self.assert_operational();
         ciphertext.fill(0);
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
@@ -550,6 +572,8 @@ impl SymmetricCipherDecryptor<ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
         ciphertext: &[u8],
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
+        #[cfg(feature = "fips")]
+        self.assert_operational();
         plaintext.fill(0);
         let release = self.do_decrypt_out_len(ciphertext.len());
         if plaintext.len() < release {
@@ -589,6 +613,8 @@ impl SymmetricCipherDecryptor<ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
         token: &FinishToken,
         out: &mut [u8; ASCON_AEAD128_TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        // Asked here because a tag that is too short returns before the tag check is.
+        self.assert_operational();
         out.fill(0);
         if self.held_len < ASCON_AEAD128_TAG_LEN {
             return Err(SymmetricCipherError::DecryptionFailed);
@@ -623,6 +649,8 @@ impl AEADCipherDecryptor<ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN, ASCON_A
         tag: &[u8; ASCON_AEAD128_TAG_LEN],
         plaintext: &mut [u8; ASCON_AEAD128_TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
+        // Before the held-back bytes are copied out.
+        self.assert_operational();
         plaintext.fill(0);
         let n = self.held_len;
         plaintext[..n].copy_from_slice(&self.held[..n]);
@@ -671,6 +699,7 @@ impl Ascon_AEAD128<Decrypting> {
     pub fn do_decrypt_inplace(&mut self, data: &mut [u8]) -> usize {
         // The same phase rule as `do_decrypt_out`: data has started once any ciphertext has
         // been seen, even while all of it is held back, and an empty call is a no-op.
+        self.assert_operational();
         if !data.is_empty() {
             self.check_data();
         }
@@ -840,6 +869,8 @@ impl
         &'k self,
         rng: &mut dyn RNG,
     ) -> Result<([u8; ASCON_AEAD128_NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        // FIPS 140-3: before the draw.
+        Ascon_AEAD128::<Encrypting>::assert_module_operational();
         let nonce = rng.next_array::<ASCON_AEAD128_NONCE_LEN>()?;
         Ok((nonce, Ascon_AEAD128::from_key_words(&self.key, &nonce)))
     }

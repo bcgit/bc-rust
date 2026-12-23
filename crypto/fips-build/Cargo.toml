@@ -1,0 +1,22 @@
+# The build-time half of bouncycastle-fips's module source pin, used by its build script. Its own
+# crate because a build script cannot have modules of its own that tests reach.
+#
+# As a build-dependency it is resolved apart from bouncycastle-fips's normal dependencies (resolver
+# 2 and later do not unify their features), so its bouncycastle-digest is built without `fips`:
+# the software integrity test of a build with `--cfg bouncycastle_fips_integrity`, which RUSTFLAGS
+# also hands to build scripts, is not in it, and cannot fail the build script. That holds while
+# this crate has no dependency on bouncycastle-fips of any kind, a dev-dependency included, which
+# is why the tests that need both crates are in crypto/fips-tests.
+[package]
+name = "bouncycastle-fips-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bouncycastle-core = { workspace = true, features = ["std"] }
+bouncycastle-digest = { workspace = true, features = ["std"] }
+bouncycastle-fips-image.workspace = true

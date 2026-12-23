@@ -49,7 +49,8 @@ const MAX_INFO_PARTS: usize = 4;
 /// `salt` is at most [`MAX_NH`] bytes: it is empty, or a KEM shared secret of Nsecret bytes.
 ///
 /// # Panics
-/// If `salt` is longer than [`MAX_NH`].
+/// If `salt` is longer than [`MAX_NH`]. With the `fips` feature, first of all if the module is in
+/// the FIPS 140-3 error state or the software integrity test fails.
 pub fn labeled_extract_prk_into<H: HKDFParams>(
     suite_id: &[u8],
     salt: &[u8],
@@ -57,6 +58,7 @@ pub fn labeled_extract_prk_into<H: HKDFParams>(
     ikm: &[&[u8]],
     prk: &mut KeyMaterial<MAX_NH>,
 ) {
+    crate::service_gate::require("DHKEM LabeledExtract");
     in_wiped_frame_scaled::<u64, 0, EXTRACT_STACK_WORDS, _>(|| {
         // Typed as a salt that HKDF credits nothing for, so that the PRK claims no strength
         // from the salt's length; an empty or all-zero one is typed Zeroized by the buffer,
@@ -103,7 +105,8 @@ pub fn labeled_extract_out<H: HKDFParams>(
 ///
 /// # Panics
 /// If `L` is more than 255*Nh or more than 0xFFFF, if `info` is in more than four parts, or
-/// if the PRK is one HKDF refuses: shorter than Nh, or all zero.
+/// if the PRK is one HKDF refuses: shorter than Nh, or all zero. With the `fips` feature, first
+/// of all if the module is in the FIPS 140-3 error state or the software integrity test fails.
 pub fn labeled_expand<H: HKDFParams>(
     suite_id: &[u8],
     prk: &KeyMaterial<MAX_NH>,
@@ -111,6 +114,8 @@ pub fn labeled_expand<H: HKDFParams>(
     info: &[&[u8]],
     out: &mut [u8],
 ) -> usize {
+    // FIPS 140-3: asked here, since an `out` of no bytes returns before HKDF and its gate.
+    crate::service_gate::require("DHKEM LabeledExpand");
     let nh = <H as HashAlgParams>::OUTPUT_LEN;
     // Past these, I2OSP(L, 2) would wrap and HKDF would refuse. Every caller in the workspace
     // is bounded at compile time.

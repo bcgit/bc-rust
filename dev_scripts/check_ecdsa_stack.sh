@@ -23,6 +23,11 @@
 # key and the ciphertext, they must be the same, to the byte below the call. That needs no known
 # value, so it reaches the arithmetic's intermediates, which the search has no name for.
 #
+# The harness is built and run twice: as the crate is by default, and with its `fips` feature,
+# which adds the gates and, to key generation, the pair-wise consistency tests (ECDSA's signs and
+# verifies, ECC CDH's multiplies again), whose frames the wipes must cover as well. The `fips` run
+# makes every self-test pass first, so that none runs inside a measured operation.
+#
 # Controls: nothing run must leave nothing and the same stack twice, and a copy of a private key
 # left in a frame must be found by the search and by the comparison, so that a check that finds
 # nothing is noticed.
@@ -41,7 +46,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/ecdsa_stack_harness"
 
-# Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
+# Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says. The second
+# build is run even if the first one's run fails, so that one run of the check reports every
+# finding; a build that does not compile stops the script.
 rm -rf target
+status=0
+echo "== without the fips feature =="
 cargo build --release --target-dir target
-target/release/ecdsa_stack_harness
+target/release/ecdsa_stack_harness || status=1
+echo "== with the fips feature =="
+cargo build --release --features fips --target-dir target
+target/release/ecdsa_stack_harness || status=1
+exit "$status"

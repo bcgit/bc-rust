@@ -99,6 +99,11 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
         self.shake.check_operational()
     }
 
+    /// [`KeccakInternal::assert_operational`] on this sponge.
+    pub(in crate::sha3) fn assert_operational(&self) {
+        self.shake.assert_operational()
+    }
+
     /// A new cSHAKE bound to the function name `n` and customization string `s`.
     ///
     /// Both may be empty; if both are, this is plain SHAKE (Sec 3.3 step 1).
@@ -110,11 +115,8 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
     /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
     /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
     /// self-test if it has not run.
-    ///
-    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
-    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
-    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
-    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
+    /// instead; see [the `fips` feature](crate::sha3#the-fips-feature).
     pub fn new(n: &[u8], s: &[u8]) -> Self {
         let mut shake = SHAKEInternal::<PARAMS>::new();
         let customized = !n.is_empty() || !s.is_empty();
@@ -274,6 +276,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_CSHAKE_STATE_LEN> for CSHAKEInte
     }
 
     fn from_suspended(state: [u8; SUSPENDED_CSHAKE_STATE_LEN]) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         resume_component(&state, &())
     }
 }
@@ -400,6 +403,7 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
     pub(in crate::sha3) fn finish_squeezer_unbound(
         &mut self,
     ) -> CSHAKEBorrowedSqueezer<'_, PARAMS> {
+        self.assert_operational();
         self.lent.value = true;
         CSHAKEBorrowedSqueezer { cshake: self }
     }
@@ -619,6 +623,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_CSHAKE_SQUEEZER_STATE_LEN>
     fn from_suspended(
         state: [u8; SUSPENDED_CSHAKE_SQUEEZER_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        crate::service_gate::admit_resumed()?;
         resume_component(&state, &())
     }
 }

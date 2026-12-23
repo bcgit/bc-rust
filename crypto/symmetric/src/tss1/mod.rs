@@ -104,6 +104,16 @@
 //! * **What is wiped is the stack a split or a recombination used and the containers they
 //!   return.** Bytes copied out of a share or the secret are the caller's to zeroize, and what an
 //!   RNG leaves on the stack it drew on is the RNG's.
+//!
+//! # The `fips` feature
+//!
+//! TSS1 is not a FIPS-approved algorithm and has no self-test. It is a service of the FIPS
+//! 140-3 module all the same, so with the crate's off-by-default `fips` cargo feature it is
+//! behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`): a split or
+//! a recombination returns `TSS1Error::SelfTestNotPassed`, a variant only that feature adds,
+//! before any check of its arguments and with its buffers zeroized, in the error state, and in a
+//! program built with `--cfg bouncycastle_fips_integrity` unless its software integrity test
+//! passes.
 
 mod field;
 mod scheme;

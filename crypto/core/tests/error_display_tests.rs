@@ -131,7 +131,8 @@ fn kdf_error() {
 
 #[test]
 fn kem_error() {
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(KEMError::GenericError("p-generic"), "p-generic"),
         carrying(KEMError::ConsistencyCheckFailed("p-pair"), "p-pair"),
         carrying(KEMError::EncodingError("p-enc"), "p-enc"),
@@ -142,7 +143,16 @@ fn kem_error() {
         wrapping(KEMError::KeyMaterialError(km()), km()),
         wrapping(KEMError::RNGError(rng()), rng()),
         wrapping(KEMError::KDFError(kdf()), kdf()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(KEMError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(KEMError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
@@ -159,14 +169,24 @@ fn key_transport_error() {
 fn public_key_encryption_error() {
     let small = leaf(PublicKeyEncryptionError::OutputBufferTooSmall(97));
     assert!(!small.contains("97"), "{small:?} prints the length");
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         leaf(PublicKeyEncryptionError::DecryptionFailed),
         leaf(PublicKeyEncryptionError::EncryptionFailed),
         carrying(PublicKeyEncryptionError::InvalidInputLength("p-len"), "p-len"),
         small,
         wrapping(PublicKeyEncryptionError::KeyMaterialError(km()), km()),
         wrapping(PublicKeyEncryptionError::RNGError(rng()), rng()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(PublicKeyEncryptionError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(PublicKeyEncryptionError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
@@ -218,14 +238,24 @@ fn mac_error() {
 
 #[test]
 fn rng_error() {
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(RNGError::GenericError("p-generic"), "p-generic"),
         leaf(RNGError::Uninitialized),
         leaf(RNGError::InsufficientSeedEntropy),
         leaf(RNGError::ReseedRequired),
         leaf(RNGError::SecurityStrengthInsufficientForAlgorithm),
         wrapping(RNGError::KeyMaterialError(km()), km()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(RNGError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(RNGError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]

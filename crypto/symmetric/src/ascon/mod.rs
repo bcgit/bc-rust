@@ -224,9 +224,11 @@
 //! * No hash or XOF can be made or resumed, and no Ascon-AEAD128 key made, until its self-test
 //!   has passed. If it has not run, the first one made runs it; others made meanwhile wait for
 //!   that run. The hash and XOF constructors (`new`, `Default`, `with_customization`, the
-//!   one-shots, `from_suspended`) return no `Result` that could carry the refusal, so a refusal
-//!   is a panic; `AsconAEAD128Key::from_key_material` returns
-//!   `SymmetricCipherError::SelfTestNotPassed` with the status.
+//!   one-shots) return no `Result` that could carry the refusal, so a refusal is a panic. The
+//!   ones that return a `Result` report it there, with the status and before any check of
+//!   their argument: `from_suspended` of a hash, an XOF or a squeezer returns
+//!   `SuspendableError::SelfTestNotPassed`, and `AsconAEAD128Key::from_key_material` returns
+//!   `SymmetricCipherError::SelfTestNotPassed`.
 //! * A failure of any self-test, Ascon's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: nothing new can
 //!   be made, and a hash, XOF or AEAD worker that already exists panics on its next update,

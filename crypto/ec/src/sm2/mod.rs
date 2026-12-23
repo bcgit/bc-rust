@@ -150,6 +150,31 @@
 //! # Ok::<(), PublicKeyEncryptionError>(())
 //! ```
 //!
+//! # The `fips` feature
+//!
+//! SM2 is not an approved service of the FIPS 140-3 module of `bouncycastle-fips` and has no
+//! self-test. It is inside the module's boundary all the same, so with the crate's
+//! off-by-default `fips` cargo feature its signatures and its encryption are behind the
+//! module-wide gate (`bouncycastle_digest::integrity::module_gate`), as SM3 is: they do not run
+//! while the module is in the error state nor, in a program built with
+//! `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed, which the
+//! first call runs.
+//!
+//! * Key generation (`generate`, `generate_out`), `pub_key`, `create_signer`, `create_verifier`
+//!   and the one-shots built on them refuse with `SignatureError::SelfTestNotPassed`; every
+//!   encryption and decryption, and the encryption keys' generation and `pub_key`, with
+//!   `PublicKeyEncryptionError::SelfTestNotPassed`, a decryption leaving its buffer zeroized.
+//!   The gate comes before anything is drawn or checked.
+//! * What returns no `Result`, or is a step of a worker made earlier, panics: the updates and
+//!   finals of a signer or verifier, and a private key's `encode` and `encode_out`.
+//!   `bouncycastle_fips::power_on_self_tests()` at startup reports the failure as an `Err`
+//!   instead.
+//! * Decoding a signing key, which computes the public key, refuses with a `KeyDecodingError`,
+//!   the one error it has.
+//! * Decoding a decryption key or a public key and encoding a public key are not gated, and
+//!   `Debug` shows a private key's identifier, which is not a hash, in every state of the
+//!   module.
+//!
 //! # Memory Usage
 //!
 //! The following table lists the size of the on-disk bytes encoding and the in-memory struct size

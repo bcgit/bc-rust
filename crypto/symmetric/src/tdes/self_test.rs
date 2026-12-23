@@ -36,11 +36,13 @@
 //! The CAST and the gate cover three-key TDEA ([`TDESInternal`], so every
 //! [`TDES3Key`](crate::tdes::TDES3Key) and every `BlockCipherKey<TDESInternal, _>`, CMAC and TKW
 //! included). Two-key TDEA ([`TDES2Internal`](crate::tdes::hazmat::TDES2Internal) and
-//! [`TDES2Key`](crate::tdes::TDES2Key)) is **outside** both: its keys are not gated, its blocks
-//! are not stopped by the module error state, and this self-test says nothing about it. Two-key
-//! TDEA is disallowed for encryption and legacy-use only for decryption (SP 800-131A Rev 2 Table
-//! 1), which this library already enforces by making it decrypt-only; it is not offered as a FIPS
-//! service, so it is left out of the module (project decision, 2026-12-02).
+//! [`TDES2Key`](crate::tdes::TDES2Key)) is **outside** both, and this self-test says nothing
+//! about it. Two-key TDEA is disallowed for encryption and legacy-use only for decryption (SP
+//! 800-131A Rev 2 Table 1), which this library already enforces by making it decrypt-only; it is
+//! not an approved service and has no self-test. It is a service of the module all the same, so
+//! it is behind the module-wide gate (`bouncycastle_digest::integrity::module_gate`): a two-key
+//! key is made before this self-test has run and without running it, but not in the error state,
+//! where one that already exists panics at its next block.
 //!
 //! # The status
 //!
@@ -223,6 +225,13 @@ const KAT: Kat = Kat {
 /// let key = TDES3Key::<CBC<PKCS7>>::from_key_material(&material).expect("TDES is available");
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
+    // The software integrity test passes before any other algorithm is offered, and this
+    // algorithm's gate admits only once this self-test has passed. In the error state the
+    // cell refuses by itself, naming this algorithm.
+    #[cfg(bouncycastle_fips_integrity)]
+    if bouncycastle_core::fips::error_state().is_none() {
+        bouncycastle_digest::integrity::require_passed()?;
+    }
     STATUS.run(|| kat_matches(&KAT))
 }
 
@@ -243,9 +252,14 @@ pub fn self_test_status() -> SelfTestStatus {
 /// starts never re-enters the gate.
 pub(crate) fn require_passed() -> Result<(), SymmetricCipherError> {
     match STATUS.get() {
-        SelfTestStatus::Passed => Ok(()),
+        // Its own self-test has passed: the module-wide gate holds the call while the software
+        // integrity test runs again.
+        SelfTestStatus::Passed => bouncycastle_digest::integrity::module_gate()
+            .map_err(SymmetricCipherError::SelfTestNotPassed),
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
-            Ok(()) => Ok(()),
+            // It has passed now: the module-wide gate, as in `Passed`.
+            Ok(()) => bouncycastle_digest::integrity::module_gate()
+                .map_err(SymmetricCipherError::SelfTestNotPassed),
             // `Failed`: the run failed, or the module entered the error state meanwhile.
             Err(_) => Err(SymmetricCipherError::SelfTestNotPassed(STATUS.get())),
         },
@@ -355,6 +369,9 @@ impl BlockPermutation<BLOCK_LEN> for KatTDES {
     fn decrypt_4blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 4]) {
         blocks.iter_mut().for_each(|b| self.decrypt_block(b))
     }
+    /// Nothing: the self-test's own permutation must run whatever the state of the module, and
+    /// the provided body is the error-state check.
+    fn assert_operational(&self) {}
 }
 
 impl ModeNames for KatTDES {

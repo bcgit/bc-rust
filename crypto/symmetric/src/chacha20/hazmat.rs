@@ -155,6 +155,8 @@ pub fn keystream_at<'k>(
     nonce: &[u8; NONCE_LEN],
     initial_counter: u32,
 ) -> ChaCha20KeyStream<'k> {
+    // FIPS 140-3: no keystream object in the error state.
+    crate::service_gate::assert_operational(ChaCha20KeyStream::ALG_NAME);
     ChaCha20KeyStream::start_at(&key.state, nonce, initial_counter)
 }
 
@@ -189,6 +191,9 @@ impl KeyStream<NONCE_LEN, BLOCK_LEN> for ChaCha20KeyStream<'_> {
 
     /// RFC 8439 Sec 2.4.1, `block ^ key_stream` for the next `blocks.len()` counter values.
     fn apply_blocks(&mut self, blocks: &mut [[u8; BLOCK_LEN]]) {
+        // FIPS 140-3: no keystream in the error state, from a key made before it either; asked
+        // before the return for a call with no blocks.
+        crate::service_gate::assert_operational(Self::ALG_NAME);
         // `StreamCipher` calls this with no blocks whenever a call ends inside the pending one, and
         // then there is no state to build.
         if blocks.is_empty() {
@@ -217,6 +222,12 @@ impl KeyStream<NONCE_LEN, BLOCK_LEN> for ChaCha20KeyStream<'_> {
             }
             self.next_counter += 1;
         }
+    }
+
+    /// With the `fips` cargo feature, panics once the module is in the FIPS 140-3 error state,
+    /// as [`Self::apply_blocks`] does, so that keystream left from an earlier call is not used.
+    fn assert_operational(&self) {
+        crate::service_gate::assert_operational(Self::ALG_NAME);
     }
 }
 

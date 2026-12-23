@@ -59,6 +59,24 @@
 //! # Ok::<(), bouncycastle_core::errors::KEMError>(())
 //! ```
 //!
+//! # The `fips` feature
+//!
+//! The DHKEM is not an approved service of the FIPS 140-3 module of `bouncycastle-fips` on any
+//! group, and is inside its boundary. With the crate's off-by-default `fips` cargo feature every
+//! [`DHKEM`] function first asks its group's gate, [`DHKEMParams::require_self_test_passed`],
+//! before anything is drawn or looked at, and refuses with `KEMError::SelfTestNotPassed`, its
+//! outputs zeroized:
+//!
+//! * over P-256, P-384 and P-521 that is the ECC CDH self-test, since the DHKEM's key pairs and
+//!   Diffie-Hellman steps are ECC CDH's (see [`crate::eccdh`], "The `fips` feature");
+//! * over X25519 and X448, and over a group from outside this crate that does not override it,
+//!   the module-wide gate (`bouncycastle_digest::integrity::module_gate`): refused while the
+//!   module is in the error state and, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
+//!
+//! The labeled HKDF steps, [`hazmat`]'s functions included, go through HKDF's own self-test and
+//! gate.
+//!
 //! # Memory Usage
 //!
 //! [`DHKEM`] is a set of functions over its group, with no state of its own, no lookup tables
@@ -91,6 +109,7 @@ pub use crate::eccdh::dhkem::{
     DHKEM_P256_HKDF_SHA256, DHKEM_P384_HKDF_SHA384, DHKEM_P521_HKDF_SHA512, DHKEMCurve, ECDHKEM,
     ECDHKEMDecapsulator, ECDHKEMEncapsulator, derive_key_pair,
 };
+pub(crate) use dhkem::dh_refusal;
 pub use dhkem::{
     AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams, DeriveKeyPairForm, HPKE_KEM,
 };

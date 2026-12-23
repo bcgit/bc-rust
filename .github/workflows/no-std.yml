@@ -26,10 +26,16 @@ jobs:
       # a build without default features, on a target that has neither.
       - name: Check the library crates and the umbrella without std or alloc on Cortex-M0
         run: |
-          for crate in utils core digest symmetric ec pqc modexp hybrid rng pkix tls; do
+          for crate in utils core digest symmetric ec pqc modexp hybrid rng fips-image pkix tls; do
             cargo +nightly check -Zbuild-std=core --target thumbv6m-none-eabi --no-default-features -p "bouncycastle-$crate"
           done
           cargo +nightly check -Zbuild-std=core --target thumbv6m-none-eabi --no-default-features -p bouncycastle
+
+      # bouncycastle-fips turns on the `fips` features, whose self-test status needs
+      # compare-and-swap on bytes. Cortex-M0 has none, and bouncycastle-core stops there at a
+      # `compile_error!` on purpose, so the module is checked on Cortex-M4F, which has it.
+      - name: Check bouncycastle-fips without std or alloc on Cortex-M4F
+        run: cargo +nightly check -Zbuild-std=core --target thumbv7em-none-eabihf --no-default-features -p bouncycastle-fips
 
       # The build above has every algorithm feature of pkix off, and so leaves out certpath,
       # ers, pkcs12 and the operators: this one has them on, still with no std and no alloc.

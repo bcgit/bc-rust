@@ -95,6 +95,9 @@ impl<C: Curve> KeyPairGenerator for ECCDHPrivateKey<C> {
     type PublicKey = ECCDHPublicKey<C>;
     type Error = KeyAgreementError;
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state while the new
+    /// pair's consistency test runs; see [the `fips` feature](crate::eccdh#the-fips-feature).
     // The by-value form has its own frame and wipe; the provided one would leave the key's
     // copies where `generate_out` and `pub_key` put them.
     fn generate(rng: &mut dyn RNG) -> Result<(ECCDHPublicKey<C>, Self), KeyAgreementError> {
@@ -105,6 +108,9 @@ impl<C: Curve> KeyPairGenerator for ECCDHPrivateKey<C> {
         Self::zeroized()
     }
 
+    /// # Panics
+    /// With the `fips` feature, if the module enters the FIPS 140-3 error state while the new
+    /// pair's consistency test runs; see [the `fips` feature](crate::eccdh#the-fips-feature).
     fn generate_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KeyAgreementError> {
         keygen_out(rng, sk)
     }
@@ -114,19 +120,46 @@ impl<C: Curve> KeyPairGenerator for ECCDHPrivateKey<C> {
     }
 }
 
+/// With the `fips` feature, the gate an ECC CDH private key passes before it is written out: the
+/// module-wide one on every curve, and not the ECC CDH self-test, which decoding the key did not
+/// wait for either. A refusal names ECC CDH on a curve in the module and the algorithm's own name
+/// on secp256k1 and the SM2 curve.
+///
+/// # Panics
+/// With the `fips` feature, if the gate refuses.
+#[inline(always)]
+fn assert_encodable<C: Curve>() {
+    #[cfg(feature = "fips")]
+    if crate::eccdh::self_test::gated::<C>() {
+        return crate::service_gate::require("ECC CDH");
+    }
+    crate::service_gate::require(
+        <crate::eccdh::ECCDH<C> as bouncycastle_core::traits::Algorithm>::ALG_NAME,
+    );
+}
+
 impl<C, const SK_LEN: usize> PrivateKey<SK_LEN> for ECCDHPrivateKey<C>
 where
     C: Curve<ScalarBytes = [u8; SK_LEN]>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::eccdh#the-fips-feature).
     // As the ECDSA key's: `encode` converts in a wiped frame and its array is written to the
     // caller's slot; `encode_out` writes straight into `out`.
     fn encode(&self) -> [u8; SK_LEN] {
+        assert_encodable::<C>();
         in_wiped_frame_scaled::<C::Limbs, ENCODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, _>(|| {
             self.0.to_be_bytes()
         })
     }
 
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational; see
+    /// [the `fips` feature](crate::eccdh#the-fips-feature).
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
+        out.fill(0);
+        assert_encodable::<C>();
         in_wiped_frame_scaled::<C::Limbs, ENCODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, _>(|| {
             self.0.to_be_bytes_into(out)
         });
@@ -299,6 +332,14 @@ pub(crate) fn keygen_out<C: Curve>(
     rng: &mut dyn RNG,
     sk: &mut ECCDHPrivateKey<C>,
 ) -> Result<(), KeyAgreementError> {
+    // With `fips`, the public key the pair-wise consistency test checked comes back to this
+    // call, which drops it: in a wiped frame, so that this leaves no copy of it, as it leaves
+    // none without the feature.
+    #[cfg(feature = "fips")]
+    return in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
+        keygen_tested(rng, sk).map(|_| ())
+    });
+    #[cfg(not(feature = "fips"))]
     keygen_tested(rng, sk).map(|_| ())
 }
 
@@ -337,8 +378,9 @@ pub(in crate::eccdh) fn accept_generated<C: Curve>(
 }
 
 /// SP 800-56A Rev. 3 Section 5.6.1.2.1's draw of `d` into `sk`, as [`keygen_out`] makes it but
-/// without its gate and its pair-wise consistency test: for the DHKEM's ephemeral keys, which are
-/// outside the FIPS 140-3 module. `sk` is zeroized first and left so on every error.
+/// without its gate and its pair-wise consistency test: for the DHKEM's ephemeral keys, whose
+/// `with_generated_key_pair` runs both around it, on the key's own frame rather than
+/// `keygen_out`'s. `sk` is zeroized first and left so on every error.
 ///
 /// # Errors
 /// [`KeyAgreementError::RNGError`] if the RNG is weaker than the curve or fails to deliver.

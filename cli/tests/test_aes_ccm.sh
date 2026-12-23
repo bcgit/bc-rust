@@ -321,12 +321,13 @@ test_tag_len_is_validated_and_must_match() {
         "$BC_RUST" aes128-ccm -d decrypt --key "$KEY_128" --nonce "$NONCE" --tag-len $t <"$TMP/ct" >"$TMP/rec"
         assert_same "$TMP/pt" "$TMP/rec" "tag-len $t round trip"
     done
-    # A.1: t is an element of {4, 6, 8, 10, 12, 14, 16}. Odd values and out-of-range are refused.
+    # A.1: t is an element of {4, 6, 8, 10, 12, 14, 16}. Odd values and out-of-range are refused,
+    # by clap, which names the values it takes.
     for t in 0 2 5 15 17 32; do
         expect_fail "tag-len $t" \
             "$BC_RUST" aes128-ccm -d encrypt --key "$KEY_128" --nonce "$NONCE" --tag-len $t <"$TMP/pt"
         assert_stderr_has "tag-len"
-        assert_stderr_has "A.1"
+        assert_stderr_has "possible values: 4, 6, 8, 10, 12, 14, 16"
     done
     # A tag-len mismatch between the two sides is caught rather than silently truncating.
     "$BC_RUST" aes128-ccm -d encrypt --key "$KEY_128" --nonce "$NONCE" --tag-len 16 <"$TMP/pt" >"$TMP/ct"
@@ -345,7 +346,7 @@ test_invalid_tag_len_is_rejected_before_stdin_is_read() {
     [ "$status" -ne 124 ] || fail "invalid --tag-len waited for stdin EOF"
     [ "$status" -ne 0 ] || fail "an invalid --tag-len must be rejected"
     assert_stderr_has "tag-len"
-    assert_stderr_has "A.1"
+    assert_stderr_has "possible values"
 }
 
 # Sec 6.2 step 1: a C too short to contain a tag is rejected before anything else; exactly the tag

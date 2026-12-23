@@ -24,10 +24,50 @@ alloc = [
     "bouncycastle-rng/alloc",
     "bouncycastle-ec/alloc",
 ]
+# The `approved` module: the module's approved services as concrete types, for an approved-mode
+# application. Additive; it adds no gate and removes nothing. The toolchain record
+# (`toolchain.features`) shows that it was compiled in, not that the program keeps to it: cargo
+# unifies a feature across one build. See cli-fips/APPROVED_MODE.md.
+approved-only = []
 
+# The module boundary: every crate of the module, which is the normal-dependency closure of the
+# family crates it self-tests. Each one is a direct dependency, whether or not this crate uses it,
+# because only a direct dependency's `links` metadata reaches build.rs, which hashes the sources
+# of each. `BOUNDARY` in crypto/fips-build keeps the same list, plus this crate, whose build.rs
+# hashes its own sources too, and the build fails if the two, or the closure, disagree.
 [dependencies]
 bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-digest = { workspace = true, features = ["fips"] }
-bouncycastle-symmetric = { workspace = true, features = ["fips"] }
-bouncycastle-rng = { workspace = true, features = ["fips"] }
 bouncycastle-ec = { workspace = true, features = ["fips"] }
+bouncycastle-fips-image.workspace = true
+bouncycastle-rng = { workspace = true, features = ["fips"] }
+bouncycastle-symmetric = { workspace = true, features = ["fips"] }
+bouncycastle-utils.workspace = true
+
+# The crates from crates.io inside the module boundary, which bouncycastle-rng brings in, pinned to
+# the versions in the table (EXTERNAL_PINS in crypto/fips-build, which build.rs holds these
+# requirements to; crypto/fips/EXTERNAL_CRATES.md). `cfg(any())` matches no target, so none of them
+# is compiled as a dependency of this crate, but Cargo resolves a lock file for every target, so
+# the `=` requirements still fix the versions in any program that uses the module.
+[target.'cfg(any())'.dependencies]
+cfg-if = "=1.0.5"
+getrandom = "=0.4.4"
+libc = "=0.2.191"
+r-efi = "=7.2.0"
+
+# The source pin's HMACs, at build time; see crypto/fips-build/Cargo.toml.
+[build-dependencies]
+bouncycastle-fips-build = { path = "../fips-build" }
+
+# The installer of the software integrity test's value reads and writes a file.
+[[example]]
+name = "install_integrity_hmac"
+required-features = ["std"]
+
+# The approved-facade tests need `approved-only`: run them with `cargo test -p bouncycastle-fips
+# --features approved-only`. Without the feature a plain `cargo test` leaves this target out
+# without a word, and `--test approved_tests` fails naming the missing feature; either beats
+# compiling it to an empty binary that reports a pass.
+[[test]]
+name = "approved_tests"
+required-features = ["approved-only"]

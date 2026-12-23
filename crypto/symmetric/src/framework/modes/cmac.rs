@@ -99,6 +99,8 @@ where
     const ALG_NAME: &'static str = P::CMAC_ALG_NAME;
 
     fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
+        // FIPS 140-3: the subkeys are from a block enciphered, over whatever permutation.
+        perm.assert_operational();
         CMACKeyState::new(perm)
     }
 }
@@ -117,6 +119,9 @@ where
         P: 'k;
 
     fn generate_init<'k>(state: &'k Self::KeyState) -> Self::Generator<'k> {
+        state.perm.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         const {
             assert!(
                 !P::DECRYPT_ONLY,
@@ -127,6 +132,9 @@ where
     }
 
     fn verify_init<'k>(state: &'k Self::KeyState) -> Self::Verifier<'k> {
+        state.perm.assert_operational();
+        #[cfg(feature = "fips")]
+        crate::service_gate::require(P::ALG_NAME);
         CMACWorker::from_key_state(state)
     }
 }
@@ -240,6 +248,7 @@ where
     /// Absorbs every complete block except the last one seen, which stays pending until more data
     /// arrives or the final decides which subkey it takes: both directions' `do_update`.
     fn absorb_bytes(&mut self, mut data: &[u8]) {
+        self.key.perm.assert_operational();
         let take = (BLOCK_LEN - self.pending_len).min(data.len());
         self.pending[self.pending_len..self.pending_len + take].copy_from_slice(&data[..take]);
         self.pending_len += take;
@@ -264,6 +273,7 @@ where
     /// `M_n*` is complete, else `M_n = K2 (+) (M_n* || 10^j)`. An empty message (step 2's `n = 1`)
     /// is the incomplete case with an empty `M_n*`. Step 7 with `Tlen = b` is then `T = C_n`.
     fn finish(&mut self, _token: &FinishToken) {
+        self.key.perm.assert_operational();
         let subkey = if self.pending_len == BLOCK_LEN {
             &self.key.k1
         } else {

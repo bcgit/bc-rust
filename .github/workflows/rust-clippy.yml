@@ -32,3 +32,8 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      # The FIPS software integrity test is a `cfg`, not a feature, so the step above compiles
+      # none of it: the test in bouncycastle-digest, the slot in bouncycastle-fips-image.
+      - name: Clippy with the FIPS integrity cfg
+        run: RUSTFLAGS="--cfg bouncycastle_fips_integrity" cargo clippy --workspace --all-targets --all-features -- -D warnings
