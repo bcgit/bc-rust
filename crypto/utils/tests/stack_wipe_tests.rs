@@ -30,6 +30,9 @@ fn wipes_and_guards_return() {
     wipe_stack_below::<512>();
     wipe_stack_below_scaled::<[u64; 4], 30, 240>();
     wipe_stack_below_scaled::<u64, 0, 1>();
+    // With the margin, one page and four: the frames that take a word more.
+    wipe_stack_below::<480>();
+    wipe_stack_below_scaled::<[u64; 9], 224, 0>();
     {
         let _wipe = WipeStackBelowOnDrop::<128>;
         let _scaled = WipeStackBelowScaledOnDrop::<[u64; 8], 2, 16>::new();

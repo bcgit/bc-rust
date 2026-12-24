@@ -11,6 +11,9 @@
 //! has that much room. The sizes callers state, and the thresholds beside them, are without
 //! the margin. It is a margin and no guarantee: the wipes are best effort, and the stack
 //! checks (`dev_scripts/check_*_stack.sh`) are what says they still reach.
+//!
+//! A wipe whose size and margin come to a multiple of 4096 bytes overwrites one word more: see
+//! `wipe_frame`.
 
 use crate::secret::{Secret, ZeroizablePrimitive, zeroize_in_place};
 use core::marker::PhantomData;
@@ -50,21 +53,29 @@ pub fn wipe_stack_below_scaled<T: ZeroizablePrimitive, const COUNT: usize, const
 pub const MARGIN_WORDS: usize = 32;
 
 /// The array [`wipe_frame`] overwrites, as one local, so that no slot of that frame lies between
-/// its parts.
+/// its parts. `PAD` is 0, or 1 where [`wipe_frame`] needs a word more.
 #[derive(Clone, Copy)]
 #[repr(C)]
-struct Frame<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize> {
+struct Frame<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize, const PAD: usize> {
     scaled: [T; COUNT],
     fixed: [u64; FIXED],
     margin: [u64; MARGIN_WORDS],
+    pad: [u64; PAD],
 }
 
-impl<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize> ZeroizablePrimitive
-    for Frame<T, COUNT, FIXED>
+impl<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize, const PAD: usize>
+    ZeroizablePrimitive for Frame<T, COUNT, FIXED, PAD>
 {
-    const ZEROED: Self =
-        Frame { scaled: [T::ZEROED; COUNT], fixed: [0; FIXED], margin: [0; MARGIN_WORDS] };
+    const ZEROED: Self = Frame {
+        scaled: [T::ZEROED; COUNT],
+        fixed: [0; FIXED],
+        margin: [0; MARGIN_WORDS],
+        pad: [0; PAD],
+    };
 }
+
+/// The step in which a stack probe takes a frame, in bytes (x86-64, aarch64).
+const PROBE_BYTES: usize = 4096;
 
 /// Takes a frame of [`Frame`] and overwrites it. Never inlined: the frame is the point.
 /// Mutants note: a body of `()` is missed by `cargo test`, as [`wipe_stack_below`]'s is.
@@ -72,7 +83,18 @@ impl<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize> ZeroizableP
 fn wipe_frame<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize>() {
     // No padding between the arrays.
     const { assert!(size_of::<T>().is_multiple_of(8)) };
-    let _frame = Secret::<Frame<T, COUNT, FIXED>>::new();
+    // On x86-64 the stack probe takes a frame in steps of `PROBE_BYTES` and what is left over
+    // after them with a `sub`, or, when that is one word, with a `push` of a register, which
+    // writes the register's value there (rustc 1.88 and 1.100). This function's frame is its
+    // array and at most a word of alignment padding below it, so a pushed word lies outside
+    // the array only when the array is a multiple of `PROBE_BYTES` and the padding is the whole
+    // of what is left over. Such an array is made a word longer: either that word is the one
+    // pushed, and is zeroed, or more than a word is left over and nothing is pushed.
+    if const { size_of::<Frame<T, COUNT, FIXED, 0>>().is_multiple_of(PROBE_BYTES) } {
+        let _frame = Secret::<Frame<T, COUNT, FIXED, 1>>::new();
+    } else {
+        let _frame = Secret::<Frame<T, COUNT, FIXED, 0>>::new();
+    }
 }
 
 /// How much [`wipe_frame_top`] overwrites, in 64-bit words: more than [`wipe_frame`] keeps above
