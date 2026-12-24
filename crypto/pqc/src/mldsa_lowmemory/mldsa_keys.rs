@@ -463,7 +463,7 @@ impl<P: MLDSAParams> PartialEq for MLDSASeedPrivateKey<P> {
 
 impl<P: MLDSAParams> Eq for MLDSASeedPrivateKey<P> {}
 
-/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `tr`), or
+/// The key's type and an identifier of its public key (a 20-byte XOR fold of `tr`), or
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: MLDSAParams> Debug for MLDSASeedPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-pqc"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_pqc"
 description = "ML-DSA (FIPS 204), ML-KEM (FIPS 203) and FrodoKEM, each in a standard and a low-memory implementation, and SLH-DSA (FIPS 205)"
 version.workspace = true
 edition.workspace = true
@@ -17,6 +20,15 @@ workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std", "bouncycastle-symmetric/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-symmetric/alloc"]
+# `fips` adds the FIPS 140-3 self-test (CAST) of SLH-DSA (`slhdsa::self_test`) and gates on it
+# every SLH-DSA and HashSLH-DSA service: key generation, which also runs a pair-wise consistency
+# test on every pair, signing and verifying. It turns on the `fips` features of
+# `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2, HMAC and SHA-3 self-tests the
+# SLH-DSA self-test runs first, and of `bouncycastle-symmetric`, FrodoKEM's AES. ML-KEM, ML-DSA and FrodoKEM have no self-test and no gate of
+# their own yet (crypto/fips/README.md, "Scope"). Off by default, for `bouncycastle-fips` to turn
+# on. Additive: every test of the crate passes with it on; the `slhdsa_fips_*` tests, one binary
+# per process-global scenario, test the self-test and the gates.
+fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips", "bouncycastle-symmetric/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -40,6 +52,31 @@ required-features = ["alloc"]
 [[test]]
 name = "frodokem_expanded_bc-test-data"
 required-features = ["alloc"]
+
+# The FIPS 140-3 SLH-DSA self-test and gates. Each scenario is its own binary, since the
+# self-test status and the module error state are process-global.
+[[test]]
+name = "slhdsa_fips_power_on_tests"
+required-features = ["fips"]
+
+# A real known-answer mismatch through the gate, in a build with
+# `--cfg 'bouncycastle_fips_corrupt_kat="slhdsa"'`; empty without.
+[[test]]
+name = "slhdsa_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "slhdsa_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "slhdsa_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The same gates in a build with `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "slhdsa_integrity_fips_gate_tests"
+required-features = ["fips"]
 
 [[bench]]
 name = "mldsa_mldsa_benches"

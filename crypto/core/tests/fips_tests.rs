@@ -174,6 +174,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::Hash_DRBG,
             SelfTestedAlgorithm::ECDSA,
             SelfTestedAlgorithm::ECC_CDH,
+            SelfTestedAlgorithm::SLHDSA,
         ]
     );
     assert_eq!(SelfTestedAlgorithm::SHA1.name(), "SHA-1");
@@ -193,6 +194,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::Hash_DRBG.name(), "Hash_DRBG");
     assert_eq!(SelfTestedAlgorithm::ECDSA.name(), "ECDSA");
     assert_eq!(SelfTestedAlgorithm::ECC_CDH.name(), "ECC CDH");
+    assert_eq!(SelfTestedAlgorithm::SLHDSA.name(), "SLH-DSA");
 }
 
 // What a gate refuses with after each error: `Failed` for a mismatch, and otherwise the status

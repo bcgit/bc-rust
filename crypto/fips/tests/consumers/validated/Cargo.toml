@@ -10,5 +10,6 @@ bouncycastle-fips = { path = "../../.." }
 bouncycastle-core = { path = "../../../../core" }
 bouncycastle-digest = { path = "../../../../digest" }
 bouncycastle-ec = { path = "../../../../ec" }
+bouncycastle-pqc = { path = "../../../../pqc" }
 bouncycastle-rng = { path = "../../../../rng" }
 bouncycastle-symmetric = { path = "../../../../symmetric" }

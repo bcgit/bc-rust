@@ -89,16 +89,17 @@ pub fn module_hmac(table: &[TableRow]) -> [u8; HMAC_LEN] {
 
 /// The module boundary: this crate's own package, [`MODULE_CRATE`], and the normal-dependency
 /// closure of the family crates whose algorithms the module self-tests (`bouncycastle-digest`,
-/// `-symmetric`, `-rng` and `-ec`, with their `fips` feature; `cargo tree -e normal`), in table
-/// order. Each family crate is in it whole, its non-approved algorithms included. Every one but [`MODULE_CRATE`] is a direct dependency of `bouncycastle-fips`, in
-/// its `Cargo.toml`, and has a `links` key; [`check_closure`] holds the two lists and the closure
-/// to each other.
-pub const BOUNDARY: [&str; 8] = [
+/// `-symmetric`, `-rng`, `-ec` and `-pqc`, with their `fips` feature; `cargo tree -e normal`), in
+/// table order. Each family crate is in it whole, its non-approved algorithms included. Every
+/// one but [`MODULE_CRATE`] is a direct dependency of `bouncycastle-fips`, in its `Cargo.toml`,
+/// and has a `links` key; [`check_closure`] holds the two lists and the closure to each other.
+pub const BOUNDARY: [&str; 9] = [
     "bouncycastle-core",
     "bouncycastle-digest",
     "bouncycastle-ec",
     "bouncycastle-fips",
     "bouncycastle-fips-image",
+    "bouncycastle-pqc",
     "bouncycastle-rng",
     "bouncycastle-symmetric",
     "bouncycastle-utils",
@@ -364,7 +365,7 @@ pub fn parse_encoded_rustflags(value: &str) -> Vec<String> {
 /// The values `--cfg bouncycastle_fips_corrupt_kat="<algorithm>"` may take: the algorithms whose
 /// self-test has a known answer that the cfg makes wrong. Each is the name in that algorithm's
 /// `self_test.rs`, and in the workspace's `check-cfg`.
-pub const CORRUPTIBLE_KATS: [&str; 4] = ["sha256", "aes", "hash_drbg", "ecdsa"];
+pub const CORRUPTIBLE_KATS: [&str; 5] = ["sha256", "aes", "hash_drbg", "ecdsa", "slhdsa"];
 
 /// The algorithms `--cfg bouncycastle_fips_corrupt_kat` names, from Cargo's
 /// `CARGO_CFG_BOUNCYCASTLE_FIPS_CORRUPT_KAT` (`None` if unset): the values joined by `,`, in

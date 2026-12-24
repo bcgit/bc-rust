@@ -226,8 +226,9 @@ pub fn require_module_gate(service: &str) {
     }
 }
 
-/// The panic of [`require_module_gate`] and of [`image_hmac`]. A refusal means the module is in the error state, which
-/// a failed integrity test enters, or, in a validated build, that no start-up call has been made.
+/// The panic of [`require_module_gate`] and of [`image_hmac`]. A refusal means the module is in
+/// the error state, which a failed integrity test enters, or, in a validated build, that no
+/// start-up call has been made.
 #[cold]
 #[inline(never)]
 fn refuse_service(service: &str) -> ! {

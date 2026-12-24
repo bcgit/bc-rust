@@ -202,6 +202,8 @@ pub trait SLHDSATrait<P: SLHDSAParams>: Sized {
     ) -> Result<(), SignatureError> {
         pk.clear();
         sk.clear();
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         // 8𝑛 bits is 128, 192 or 256 for 𝑛 = 16, 24 or 32, the parameter set's strength.
         if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
@@ -215,10 +217,11 @@ pub trait SLHDSATrait<P: SLHDSAParams>: Sized {
             sk.clear();
             return Err(e.into());
         }
-        // Line 7: slh_keygen_internal(SK.seed, SK.prf, PK.seed), computing PK.root in the key.
-        slh_keygen_internal::<P>(sk.SK_seed.as_ref(), &sk.pk.PK_seed, sk.pk.PK_root.as_mut());
-        pk.PK_seed = sk.pk.PK_seed;
-        pk.PK_root = sk.pk.PK_root;
+        // Line 7: slh_keygen_internal(SK.seed, SK.prf, PK.seed).
+        keygen_in_place(pk, sk);
+        // The pair-wise consistency test, before the pair is the caller's.
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::accept_generated(pk, sk)?;
         Ok(())
     }
 
@@ -237,6 +240,8 @@ pub trait SLHDSATrait<P: SLHDSAParams>: Sized {
         pk: &SLHDSAPublicKey<P>,
         sk: &SLHDSAPrivateKey<P>,
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         // Two keys that were never filled are not a key pair.
         pk.check_filled()?;
         sk.check_filled()?;
@@ -289,6 +294,20 @@ pub(in crate::slhdsa) fn slh_keygen_internal<P: SLHDSAParams>(
     let mut ADRS = ADRS::new(); // line 1
     ADRS.setLayerAddress(P::d as u32 - 1); // line 2
     xmss_node::<P>(SK_seed, 0, P::h_prime as u32, &ctx, &mut ADRS, PK_root); // line 3
+}
+
+/// FIPS 205, Algorithm 18 (slh_keygen_internal(SK.seed, SK.prf, PK.seed)) on the three seeds
+/// `sk` holds: PK.root is computed in the key, and `pk` made its public half. Every key
+/// generation ends here, and it is what the `fips` self-test runs.
+pub(in crate::slhdsa) fn keygen_in_place<P: SLHDSAParams>(
+    pk: &mut SLHDSAPublicKey<P>,
+    sk: &mut SLHDSAPrivateKey<P>,
+) {
+    // Lines 1-3.
+    slh_keygen_internal::<P>(sk.SK_seed.as_ref(), &sk.pk.PK_seed, sk.pk.PK_root.as_mut());
+    // Line 4.
+    pk.PK_seed = sk.pk.PK_seed;
+    pk.PK_root = sk.pk.PK_root;
 }
 
 /// FIPS 205, Algorithm 19 (slh_sign_internal(𝑀, SK, 𝑎𝑑𝑑𝑟𝑛𝑑)): the signature of the message
@@ -408,6 +427,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> OneShotSigningKey<SLHDSA<P>
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
         let mut addrnd = Secret::<P::Seed>::new();
@@ -430,6 +451,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize>
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
         sign_pure::<P>(self, msg, ctx, None, output);
@@ -442,6 +465,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> OneShotVerifyingKey<SLHDSA<
     for SLHDSAPublicKey<P>
 {
     fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
         // Algorithm 20, line 1: a signature of any other length does not verify.
@@ -470,6 +495,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> SignatureFirstVerifyingKey<
         sig: &'k [u8],
         ctx: &[u8],
     ) -> Result<SLHDSAVerifier<'k, P>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
         // Algorithm 20, line 1: a signature of any other length does not verify.
@@ -512,10 +539,14 @@ impl<P: SLHDSAParams> Algorithm for SLHDSAVerifier<'_, P> {
 
 impl<P: SLHDSAParams> SignatureFirstVerifier for SLHDSAVerifier<'_, P> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_operational();
         P::Hash::H_msg_absorb(&mut self.H_msg, msg_chunk);
     }
 
     fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_operational();
         let mut digest = P::Digest::ZEROED;
         let R = &self.sig[..P::n];
         P::Hash::H_msg_finish(&mut self.H_msg, R, self.pk.PK_seed.as_ref(), digest.as_mut());

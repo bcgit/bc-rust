@@ -862,7 +862,7 @@ impl<P: MLKEMParams> PartialEq for MLKEMPrivateKey<P> {
     }
 }
 
-/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `H(ek)`), or
+/// The key's type and an identifier of its public key (a 20-byte XOR fold of `H(ek)`), or
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: MLKEMParams> fmt::Debug for MLKEMPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -955,7 +955,7 @@ impl<P: MLKEMParams> PartialEq for MLKEMPrivateKeyExpanded<P> {
 
 impl<P: MLKEMParams> Eq for MLKEMPrivateKeyExpanded<P> {}
 
-/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `H(ek)`), or
+/// The key's type and an identifier of its public key (a 20-byte XOR fold of `H(ek)`), or
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: MLKEMParams> Debug for MLKEMPrivateKeyExpanded<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

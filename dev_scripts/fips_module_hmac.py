@@ -22,7 +22,7 @@ checkout, use the lock Cargo resolves for a package that depends on `bouncycastl
 as crypto/fips/tests/common/module_lock.rs makes it, then:
 
     dev_scripts/fips_module_hmac.py --lock MODULE_LOCK crypto/core crypto/digest crypto/ec \
-        crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
+        crypto/fips crypto/fips-image crypto/pqc crypto/rng crypto/symmetric crypto/utils
 
 `crypto/fips`, the module's own crate, is inside the boundary too.
 

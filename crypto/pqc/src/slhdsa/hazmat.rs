@@ -24,7 +24,7 @@
 #![allow(non_snake_case)]
 
 use crate::slhdsa::params::{SLHDSAParams, SignatureLen};
-use crate::slhdsa::slhdsa::{slh_keygen_internal, slh_sign_internal, slh_verify_internal};
+use crate::slhdsa::slhdsa::{keygen_in_place, slh_sign_internal, slh_verify_internal};
 use crate::slhdsa::slhdsa_keys::{SLHDSAPrivateKey, SLHDSAPublicKey};
 #[cfg(doc)]
 use bouncycastle_core::errors::KeyMaterialError;
@@ -37,6 +37,10 @@ pub use bouncycastle_core::hazmat::AnyStrength;
 pub trait InternalSigningKey<P: SLHDSAParams>: Sized {
     /// FIPS 205, Algorithm 18 (slh_keygen_internal(SK.seed, SK.prf, PK.seed)): the key pair of
     /// the three seeds, the public key first.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module's SLH-DSA gate refuses (see
+    /// [the module docs](crate::slhdsa#the-fips-feature)).
     fn keygen_internal(
         SK_seed: &P::Seed,
         SK_prf: &P::Seed,
@@ -98,13 +102,18 @@ impl<P: SLHDSAParams> InternalSigningKey<P> for SLHDSAPrivateKey<P> {
         SK_prf: &P::Seed,
         PK_seed: &P::Seed,
     ) -> (SLHDSAPublicKey<P>, Self) {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_passed();
+        let mut pk = SLHDSAPublicKey::<P>::zeroized();
         let mut sk = Self::zeroized();
         sk.SK_seed.as_mut().copy_from_slice(SK_seed.as_ref());
         sk.SK_prf.as_mut().copy_from_slice(SK_prf.as_ref());
         sk.pk.PK_seed = *PK_seed;
-        // Lines 1-3, computing PK.root in the key.
-        slh_keygen_internal::<P>(sk.SK_seed.as_ref(), &sk.pk.PK_seed, sk.pk.PK_root.as_mut());
-        (sk.pk.clone(), sk) // line 4
+        keygen_in_place(&mut pk, &mut sk);
+        // The pair-wise consistency test, before the pair is the caller's.
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_generated(&mut pk, &mut sk);
+        (pk, sk)
     }
 
     fn sign_internal_out<const SIG_LEN: usize>(
@@ -117,6 +126,8 @@ impl<P: SLHDSAParams> InternalSigningKey<P> for SLHDSAPrivateKey<P> {
         P: SignatureLen<SIG_LEN>,
     {
         sig.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         slh_sign_internal::<P>(&[M], self, Some(addrnd), sig);
         Ok(SIG_LEN)
@@ -131,6 +142,8 @@ impl<P: SLHDSAParams> InternalSigningKey<P> for SLHDSAPrivateKey<P> {
         P: SignatureLen<SIG_LEN>,
     {
         sig.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         slh_sign_internal::<P>(&[M], self, None, sig);
         Ok(SIG_LEN)
@@ -146,6 +159,8 @@ impl<P: SLHDSAParams> InternalVerifyingKey<P> for SLHDSAPublicKey<P> {
     where
         P: SignatureLen<SIG_LEN>,
     {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.check_filled()?;
         if slh_verify_internal::<P>(&[M], sig, self) {
             Ok(())

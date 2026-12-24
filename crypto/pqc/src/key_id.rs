@@ -1,15 +1,18 @@
 //! What an ML-KEM, ML-DSA, SLH-DSA or FrodoKEM key's `Debug` shows as its identifier.
 
 use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
-use bouncycastle_core::traits::XOFOneShot;
-use bouncycastle_digest::sha3::SHAKE128;
 use core::fmt;
 
-/// A private key's `Debug`: `key_type`, then in brackets the first 20 bytes of SHAKE128 over
-/// `pk_hash`, the hash of the public key that the key holds (ML-KEM's `H(ek)`, FIPS 203
-/// Algorithm 16; ML-DSA's `tr`, FIPS 204 Algorithm 6; SLH-DSA's PK.root, the hypertree's root;
-/// FrodoKEM's `pkh`), in
-/// hex, or `no key` where that hash is all zero, which is a key never filled.
+/// A private key's `Debug`: `key_type`, then in brackets a 20-byte identifier in hex, or `no key`
+/// where `pk_hash` is all zero, which is a key never filled. `pk_hash` is the hash of the public
+/// key that the key holds (ML-KEM's `H(ek)`, FIPS 203 Algorithm 16; ML-DSA's `tr`, FIPS 204
+/// Algorithm 6; SLH-DSA's PK.root, the hypertree's root; FrodoKEM's `pkh`).
+///
+/// The identifier is an XOR fold, as [`bouncycastle_core::key_id::public_key_id`] is, of the
+/// running XOR of `pk_hash`: byte `i` of the identifier is the XOR of `x[j]` for every `j` equal
+/// to `i` modulo 20, `x[j]` being the XOR of bytes `0..=j` of `pk_hash`. A plain fold of a hash
+/// of 32 bytes or fewer would show a run of its bytes, which the private key's encoding holds
+/// too. It runs no hash, so that it answers in every state of the FIPS module.
 pub(crate) fn fmt_private_key(
     f: &mut fmt::Formatter<'_>,
     key_type: impl fmt::Display,
@@ -19,7 +22,11 @@ pub(crate) fn fmt_private_key(
         return fmt_private_key_with_id(f, key_type, None);
     }
     let mut id = [0u8; KEY_ID_LEN];
-    SHAKE128::xof_out(pk_hash, &mut id);
+    let mut running = 0u8;
+    for (i, byte) in pk_hash.iter().enumerate() {
+        running ^= byte;
+        id[i % KEY_ID_LEN] ^= running;
+    }
     fmt_private_key_with_id(f, key_type, Some(&id))
 }
 

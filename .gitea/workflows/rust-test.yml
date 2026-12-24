@@ -129,9 +129,12 @@ jobs:
 
       # FrodoKEM's known-answer suites run three cases of each file in the debug build above
       # (crypto/pqc/tests/common: kat_cases_run) and all 100 here, in the optimised build the
-      # stack wipes are sized for.
+      # stack wipes are sized for. With `fips`, the unit tests of SLH-DSA's self-test likewise
+      # sweep every byte only here.
       - name: Run the FrodoKEM tests optimised
-        run: cargo test --profile mutants -p bouncycastle-pqc
+        run: |
+          cargo test --profile mutants -p bouncycastle-pqc
+          cargo test --profile mutants -p bouncycastle-pqc --features fips
 
       # RSA-4096 and RSA-8192 key generation, the composites' over RSA-4096, and the rest of
       # SLH-DSA's vectors are `#[ignore]`d, being too slow for the debug build above;

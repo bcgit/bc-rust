@@ -167,6 +167,7 @@ jobs:
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test integrity_fips_unwritten_slot_tests --test integrity_fips_module_gate_tests --test integrity_fips_sha1_gate_tests --test integrity_fips_sha3_gate_tests --test integrity_fips_concatkdf_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test integrity_fips_module_gate_tests --test integrity_fips_foreign_cipher_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test integrity_fips_module_gate_tests --test integrity_fips_encode_gate_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_integrity_fips_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test integrity_unwritten_slot_tests
 
       # A real known-answer mismatch through a gate. `bouncycastle_fips_corrupt_kat="<algorithm>"`
@@ -184,6 +185,8 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ecdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
 
       # With `bouncycastle_fips_validated`, the build fails unless the module HMAC of the boundary
       # crates equals the value in crypto/digest/expected_module_hmac.hex. No version of
@@ -214,7 +217,7 @@ jobs:
             echo "a validated build with a wrong expected_module_hmac.hex built"; exit 1
           fi
           grep -q 'expects the published value' "$lock_dir/wrong.log" || { cat "$lock_dir/wrong.log"; exit 1; }
-          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/digest/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
+          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/digest/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/pqc crypto/rng crypto/symmetric crypto/utils
           if RUSTFLAGS="--cfg bouncycastle_fips_integrity" cargo rustc -p bouncycastle-fips --lib -- --cfg bouncycastle_fips_validated 2> "$lock_dir/unseen.log"; then
             echo "a validated build whose build script did not see the cfg built"; exit 1
           fi
@@ -290,5 +293,5 @@ jobs:
           printf '[package]\nname = "fips-module-lock"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[dependencies]\nbouncycastle-fips = { path = "%s/crypto/fips" }\n\n[workspace]\n' "$PWD" > "$lock_dir/Cargo.toml"
           cp Cargo.lock "$lock_dir/Cargo.lock"
           cargo update --workspace --offline --quiet --manifest-path "$lock_dir/Cargo.toml"
-          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/digest/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
+          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/digest/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/pqc crypto/rng crypto/symmetric crypto/utils
           dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test validated_build_tests -- --ignored

@@ -201,9 +201,9 @@ fn closure_check_accepts_the_boundary() {
 #[test]
 fn an_unlisted_dependency_fails() {
     let mut crates = boundary();
-    crates[2].manifest.normal_deps.push("bouncycastle-pqc".to_string());
+    crates[2].manifest.normal_deps.push("bouncycastle-modexp".to_string());
     let e = closure_errors(&crates);
-    assert!(e.contains("`bouncycastle-ec` depends on `bouncycastle-pqc`"), "{e}");
+    assert!(e.contains("`bouncycastle-ec` depends on `bouncycastle-modexp`"), "{e}");
     // An external crate that is not pinned is as unlisted as an internal one.
     let mut crates = boundary();
     crates[4].manifest.normal_deps.push("zeroize".to_string());
@@ -331,7 +331,7 @@ fn a_changed_or_missing_version_requirement_fails() {
 fn a_missing_crate_fails() {
     // What a boundary crate without a `links` key looks like here: Cargo sets no DEP_ variable.
     let mut crates = boundary();
-    crates.remove(5);
+    crates.remove(6);
     let e = closure_errors(&crates);
     assert!(
         e.contains(
@@ -345,12 +345,12 @@ fn a_missing_crate_fails() {
 fn an_unlisted_crate_fails() {
     let mut crates = boundary();
     let mut extra = crates[0].clone();
-    extra.manifest.name = "bouncycastle-pqc".to_string();
-    extra.manifest.links = Some("bouncycastle_pqc".to_string());
-    extra.dep_links = Some("BOUNCYCASTLE_PQC".to_string());
+    extra.manifest.name = "bouncycastle-modexp".to_string();
+    extra.manifest.links = Some("bouncycastle_modexp".to_string());
+    extra.dep_links = Some("BOUNCYCASTLE_MODEXP".to_string());
     crates.push(extra);
     assert!(closure_errors(&crates).contains(
-        "`bouncycastle-pqc` (DEP_BOUNCYCASTLE_PQC_SRC_DIR) is not in the module boundary"
+        "`bouncycastle-modexp` (DEP_BOUNCYCASTLE_MODEXP_SRC_DIR) is not in the module boundary"
     ));
 }
 
@@ -537,7 +537,7 @@ fn the_generated_file() {
     assert!(
         s.contains(&format!("// Module HMAC, derived from TABLE: {}\n", hex(&module_hmac(&table))))
     );
-    assert!(s.contains("pub(crate) const TABLE: [ModuleTableEntry; 12] = [\n"));
+    assert!(s.contains("pub(crate) const TABLE: [ModuleTableEntry; 13] = [\n"));
     assert!(s.contains("        package: \"bouncycastle-core\",\n        hmac: [\n            0x"));
     let first = &table[0].1;
     let line = first[..8].iter().map(|b| format!("0x{b:02x},")).collect::<Vec<_>>().join(" ");
@@ -552,14 +552,14 @@ fn the_generated_file() {
          &[\"fips\"] },\n        CrateFeatures { package: \"bouncycastle-ec\", features: &[] \
          },\n    ],\n};\n"
     ), "{s}");
-    assert_eq!(s.matches("ModuleTableEntry {").count(), 12);
+    assert_eq!(s.matches("ModuleTableEntry {").count(), 13);
     assert!(s.contains(
         "pub(crate) const EXTERNAL: [ExternalCrate; 4] = [\n    ExternalCrate {\n        package: \
          \"cfg-if\",\n        version: \"1.0.5\",\n        checksum: [\n            0x4e, 0x76, \
          0x48, 0x17, 0x5b, 0x45, 0xa9, 0xa4,\n"
     ), "{s}");
     assert_eq!(s.matches("ExternalCrate {").count(), 4);
-    assert_eq!(s.matches("0x").count(), 12 * HMAC_LEN + 4 * CHECKSUM_LEN);
+    assert_eq!(s.matches("0x").count(), 13 * HMAC_LEN + 4 * CHECKSUM_LEN);
 }
 
 #[test]
@@ -605,7 +605,7 @@ getrandom = "0.4.0-rc.1"
 bouncycastle-utils = { path = "../utils", features = ["x = y"] }
 
 [dev-dependencies]
-bouncycastle-pqc.workspace = true
+bouncycastle-modexp.workspace = true
 
 [build-dependencies]
 cc = "1"
@@ -637,7 +637,7 @@ fn manifests_in_the_packaged_form() {
         "[package]\nedition = \"2024\"\nname = \"bouncycastle-aes\"\nlinks = 'bouncycastle_aes'\n\n\
          [dependencies.bouncycastle-cipher]\nversion = \"0.1.4\"\n\n\
          [target.\"cfg(unix)\".dependencies.bouncycastle-core]\nversion = \"0.1.4\"\n\n\
-         [dev-dependencies.bouncycastle-pqc]\nversion = \"0.1.4\"\n",
+         [dev-dependencies.bouncycastle-modexp]\nversion = \"0.1.4\"\n",
     )
     .unwrap();
     assert_eq!(m.name, "bouncycastle-aes");
@@ -735,5 +735,5 @@ fn the_corrupt_kat_cfg_names_known_answer_tests_only() {
         let e = parse_corrupt_kat(Some(bad)).expect_err(bad);
         assert!(e.contains("bouncycastle_fips_corrupt_kat") && e.contains("\"sha256\""), "{e}");
     }
-    assert_eq!(CORRUPTIBLE_KATS, ["sha256", "aes", "hash_drbg", "ecdsa"]);
+    assert_eq!(CORRUPTIBLE_KATS, ["sha256", "aes", "hash_drbg", "ecdsa", "slhdsa"]);
 }

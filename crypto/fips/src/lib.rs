@@ -68,13 +68,15 @@
 //! | Hash_DRBG | `bouncycastle_rng::self_test` | every Hash_DRBG, over SHA-256 or SHA-512 |
 //! | ECDSA | `bouncycastle_ec::ecdsa::self_test` | every ECDSA key generation, public key, signer and verifier with SHA-1 or a SHA-2 or SHA-3 hash, on the NIST and Brainpool curves and secp256k1 |
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
+//! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
 //!
 //! SHA-1 and the SHA-2 hashes come first, so that HMAC, and any later self-test built on a hash,
 //! runs over a hash that has passed; the KDFs and Hash_DRBG, built on the hashes and HMAC, come
-//! after them, and ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, and ECC CDH
-//! last. Every generated ECDSA and ECC CDH key pair also passes a pair-wise consistency test
-//! before it is returned. Each algorithm crate has one `fips` feature for all of its CASTs, so
-//! every build of this crate runs all fifteen.
+//! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, and ECC CDH,
+//! and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, last. Every generated
+//! ECDSA, ECC CDH and SLH-DSA key pair also passes a pair-wise consistency test before it is
+//! returned. Each algorithm crate has one `fips` feature for all of its CASTs, so every build of
+//! this crate runs all sixteen.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
@@ -120,9 +122,11 @@
 //!   of `hazmat`;
 //! * `core::hazmat::FixedSeedRNG`, which is for tests.
 //!
-//! The crates outside the boundary (`bouncycastle-pqc`, `-modexp`, `-hybrid`) are not held to
-//! this: their own argument checks, key codecs and arithmetic answer, and every operation of
-//! theirs that hashes, enciphers or uses one of this module's keys stops at this module's gate.
+//! `bouncycastle-pqc` is in the boundary for SLH-DSA. Its ML-KEM, ML-DSA and FrodoKEM modules
+//! have no self-test and no gate of their own yet, and are not approved services of this
+//! module: like the crates outside the boundary (`bouncycastle-modexp`, `-hybrid`), their own
+//! argument checks, key codecs and arithmetic answer, and every operation of theirs that hashes,
+//! enciphers or uses one of this module's keys stops at this module's gate.
 //!
 //! # Usage Examples
 //!
@@ -130,8 +134,8 @@
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
 //! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA or ECC CDH key pair, signer,
-//! verifier or agreement -- runs its self-test, and a failure there refuses that use and every
-//! later one):
+//! verifier or agreement, an SLH-DSA key pair, signature or verification -- runs its self-test,
+//! and a failure there refuses that use and every later one):
 //!
 //! ```
 //! use bouncycastle_fips::power_on_self_tests;
@@ -251,7 +255,8 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
 //! algorithm's compiled-in known answer wrong: `sha256` (the SHA-256 digest), `aes` (the
-//! AES-GCM tag), `hash_drbg` (the returned bits) or `ecdsa` (the fixed-`k` signature). The
+//! AES-GCM tag), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature) or `slhdsa`
+//! (the SHA-256 of the SLH-DSA-SHA2-128f signature). The
 //! implementation is untouched, so its self-test runs as in any build, computes the right
 //! value, and fails on the comparison: the first use of the algorithm is refused,
 //! [`power_on_self_tests`] returns [`SelfTestError::KnownAnswerMismatch`] naming it, and the
@@ -410,6 +415,36 @@
 //!   covering both Ed25519 and Ed448); it has none yet, so it is in the boundary as a
 //!   non-approved service, behind the module-wide gate.
 //!
+//! What, for SLH-DSA:
+//! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,
+//!   "if the module implements" key generation, a key generation CAST "to compare the resulting
+//!   output to the pre-computed private key value", each through FIPS 205's external function
+//!   or its internal one; the internal ones are tested (Algorithms 18, 19 and 20), signature
+//!   generation in its deterministic variant. Note29: "If a module supports both SHA2 and SHAKE
+//!   based parameter-sets in the approved mode, then the above CASTs shall be on at least two of
+//!   the following parameter-sets for SLH-DSA: one that uses SHA2 and one that uses SHAKE."
+//!   Note30: "If the module supports multiple parameter sets it is sufficient that the CASTs
+//!   exercise the smallest parameter set (lowest height trees) supported by the module". So
+//!   SLH-DSA-SHA2-128f and SLH-DSA-SHAKE-128f: the smallest 𝑛, and the lowest XMSS trees of
+//!   FIPS 205, Table 2 (ℎ′ = 3; the `s` sets have the lower hypertree, 𝑑 = 7, of trees of
+//!   height 9). The IG also recommends, and does not require, a self-test of an `s` set where
+//!   both kinds are implemented; none is run, an `s` signature costing some twenty times an `f`
+//!   one. Notes 27 and 28: a pure CAST covers HashSLH-DSA where the two "share the same
+//!   underlying cryptographic implementations", as they do here.
+//! * IG 10.3.A GeneralNote7: "In a known-answer test, it is permitted to verify equality by
+//!   comparing a hash value of the calculated output to a hash value of the known expected
+//!   output result. An approved hash function shall be used for this purpose", and it "shall be
+//!   separately self-tested prior to being used for this purpose". The 17,088-byte signatures
+//!   are compared by their SHA-256, after the SHA-256 CAST.
+//! * IG 10.3.A Additional Comment 1: "For key pairs generated for use with approved algorithms
+//!   in SP 800-208 and FIPS 205, the PCT (described by the tester in TE10.35.02) may be limited
+//!   to confirming the same key identifier (I in the case of LMS, SEED in the case of XMSS and
+//!   PK.SEED for SLH-DSA) is shared by the resulting public and private key following
+//!   generation". That is the PCT on every generated SLH-DSA pair, PK.root compared with it; a
+//!   signature made and verified would cost from seven to twenty-eight key generations.
+//! * ML-KEM and ML-DSA (Resolutions 14 and 15) have no CAST yet, so they, and FrodoKEM, are in
+//!   the boundary as non-approved services.
+//!
 //! On failure:
 //! * A known-answer test whose output differs from the known answer "shall fail" (§7.10.3.2
 //!   [10.28]).
@@ -477,12 +512,16 @@
 //! | | ECDSA P-256 SHA-256 signature verification: the signature is accepted | 10, Note9 | ACVP-Server v1.1.0.39 `ECDSA-SigVer-FIPS186-5`, `tgId = 8`, `tcId = 54` |
 //! | | ECDSA P-256 SHA-256 signature verification: a signature with a changed `s` is rejected | beyond 10 | ACVP-Server v1.1.0.44 `ECDSA-SigVer-FIPS186-5`, `tgId = 8`, `tcId = 53` |
 //! | ECC CDH | the ECC CDH primitive on P-256: `Z` from `dIUT` and `QCAVS` | 11, D.F | CAVP `KAS_ECC_CDH_PrimitiveTest.txt` (CAVS 14.1), `[P-256]`, `COUNT = 0` |
+//! | SLH-DSA | SLH-DSA-SHA2-128f and SLH-DSA-SHAKE-128f key generation (FIPS 205, Algorithm 18): the whole private key | 16, Note29, Note30 | ACVP sample `SLH-DSA-keyGen`, `vsId` 2622840 and 2622846, `tgId = 1`, `tcId = 1` |
+//! | | deterministic signature generation on both (Algorithm 19): the SHA-256 of the signature | 16, Note29, Note30, GeneralNote7 | ACVP sample `SLH-DSA-sigGen`, `vsId` 2622824, `tgId = 1`, `tcId = 6`, and `vsId` 2622830, `tgId = 1`, `tcId = 7` |
+//! | | signature verification on both (Algorithm 20): that signature is accepted | 16, Note29, Note30 | the same records |
+//! | | signature verification on both: the signature with one bit changed is rejected | beyond 16 | the same records |
 //!
 //! AES-128 and three-key TDEA are the smallest key lengths ([10.29]); the HMAC key, 160 bits, is
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
 //! `bouncycastle_digest::sha1`, `::sha2`, `::hmac`, `::sha3`, `::hkdf`, `::concatkdf`, `::x963kdf`,
-//! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `bouncycastle_rng` and
-//! `bouncycastle_ec::ecdsa`, `::eccdh` (private modules;
+//! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `bouncycastle_rng`,
+//! `bouncycastle_ec::ecdsa`, `::eccdh` and `bouncycastle_pqc::slhdsa` (private modules;
 //! read them in the source) give the download each vector came from.
 //!
 //! # Feature unification
@@ -578,6 +617,7 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::Hash_DRBG,
     SelfTestedAlgorithm::ECDSA,
     SelfTestedAlgorithm::ECC_CDH,
+    SelfTestedAlgorithm::SLHDSA,
 ];
 
 /// One algorithm crate's self-test entry point.
@@ -697,6 +737,12 @@ const SELF_TESTS: &[SelfTest] = &[
         algorithm: SelfTestedAlgorithm::ECC_CDH,
         run: bouncycastle_ec::eccdh::self_test,
         status: bouncycastle_ec::eccdh::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::SLHDSA,
+        run: bouncycastle_pqc::slhdsa::self_test,
+        status: bouncycastle_pqc::slhdsa::self_test_status,
         pre_operational: false,
     },
 ];

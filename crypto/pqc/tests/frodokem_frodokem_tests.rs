@@ -32,15 +32,19 @@ fn fixed_rng() -> FixedSeedRNG<[u8; 4096]> {
         ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8
     }))
 }
-/// The identifier both keys of a pair show, computed here: the first 20 bytes of SHAKE128 over
-/// 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐), as 40 lowercase hex digits.
+/// The identifier both keys of a pair show, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
+/// 20 bytes, the XOR of its bytes `0..=i` XORed into byte `i mod 20`, as 40 lowercase hex digits.
 fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     use bouncycastle_core::traits::XOFOneShot;
-    use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
+    use bouncycastle_digest::sha3::SHAKE256;
     let mut pkh = vec![0u8; sec_len];
     SHAKE256::xof_out(pk_encoding, &mut pkh);
     let mut id = [0u8; 20];
-    SHAKE128::xof_out(&pkh, &mut id);
+    let mut running = 0u8;
+    for (i, byte) in pkh.iter().enumerate() {
+        running ^= byte;
+        id[i % 20] ^= running;
+    }
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 const ZEROIZED: KEMError = KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);

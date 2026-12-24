@@ -63,7 +63,7 @@ impl<P: FrodoKEMParams> PublicKeyInner<P> {
     }
 
     /// The `Debug` of a public key type named `type_name`: the type, its parameter set and its
-    /// identifier, 20 bytes of SHAKE128 over 𝑝𝑘ℎ, which the matching private key also shows.
+    /// identifier, a 20-byte XOR fold of 𝑝𝑘ℎ, which the matching private key also shows.
     pub(crate) fn fmt_debug(&self, f: &mut fmt::Formatter<'_>, type_name: &str) -> fmt::Result {
         let pkh = self.compute_hash();
         fmt_public_key(f, format_args!("{type_name}<{}>", P::ALG_NAME), pkh.as_ref())

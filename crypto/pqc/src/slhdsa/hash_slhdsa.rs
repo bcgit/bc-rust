@@ -298,6 +298,8 @@ fn new_signer<'k, P: SLHDSAParams, H: PreHash>(
     ctx: &[u8],
     rng: Option<&mut dyn RNG>,
 ) -> Result<HashSLHDSASigner<'k, P, H>, SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::slhdsa::self_test::require_passed()?;
     sk.check_filled()?;
     check_hash_strength::<P, H>()?;
     let ctx = HeldCtx::new(check_ctx(ctx)?); // lines 1-3
@@ -321,6 +323,8 @@ impl<P: SignatureLen<SIG_LEN>, H: PreHash, const SIG_LEN: usize> SignatureSigner
     for HashSLHDSASigner<'_, P, H>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_operational();
         self.hash.do_update(msg_chunk);
     }
 
@@ -330,6 +334,8 @@ impl<P: SignatureLen<SIG_LEN>, H: PreHash, const SIG_LEN: usize> SignatureSigner
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_operational();
         const { assert!(H::OUTPUT_LEN <= MAX_PH_LEN, "the pre-hash digest fits MAX_PH_LEN") };
         let mut ph = Secret::<[u8; MAX_PH_LEN]>::new();
         self.hash.finish_into(token, &mut ph[..H::OUTPUT_LEN]); // lines 8-23
@@ -372,6 +378,8 @@ impl<P: SignatureLen<SIG_LEN>, H: PreHash, const SIG_LEN: usize> SignatureVerifi
     for HashSLHDSAVerifier<'_, P, H, SIG_LEN>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_operational();
         self.hash.do_update(msg_chunk);
     }
 
@@ -380,6 +388,8 @@ impl<P: SignatureLen<SIG_LEN>, H: PreHash, const SIG_LEN: usize> SignatureVerifi
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_operational();
         const { assert!(H::OUTPUT_LEN <= MAX_PH_LEN, "the pre-hash digest fits MAX_PH_LEN") };
         let mut ph = Secret::<[u8; MAX_PH_LEN]>::new();
         self.hash.finish_into(token, &mut ph[..H::OUTPUT_LEN]); // lines 4-19
@@ -477,6 +487,8 @@ where
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.sk.check_filled()?;
         check_hash_strength::<P, H>()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
@@ -521,6 +533,8 @@ where
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.sk.check_filled()?;
         check_hash_strength::<P, H>()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
@@ -544,6 +558,8 @@ where
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.sk.check_filled()?;
         check_hash_strength::<P, H>()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
@@ -569,6 +585,8 @@ where
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.sk.check_filled()?;
         check_hash_strength::<P, H>()?;
         let ctx = check_ctx(ctx)?; // lines 1-3
@@ -594,6 +612,8 @@ where
         Self: 's;
 
     fn create_verifier<'s>(&'s self, ctx: &[u8]) -> Result<Self::Verifier<'s>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.pk.check_filled()?;
         check_hash_strength::<P, H>()?;
         let ctx = HeldCtx::new(check_ctx(ctx)?); // lines 1-3
@@ -620,6 +640,8 @@ where
     H: PreHash,
 {
     fn verify_ph(&self, ph: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::require_passed()?;
         self.pk.check_filled()?;
         check_hash_strength::<P, H>()?;
         let ctx = check_ctx(ctx)?; // lines 1-3

@@ -451,9 +451,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `approved_tests` with `approved-only`; `cargo test -p cli --features
   fips`, and again with `fips-failure-hook` for the tests of a module that has failed before a command starts, and the `#[ignore]`d tests of `cli` and `cli-fips` that build a CLI again with a FIPS `cfg` (`--test fips_cli_tests -- --ignored`), which no workspace run makes; and the builds the three FIPS `cfg`s gate (the `#[ignore]`d CLI tests also build `bc-rust` with the first and `bc-rust-fips` with the first two; nothing else compiles the third): with `--cfg
   bouncycastle_fips_integrity`, `bouncycastle-fips-image`'s tests, the unwritten-slot tests of
-  `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding (the commands are in those tests' headers; each of these and of the next runs through
+  `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding and `-pqc`'s of SLH-DSA's gates (the commands are in those tests' headers; each of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
-  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg` and `ecdsa`, that algorithm
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg`, `ecdsa` and `slhdsa`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests`, and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its
@@ -471,7 +471,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
   `BC_WYCHEPROOF_DIR`, and the stack wipe harness's list checked against the programs that built
-  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, the optimised run:
+  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, and again with `--features fips`, the optimised run:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
   `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key

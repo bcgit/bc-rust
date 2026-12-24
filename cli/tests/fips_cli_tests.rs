@@ -97,7 +97,7 @@ mod fips {
              SHA-3: Passed\nAES: Passed\n\
              Triple-DES: Passed\nAscon-Hash256: Passed\nAscon-AEAD128: Passed\nHKDF: Passed\n\
              one-step KDF: Passed\nANSI X9.63 KDF: Passed\nHash_DRBG: Passed\nECDSA: Passed\n\
-             ECC CDH: Passed\n"
+             ECC CDH: Passed\nSLH-DSA: Passed\n"
         );
     }
 
@@ -194,6 +194,7 @@ mod fips {
                 "self-test Hash_DRBG: NotRun",
                 "self-test ECDSA: NotRun",
                 "self-test ECC CDH: NotRun",
+                "self-test SLH-DSA: NotRun",
             ]
         );
     }

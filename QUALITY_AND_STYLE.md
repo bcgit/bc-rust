@@ -193,11 +193,11 @@ Every private key type implements `Debug`, which `core::traits::PrivateKey` requ
 `core::key_id::fmt_private_key` or `fmt_private_key_with_id`: the key's type, with its algorithm where the type has
 parameters, and in brackets a 20-byte identifier of the public key in hex,
 `X25519PrivateKey(6445d18f686b1de100ac5b7cf51ef121a0b1c2d3)`, or `(no key)` for a key made to be filled and not yet
-filled. For ML-KEM, ML-DSA and FrodoKEM the identifier is the first 20 bytes of SHAKE128 over the public-key hash the
-key holds, and for SLH-DSA of SHAKE128 over PK.root. Otherwise it is an XOR fold to 20 bytes, of the public key's
-encoding, or for RSA of the modulus. A key of a crate in the FIPS 140-3 module boundary (`ec`: Ed25519, Ed448 and SM2
-with the rest) takes the fold and runs no hash, so that with the `fips` feature it can be printed in every state of the
-module: a hash is gated, and a `Debug` that panicked in the error state would abort a process that is unwinding. It is for telling keys apart in a log, never for authenticating one. A
+filled. The identifier is an XOR fold to 20 bytes: of the public key's encoding, for RSA of the modulus, and for
+ML-KEM, ML-DSA and FrodoKEM of the public-key hash the key holds and for SLH-DSA of PK.root, each of those four taken
+as its running XOR, since the private encoding holds the hash and a plain fold would show a run of it. A key of a crate in the
+FIPS 140-3 module boundary (`ec`, Ed25519, Ed448 and SM2 with the rest, and `pqc`) takes the fold and runs no hash, so
+that with the `fips` feature it can be printed in every state of the module: a hash is gated, and a `Debug` that panicked in the error state would abort a process that is unwinding. It is for telling keys apart in a log, never for authenticating one. A
 private key type that implements `Display` forwards it to `Debug`. A private key type never derives `Debug`, and the
 frameworks' key suites fail one whose `Debug` is not of that form, or shows eight consecutive bytes of the private
 encoding or the fold of it.

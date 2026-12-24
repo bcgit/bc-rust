@@ -1,23 +1,27 @@
 //! What `Debug` shows of the ML-KEM, ML-DSA, SLH-DSA and FrodoKEM private keys: the key's type
-//! with its parameter set and an identifier of its public key, here 20 bytes of SHAKE128 over the
-//! hash of the public key that the key holds (`H(ek)`, `tr`, PK.root, `pkh`), and `no key` for a
-//! key never filled. The standard and
-//! low-memory forms of one key show the same identifier. The framework's key suites hold every
+//! with its parameter set and an identifier of its public key, here an XOR fold to 20 bytes of
+//! the hash of the public key that the key holds (`H(ek)`, `tr`, PK.root, `pkh`), and `no key`
+//! for a key never filled. The standard and low-memory forms of one key show the same identifier. The framework's key suites hold every
 //! key type to showing nothing of the private key. `Display` on each of them is the same text.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOF, XOFOneShot, XOFSqueezer};
-use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
+use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOF, XOFSqueezer};
+use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_pqc::slhdsa::{self, SLHDSATrait};
 use bouncycastle_pqc::{
     frodokem, frodokem_lowmemory, mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 
-/// The identifier: 20 bytes of SHAKE128 over the hash of the public key.
+/// The identifier: the XOR of bytes `0..=i` of the hash of the public key, XORed into byte
+/// `i mod 20`.
 fn id(pk_hash: &[u8]) -> String {
     let mut id = [0u8; 20];
-    SHAKE128::xof_out(pk_hash, &mut id);
+    let mut running = 0u8;
+    for (i, byte) in pk_hash.iter().enumerate() {
+        running ^= byte;
+        id[i % 20] ^= running;
+    }
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -27,7 +31,7 @@ fn seed<const N: usize>() -> KeyMaterial<N> {
 }
 
 #[test]
-fn mlkem_keys_show_the_hashed_public_key_hash() {
+fn mlkem_keys_show_the_folded_public_key_hash() {
     let seed = seed::<64>();
     let (_, full) = mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
     let (_, low) = mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
@@ -49,7 +53,7 @@ fn mlkem_keys_show_the_hashed_public_key_hash() {
 }
 
 #[test]
-fn mldsa_keys_show_the_hashed_tr() {
+fn mldsa_keys_show_the_folded_tr() {
     let seed = seed::<32>();
     let (_, full) = mldsa::MLDSA65PrivateKey::from_seed(&seed).unwrap();
     let (_, low) = mldsa_lowmemory::MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
@@ -133,7 +137,7 @@ fn frodokem976_id(pk: &frodokem::FrodoKEM976SHAKEPublicKey) -> String {
 }
 
 #[test]
-fn frodokem_keys_show_the_hashed_pkh() {
+fn frodokem_keys_show_the_folded_pkh() {
     let seed = seed::<88>();
     let (pk, sk) = frodokem::FrodoKEM976SHAKEPrivateKey::from_seed(&seed).unwrap();
     let expected = frodokem976_id(&pk);
@@ -156,7 +160,7 @@ fn frodokem_keys_show_the_hashed_pkh() {
 /// The expanded keys, which need `alloc`, show the identifier of the pair they were made from.
 #[cfg(feature = "alloc")]
 #[test]
-fn frodokem_expanded_keys_show_the_hashed_pkh() {
+fn frodokem_expanded_keys_show_the_folded_pkh() {
     let seed = seed::<88>();
     let (pk, _) = frodokem::FrodoKEM976SHAKEPrivateKey::from_seed(&seed).unwrap();
     let expected = frodokem976_id(&pk);
@@ -179,7 +183,7 @@ fn frodokem_expanded_keys_show_the_hashed_pkh() {
 }
 
 #[test]
-fn slhdsa_keys_show_the_hashed_pk_root() {
+fn slhdsa_keys_show_the_folded_pk_root() {
     use bouncycastle_core::traits::PublicKey;
     let mut rng = HashDRBG_SHA512::new_from_os();
 

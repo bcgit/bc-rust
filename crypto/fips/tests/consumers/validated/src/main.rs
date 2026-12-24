@@ -28,9 +28,9 @@ use bouncycastle_core::fips::error_state;
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::signature_key::DeterministicSigningKey;
+use bouncycastle_core::signature_key::{DeterministicSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
-use bouncycastle_core::traits::{HashOneShot, KDF, PrivateKey, RNG, Suspendable};
+use bouncycastle_core::traits::{HashOneShot, KDF, PrivateKey, PublicKey, RNG, Suspendable};
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
@@ -48,6 +48,10 @@ use bouncycastle_fips::{
     ModuleTableEntry, SELF_TESTED, SelfTestError, SelfTestStatus, SelfTestedAlgorithm, module_hmac,
     module_info, module_table, power_on_self_tests, pre_operational_self_tests, run_self_tests,
     self_test_status,
+};
+use bouncycastle_pqc::slhdsa::hazmat::InternalSigningKey;
+use bouncycastle_pqc::slhdsa::{
+    SLHDSA_SHA2_128f_SIG_LEN, SLHDSA_SHA2_128fPrivateKey, SLHDSA_SHA2_128fPublicKey,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::aes::AES128Key;
@@ -169,6 +173,15 @@ const RETURNING: &[Service] = &[
             Err(e) => panic!("{e:?}"),
         }
     }),
+    ("SLH-DSA", || {
+        let key = SLHDSA_SHA2_128fPublicKey::from_bytes(&[0x11; 32]).expect("a public key");
+        // Not a signature of the key's, which a verification that was not refused says.
+        match key.verify(b"abc", &[], &[0u8; SLHDSA_SHA2_128f_SIG_LEN]) {
+            Err(SignatureError::SignatureVerificationFailed) => Ok(()),
+            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
+            other => panic!("{other:?}"),
+        }
+    }),
     ("module HMAC", || match module_hmac() {
         Ok(_) => Ok(()),
         Err(e) => Err(e.status()),
@@ -189,6 +202,15 @@ const PANICKING: &[Service] = &[
         let key = <ECCDH<P256> as DHKEMParams<65, 32, 32>>::private_key_from_bytes(&[0x11; 32])
             .expect("a scalar");
         Ok(drop(<ECCDH<P256> as DHKEMParams<65, 32, 32>>::pk(&key)))
+    }),
+    // Key generation from seeds, which returns no `Result`, and a private key written out.
+    ("SLH-DSA", || {
+        let seed = [0x11; 16];
+        Ok(drop(SLHDSA_SHA2_128fPrivateKey::keygen_internal(&seed, &seed, &seed)))
+    }),
+    ("SLH-DSA", || {
+        let key = SLHDSA_SHA2_128fPrivateKey::from_bytes(&[0x11; 64]).expect("a private key");
+        Ok(drop(key.encode()))
     }),
     ("SM3", || Ok(drop(SM3::hash(b"abc")))),
     ("The binary HMAC", || {

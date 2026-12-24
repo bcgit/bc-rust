@@ -91,6 +91,36 @@
 //! the way to sign on a small stack. The hash columns are HashSLH-DSA's streaming signer and
 //! verifier under the set's registered hash.
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, SLH-DSA carries its FIPS 140-3 self-test
+//! (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated module;
+//! the `bouncycastle-fips` crate documents the requirements, and `self_test()` what it runs.
+//!
+//! * Key generation, [`SLHDSATrait::keypair_consistency_check`], signing and verifying, the
+//!   making of a signer or verifier, and [`hazmat`]'s signing and verifying, of SLH-DSA and
+//!   HashSLH-DSA on every parameter set, return `SignatureError::SelfTestNotPassed` until the
+//!   self-test has passed. If it has not run, the first of them runs it, after the SHA-256,
+//!   SHA-512, HMAC and SHA-3 self-tests; others called meanwhile wait for that run.
+//!   `hazmat`'s `keygen_internal`, which returns no `Result`, panics instead.
+//! * Decoding a key, `pub_key` and `as_prehash` compute nothing and are not gated. A private
+//!   key's `encode` and `encode_out` do not wait for the self-test, but a plaintext private key
+//!   is data output: they panic in the error state and, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
+//! * Every generated key pair passes a pair-wise consistency test before it is returned: the
+//!   public key handed back is the PK.seed and PK.root of the private key. A pair that fails is
+//!   zeroized, the call returns `SignatureError::ConsistencyCheckFailed`, and the module enters
+//!   the error state.
+//! * A failure of any self-test puts the module in the error state for the rest of the process:
+//!   every service above is refused, a signer or verifier that already exists panics on its next
+//!   update or final, and so does a call its gate had admitted before the failure, at its next
+//!   hash.
+//!
+//! The self-test signs on the stack of whichever call runs it, so the first use of SLH-DSA takes
+//! about 23 KB more stack than a later one (x86-64, optimised) and about 0.1 s. Where that is
+//! too much, call `self_test()`, or `bouncycastle-fips`'s `power_on_self_tests()`, once from a
+//! context with the room.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - SK.seed and SK.prf are the private key. Key generation draws them, and PK.seed, from an RNG
@@ -127,6 +157,8 @@ pub mod hazmat;
 mod ht;
 mod mgf1;
 mod params;
+#[cfg(feature = "fips")]
+mod self_test;
 // The family layout names the primitive's main file after it, as `mldsa/mldsa.rs` does.
 #[allow(clippy::module_inception)]
 mod slhdsa;
@@ -156,6 +188,8 @@ pub use hash_slhdsa::{
 };
 pub use hash_slhdsa::{HashSLHDSASigner, HashSLHDSAVerifier};
 pub use params::{PrivateKeyLen, PublicKeyLen, SignatureLen};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 pub use slhdsa::{SLHDSA, SLHDSATrait, SLHDSAVerifier};
 pub use slhdsa::{
     SLHDSA_SHA2_128f, SLHDSA_SHA2_128s, SLHDSA_SHA2_192f, SLHDSA_SHA2_192s, SLHDSA_SHA2_256f,

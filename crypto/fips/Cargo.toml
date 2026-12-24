@@ -16,6 +16,7 @@ std = [
     "bouncycastle-symmetric/std",
     "bouncycastle-rng/std",
     "bouncycastle-ec/std",
+    "bouncycastle-pqc/std",
 ]
 alloc = [
     "bouncycastle-core/alloc",
@@ -23,6 +24,7 @@ alloc = [
     "bouncycastle-symmetric/alloc",
     "bouncycastle-rng/alloc",
     "bouncycastle-ec/alloc",
+    "bouncycastle-pqc/alloc",
 ]
 # The `approved` module: the module's approved services as concrete types, for an approved-mode
 # application. Additive; it adds no gate and removes nothing. The toolchain record
@@ -40,6 +42,7 @@ bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-digest = { workspace = true, features = ["fips"] }
 bouncycastle-ec = { workspace = true, features = ["fips"] }
 bouncycastle-fips-image.workspace = true
+bouncycastle-pqc = { workspace = true, features = ["fips"] }
 bouncycastle-rng = { workspace = true, features = ["fips"] }
 bouncycastle-symmetric = { workspace = true, features = ["fips"] }
 bouncycastle-utils.workspace = true

@@ -252,7 +252,7 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPrivateKeyExpanded<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPrivateKeyExpanded<P> {}
 
-/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over 𝑝𝑘ℎ), or
+/// The key's type and an identifier of its public key (a 20-byte XOR fold of 𝑝𝑘ℎ), or
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPrivateKeyExpanded<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

@@ -151,7 +151,7 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPublicKey<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPublicKey<P> {}
 
-/// The key's type and its identifier, 20 bytes of SHAKE128 over 𝑝𝑘ℎ: the identifier the matching
+/// The key's type and its identifier, a 20-byte XOR fold of 𝑝𝑘ℎ: the identifier the matching
 /// private key shows, so that the two can be paired in a log.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -381,7 +381,7 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPrivateKey<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPrivateKey<P> {}
 
-/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over 𝑝𝑘ℎ), or
+/// The key's type and an identifier of its public key (a 20-byte XOR fold of 𝑝𝑘ℎ), or
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

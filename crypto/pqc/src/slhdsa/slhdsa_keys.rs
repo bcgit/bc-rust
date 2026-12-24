@@ -30,7 +30,7 @@ pub struct SLHDSAPublicKey<P: SLHDSAParams> {
 
 /// An SLH-DSA private key: SK.seed ∥ SK.prf ∥ PK.seed ∥ PK.root (FIPS 205, Figure 15), each 𝑛
 /// bytes. SK.seed and SK.prf are held in `Secret`s and wiped on drop. `Debug` and `Display` show
-/// the parameter set and an identifier of the public key: the first 20 bytes of SHAKE128 over
+/// the parameter set and an identifier of the public key: an XOR fold to 20 bytes of
 /// PK.root, or `no key` for a key whose PK.root is all zero.
 ///
 /// Decoding checks only the length;
@@ -221,6 +221,8 @@ impl<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_LEN> for SLHDS
 
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         out.fill(0);
+        #[cfg(feature = "fips")]
+        crate::slhdsa::self_test::assert_encodable();
         let n = P::n;
         out[..n].copy_from_slice(self.SK_seed.as_ref());
         out[n..2 * n].copy_from_slice(self.SK_prf.as_ref());

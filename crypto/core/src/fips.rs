@@ -68,7 +68,7 @@ compile_error!(
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"aes\", \"hash_drbg\", \
-     \"ecdsa\")"
+     \"ecdsa\", \"slhdsa\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -330,6 +330,10 @@ pub enum SelfTestedAlgorithm {
     /// in the module (IG 10.3.A Resolution 11, IG D.F).
     #[allow(non_camel_case_types)]
     ECC_CDH,
+    /// SLH-DSA (FIPS 205): key generation, signature generation and verification, on a SHA2 and
+    /// on a SHAKE parameter set (IG 10.3.A Resolution 16, Note29), which cover every parameter
+    /// set and HashSLH-DSA (Notes 27, 28 and 30).
+    SLHDSA,
 }
 
 impl SelfTestedAlgorithm {
@@ -338,8 +342,8 @@ impl SelfTestedAlgorithm {
     /// passed; then the software integrity test, whose HMAC-SHA-512 must first pass its
     /// self-test, and which must pass before any other algorithm is offered. The
     /// KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which hashes and
-    /// keys an HMAC, and ECC CDH.
-    pub const ALL: [Self; 17] = [
+    /// keys an HMAC, ECC CDH, and SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC.
+    pub const ALL: [Self; 18] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -357,6 +361,7 @@ impl SelfTestedAlgorithm {
         Self::Hash_DRBG,
         Self::ECDSA,
         Self::ECC_CDH,
+        Self::SLHDSA,
     ];
 
     /// The algorithm's position in [`Self::ALL`].
@@ -379,6 +384,7 @@ impl SelfTestedAlgorithm {
             Self::Hash_DRBG => 14,
             Self::ECDSA => 15,
             Self::ECC_CDH => 16,
+            Self::SLHDSA => 17,
         }
     }
 
@@ -402,6 +408,7 @@ impl SelfTestedAlgorithm {
             Self::Hash_DRBG => "Hash_DRBG",
             Self::ECDSA => "ECDSA",
             Self::ECC_CDH => "ECC CDH",
+            Self::SLHDSA => "SLH-DSA",
         }
     }
 }
