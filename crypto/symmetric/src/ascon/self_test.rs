@@ -248,6 +248,9 @@ pub fn aead_self_test_status() -> SelfTestStatus {
 /// Unless the self-test has passed: the constructors return no `Result` that could carry it.
 pub(crate) fn require_hash_passed() {
     if let Err(status) = hash_passed() {
+        if let Some(help) = bouncycastle_digest::integrity::start_up_help() {
+            panic!("Ascon-Hash256 cannot be used: {help}");
+        }
         panic!("Ascon-Hash256 cannot be used: its FIPS 140-3 self-test is {status:?}");
     }
 }
@@ -288,8 +291,8 @@ fn passed(
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
             // It has passed now: the module-wide gate, as in `Passed`.
             Ok(()) => bouncycastle_digest::integrity::module_gate(),
-            // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => Err(cell.get()),
+            // `Failed`, or `NotRun` in a validated build with no start-up call yet.
+            Err(e) => Err(e.status()),
         },
         SelfTestStatus::Failed => Err(SelfTestStatus::Failed),
     }

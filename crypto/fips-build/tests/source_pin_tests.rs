@@ -6,6 +6,8 @@
 //! In a test build the helper's SHA-512 is the gated one (`bouncycastle-digest/fips` unifies,
 //! through the dev-dependency on `bouncycastle-fips`), which runs its self-test on first use.
 
+use std::path::Path;
+
 use bouncycastle_fips_build::{
     BOUNDARY, BoundaryCrate, CHECKSUM_LEN, CORRUPTIBLE_KATS, EXTERNAL_PINS, HMAC_LEN, MODULE_CRATE,
     Manifest, SourceFile, Toolchain, UNHASHED_MODULE_FILE, build_table, check_closure,
@@ -447,16 +449,19 @@ fn dep_var_names_follow_cargo() {
 fn the_validated_gate() {
     let module = [7u8; HMAC_LEN];
     // Off: nothing is compared.
-    assert_eq!(check_expected(&module, None), Ok(()));
+    let file = Path::new("some/crate").join(UNHASHED_MODULE_FILE);
+    assert_eq!(check_expected(&module, None, &file), Ok(()));
     // On: the published constant must match.
-    assert_eq!(check_expected(&module, Some(&module)), Ok(()));
+    assert_eq!(check_expected(&module, Some(&module), &file), Ok(()));
     let mut other = module;
     other[HMAC_LEN - 1] ^= 1;
-    let e = check_expected(&module, Some(&other)).unwrap_err();
+    let e = check_expected(&module, Some(&other), &file).unwrap_err();
     assert!(e.contains(&hex(&module)) && e.contains(&hex(&other)), "{e}");
-    // The value of these sources comes first, and the message says which file holds it.
+    // The value of these sources comes first, and the message says where the file that holds
+    // it is.
     assert!(e.find(&hex(&module)).unwrap() < e.find(&hex(&other)).unwrap(), "{e}");
-    assert!(e.contains(UNHASHED_MODULE_FILE) && e.contains("write the first value"), "{e}");
+    let path = file.display().to_string();
+    assert!(e.contains(&path) && e.contains("write the first value"), "{e}");
 }
 
 /// The published module HMAC is read from 128 lowercase hex digits and one line end, and from

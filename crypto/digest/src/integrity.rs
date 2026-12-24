@@ -34,6 +34,22 @@
 //! quoted there too), so `self_test` runs the SHA-512 and HMAC
 //! self-tests first if they have not passed. A failure, an unwritten slot included, enters the module error state like a failed CAST.
 //!
+//! # The module integrity check of a validated build
+//!
+//! A program built with `--cfg bouncycastle_fips_validated` has a second pre-operational
+//! self-test, `module_integrity_self_test`: the module HMAC over the table of the module's
+//! source HMACs, against the published value. The value is this crate's, read from
+//! `expected_module_hmac.hex` beside its `Cargo.toml` when the crate is compiled; the table is
+//! `bouncycastle-fips`'s, which depends on this crate, so no gate can run the check. Instead
+//! every gate refuses, with [`SelfTestStatus::NotRun`], until the application has called
+//! `bouncycastle_fips::power_on_self_tests()` or `pre_operational_self_tests()`, which run it:
+//! in such a program first use alone does not start the module. The refusal is not a failure:
+//! it leaves the module out of the error state, and the services are available once the call has
+//! succeeded. It runs neither integrity test; a SHA-1, SHA-2, HMAC, Hash_DRBG or ECDSA gate may
+//! run the hash and HMAC self-tests that come ahead of them. The check is made in
+//! `require_passed`, which every gate already goes through for the software integrity test, so
+//! the `cfg` needs `--cfg bouncycastle_fips_integrity` too, and the build fails without it.
+//!
 //! # The module-wide gate
 //!
 //! [`module_gate`] and [`require_module_gate`] are the gate of every service of the module that
@@ -48,7 +64,9 @@
 //! * in a program built with `--cfg bouncycastle_fips_integrity`, only once the software
 //!   integrity test has passed: the first call runs it, as the gate of a self-tested algorithm
 //!   does, and a call made while another thread runs it, for the first time or again
-//!   (`self_test`), waits for that run.
+//!   (`self_test`), waits for that run, and,
+//! * with `--cfg bouncycastle_fips_validated` too, only once the module integrity check has
+//!   passed, which the application's start-up call runs.
 //!
 //! The gate is passed where a service is made: a hash, a key, a worker, a derived output. A
 //! function that returns a `Result` reports the refusal through it (`SelfTestNotPassed`, from
@@ -68,6 +86,13 @@
 //!
 //! * **The key is public and the value is not a secret.** The test detects corruption and casual
 //!   tampering of the program file; anyone who can rewrite the file can rewrite the slot too.
+//! * **Any code in a validated program can run the module integrity check**, since
+//!   `module_integrity_self_test` is public: `bouncycastle-fips`, another crate, holds the
+//!   table. The caller supplies the table and nothing else, so the check passes only for rows
+//!   that give the published module HMAC; a call with any other table fails it and stops the
+//!   module, as `bouncycastle_core::fips::enter_error_state` does. Rows that pass need not be
+//!   the table embedded in the program, and they open the gates here until the start-up call,
+//!   which runs the check over the embedded table whatever has passed.
 //! * **A program built with the `cfg` refuses every service of the module until the post-link
 //!   tool has written its slot**, and after any change to its file: `strip`, a re-link, a
 //!   patch. That includes the services with no self-test of their own.
@@ -110,6 +135,38 @@ use crate::sha2::SHA512;
 #[cfg(bouncycastle_fips_integrity)]
 pub use self::test::{require_passed, self_test, self_test_status};
 
+#[cfg(all(bouncycastle_fips_integrity, bouncycastle_fips_validated))]
+pub use self::module_check::{module_integrity_self_test, module_integrity_status};
+
+// A validated module verifies its software before it offers a service (ISO/IEC 19790:2012
+// Section 7.10.2.2 [10.17]), which is the software integrity test's to do: the module integrity
+// check covers the table of source HMACs, not the code.
+#[cfg(all(bouncycastle_fips_validated, not(bouncycastle_fips_integrity)))]
+compile_error!(
+    "`--cfg bouncycastle_fips_validated` needs `--cfg bouncycastle_fips_integrity` as well: a \
+     validated module must run the software integrity test before it offers a service. Give both \
+     in RUSTFLAGS or in `build.rustflags`"
+);
+
+/// What a service refused in a program built with `--cfg bouncycastle_fips_validated` needs, if
+/// the application has not made its start-up call.
+#[cfg(all(bouncycastle_fips_integrity, bouncycastle_fips_validated))]
+const START_UP_HELP: &str = "the FIPS 140-3 pre-operational self-tests have not passed yet; a \
+    validated build needs a start-up call before the first use of the module: \
+    `bouncycastle_fips::power_on_self_tests()` or `pre_operational_self_tests()`";
+
+/// Why a gate refused, for the panic of a constructor that returns no `Result`: the start-up
+/// call that is missing, if this is a program built with `--cfg bouncycastle_fips_validated` whose
+/// module integrity check has not passed and nothing has failed. `None` in any other case, and in
+/// any other program.
+pub fn start_up_help() -> Option<&'static str> {
+    #[cfg(all(bouncycastle_fips_integrity, bouncycastle_fips_validated))]
+    if matches!(module_integrity_status(), SelfTestStatus::NotRun | SelfTestStatus::Running) {
+        return Some(START_UP_HELP);
+    }
+    None
+}
+
 /// What to do when the software integrity test fails, for a program to print with the error: the
 /// value in its slot is not the binary HMAC of its file, or none was written.
 pub const FAILURE_HELP: &str = "the FIPS 140-3 software integrity test failed: the program's \
@@ -124,12 +181,15 @@ pub const FAILURE_HELP: &str = "the FIPS 140-3 software integrity test failed: t
 /// the refusal: `Ok` unless the module is in the error state, and, in a program built with
 /// `--cfg bouncycastle_fips_integrity`, only once the software integrity test has passed. The
 /// first call in such a program runs the test (and the SHA-512 and HMAC self-tests it is built
-/// on); a call made while another thread runs it waits for that run. See
+/// on); a call made while another thread runs it waits for that run. With
+/// `--cfg bouncycastle_fips_validated` too, it refuses until the application's start-up call has
+/// run the module integrity check. See
 /// [the module docs](self#the-module-wide-gate) for where it is called.
 ///
 /// # Errors
 /// [`SelfTestStatus::Failed`] if the module is in the error state or the software integrity test
-/// has failed, for the caller to wrap in its own error's `SelfTestNotPassed`.
+/// has failed, or [`SelfTestStatus::NotRun`] in a validated build with no start-up call yet, for
+/// the caller to wrap in its own error's `SelfTestNotPassed`.
 ///
 /// # Usage Examples
 ///
@@ -149,7 +209,7 @@ pub fn module_gate() -> Result<(), SelfTestStatus> {
     // After the error-state check, so that a module that has failed runs nothing more. The
     // test's own hashes and HMAC key do not come through here.
     #[cfg(bouncycastle_fips_integrity)]
-    test::require_passed().map_err(|_| SelfTestStatus::Failed)?;
+    test::require_passed().map_err(|e| e.status())?;
     Ok(())
 }
 
@@ -157,7 +217,8 @@ pub fn module_gate() -> Result<(), SelfTestStatus> {
 ///
 /// # Panics
 /// If the gate refuses, naming `service` and the cause: the algorithm whose failure put the
-/// module in the error state, or, for a failed software integrity test, [`FAILURE_HELP`].
+/// module in the error state, for a failed software integrity test, [`FAILURE_HELP`], or, in a
+/// validated build, the start-up call that has not been made.
 /// `bouncycastle_fips::power_on_self_tests()` at startup reports either as an `Err` instead.
 pub fn require_module_gate(service: &str) {
     if module_gate().is_err() {
@@ -165,8 +226,8 @@ pub fn require_module_gate(service: &str) {
     }
 }
 
-/// The panic of [`require_module_gate`]. A refusal means the module is in the error state: a
-/// failed integrity test enters it.
+/// The panic of [`require_module_gate`] and of [`image_hmac`]. A refusal means the module is in the error state, which
+/// a failed integrity test enters, or, in a validated build, that no start-up call has been made.
 #[cold]
 #[inline(never)]
 fn refuse_service(service: &str) -> ! {
@@ -179,7 +240,10 @@ fn refuse_service(service: &str) -> ! {
              self-test failed",
             cause.name()
         ),
-        None => panic!("{service} cannot be used: the FIPS 140-3 module gate refused it"),
+        None => panic!(
+            "{service} cannot be used: {}",
+            start_up_help().unwrap_or("the FIPS 140-3 module gate refused it")
+        ),
     }
 }
 
@@ -196,7 +260,8 @@ fn refuse_service(service: &str) -> ! {
 ///
 /// # Panics
 /// If HMAC-SHA-512 cannot be used: its self-test or the SHA-512 one has failed, or, in a program
-/// built with the `cfg`, that program's own integrity test has not passed.
+/// built with the `cfg`, that program's own integrity test has not passed; or, in one built
+/// with `--cfg bouncycastle_fips_validated` too, there has been no start-up call.
 ///
 /// # Usage Examples
 ///
@@ -208,7 +273,7 @@ fn refuse_service(service: &str) -> ! {
 /// ```
 pub fn image_hmac(image: &[u8]) -> Result<[u8; VALUE_LEN], ImageError> {
     let slot_offset = find_slot(image)?;
-    let key = key::<SHA512>().expect("the HMAC-SHA-512 self-test has passed");
+    let Some(key) = key::<SHA512>() else { refuse_service("The binary HMAC") };
     let mut generator = key.create_generator();
     for_each_hashed_range(image, slot_offset, |b| generator.do_update(b))?;
     Ok(generator.do_final())
@@ -269,6 +334,151 @@ where
         }
     }
     walk.finish().is_ok() && verifier.do_verify_final(expected).is_ok()
+}
+
+/// The text of `expected_module_hmac.hex`, beside this crate's `Cargo.toml`: the published
+/// module HMAC of the validated version of the module, which `--cfg bouncycastle_fips_validated`
+/// holds the build (`bouncycastle-fips`'s build script reads the same file) and the module
+/// integrity check to.
+///
+/// No version of the module is validated yet. Until one is, the file holds the module HMAC of
+/// the boundary crates as last updated; any change to a boundary crate makes a validated build
+/// fail until it is updated. The failing build prints the new value.
+///
+/// The file is outside `src/` and in no row of the module table, since the value depends on
+/// every row. The source pin lets this one line read it in (`UNHASHED_MODULE_INCLUDE` in
+/// crypto/fips-build).
+#[cfg(any(test, all(bouncycastle_fips_integrity, bouncycastle_fips_validated)))]
+const EXPECTED_MODULE_HMAC_HEX: &str = include_str!("../expected_module_hmac.hex");
+
+/// The module HMAC that `text` holds: 128 lowercase hex digits, followed by nothing, a line
+/// feed, or a carriage return and a line feed (a Windows checkout's line end). `None` for
+/// anything else. `parse_expected` in crypto/fips-build reads the same form for
+/// `bouncycastle-fips`'s build script.
+#[cfg(any(test, all(bouncycastle_fips_integrity, bouncycastle_fips_validated)))]
+const fn decode_module_hmac(text: &str) -> Option<[u8; VALUE_LEN]> {
+    let digits = match text.as_bytes() {
+        [digits @ .., b'\r', b'\n'] | [digits @ .., b'\n'] => digits,
+        digits => digits,
+    };
+    if digits.len() != 2 * VALUE_LEN {
+        return None;
+    }
+    let mut hmac = [0u8; VALUE_LEN];
+    let mut i = 0;
+    while i < VALUE_LEN {
+        let (Some(high), Some(low)) = (hex_digit(digits[2 * i]), hex_digit(digits[2 * i + 1]))
+        else {
+            return None;
+        };
+        hmac[i] = (high << 4) | low;
+        i += 1;
+    }
+    Some(hmac)
+}
+
+/// The value of the lowercase hex digit `c`.
+#[cfg(any(test, all(bouncycastle_fips_integrity, bouncycastle_fips_validated)))]
+const fn hex_digit(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    }
+}
+
+/// Whether `expected` is the module HMAC of `table`: HMAC-SHA-512 under [`KEY`] over each entry's
+/// package name, a zero byte and its 64 bytes, in the order given. The HMAC is over the ungated
+/// SHA-512, as the software integrity test's is, since every gate waits on this check.
+#[cfg(any(test, all(bouncycastle_fips_integrity, bouncycastle_fips_validated)))]
+fn module_hmac_matches<'a>(
+    table: impl IntoIterator<Item = (&'a str, &'a [u8; VALUE_LEN])>,
+    expected: &[u8; VALUE_LEN],
+) -> bool {
+    let Some(key) = key::<crate::sha2::KatSHA512>() else { return false };
+    let mut verifier = key.create_verifier();
+    for (package, hmac) in table {
+        verifier.do_update(package.as_bytes());
+        verifier.do_update(&[0]);
+        verifier.do_update(hmac);
+    }
+    verifier.do_verify_final(expected).is_ok()
+}
+
+/// The module integrity check, its status and its gate: only in a program built with
+/// `--cfg bouncycastle_fips_validated`, which needs `--cfg bouncycastle_fips_integrity` too.
+#[cfg(all(bouncycastle_fips_integrity, bouncycastle_fips_validated))]
+mod module_check {
+    use bouncycastle_core::fips::{
+        SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+    };
+    use bouncycastle_fips_image::VALUE_LEN;
+
+    /// The module integrity check's status. Only [`module_integrity_self_test`] runs it.
+    static STATUS: SelfTestStatusCell =
+        SelfTestStatusCell::new_pre_operational(SelfTestedAlgorithm::ModuleIntegrity);
+
+    /// The published module HMAC, decoded when this crate is compiled: a file that is not 128
+    /// lowercase hex digits and a line end does not build.
+    const EXPECTED_MODULE_HMAC: [u8; VALUE_LEN] =
+        match super::decode_module_hmac(super::EXPECTED_MODULE_HMAC_HEX) {
+            Some(hmac) => hmac,
+            None => {
+                panic!("expected_module_hmac.hex is not 128 lowercase hex digits and a line end")
+            }
+        };
+
+    /// Runs the module integrity check of a validated build: the module HMAC of `table`, the
+    /// package names and source HMACs of the crates in the module, against the published value
+    /// compiled into this crate. Runs the software integrity test first if it has not passed
+    /// (and the SHA-512 and HMAC self-tests ahead of it), so that `table` and the value are read
+    /// from a verified program.
+    ///
+    /// **An application calls `bouncycastle_fips::power_on_self_tests()` or
+    /// `pre_operational_self_tests()` instead**, which pass the module's own table. This is
+    /// public because `bouncycastle-fips` holds the table and depends on this crate, whose gates
+    /// wait for the result; Rust has no visibility between one other crate and every crate. The
+    /// caller chooses the table and not the value, so only rows that give the published module
+    /// HMAC pass.
+    ///
+    /// # Errors
+    /// * [`SelfTestError::KnownAnswerMismatch`] for [`SelfTestedAlgorithm::ModuleIntegrity`] if
+    ///   the value differs, or the error of a self-test ahead of it that failed. The module is
+    ///   then in the error state until the program restarts.
+    /// * [`SelfTestError::NotPassed`] with [`SelfTestStatus::Failed`], without running anything,
+    ///   if the module is already in the error state.
+    pub fn module_integrity_self_test<'a>(
+        table: impl IntoIterator<Item = (&'a str, &'a [u8; VALUE_LEN])>,
+    ) -> Result<(), SelfTestError> {
+        // In the error state the cell refuses by itself, naming this check.
+        if error_state().is_none() && super::self_test_status() != SelfTestStatus::Passed {
+            super::self_test()?;
+        }
+        STATUS.run(|| {
+            let matches = super::module_hmac_matches(table, &EXPECTED_MODULE_HMAC);
+            // Ahead of the status, so that once it reads `Passed` this has been recorded.
+            if matches {
+                bouncycastle_core::fips::note_started();
+            }
+            matches
+        })
+    }
+
+    /// Where the module integrity check stands. No service of the module is offered until it
+    /// reads [`SelfTestStatus::Passed`].
+    pub fn module_integrity_status() -> SelfTestStatus {
+        STATUS.get()
+    }
+
+    /// The gate on the check: `Ok` once it has passed. It waits for a run in progress on another
+    /// thread, and runs nothing itself.
+    ///
+    /// # Errors
+    /// [`SelfTestError::NotPassed`] with [`SelfTestStatus::NotRun`] or
+    /// [`SelfTestStatus::Failed`].
+    pub(super) fn require_passed() -> Result<(), SelfTestError> {
+        STATUS.wait()
+    }
 }
 
 /// The test itself, its status and its gate: only in a program built with the `cfg`.
@@ -335,14 +545,23 @@ mod test {
     }
 
     /// The gate every self-tested algorithm passes before it offers a service: `Ok` once the
-    /// software integrity test has passed. On first use (`NotRun`) it runs the test, and while
-    /// another thread's run is in progress (`Running`), the first or a later one, it waits for
-    /// that run.
+    /// software integrity test has passed. In a program built with
+    /// `--cfg bouncycastle_fips_validated` the module integrity check must have passed first: if
+    /// it has not run, this refuses and runs nothing. On first use (`NotRun`) it runs the test,
+    /// and while another thread's run is in progress (`Running`), the first or a later one, it
+    /// waits for that run.
     ///
     /// # Errors
     /// [`SelfTestError::NotPassed`] with [`SelfTestStatus::Failed`] if the test has failed or
-    /// the module is in the error state, or the error of the run this started.
+    /// the module is in the error state, or the error of the run this started. In a validated
+    /// build, [`SelfTestError::NotPassed`] for [`SelfTestedAlgorithm::ModuleIntegrity`] with
+    /// [`SelfTestStatus::NotRun`] if there has been no start-up call.
     pub fn require_passed() -> Result<(), SelfTestError> {
+        // Not in the error state, which is reported below as in any other build.
+        #[cfg(bouncycastle_fips_validated)]
+        if error_state().is_none() {
+            super::module_check::require_passed()?;
+        }
         match STATUS.get() {
             SelfTestStatus::Passed => Ok(()),
             SelfTestStatus::NotRun => self_test(),
@@ -391,6 +610,112 @@ mod tests {
     use crate::sha2::KatSHA512;
     use bouncycastle_fips_image::{SLOT_LEN, SLOT_MAGIC_LEN, file_bytes, read_only_segments};
     use std::vec::Vec;
+
+    // The module integrity check of a validated build, over tables of this test's: its own table
+    // always matches, which the build sees to.
+    #[test]
+    fn the_module_hmac_matches_its_own_table_alone() {
+        let table = [("a", [0x11; VALUE_LEN]), ("bc", [0x22; VALUE_LEN])];
+        let mut encoded = Vec::new();
+        for (package, hmac) in &table {
+            encoded.extend_from_slice(package.as_bytes());
+            encoded.push(0);
+            encoded.extend_from_slice(hmac);
+        }
+        let key = key::<KatSHA512>().unwrap();
+        let mut generator = key.create_generator();
+        generator.do_update(&encoded);
+        let expected: [u8; VALUE_LEN] = generator.do_final();
+        let matches = |table: &[(&str, [u8; VALUE_LEN])], expected: &[u8; VALUE_LEN]| {
+            module_hmac_matches(table.iter().map(|(package, hmac)| (*package, hmac)), expected)
+        };
+        assert!(matches(&table, &expected));
+
+        for i in 0..VALUE_LEN {
+            let mut bad = expected;
+            bad[i] ^= 1;
+            assert!(!matches(&table, &bad), "expected value, byte {i}");
+            for entry in 0..table.len() {
+                let mut bad = table;
+                bad[entry].1[i] ^= 1;
+                assert!(!matches(&bad, &expected), "entry {entry}, byte {i}");
+            }
+        }
+        let [first, second] = table;
+        assert!(!matches(&[second, first], &expected), "the order counts");
+        assert!(!matches(&[first], &expected), "a missing entry");
+        assert!(!matches(&[("b", first.1), second], &expected), "another name");
+        assert!(!matches(&[], &expected));
+    }
+
+    /// 64 bytes whose 128 hex digits have every digit in both places of a byte: byte `i` is
+    /// `37 * i + 0xa5`.
+    const HEX: &str = "a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6fb20\
+                       456a8fb4d9fe23486d92b7dc01264b7095badf04294e7398bde2072c51769bc0";
+
+    fn hex_bytes() -> [u8; VALUE_LEN] {
+        core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(0xa5))
+    }
+
+    /// `HEX` with `tail` after it, decoded.
+    fn decoded_with(tail: &[u8]) -> Option<[u8; VALUE_LEN]> {
+        let text = [HEX.as_bytes(), tail].concat();
+        decode_module_hmac(core::str::from_utf8(&text).unwrap())
+    }
+
+    // The decoder of `expected_module_hmac.hex` runs when the crate is compiled, and only in a
+    // validated build, so no public call reaches it; these run it on known values.
+    #[test]
+    fn the_module_hmac_decodes_from_128_hex_digits_and_one_line_end() {
+        assert_eq!(HEX.len(), 2 * VALUE_LEN);
+        for tail in [&b""[..], b"\n", b"\r\n"] {
+            assert_eq!(decoded_with(tail), Some(hex_bytes()), "{tail:?}");
+        }
+        for tail in [&b"\r"[..], b"\n\n", b"\r\n\n", b"\n\r", b" ", b" \n", b"0", b"00", b"00\n"] {
+            assert_eq!(decoded_with(tail), None, "{tail:?}");
+        }
+        assert_eq!(decode_module_hmac(""), None);
+        assert_eq!(decode_module_hmac("\n"), None);
+        assert_eq!(decode_module_hmac(&HEX[1..]), None);
+        assert_eq!(decode_module_hmac(&HEX[2..]), None);
+    }
+
+    // A byte that is not a lowercase hex digit, in either place of any byte, is refused.
+    #[test]
+    fn a_text_with_anything_but_a_lowercase_hex_digit_is_refused() {
+        for at in 0..HEX.len() {
+            for bad in *b"AFg`/:G@ \nx" {
+                let mut text = [0u8; 2 * VALUE_LEN];
+                text.copy_from_slice(HEX.as_bytes());
+                text[at] = bad;
+                let text = core::str::from_utf8(&text).unwrap();
+                assert_eq!(decode_module_hmac(text), None, "{bad} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_hex_digits_are_0_to_9_and_a_to_f() {
+        for c in 0..=u8::MAX {
+            let value = match c {
+                b'0'..=b'9' => Some(c - 0x30),
+                b'a'..=b'f' => Some(c - 0x61 + 10),
+                _ => None,
+            };
+            assert_eq!(hex_digit(c), value, "{c}");
+        }
+        assert_eq!(hex_digit(b'0'), Some(0));
+        assert_eq!(hex_digit(b'9'), Some(9));
+        assert_eq!(hex_digit(b'a'), Some(10));
+        assert_eq!(hex_digit(b'f'), Some(15));
+    }
+
+    // The compile-time check of a validated build, which other builds do not make: the file in
+    // this checkout decodes.
+    #[test]
+    fn the_checked_in_file_decodes() {
+        assert!(decode_module_hmac(EXPECTED_MODULE_HMAC_HEX).is_some());
+    }
 
     /// This test binary's file and its read-only segments, and a stand-in slot offset at the end
     /// of the first segment: the binary has no slot, and only the offset matters to the HMAC.

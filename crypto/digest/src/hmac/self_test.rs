@@ -149,7 +149,7 @@ pub(crate) fn require_passed() -> Result<(), SelfTestStatus> {
     // self-test; it gates the keys here instead, after it. Its key is over the ungated SHA-512,
     // so its run does not come back through here.
     #[cfg(bouncycastle_fips_integrity)]
-    crate::integrity::require_passed().map_err(|_| SelfTestStatus::Failed)?;
+    crate::integrity::require_passed().map_err(|e| e.status())?;
     Ok(())
 }
 

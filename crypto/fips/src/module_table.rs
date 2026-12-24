@@ -4,7 +4,7 @@
 //! The build script (`build.rs`, with `bouncycastle-fips-build`) writes the table and the record;
 //! [`module_hmac`] recomputes the module HMAC here with its own copy of the encoding, so a table
 //! changed after the build gives a different value. With `--cfg bouncycastle_fips_validated`, the
-//! power-on self-tests compare that value with the published constant.
+//! start-up self-tests compare that value with the published constant.
 
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::fips::{SelfTestError, SelfTestStatus, SelfTestedAlgorithm};
@@ -29,7 +29,7 @@ pub struct ModuleTableEntry {
     /// The crate's full package name, e.g. `bouncycastle-symmetric` or `getrandom`.
     pub package: &'static str,
     /// HMAC-SHA-512 under [`MODULE_HMAC_KEY`]. For a crate of this project, over its `src/`,
-    /// `Cargo.toml` and `build.rs` (`expected_module_hmac.hex` of `bouncycastle-fips`, the
+    /// `Cargo.toml` and `build.rs` (`expected_module_hmac.hex` of `bouncycastle-digest`, the
     /// published module HMAC, is outside all three); for one of the [`external_crates`], over
     /// its name, a zero byte, its version, a zero byte and its 32 checksum bytes.
     pub hmac: [u8; MODULE_HMAC_LEN],
@@ -127,7 +127,9 @@ pub fn toolchain() -> &'static ToolchainRecord {
 ///
 /// # Errors
 /// [`SelfTestError::NotPassed`] for HMAC if HMAC-SHA-512 cannot be used: its self-test, which
-/// this runs on first use, has failed, or the module is in the error state.
+/// this runs on first use, has failed, the module is in the error state, or, in a program built
+/// with `--cfg bouncycastle_fips_validated`, there has been no start-up call
+/// ([`power_on_self_tests`](crate::power_on_self_tests)).
 ///
 /// # Panics
 /// If SHA-512 cannot be used, as every SHA-512 hash does then.
@@ -262,22 +264,26 @@ fn module_hmac_of(table: &[ModuleTableEntry]) -> Result<[u8; MODULE_HMAC_LEN], S
     Ok(mac.do_final())
 }
 
-/// The module integrity check of a validated build: the module HMAC recomputed from the embedded
-/// table against the published constant. The build has already refused sources that do not
-/// match, so a failure here means the table in the program is not the one built.
+/// The module integrity check of a validated build: the module HMAC of the embedded table
+/// against the published constant. The build has already refused sources that do not match, so a
+/// failure here means the table or the constant in the program is not the one built. The check,
+/// the constant, its status and the gates that wait on it are in `bouncycastle_digest::integrity`;
+/// the table it is run over is here.
 #[cfg(bouncycastle_fips_validated)]
 pub(crate) mod validated {
-    use bouncycastle_core::fips::{
-        SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
-    };
+    use core::sync::atomic::{AtomicBool, Ordering};
 
-    use super::{MODULE_HMAC_LEN, ModuleTableEntry, TABLE, TOOLCHAIN, module_hmac_of};
-    use crate::EXPECTED_MODULE_HMAC;
+    use bouncycastle_core::fips::SelfTestError;
+    use bouncycastle_digest::integrity::module_integrity_self_test;
+
+    use super::{TABLE, TOOLCHAIN};
 
     // The build script compares the module HMAC with the published value only if it sees this
     // `cfg` itself, as `CARGO_CFG_BOUNCYCASTLE_FIPS_VALIDATED`, which it records here. Cargo
     // does not set that for a `cfg` given to this crate's compilation alone
-    // (`cargo rustc -- --cfg`), and then nothing was compared.
+    // (`cargo rustc -- --cfg`), and then nothing was compared. (`bouncycastle-digest`, which
+    // does not see the `cfg` then either, has no check to import above, so such a build fails
+    // twice; this is the error that says why.)
     const _: () = assert!(
         TOOLCHAIN.fips_validated,
         "`--cfg bouncycastle_fips_validated` did not reach the build script of bouncycastle-fips, \
@@ -285,43 +291,19 @@ pub(crate) mod validated {
          in `build.rustflags`"
     );
 
-    /// The module integrity check's status. Only [`self_test`] runs it.
-    static STATUS: SelfTestStatusCell =
-        SelfTestStatusCell::new(SelfTestedAlgorithm::ModuleIntegrity);
+    /// Whether [`self_test`] has passed.
+    static CHECKED: AtomicBool = AtomicBool::new(false);
 
-    /// Runs the module integrity check, over HMAC-SHA-512, which runs its self-test on first use.
+    /// Runs the module integrity check over this program's table.
     pub(crate) fn self_test() -> Result<(), SelfTestError> {
-        STATUS.run(|| matches(&TABLE, &EXPECTED_MODULE_HMAC))
+        module_integrity_self_test(TABLE.iter().map(|e| (e.package, &e.hmac)))?;
+        CHECKED.store(true, Ordering::Release);
+        Ok(())
     }
 
-    /// Where the module integrity check stands.
-    pub(crate) fn status() -> SelfTestStatus {
-        STATUS.get()
-    }
-
-    /// Whether the module HMAC of `table` is `expected`.
-    fn matches(table: &[ModuleTableEntry], expected: &[u8; MODULE_HMAC_LEN]) -> bool {
-        module_hmac_of(table).is_ok_and(|hmac| hmac == *expected)
-    }
-
-    // `matches` against tables other than the embedded one, which no public API can reach: the
-    // build guarantees the embedded table matches.
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn a_changed_table_does_not_match() {
-            assert!(matches(&TABLE, &EXPECTED_MODULE_HMAC));
-            let mut expected = EXPECTED_MODULE_HMAC;
-            expected[63] ^= 1;
-            assert!(!matches(&TABLE, &expected));
-            let mut table = TABLE;
-            table[0].hmac[0] ^= 1;
-            assert!(!matches(&table, &EXPECTED_MODULE_HMAC));
-            let mut table = TABLE;
-            table.swap(0, 1);
-            assert!(!matches(&table, &EXPECTED_MODULE_HMAC));
-        }
+    /// Whether the check has passed over this program's table, and not only over rows another
+    /// caller gave it.
+    pub(crate) fn checked() -> bool {
+        CHECKED.load(Ordering::Acquire)
     }
 }

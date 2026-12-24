@@ -17,8 +17,9 @@ use bouncycastle_fips::{
     toolchain,
 };
 use bouncycastle_fips_build::{
-    BOUNDARY, BoundaryCrate, EXTERNAL_PINS, MODULE_CRATE, UNHASHED_MODULE_FILE, build_table,
-    dep_var_links, external_hmac, hex, parse_expected, read_crate,
+    BOUNDARY, BoundaryCrate, EXTERNAL_PINS, MODULE_CRATE, UNHASHED_MODULE_FILE,
+    UNHASHED_MODULE_FILE_CRATE, build_table, dep_var_links, external_hmac, hex, parse_expected,
+    read_crate,
 };
 
 fn crypto_dir() -> PathBuf {
@@ -189,7 +190,7 @@ fn the_independent_script_agrees() {
 /// checkout.
 #[test]
 fn the_script_writes_the_expected_module_hmac_as_the_build_reads_it() {
-    let checked_in = crate_dir(MODULE_CRATE).join(UNHASHED_MODULE_FILE);
+    let checked_in = crate_dir(UNHASHED_MODULE_FILE_CRATE).join(UNHASHED_MODULE_FILE);
     let original = fs::read_to_string(&checked_in).unwrap();
     let published = parse_expected(&original).unwrap();
     assert_eq!(original, format!("{}\n", hex(&published)));

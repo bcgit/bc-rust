@@ -58,7 +58,8 @@ source pin (the module table and module HMAC).
    10.3.A), which is where its gate runs it. The two CLIs do this: a `bc-rust` or `bc-rust-fips`
    built without either `cfg` runs no self-test at startup, and one that fails a CAST at the
    first use of its algorithm stops there, with the exit status of a failed self-test. No
-   pre-`main` constructor (it would need `unsafe` or an external crate). The lazy run is what keeps the `fips` feature additive: a
+   pre-`main` constructor (it would need `unsafe` or an external crate). In a validated build
+   one of the two calls is not optional: see decision 11. The lazy run is what keeps the `fips` feature additive: a
    build with it on, such as `--all-features` or a `cargo mutants` run, needs nothing to have
    run the self-tests first. The KAT keys (`KatAES128`, `KatTDES`) do not pass through the gate,
    so the run a gate starts cannot re-enter it.
@@ -103,7 +104,9 @@ source pin (the module table and module HMAC).
    post-link step (`examples/install_integrity_hmac.rs`) has written its value into the slot; a feature would be turned on by
    `--all-features`, `cargo test --workspace` and `cargo mutants`, whose test binaries are never
    installed. `--cfg bouncycastle_fips_validated` (the module HMAC must equal the published
-   constant) is a `cfg` for the same reason.
+   constant) is a `cfg` for the same reason. It needs the first one too, and does not compile
+   without it: a validated module must verify its software before it offers a service (10.17),
+   and the module HMAC is of the table of source HMACs, not of the code that runs.
 9. **The module boundary is the family crates, whole**: the
    normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`,
    `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in (`getrandom` and
@@ -115,12 +118,14 @@ source pin (the module table and module HMAC).
    builds the module table from them and from this crate's own directory
    (`bouncycastle-fips-build`). This crate's row covers `Cargo.toml`, `build.rs` and every
    `.rs` file under `src/`: its self-test list, `approved.rs` and `module_table.rs`. The one
-   file compiled into it that no row covers is `expected_module_hmac.hex`, beside `Cargo.toml`,
-   the published value the table gives. It is 128 hex digits, not Rust, read as text by
-   `src/lib.rs` and by `build.rs`, so nothing in it can be code, and a changed value can only
-   make the comparison fail. Both implementations of the pin name that file, and both refuse
-   any file under this crate's `src/` that they would not hash, where in the other crates such
-   a file (an editor's swap file, say) is ignored. The table is compiled in too, from the file
+   file compiled into the module that no row covers is `expected_module_hmac.hex`, beside
+   `bouncycastle-digest`'s `Cargo.toml`, the published value the table gives (decision 11 says
+   why it is there). It is 128 hex digits, not Rust, read as text by that crate's
+   `src/integrity.rs` and by this crate's `build.rs`, so nothing in it can be code, and a
+   changed value can only make the comparison fail. Both implementations of the pin name that
+   file, and both refuse any file under this crate's `src/` that they would not hash, where in
+   the other crates such a file (an editor's swap file, say) is ignored. The table is compiled
+   in too, from the file
    `build.rs` writes in `OUT_DIR` (`module_table.rs` includes it), and
    `bouncycastle-fips-build`, which makes it, has no row: a row a crate computes for itself
    shows nothing, and a build-dependency hands the build script no directory to hash. It is
@@ -128,6 +133,27 @@ source pin (the module table and module HMAC).
    splitting the approved code out of them would be a refactor of the whole library.
 10. **The goal is a FIPS 140-3 validation at Security Level 1**, so a restart or
     `run_self_tests()` is an acceptable periodic self-test (IG 10.3.E) and no error log is needed.
+11. **A validated build needs a start-up call.** The module integrity check is a pre-operational
+    self-test, so no service may come before it (AS03.07). It cannot be one more lazy self-test
+    as the software integrity test is (decision 7): the table is this crate's, since it holds a
+    row for every crate of the module, and the gates are in the crates below. So with `--cfg
+    bouncycastle_fips_validated` every gate refuses until `power_on_self_tests()`,
+    `pre_operational_self_tests()` or `run_self_tests()` has run the check: an error with
+    `NotRun`, or a panic that names the call. Refusing is not failing: the error state is not
+    entered, and the call still starts the module. The check's status and its comparison are in
+    `bouncycastle_digest::integrity`, inside `require_passed`, which every gate already calls
+    for the software integrity test, so no gate can wait for one and miss the other. The price
+    is one public function there (`module_integrity_self_test`) that takes the table from its
+    caller. It takes nothing else: the published constant is compiled into `bouncycastle-digest`
+    (`expected_module_hmac.hex` is beside its `Cargo.toml`), so the only rows that pass are
+    those that give the published module HMAC. They need not be the program's own table: other
+    code that passes the check with such rows has the services from then until the start-up
+    call, which runs the check over the embedded table whatever has passed, and stops the
+    module if that table gives another value. With any other rows the call stops the module.
+    The alternatives were to keep first use
+    working and call the check an extra one, which leaves a self-test the module claims that a
+    program can skip, and to have a gate reach the check through a symbol resolved at link time,
+    which needs `unsafe` here.
 
 **What the design costs.**
 
@@ -257,12 +283,17 @@ source pin (the module table and module HMAC).
   `bouncycastle-ec`, `bouncycastle-symmetric`'s `integrity_fips_foreign_cipher_tests` and
   `bouncycastle-ec`'s `integrity_fips_encode_gate_tests`), the
   `*corrupt_kat_tests` with each value of
-  `--cfg bouncycastle_fips_corrupt_kat`, and `cargo test -p bouncycastle-fips` with
+  `--cfg bouncycastle_fips_corrupt_kat`, and a build with `--cfg bouncycastle_fips_integrity` and
   `--cfg bouncycastle_fips_validated`. Until a version is frozen, CI does not hold the
   checked-in `expected_module_hmac.hex` to the sources: that step computes the module HMAC of its
   checkout with `dev_scripts/fips_module_hmac.py`, prints it, writes it over its own copy of
-  that file (`--write-expected`), and then runs the validated build and its
-  tests.
+  that file (`--write-expected`), and then runs `validated_build_tests -- --ignored`, which
+  builds a program with both `cfg`s (`tests/consumers/validated`), installs its value, and runs
+  it: first use without a start-up call, each start-up call, several threads, an empty slot, a
+  wrong module HMAC and a changed table, and the check called by the program itself over wrong
+  rows, no rows and its own. It also checks that the second `cfg` alone does not build. The
+  same step runs this crate's unit tests and `integrity_unwritten_slot_tests` with both `cfg`s,
+  and the `msrv` job runs `validated_build_tests` under the `rust-version`.
 
 ## Porting a CAST
 
@@ -486,7 +517,8 @@ Reading the results:
 * **The module source pin**: every build embeds the module table and module HMAC
   (`module_info()`), and with `--cfg bouncycastle_fips_validated` checks the module HMAC against
   the published constant, at build time and in `power_on_self_tests()` and
-  `pre_operational_self_tests()` (`ModuleIntegrity`). A crate's row
+  `pre_operational_self_tests()` (`ModuleIntegrity`), one of which such a program must call
+  before it uses the module (decision 11). A crate's row
   covers its own `Cargo.toml`, `build.rs` and the files under `src/` whose name ends in `.rs`
   and does not start with `.` (`is_hashed_source` in `crypto/fips-build`), only. Any other file
   under `src/`, such as an editor's swap or backup file or a merge's `.orig`, is ignored, and a
@@ -496,9 +528,9 @@ Reading the results:
   `parse_manifest` in `crypto/fips-build` have what is refused and what is let through). That
   check is a guard against reading an unhashed file by accident: it reads lines, not Rust, and
   a source written to get past it is an edit to a hashed file, which changes the module HMAC,
-  and that is the pin. The two exceptions are in this crate: `src/lib.rs` reads in
-  `expected_module_hmac.hex`, the published value, which no row can cover, and
-  `src/module_table.rs` the table `build.rs` writes; and under this
+  and that is the pin. There are two exceptions: `bouncycastle-digest`'s `src/integrity.rs`
+  reads in `expected_module_hmac.hex`, the published value, which no row can cover, and this
+  crate's `src/module_table.rs` the table `build.rs` writes; and under this
   crate's `src/` a file that would be ignored fails the build instead (decision 9). **What a crate inherits is outside
   every row**: the values its `Cargo.toml` takes from the workspace's root `Cargo.toml`
   (`edition.workspace`, `*.workspace = true` dependencies and the features set there, and
@@ -611,6 +643,9 @@ Not in this crate yet, and needed before a validation:
   keys hold their public key; the ECDSA, ECC CDH and SM2 encryption private keys hold the scalar
   alone, and curve arithmetic derives the public point from it each time. It is not an approved
   service, and it is available in every state of the module, the error state included.
+* The security policy's statement that a validated module needs a start-up call, and refuses
+  every service until it has passed (decision 11); and the lab's view of the module integrity
+  check as a pre-operational self-test beside the software integrity test.
 * The security policy's statement on a re-run of the software integrity test on demand
   (`bouncycastle_digest::integrity::self_test`): while it runs, a new key, worker, hash or
   derivation waits for its result, and is refused if it fails; a key or worker made before it

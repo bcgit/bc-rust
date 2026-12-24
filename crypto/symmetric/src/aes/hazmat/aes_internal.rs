@@ -327,6 +327,9 @@ impl AES128Internal {
         // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed.
         #[cfg(feature = "fips")]
         if let Err(e) = crate::aes::self_test::require_passed() {
+            if let Some(help) = bouncycastle_digest::integrity::start_up_help() {
+                panic!("AES cannot be used: {help}");
+            }
             panic!("AES cannot be used: {e:?}");
         }
         Self { schedule: expand::<AES128Params, 16>(key) }

@@ -4,15 +4,17 @@
 //! changes no row; a new `.rs` file does; a source that compiles in a file or an environment
 //! value from outside the pin is refused by both, outside test-only code, and so is a manifest
 //! that puts the library, the build script or a target outside the hashed files. In the
-//! module's own crate a stray file under `src/` is refused by both, and the one file compiled
-//! in that no row hashes is `expected_module_hmac.hex`, outside `src/`.
+//! module's own crate a stray file under `src/` is refused by both. The one file compiled into
+//! the module that no row hashes is `expected_module_hmac.hex`, beside `bouncycastle-digest`'s
+//! `Cargo.toml`, which one line of that crate may read in.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use bouncycastle_fips_build::{
     GENERATED_TABLE_INCLUDE, GENERATED_TABLE_SOURCE, MODULE_CRATE, UNHASHED_MODULE_FILE,
-    UNHASHED_MODULE_INCLUDE, crate_hmac, hex, is_hashed_source, read_crate,
+    UNHASHED_MODULE_FILE_CRATE, UNHASHED_MODULE_INCLUDE, UNHASHED_MODULE_INCLUDE_SOURCE,
+    crate_hmac, hex, is_hashed_source, read_crate,
 };
 
 mod common;
@@ -68,10 +70,15 @@ fn assert_both_refuse(dir: &Path, lines: &[&str]) {
 /// A fresh fixture crate for the test `name` with the package name of the module's own crate,
 /// and a lock file that lists it.
 fn module_fixture(name: &str) -> PathBuf {
-    let manifest = format!("[package]\nname = \"{MODULE_CRATE}\"\n");
+    named_fixture(name, MODULE_CRATE)
+}
+
+/// A fresh fixture crate for the test `name` with the package name `package`, and a lock file
+/// that lists it.
+fn named_fixture(name: &str, package: &str) -> PathBuf {
+    let manifest = format!("[package]\nname = \"{package}\"\n");
     let dir = common::fixture("hashed-files-tests", name, &manifest);
-    let lock =
-        format!("version = 4\n\n[[package]]\nname = \"{MODULE_CRATE}\"\nversion = \"0.0.0\"\n");
+    let lock = format!("version = 4\n\n[[package]]\nname = \"{package}\"\nversion = \"0.0.0\"\n");
     fs::write(dir.join("Cargo.lock"), lock).unwrap();
     dir
 }
@@ -146,20 +153,25 @@ fn in_the_module_crate_a_stray_file_is_refused() {
     assert_ne!(row_of(&dir, MODULE_CRATE), before);
 }
 
-/// The published module HMAC is beside the module crate's `Cargo.toml`, outside `src/`, so it is
-/// in no row whatever it holds, and `src/lib.rs` of that crate, and nothing else, may read it in.
+/// The published module HMAC is beside the `Cargo.toml` of the crate that compares it, outside
+/// `src/`, so it is in no row whatever it holds, and one file of that crate, and nothing else,
+/// may read it in: `read_crate` and the script agree on each case.
 #[test]
-fn the_module_crate_reads_in_its_one_unhashed_file_and_no_other() {
+fn one_file_of_one_crate_reads_in_the_unhashed_file_and_no_other() {
     assert_eq!(UNHASHED_MODULE_INCLUDE, format!("include_str!(\"../{UNHASHED_MODULE_FILE}\")"));
     assert!(!UNHASHED_MODULE_FILE.contains('/'));
+    // One directory under the crate's, so that `..` in the include is the crate's directory.
+    assert_eq!(UNHASHED_MODULE_INCLUDE_SOURCE.matches('/').count(), 1);
+    assert!(UNHASHED_MODULE_INCLUDE_SOURCE.starts_with("src/"));
 
-    let dir = module_fixture("module-include");
+    let source = UNHASHED_MODULE_INCLUDE_SOURCE;
+    let dir = named_fixture("unhashed-include", UNHASHED_MODULE_FILE_CRATE);
     let line = format!("const E: &str = {UNHASHED_MODULE_INCLUDE};\n");
-    fs::write(dir.join("src/lib.rs"), format!("mod z;\n{line}")).unwrap();
-    let before = row_of(&dir, MODULE_CRATE);
+    fs::write(dir.join(source), format!("mod z;\n{line}")).unwrap();
+    let before = row_of(&dir, UNHASHED_MODULE_FILE_CRATE);
     for contents in ["00\n", "anything at all"] {
         fs::write(dir.join(UNHASHED_MODULE_FILE), contents).unwrap();
-        assert_eq!(row_of(&dir, MODULE_CRATE), before);
+        assert_eq!(row_of(&dir, UNHASHED_MODULE_FILE_CRATE), before);
     }
 
     // Any other file, either macro's other use, or a second use on the line is refused.
@@ -178,22 +190,27 @@ fn the_module_crate_reads_in_its_one_unhashed_file_and_no_other() {
             "include_str!",
         ),
     ] {
-        fs::write(dir.join("src/lib.rs"), format!("mod z;\n{bad}")).unwrap();
-        let e = read_crate(&dir).unwrap_err();
-        assert!(e.contains(&format!("src/lib.rs:2: `{macro_name}`")), "{bad}: {e}");
+        fs::write(dir.join(source), format!("mod z;\n{bad}")).unwrap();
+        assert_both_refuse(&dir, &[&format!("{source}:2: `{macro_name}`")]);
     }
 
-    // Only src/lib.rs may: from any other file the path would not be that file.
-    fs::write(dir.join("src/lib.rs"), "mod z;\n").unwrap();
-    fs::write(dir.join("src/z/mod.rs"), &line).unwrap();
-    let e = read_crate(&dir).unwrap_err();
-    assert!(e.contains("src/z/mod.rs:1: `include_str!`"), "{e}");
+    // Only that file may: from any other the path would not be that file.
+    fs::write(dir.join(source), "mod z;\n").unwrap();
+    for other in ["src/lib.rs", "src/z/mod.rs"] {
+        let kept = fs::read(dir.join(other)).unwrap();
+        fs::write(dir.join(other), &line).unwrap();
+        assert_both_refuse(&dir, &[&format!("{other}:1: `include_str!`")]);
+        fs::write(dir.join(other), kept).unwrap();
+    }
 
-    // And only the module's own crate may.
-    let other = fixture("other-include");
-    fs::write(other.join("src/lib.rs"), format!("mod z;\n{line}")).unwrap();
-    let e = read_crate(&other).unwrap_err();
-    assert!(e.contains("src/lib.rs:2: `include_str!`"), "{e}");
+    // And only that crate may: not the module's own, nor any other.
+    for (other, package) in
+        [(module_fixture("module-include"), MODULE_CRATE), (fixture("other-include"), PACKAGE)]
+    {
+        assert_ne!(package, UNHASHED_MODULE_FILE_CRATE);
+        fs::write(other.join(source), format!("mod z;\n{line}")).unwrap();
+        assert_both_refuse(&other, &[&format!("{source}:2: `include_str!`")]);
+    }
 }
 
 #[test]

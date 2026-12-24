@@ -27,7 +27,7 @@ as crypto/fips/tests/common/module_lock.rs makes it, then:
 `crypto/fips`, the module's own crate, is inside the boundary too.
 
 `--write-expected FILE` also writes the module HMAC computed to FILE, as the whole of it: 128
-lowercase hex digits and a line feed, the form of crypto/fips/expected_module_hmac.hex, which
+lowercase hex digits and a line feed, the form of crypto/digest/expected_module_hmac.hex, which
 the build of `bouncycastle-fips` reads. CI does this to its own checkout, so that the
 `--cfg bouncycastle_fips_validated` build is tested against the sources it builds.
 
@@ -49,9 +49,10 @@ module HMAC"):
                order of their '/'-separated path relative to the crate directory (so Cargo.toml,
                build.rs, then src/...); bytes = file contents with every CRLF turned into LF. In
                bouncycastle-fips, the module's own crate, nothing under src/ is ignored: a file
-               there that is not hashed is refused. The one file compiled into that crate that
-               no row hashes is expected_module_hmac.hex, beside its Cargo.toml: it holds the
-               module HMAC, which depends on this row, as 128 hex digits.
+               there that is not hashed is refused. The one file compiled into the module that
+               no row hashes is expected_module_hmac.hex, beside bouncycastle-digest's
+               Cargo.toml: it holds the module HMAC, which depends on every row, as 128 hex
+               digits.
                A build.rs or a hashed file under src/ with a line that names `include_str!`,
                `include_bytes!`, `include!`, `env!` or `option_env!`, a `use` of one of them,
                or `path = "..."`, outside test-only code, is refused, as the Rust build
@@ -78,10 +79,13 @@ import re
 import sys
 
 KEY = b"Legion of the Bouncy Castle FIPS Rust API"
-# The module's own crate, and the one file compiled into it that no row hashes: the published
-# module HMAC, as hex. It is outside src/, where every file of that crate must be a hashed one.
+# The module's own crate, where every file under src/ must be a hashed one, and the one file
+# compiled into the module that no row hashes: the published module HMAC, as hex, beside the
+# Cargo.toml of UNHASHED_MODULE_FILE_CRATE, whose UNHASHED_MODULE_INCLUDE_SOURCE reads it in.
 MODULE_CRATE = "bouncycastle-fips"
 UNHASHED_MODULE_FILE = "expected_module_hmac.hex"
+UNHASHED_MODULE_FILE_CRATE = "bouncycastle-digest"
+UNHASHED_MODULE_INCLUDE_SOURCE = "src/integrity.rs"
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 # The macros that compile a file or a value that is not hashed into the program, and what of
 # them is let through, as in crypto/fips-build (UNHASHED_MACROS, check_no_include).
@@ -260,7 +264,8 @@ def source_files(crate_dir: str, name: str):
                     f"{crate_dir}: {rel} is not hashed (only `.rs` files whose name does not "
                     f"start with `.` are); under the src/ of {MODULE_CRATE}, the module's own "
                     f"crate, such a file is refused, not skipped. Remove it. The one unhashed "
-                    f"file of that crate is {UNHASHED_MODULE_FILE}, beside its Cargo.toml")
+                    f"file of the module is {UNHASHED_MODULE_FILE}, beside the Cargo.toml of "
+                    f"{UNHASHED_MODULE_FILE_CRATE}")
     for p in paths:
         if not os.path.isfile(os.path.join(crate_dir, p)):
             raise SystemExit(f"{crate_dir}: missing {p}")
@@ -434,7 +439,7 @@ def unhashed_inputs(name: str, rel: str, data: bytes):
     comment or a string literal neither opens nor closes one. A `//` comment line is not
     code."""
     excepted = None
-    if name == MODULE_CRATE and rel == "src/lib.rs":
+    if name == UNHASHED_MODULE_FILE_CRATE and rel == UNHASHED_MODULE_INCLUDE_SOURCE:
         excepted = UNHASHED_MODULE_INCLUDE
     elif name == MODULE_CRATE and rel == GENERATED_TABLE_SOURCE:
         excepted = GENERATED_TABLE_INCLUDE

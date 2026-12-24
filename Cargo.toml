@@ -12,7 +12,8 @@ version = "0.1.5"
 # `bouncycastle_rsa_ct_harness` is set by dev_scripts/check_rsa_ct.sh alone; see `ct_harness`
 # in crypto/modexp/src/rsa/mod.rs. `bouncycastle_fips_integrity` turns on the FIPS 140-3 software
 # integrity test (`bouncycastle_digest::integrity`), and `bouncycastle_fips_validated` holds the
-# module HMAC to the published constant (`bouncycastle_fips`, "The module source pin").
+# module HMAC to the published constant (`bouncycastle_fips`, "The module source pin") and needs
+# `bouncycastle_fips_integrity` as well.
 # `bouncycastle_fips_corrupt_kat="<algorithm>"` is for fault-induction tests alone: it makes
 # that algorithm's compiled-in known answer wrong, so that its self-test fails (`bouncycastle_fips`,
 # "Inducing a self-test failure"); the value-less form is declared so that

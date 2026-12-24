@@ -60,16 +60,22 @@ pub(in crate::eccdh) fn assert_operational<C: Curve>() {
 /// # Panics
 /// With the `fips` feature, on a curve in the module, unless the ECC CDH self-test, which this
 /// runs if it has not run, has passed: in the error state naming the algorithm whose failure
-/// entered it.
+/// entered it, and in a validated build with no start-up call yet, that call.
 #[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
 pub(in crate::eccdh) fn assert_self_test_passed<C: Curve>() {
     if let Err(e) = require_self_test_passed::<C>() {
-        // The gate refuses only with `SelfTestNotPassed(Failed)`, which a self-test failure, and
-        // so the error state, has caused: this names it.
         #[cfg(feature = "fips")]
-        bouncycastle_core::fips::assert_operational(
-            bouncycastle_core::fips::SelfTestedAlgorithm::ECC_CDH,
-        );
+        {
+            // A refusal with `SelfTestNotPassed(Failed)` is the error state's: this names the
+            // algorithm whose failure entered it.
+            bouncycastle_core::fips::assert_operational(
+                bouncycastle_core::fips::SelfTestedAlgorithm::ECC_CDH,
+            );
+            // One with `NotRun` is a validated build's, before its start-up call.
+            if let Some(help) = bouncycastle_digest::integrity::start_up_help() {
+                panic!("ECC CDH cannot be used: {help}");
+            }
+        }
         panic!("ECC CDH cannot be used: {e}");
     }
 }

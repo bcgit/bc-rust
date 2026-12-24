@@ -178,8 +178,8 @@ pub(crate) fn require_passed() -> Result<(), KeyAgreementError> {
             // It has passed now: the module-wide gate, as in `Passed`.
             Ok(()) => bouncycastle_digest::integrity::module_gate()
                 .map_err(KeyAgreementError::SelfTestNotPassed),
-            // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => Err(KeyAgreementError::SelfTestNotPassed(STATUS.get())),
+            // `Failed`, or `NotRun` in a validated build with no start-up call yet.
+            Err(e) => Err(KeyAgreementError::SelfTestNotPassed(e.status())),
         },
         SelfTestStatus::Failed => Err(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed)),
     }

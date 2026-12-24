@@ -107,24 +107,33 @@ pub const BOUNDARY: [&str; 8] = [
 /// The module's own crate, whose build script makes the table. Its row is read from the build
 /// script's own `CARGO_MANIFEST_DIR`, not from `links` metadata, so it needs no `links` key.
 /// [`read_crate`] is stricter with it than with the others: every file under its `src/` must be
-/// a hashed one, and the one file compiled into it that no row hashes is
-/// [`UNHASHED_MODULE_FILE`].
+/// a hashed one.
 pub const MODULE_CRATE: &str = "bouncycastle-fips";
 
-/// The one file compiled into [`MODULE_CRATE`] that no row hashes, relative to the crate's
-/// directory: the published module HMAC, which is computed from the table that crate's row is
-/// part of, so hashing it would make the value depend on itself.
+/// The one file compiled into the module that no row hashes, relative to the directory of
+/// [`UNHASHED_MODULE_FILE_CRATE`]: the published module HMAC, which is computed from the table
+/// that crate's row is part of, so hashing it would make the value depend on itself.
 ///
 /// It is not Rust: 128 lowercase hex digits and a line end ([`parse_expected`]), so nothing in
-/// it can be code, and a changed value can only make the comparison fail. It is outside `src/`,
-/// so every file under the `src/` of the module's own crate is hashed, which [`read_crate`]
-/// holds it to. `src/lib.rs` reads it with [`UNHASHED_MODULE_INCLUDE`] and `build.rs` with
-/// `fs::read_to_string`. `dev_scripts/fips_module_hmac.py` names the same file.
+/// it can be code, and a changed value can only make the comparison fail. It is outside `src/`.
+/// [`UNHASHED_MODULE_INCLUDE_SOURCE`] reads it with [`UNHASHED_MODULE_INCLUDE`] and the build
+/// script of [`MODULE_CRATE`] with `fs::read_to_string`. `dev_scripts/fips_module_hmac.py`
+/// names the same file.
 pub const UNHASHED_MODULE_FILE: &str = "expected_module_hmac.hex";
 
+/// The crate that holds [`UNHASHED_MODULE_FILE`], beside its `Cargo.toml`, and compares the
+/// module HMAC of a validated build with it: the gates that wait for the comparison are in this
+/// crate and those that depend on it.
+pub const UNHASHED_MODULE_FILE_CRATE: &str = "bouncycastle-digest";
+
 /// The one use of `include_str!` or `include_bytes!` that [`check_no_include`] lets through, in
-/// `src/lib.rs` of [`MODULE_CRATE`] only: the one that reads [`UNHASHED_MODULE_FILE`].
+/// [`UNHASHED_MODULE_INCLUDE_SOURCE`] of [`UNHASHED_MODULE_FILE_CRATE`] only: the one that reads
+/// [`UNHASHED_MODULE_FILE`].
 pub const UNHASHED_MODULE_INCLUDE: &str = "include_str!(\"../expected_module_hmac.hex\")";
+
+/// The file of [`UNHASHED_MODULE_FILE_CRATE`] that [`UNHASHED_MODULE_INCLUDE`] is let through
+/// in.
+pub const UNHASHED_MODULE_INCLUDE_SOURCE: &str = "src/integrity.rs";
 
 /// The one `include!` that [`check_no_include`] lets through outside test-only code, in
 /// `src/module_table.rs` of [`MODULE_CRATE`] only: the one that reads the file [`render`]
@@ -406,8 +415,7 @@ pub fn parse_features(value: &str) -> Vec<String> {
 /// outside those files ([`parse_manifest`]).
 ///
 /// In [`MODULE_CRATE`] nothing under `src/` is ignored: [`read_crate`], and the script, refuse a
-/// file there that this does not accept. Its one unhashed file, [`UNHASHED_MODULE_FILE`], is
-/// outside `src/`.
+/// file there that this does not accept.
 pub fn is_hashed_source(name: &str) -> bool {
     name.ends_with(".rs") && !name.starts_with('.')
 }
@@ -459,8 +467,9 @@ pub fn read_crate(dir: &Path) -> Result<(Manifest, Vec<SourceFile>), String> {
 ///
 /// What is let through:
 ///
-/// * [`UNHASHED_MODULE_INCLUDE`] in `src/lib.rs` of [`MODULE_CRATE`], and
-///   [`GENERATED_TABLE_INCLUDE`] in its [`GENERATED_TABLE_SOURCE`];
+/// * [`UNHASHED_MODULE_INCLUDE`] in [`UNHASHED_MODULE_INCLUDE_SOURCE`] of
+///   [`UNHASHED_MODULE_FILE_CRATE`], and [`GENERATED_TABLE_INCLUDE`] in
+///   [`GENERATED_TABLE_SOURCE`] of [`MODULE_CRATE`];
 /// * an `env!` of a variable Cargo sets ([`CARGO_ENV`]);
 /// * anything in a test-only region, which is no part of the module as built: the body of a
 ///   module whose `#[cfg(test)]` line is directly followed by its `mod name {` line, up to the
@@ -477,7 +486,9 @@ pub fn check_no_include(package: &str, files: &[SourceFile]) -> Result<(), Strin
     for file in files.iter().filter(|f| f.path.starts_with("src/") || f.path == "build.rs") {
         let module = package == MODULE_CRATE;
         let excepted = match file.path.as_str() {
-            "src/lib.rs" if module => Some(UNHASHED_MODULE_INCLUDE),
+            UNHASHED_MODULE_INCLUDE_SOURCE if package == UNHASHED_MODULE_FILE_CRATE => {
+                Some(UNHASHED_MODULE_INCLUDE)
+            }
             GENERATED_TABLE_SOURCE if module => Some(GENERATED_TABLE_INCLUDE),
             _ => None,
         };
@@ -833,8 +844,8 @@ fn unhashed_file(dir: &Path, child: &str) -> String {
     format!(
         "{}: {child} is not hashed by the source pin, which hashes the `.rs` files whose name \
          does not start with `.`; under the src/ of {MODULE_CRATE}, the module's own crate, \
-         such a file is refused, not skipped. Remove it. The one unhashed file of that crate is \
-         {UNHASHED_MODULE_FILE}, beside its Cargo.toml",
+         such a file is refused, not skipped. Remove it. The one unhashed file of the module \
+         is {UNHASHED_MODULE_FILE}, beside the Cargo.toml of {UNHASHED_MODULE_FILE_CRATE}",
         dir.display()
     )
 }
@@ -981,21 +992,25 @@ pub fn build_table(crates: &[BoundaryCrate]) -> Result<Vec<TableRow>, String> {
 /// The validated-build gate: `expected` is the published value in a build with
 /// `--cfg bouncycastle_fips_validated`, and `None` otherwise, in which case nothing is compared.
 ///
+/// `file` is where the published value was read from, for the error.
+///
 /// # Errors
 /// If `expected` is given and differs from `module`, with both values, the first of which is
-/// what [`UNHASHED_MODULE_FILE`] must hold should the sources be the ones meant.
+/// what `file` must hold should the sources be the ones meant.
 pub fn check_expected(
     module: &[u8; HMAC_LEN],
     expected: Option<&[u8; HMAC_LEN]>,
+    file: &Path,
 ) -> Result<(), String> {
     match expected {
         Some(expected) if expected != module => Err(format!(
             "the module HMAC of these sources is\n  {}\nbut `--cfg bouncycastle_fips_validated` \
-             expects the published value\n  {}\nfrom {UNHASHED_MODULE_FILE}. The boundary crates \
-             are not the validated sources. If they are the ones meant, write the first value \
-             above over {UNHASHED_MODULE_FILE}, as its one line of 128 hex digits",
+             expects the published value\n  {}\nfrom {file}. The boundary crates are not the \
+             validated sources. If they are the ones meant, write the first value above over \
+             that file, as its one line of 128 hex digits",
             hex(module),
             hex(expected),
+            file = file.display(),
         )),
         _ => Ok(()),
     }
@@ -1003,7 +1018,8 @@ pub fn check_expected(
 
 /// The module HMAC in the text of [`UNHASHED_MODULE_FILE`]: 128 lowercase hex digits, followed by
 /// nothing, a line feed, or a carriage return and a line feed (a Windows checkout's line end).
-/// `src/lib.rs` of [`MODULE_CRATE`] decodes the same form at compile time.
+/// [`UNHASHED_MODULE_INCLUDE_SOURCE`] of [`UNHASHED_MODULE_FILE_CRATE`] decodes the same form at
+/// compile time.
 ///
 /// # Errors
 /// If `text` is anything else.

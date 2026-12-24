@@ -1,13 +1,10 @@
 //! What this crate's build records of itself: the key, the toolchain record, the FIPS cfgs and
-//! target features in it, and the validated gate at power-on. The table and the module HMAC
+//! target features in it. The table and the module HMAC
 //! against the sources of this checkout, the build script's code and the independent script are
 //! tested in crypto/fips-tests/tests/module_table_tests.rs, which can use the build script's
 //! code without making this crate's tests depend on it (and so on `std`).
 
-use bouncycastle_fips::{
-    MODULE_HMAC_KEY, SelfTestStatus, SelfTestedAlgorithm, power_on_self_tests, self_test_status,
-    toolchain,
-};
+use bouncycastle_fips::{MODULE_HMAC_KEY, toolchain};
 
 #[test]
 fn the_key_is_the_published_string() {
@@ -86,16 +83,14 @@ fn the_target_features_in_the_record() {
     assert_eq!(t.target_features.contains(&"aes"), cfg!(target_feature = "aes"));
 }
 
-/// With `--cfg bouncycastle_fips_validated`, power-on checks the module HMAC against the published
-/// constant and it passes, since the build already refused any other; without, nothing is
-/// compared.
+/// Without `--cfg bouncycastle_fips_validated`, power-on compares the module HMAC with nothing.
+/// `validated_build_tests` has the build that does.
+#[cfg(not(bouncycastle_fips_validated))]
 #[test]
-fn the_validated_gate_at_power_on() {
-    power_on_self_tests().expect("self-tests pass");
-    let expected = if cfg!(bouncycastle_fips_validated) {
-        SelfTestStatus::Passed
-    } else {
-        SelfTestStatus::NotRun
+fn power_on_has_no_module_integrity_check() {
+    use bouncycastle_fips::{
+        SelfTestStatus, SelfTestedAlgorithm, power_on_self_tests, self_test_status,
     };
-    assert_eq!(self_test_status(SelfTestedAlgorithm::ModuleIntegrity), expected);
+    power_on_self_tests().expect("self-tests pass");
+    assert_eq!(self_test_status(SelfTestedAlgorithm::ModuleIntegrity), SelfTestStatus::NotRun);
 }

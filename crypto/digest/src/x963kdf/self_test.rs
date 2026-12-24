@@ -188,8 +188,8 @@ pub(crate) fn require_passed() -> Result<(), SelfTestStatus> {
         SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
             // It has passed now: the module-wide gate, as in `Passed`.
             Ok(()) => crate::integrity::module_gate(),
-            // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => Err(STATUS.get()),
+            // `Failed`, or `NotRun` in a validated build with no start-up call yet.
+            Err(e) => Err(e.status()),
         },
         SelfTestStatus::Failed => Err(SelfTestStatus::Failed),
     }

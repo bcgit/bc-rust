@@ -135,7 +135,7 @@ pub(crate) fn require_passed() {
 /// re-enters it.
 ///
 /// # Errors
-/// The status, never `Passed`: the self-test's, or `Failed` for a failed integrity test.
+/// The status, never `Passed`: the self-test's, or the one an integrity test refused with.
 pub(crate) fn passed() -> Result<(), SelfTestStatus> {
     match STATUS.get() {
         SelfTestStatus::Passed => {}
@@ -149,7 +149,7 @@ pub(crate) fn passed() -> Result<(), SelfTestStatus> {
     // test, which does not use SHA-1; the integrity test gates the SHA-1 services here, after
     // the CAST, as it gates the SHA-2 hashes.
     #[cfg(bouncycastle_fips_integrity)]
-    crate::integrity::require_passed().map_err(|_| SelfTestStatus::Failed)?;
+    crate::integrity::require_passed().map_err(|e| e.status())?;
     Ok(())
 }
 

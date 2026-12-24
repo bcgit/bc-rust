@@ -110,12 +110,14 @@ pub trait FromKeyMaterial<const KEY_LEN: usize>: Sized + KeyStrength {
     /// # Errors
     /// [`SymmetricCipherError::KeyMaterialError`] if the RNG fails or its strength is too low;
     /// with the `fips` feature, `SymmetricCipherError::SelfTestNotPassed`, before anything is
-    /// drawn, if the module is in the FIPS 140-3 error state.
+    /// drawn, if the module is in the FIPS 140-3 error state or, in a validated build, has had
+    /// no start-up call.
     fn generate(rng: &mut dyn RNG) -> Result<Self, SymmetricCipherError> {
-        // FIPS 140-3: nothing is drawn in the error state. The constructor below has the
-        // key's own gate; this is ahead of the draw.
+        // FIPS 140-3: nothing is drawn in the error state, nor before a validated build's
+        // start-up call. The constructor below has the key's own gate; this is ahead of the
+        // draw.
         #[cfg(feature = "fips")]
-        crate::fips::check_operational().map_err(SymmetricCipherError::SelfTestNotPassed)?;
+        crate::fips::check_started().map_err(SymmetricCipherError::SelfTestNotPassed)?;
         // The material is used in the `Result` it was drawn into, and zeroized there when that
         // is dropped: taken out with `?` it would be copied to a second place in this frame,
         // which no drop reaches and which lies above any stack the constructor wipes.

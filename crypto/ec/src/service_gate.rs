@@ -115,5 +115,5 @@ pub(crate) fn admit_decoding() -> Result<(), KeyDecodingError> {
 
 /// What [`admit_decoding`] refuses with.
 #[cfg(feature = "fips")]
-pub(crate) const NOT_OPERATIONAL: &str = "the FIPS 140-3 module is not operational: it is in the error state or its software \
-     integrity test has not passed";
+pub(crate) const NOT_OPERATIONAL: &str = "the FIPS 140-3 module is not operational: it is in \
+     the error state or its pre-operational self-tests have not passed";

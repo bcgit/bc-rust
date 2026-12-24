@@ -186,12 +186,16 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
 
       # With `bouncycastle_fips_validated`, the build fails unless the module HMAC of the boundary
-      # crates equals the value in crypto/fips/expected_module_hmac.hex. No version of
+      # crates equals the value in crypto/digest/expected_module_hmac.hex. No version of
       # the module is frozen yet, so CI does not hold the checked-in value to the sources: it
       # computes the module HMAC of this checkout with the independent script, which prints the
       # table and the value here, writes the value over this job's copy of that file, as its
-      # 128 hex digits (`--write-expected`), and then builds and tests with the cfg, so that the gate's code and
-      # tests are compiled and run. The script needs the lock of a program that uses the module
+      # 128 hex digits (`--write-expected`), and then runs `validated_build_tests`, which builds a
+      # program with this cfg and `bouncycastle_fips_integrity`, installs its value and runs it: a
+      # validated build needs both, and does not build with this one alone. (The tests are built
+      # with neither, since the slot of a test binary is empty: of bouncycastle-fips's own tests
+      # only its unit tests, which use no service, and `integrity_unwritten_slot_tests` pass with
+      # both, and they are run so.) The script needs the lock of a program that uses the module
       # alone, made as crypto/fips/tests/common/module_lock.rs makes it, from the Cargo.lock the
       # steps above resolved.
       - name: Test with the FIPS validated cfg, against the module HMAC of this checkout
@@ -204,17 +208,19 @@ jobs:
           cargo update --workspace --offline --quiet --manifest-path "$lock_dir/Cargo.toml"
           # First with a value that is not this checkout's, which must not build, and with the cfg
           # where the build script does not see it, which must not either.
-          printf '%0128d\n' 0 > crypto/fips/expected_module_hmac.hex
-          if RUSTFLAGS="--cfg bouncycastle_fips_validated" cargo check -p bouncycastle-fips 2> "$lock_dir/wrong.log"; then
+          printf '%0128d\n' 0 > crypto/digest/expected_module_hmac.hex
+          both="--cfg bouncycastle_fips_integrity --cfg bouncycastle_fips_validated"
+          if RUSTFLAGS="$both" cargo check -p bouncycastle-fips 2> "$lock_dir/wrong.log"; then
             echo "a validated build with a wrong expected_module_hmac.hex built"; exit 1
           fi
           grep -q 'expects the published value' "$lock_dir/wrong.log" || { cat "$lock_dir/wrong.log"; exit 1; }
-          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/fips/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
-          if cargo rustc -p bouncycastle-fips --lib -- --cfg bouncycastle_fips_validated 2> "$lock_dir/unseen.log"; then
+          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/digest/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
+          if RUSTFLAGS="--cfg bouncycastle_fips_integrity" cargo rustc -p bouncycastle-fips --lib -- --cfg bouncycastle_fips_validated 2> "$lock_dir/unseen.log"; then
             echo "a validated build whose build script did not see the cfg built"; exit 1
           fi
           grep -q 'did not reach the build script' "$lock_dir/unseen.log" || { cat "$lock_dir/unseen.log"; exit 1; }
-          RUSTFLAGS="--cfg bouncycastle_fips_validated" cargo test -p bouncycastle-fips
+          RUSTFLAGS="$both" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --lib --test integrity_unwritten_slot_tests
+          dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test validated_build_tests -- --ignored
 
       # Without `std` the DRBG is seeded by the caller: nothing here draws from the OS.
       - name: Test bouncycastle-rng without std
@@ -273,3 +279,16 @@ jobs:
       # theirs, and the other jobs build these with stable.
       - name: Test bouncycastle-fips
         run: cargo test -p bouncycastle-fips
+
+      # A validated program built by the minimum Rust, against the module HMAC of this checkout,
+      # written as the build job writes it.
+      - name: Test a validated build
+        run: |
+          lock_dir="$(mktemp -d)"
+          mkdir "$lock_dir/src"
+          : > "$lock_dir/src/lib.rs"
+          printf '[package]\nname = "fips-module-lock"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[dependencies]\nbouncycastle-fips = { path = "%s/crypto/fips" }\n\n[workspace]\n' "$PWD" > "$lock_dir/Cargo.toml"
+          cp Cargo.lock "$lock_dir/Cargo.lock"
+          cargo update --workspace --offline --quiet --manifest-path "$lock_dir/Cargo.toml"
+          python3 -I dev_scripts/fips_module_hmac.py --write-expected crypto/digest/expected_module_hmac.hex --lock "$lock_dir/Cargo.lock" crypto/core crypto/digest crypto/ec crypto/fips crypto/fips-image crypto/rng crypto/symmetric crypto/utils
+          dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test validated_build_tests -- --ignored

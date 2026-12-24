@@ -195,6 +195,17 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::ECC_CDH.name(), "ECC CDH");
 }
 
+// What a gate refuses with after each error: `Failed` for a mismatch, and otherwise the status
+// in the error, whichever it is.
+#[test]
+fn an_errors_status_is_failed_for_a_mismatch_and_its_own_otherwise() {
+    let algorithm = SelfTestedAlgorithm::AES;
+    assert_eq!(SelfTestError::KnownAnswerMismatch(algorithm).status(), SelfTestStatus::Failed);
+    for status in [SelfTestStatus::NotRun, SelfTestStatus::Running, SelfTestStatus::Failed] {
+        assert_eq!(SelfTestError::NotPassed(algorithm, status).status(), status);
+    }
+}
+
 #[test]
 fn errors_carry_algorithm_and_status() {
     let e = SelfTestError::NotPassed(SelfTestedAlgorithm::AES, SelfTestStatus::Failed);

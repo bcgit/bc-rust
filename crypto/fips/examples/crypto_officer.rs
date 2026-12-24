@@ -10,9 +10,9 @@
 //!    until it has, every service of the module is refused.
 //! 3. **Power on.** The first thing `main` does is `power_on_self_tests()`; if it fails, the
 //!    program stops. It runs the SHA-1, SHA-2 and HMAC self-tests, then the integrity test, then
-//!    the rest. (Without this step the integrity test runs at the first use of any gated service
-//!    and each CAST at the first use of its own algorithm, and a failure surfaces from whichever
-//!    constructor ran it.)
+//!    the rest. (A validated build refuses every service without this step. In any other the
+//!    integrity test runs at the first use of any gated service and each CAST at the first use
+//!    of its own algorithm, and a failure surfaces from whichever constructor ran it.)
 //! 4. **Compare the module** with the Security Policy: `module_info()` prints the module table,
 //!    the module HMAC and the toolchain that built it.
 //! 5. **Use the services** as usual.

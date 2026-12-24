@@ -260,8 +260,8 @@ pub(crate) fn require_passed() -> Result<(), SymmetricCipherError> {
             // It has passed now: the module-wide gate, as in `Passed`.
             Ok(()) => bouncycastle_digest::integrity::module_gate()
                 .map_err(SymmetricCipherError::SelfTestNotPassed),
-            // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => Err(SymmetricCipherError::SelfTestNotPassed(STATUS.get())),
+            // `Failed`, or `NotRun` in a validated build with no start-up call yet.
+            Err(e) => Err(SymmetricCipherError::SelfTestNotPassed(e.status())),
         },
         SelfTestStatus::Failed => {
             Err(SymmetricCipherError::SelfTestNotPassed(SelfTestStatus::Failed))

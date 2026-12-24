@@ -431,8 +431,8 @@ pub(crate) fn require_passed() -> Result<(), SignatureError> {
             // It has passed now: the module-wide gate, as in `Passed`.
             Ok(()) => bouncycastle_digest::integrity::module_gate()
                 .map_err(SignatureError::SelfTestNotPassed),
-            // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => Err(SignatureError::SelfTestNotPassed(STATUS.get())),
+            // `Failed`, or `NotRun` in a validated build with no start-up call yet.
+            Err(e) => Err(SignatureError::SelfTestNotPassed(e.status())),
         },
         SelfTestStatus::Failed => Err(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed)),
     }

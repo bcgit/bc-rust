@@ -9,10 +9,12 @@
 //! With `--cfg bouncycastle_fips_validated`, a module HMAC other than the published value in
 //! `expected_module_hmac.hex` fails the build.
 //!
-//! `expected_module_hmac.hex`, beside this file, is the one file compiled into this crate that
-//! no row hashes: the value depends on this crate's row. It is 128 hex digits, not Rust, and
-//! this script reads it as text, so nothing in it can run here or in the module. Every build
-//! reads it and fails if it is anything else; only a validated build compares the value.
+//! `expected_module_hmac.hex`, beside `bouncycastle-digest`'s `Cargo.toml`, is the one file
+//! compiled into the module that no row hashes: the value depends on every row. That crate
+//! compiles it in, since its gates wait for the comparison; this script reads it from the
+//! directory the crate hands over. It is 128 hex digits, not Rust, and this script reads it as
+//! text, so nothing in it can run here or in the module. Every build reads it and fails if it is
+//! anything else; only a validated build compares the value.
 //!
 //! The table also holds a row for each crate from crates.io inside the boundary (`getrandom` and
 //! what it brings), from its pinned name, version and registry checksum. No build script can see
@@ -34,7 +36,6 @@ use source_pin::{BoundaryCrate, CrateFeatures, Toolchain};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={}", source_pin::UNHASHED_MODULE_FILE);
     println!("cargo:rerun-if-changed=Cargo.toml");
 
     // The `=` requirements that fix the external crates' versions; see EXTERNAL_PINS.
@@ -48,6 +49,8 @@ fn main() {
 
     let mut crates = vec![BoundaryCrate { dep_links: None, manifest: own, files: own_files }];
     let mut crate_features: Vec<CrateFeatures> = Vec::new();
+    // Where the published module HMAC is: beside the manifest of the crate that compiles it in.
+    let mut published: Option<PathBuf> = None;
     for (var, dir) in std::env::vars_os() {
         let Some(var) = var.to_str() else { continue };
         let Some(links) = var.strip_prefix("DEP_").and_then(|v| v.strip_suffix("_SRC_DIR")) else {
@@ -63,6 +66,9 @@ fn main() {
             println!("cargo:rerun-if-changed={}", dir.join(watched).display());
         }
         let (manifest, files) = source_pin::read_crate(&dir).unwrap_or_else(|e| fail(&e));
+        if manifest.name == source_pin::UNHASHED_MODULE_FILE_CRATE {
+            published = Some(dir.join(source_pin::UNHASHED_MODULE_FILE));
+        }
         let features_var = format!("DEP_{links}_FEATURES");
         let features = std::env::var(&features_var).unwrap_or_else(|_| {
             fail(&format!(
@@ -79,12 +85,20 @@ fn main() {
     let module = source_pin::module_hmac(&table);
     // Cargo sets `CARGO_CFG_<NAME>` for every `--cfg` in RUSTFLAGS.
     println!("cargo:rerun-if-env-changed=CARGO_CFG_BOUNCYCASTLE_FIPS_VALIDATED");
-    let published = manifest_dir.join(source_pin::UNHASHED_MODULE_FILE);
-    let published = fs::read_to_string(&published)
+    // `build_table` has refused a boundary without that crate.
+    let published = published.unwrap_or_else(|| {
+        fail(&format!(
+            "`{}`, which holds {}, handed over no directory",
+            source_pin::UNHASHED_MODULE_FILE_CRATE,
+            source_pin::UNHASHED_MODULE_FILE
+        ))
+    });
+    println!("cargo:rerun-if-changed={}", published.display());
+    let text = fs::read_to_string(&published)
         .unwrap_or_else(|e| fail(&format!("{}: {e}", published.display())));
-    let published = source_pin::parse_expected(&published).unwrap_or_else(|e| fail(&e));
-    let expected = std::env::var_os("CARGO_CFG_BOUNCYCASTLE_FIPS_VALIDATED").map(|_| &published);
-    source_pin::check_expected(&module, expected).unwrap_or_else(|e| fail(&e));
+    let value = source_pin::parse_expected(&text).unwrap_or_else(|e| fail(&e));
+    let expected = std::env::var_os("CARGO_CFG_BOUNCYCASTLE_FIPS_VALIDATED").map(|_| &value);
+    source_pin::check_expected(&module, expected, &published).unwrap_or_else(|e| fail(&e));
 
     // In table order, which is bytewise by package name.
     crate_features.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));

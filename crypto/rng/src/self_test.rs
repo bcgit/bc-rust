@@ -231,11 +231,14 @@ pub(crate) fn require_passed() {
                 Ok(()) => return,
                 Err(status) => status,
             },
-            // `Failed`: the run failed, or the module entered the error state meanwhile.
-            Err(_) => STATUS.get(),
+            // `Failed`, or `NotRun` in a validated build with no start-up call yet.
+            Err(e) => e.status(),
         },
         SelfTestStatus::Failed => SelfTestStatus::Failed,
     };
+    if let Some(help) = bouncycastle_digest::integrity::start_up_help() {
+        panic!("Hash_DRBG cannot be used: {help}");
+    }
     panic!("Hash_DRBG cannot be used: its FIPS 140-3 self-test is {status:?}");
 }
 

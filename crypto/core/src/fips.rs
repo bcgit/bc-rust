@@ -4,8 +4,10 @@
 //! known-answer test and records the result; [`SelfTestStatus`] is what it records,
 //! [`SelfTestedAlgorithm`] names the algorithm, and [`SelfTestError`] is what a self-test reports.
 //! Each algorithm crate keeps its cell in a private `static`, so only that crate can record a
-//! pass for its algorithm. `bouncycastle-fips` runs the self-tests and documents the requirements
-//! they implement.
+//! pass for its algorithm. (The module integrity check of a validated build takes its table
+//! from its caller and compares it with a value of its own:
+//! `bouncycastle_digest::integrity::module_integrity_self_test` says why.) `bouncycastle-fips`
+//! runs the self-tests and documents the requirements they implement.
 //!
 //! The one piece of state kept here is the module error state ([`enter_error_state`],
 //! [`error_state`]): a failure of any self-test stops every service of the module, so every
@@ -19,8 +21,10 @@
 //! * A **service with no self-test of its own** (SM3, BLAKE2, a KDF over a hash from another
 //!   crate, ...) is gated module-wide: it is admitted unless the module is in the error state
 //!   ([`check_operational`], [`assert_service_operational`]), and, in a program built with
-//!   `--cfg bouncycastle_fips_integrity`, only once the software integrity test has passed.
-//!   This crate cannot see that test, so a constructor of such a service calls
+//!   `--cfg bouncycastle_fips_integrity`, only once the software integrity test has passed (and
+//!   with `--cfg bouncycastle_fips_validated` too, the module integrity check, which the
+//!   application's start-up call runs).
+//!   This crate cannot see those tests, so a constructor of such a service calls
 //!   `bouncycastle_digest::integrity::module_gate`, which makes both checks; the checks here
 //!   are for the steps of an object that already exists, which only the error state can stop.
 //!
@@ -48,6 +52,8 @@
 //!   periodic re-run, leaves the services available while it runs, but a second call to it waits
 //!   for the first: do not call it from a context that can pre-empt another one that calls it.
 
+#[cfg(bouncycastle_fips_validated)]
+use core::sync::atomic::AtomicBool;
 use core::sync::atomic::{AtomicU8, Ordering};
 
 #[cfg(not(target_has_atomic = "8"))]
@@ -101,7 +107,8 @@ impl SelfTestStatusCell {
         }
     }
 
-    /// A cell for `algorithm`'s pre-operational self-test (the software integrity test), holding
+    /// A cell for `algorithm`'s pre-operational self-test (the software integrity test, the
+    /// module integrity check), holding
     /// [`SelfTestStatus::NotRun`]. Every run of it reads [`SelfTestStatus::Running`], a re-run
     /// after a pass included, so a gate that admits only in [`SelfTestStatus::Passed`] and waits
     /// in `Running` ([`Self::wait`]) holds its services while the test is performed.
@@ -281,10 +288,13 @@ pub enum SelfTestedAlgorithm {
     /// `--cfg bouncycastle_fips_integrity`, before the first service of every algorithm.
     SoftwareIntegrity,
     /// The module integrity check of a validated build: the module HMAC over the embedded table
-    /// of the module's source HMACs against the published constant. Runs once, in
-    /// `bouncycastle_fips::power_on_self_tests()`, `pre_operational_self_tests()` or
-    /// `run_self_tests()`, whichever is called first, in a program built with
-    /// `--cfg bouncycastle_fips_validated`.
+    /// of the module's source HMACs against the published constant. A pre-operational self-test
+    /// rather than a CAST; it runs once, in `bouncycastle_fips::power_on_self_tests()`,
+    /// `pre_operational_self_tests()` or `run_self_tests()`, whichever is called first, in a
+    /// program built with `--cfg bouncycastle_fips_validated`. No gate runs it: until it has
+    /// passed, every gate of such a program refuses. The constant is compiled into
+    /// `bouncycastle-digest`, whose public `integrity::module_integrity_self_test` those calls
+    /// run over the module's table; over any other rows it fails.
     ModuleIntegrity,
     /// SHA-3 (FIPS 202), which covers every function on the one Keccak-p sponge: SHA3-224 to
     /// SHA3-512, SHAKE128 and SHAKE256, and the SP 800-185 functions (IG 10.3.A Resolution 3).
@@ -407,6 +417,19 @@ pub enum SelfTestError {
     NotPassed(SelfTestedAlgorithm, SelfTestStatus),
 }
 
+impl SelfTestError {
+    /// The status a gate refuses with after this error, never [`SelfTestStatus::Passed`]:
+    /// [`SelfTestStatus::Failed`] for a failed self-test, and otherwise the status in the error.
+    /// A gate takes it from here and not from the algorithm's own cell, which another thread may
+    /// have moved on since.
+    pub const fn status(self) -> SelfTestStatus {
+        match self {
+            Self::KnownAnswerMismatch(_) => SelfTestStatus::Failed,
+            Self::NotPassed(_, status) => status,
+        }
+    }
+}
+
 /// The module error state: `NO_ERROR`, or the index in [`SelfTestedAlgorithm::ALL`] of the
 /// algorithm whose failure entered it. Private, and written only by [`enter_error_state`], which
 /// never clears it.
@@ -493,6 +516,39 @@ pub fn check_operational() -> Result<(), SelfTestStatus> {
         Some(_) => Err(SelfTestStatus::Failed),
         None => Ok(()),
     }
+}
+
+/// Whether [`note_started`] has been called.
+#[cfg(bouncycastle_fips_validated)]
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Records that the module integrity check of a program built with
+/// `--cfg bouncycastle_fips_validated` has passed. `bouncycastle_digest::integrity`, which runs
+/// that check, calls it, and it is public for that crate alone. **It opens no gate**: every gate
+/// reads the check's own status there. Called before the check has passed, its one effect is
+/// that the provided `FromKeyMaterial::generate` draws from its RNG before the gate of the key
+/// it makes refuses. In any other build it does nothing.
+pub fn note_started() {
+    #[cfg(bouncycastle_fips_validated)]
+    STARTED.store(true, Ordering::Release);
+}
+
+/// [`check_operational`] for a constructor in this crate that draws from an RNG ahead of the
+/// gate of what it makes: in a program built with `--cfg bouncycastle_fips_validated` it also
+/// refuses until the start-up call has passed ([`note_started`]), so that nothing is drawn
+/// before it. It is no gate: what the constructor makes has its own.
+///
+/// # Errors
+/// [`SelfTestStatus::Failed`] if the module is in the error state, or [`SelfTestStatus::NotRun`]
+/// in a validated build with no start-up call yet, for the caller to wrap in its own error's
+/// `SelfTestNotPassed`.
+pub(crate) fn check_started() -> Result<(), SelfTestStatus> {
+    check_operational()?;
+    #[cfg(bouncycastle_fips_validated)]
+    if !STARTED.load(Ordering::Acquire) {
+        return Err(SelfTestStatus::NotRun);
+    }
+    Ok(())
 }
 
 // The error state stores a cause as its index, and a process can enter the error state only once,

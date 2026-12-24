@@ -454,17 +454,20 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding (the commands are in those tests' headers; each of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
   'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg` and `ecdsa`, that algorithm
-  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests`, and with `--cfg
-  bouncycastle_fips_validated`, `cargo test -p bouncycastle-fips`, after writing the module HMAC of the checkout,
+  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests`, and with both `--cfg
+  bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
+  `integrity_unwritten_slot_tests` and the program that its
+  `#[ignore]`d `validated_build_tests` build, install and run, after writing the module HMAC of the checkout,
   which `dev_scripts/fips_module_hmac.py --write-expected` computes and prints, over the job's copy of
-  `crypto/fips/expected_module_hmac.hex`: until a version is frozen, CI does not hold the checked-in value to
+  `crypto/digest/expected_module_hmac.hex`: until a version is frozen, CI does not hold the checked-in value to
   the sources. The same step first checks that the build fails with a wrong value in that file, and with the
   `cfg` given where the build script does not see it (`cargo rustc -- --cfg`). bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
   since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
   --all-features` on the `rust-version` of the root `Cargo.toml`, and again with `--cfg bouncycastle_fips_integrity`,
   then `cargo test -p bouncycastle-fips`, whose `two_consumers_tests` builds, installs and runs two programs with
   the integrity test under that compiler (rustc 1.88's `#[used]` does not reach the linker, so a static is kept by
-  what reads it).
+  what reads it), and `validated_build_tests -- --ignored` against the module HMAC of the checkout, written as the
+  build job writes it.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
   `BC_WYCHEPROOF_DIR`, and the stack wipe harness's list checked against the programs that built

@@ -204,19 +204,19 @@ pub(crate) fn sha512_passed() -> Result<(), SelfTestStatus> {
 enum Refusal {
     /// The family's self-test is in this status, never `Passed`.
     SelfTest(SelfTestStatus),
-    /// The software integrity test has not passed.
+    /// The software integrity test, or a validated build's module integrity check, has not passed.
     #[cfg(bouncycastle_fips_integrity)]
     Integrity(SelfTestError),
 }
 
 impl Refusal {
-    /// The status a `Result`-returning caller reports: the self-test's, or `Failed` for the
-    /// integrity test, which can refuse only once it has failed.
+    /// The status a `Result`-returning caller reports: the self-test's, or the one the
+    /// integrity test refused with.
     fn status(self) -> SelfTestStatus {
         match self {
             Self::SelfTest(status) => status,
             #[cfg(bouncycastle_fips_integrity)]
-            Self::Integrity(_) => SelfTestStatus::Failed,
+            Self::Integrity(e) => e.status(),
         }
     }
 }
@@ -226,6 +226,11 @@ fn require_passed(cell: &SelfTestStatusCell, self_test: fn() -> Result<(), SelfT
     match passed(cell, self_test) {
         Ok(()) => {}
         Err(Refusal::SelfTest(status)) => crate::fips_gate::refuse("SHA-2", status),
+        // Nothing has failed: a validated build is waiting for its start-up call.
+        #[cfg(bouncycastle_fips_integrity)]
+        Err(Refusal::Integrity(e)) if e.status() != SelfTestStatus::Failed => {
+            crate::fips_gate::refuse("SHA-2", e.status())
+        }
         #[cfg(bouncycastle_fips_integrity)]
         Err(Refusal::Integrity(e)) => {
             panic!("SHA-2 cannot be used ({e:?}): {}", crate::integrity::FAILURE_HELP)

@@ -20,7 +20,8 @@ impl HashGateToken {
 
 /// The panic of a gate whose caller returns no `Result`: `family` cannot be used, because its
 /// self-test is in `status` or, when that is the cause, because the module is in the error state,
-/// naming the algorithm whose failure entered it.
+/// naming the algorithm whose failure entered it, or because a validated build has had no start-up
+/// call ([`crate::integrity::start_up_help`]).
 ///
 /// # Panics
 /// Always.
@@ -32,6 +33,9 @@ pub(crate) fn refuse(family: &str, status: SelfTestStatus) -> ! {
              self-test failed",
             cause.name()
         ),
-        None => panic!("{family} cannot be used: its FIPS 140-3 self-test is {status:?}"),
+        None => match crate::integrity::start_up_help() {
+            Some(help) => panic!("{family} cannot be used: {help}"),
+            None => panic!("{family} cannot be used: its FIPS 140-3 self-test is {status:?}"),
+        },
     }
 }

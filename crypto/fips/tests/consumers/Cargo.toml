@@ -1,9 +1,10 @@
 # The two programs `tests/two_consumers_tests.rs` builds with `--cfg bouncycastle_fips_integrity`,
 # installs and runs: one that uses AES only and never powers on, and one that powers on and uses
-# every family crate of the module. A workspace of its own, so that the test can build it with the
+# every family crate of the module; and `validated`, which `tests/validated_build_tests.rs` builds
+# with `--cfg bouncycastle_fips_validated` too. A workspace of its own, so that the test can build it with the
 # `cfg` into a target directory of its own; each member is built on its own (`-p`).
 [workspace]
-members = ["aes-only", "everything"]
+members = ["aes-only", "everything", "validated"]
 resolver = "3"
 
 # The root manifest's release profile.
