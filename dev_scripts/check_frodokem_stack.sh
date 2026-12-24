@@ -408,6 +408,10 @@ echo "control: $changed wipe size constants set to zero in all"
 SECONDS=0
 build "$scratch/control"
 build "$scratch/shipped"
+# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+# list_stack_wipe_instances.py.
+python3 -I "$scratch/shipped/dev_scripts/list_stack_wipe_instances.py" --check --skip-legacy \
+    "$scratch/shipped/target/release"
 echo "time: the two builds took $SECONDS s"
 SECONDS=0
 

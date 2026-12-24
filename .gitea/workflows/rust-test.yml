@@ -122,6 +122,11 @@ jobs:
       - name: Run tests
         run: cargo test --all
 
+      # dev_scripts/check_stack_wipe.sh (stack-wipe.yml) checks the stack wipe at every size in its
+      # harness's list: an instance the programs just built hold and the list lacks fails here.
+      - name: Check the stack wipe's harness lists every instance the tests hold
+        run: python3 -I dev_scripts/list_stack_wipe_instances.py --check target/debug
+
       # FrodoKEM's known-answer suites run three cases of each file in the debug build above
       # (crypto/pqc/tests/common: kat_cases_run) and all 100 here, in the optimised build the
       # stack wipes are sized for.

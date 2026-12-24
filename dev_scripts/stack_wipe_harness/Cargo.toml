@@ -1,0 +1,18 @@
+# bouncycastle_utils::stack_wipe itself, run over a painted stack at sizes from none to the largest
+# the workspace uses, for `../check_stack_wipe.sh`. Its own workspace, so the root
+# `cargo build --workspace` never builds it.
+[package]
+name = "stack_wipe_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-utils = { path = "../../crypto/utils" }
+
+# The root workspace's release profile: the wipes are sized for the frames it lays out.
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[workspace]

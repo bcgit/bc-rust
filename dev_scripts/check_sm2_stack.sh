@@ -40,4 +40,7 @@ cd "$(dirname "$0")/sm2_stack_harness"
 # Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
 rm -rf target
 cargo build --release --target-dir target
+# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+# list_stack_wipe_instances.py.
+python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
 target/release/sm2_stack_harness

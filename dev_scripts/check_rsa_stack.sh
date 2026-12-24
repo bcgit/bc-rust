@@ -30,6 +30,9 @@ status=0
 
 rm -rf target
 cargo build --release
+# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+# list_stack_wipe_instances.py.
+python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
 for size in $SIZES; do
     echo "RSA-$size"
     target/release/rsa_stack_harness "$size" || status=1

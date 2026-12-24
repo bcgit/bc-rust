@@ -1,6 +1,6 @@
 //! The one word below a stack wipe's array that a stack check excepts from its zero criterion, on
-//! x86-64 only, and the rule that decides it, defined once here. `frodokem_stack_harness`
-//! includes this file as its `slot` module.
+//! x86-64 only, and the rule that decides it, defined once here. `frodokem_stack_harness` and
+//! `stack_wipe_harness`, which checks the wipe itself, include this file as their `slot` module.
 //!
 //! `wipe_frame` in `bouncycastle_utils::stack_wipe` zeroes its array through calls (`memset`,
 //! `memcpy`), all made at one stack pointer, at or 8 bytes below the array's lowest byte; each

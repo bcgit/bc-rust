@@ -433,7 +433,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
 
 ## CI
 
-Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
+Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
 
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
@@ -467,7 +467,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   what reads it).
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
-  `BC_WYCHEPROOF_DIR`; then `cargo test --profile mutants -p bouncycastle-pqc`, the optimised run:
+  `BC_WYCHEPROOF_DIR`, and the stack wipe harness's list checked against the programs that built
+  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, the optimised run:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
   `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key
@@ -630,6 +631,24 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `tls/src/server.rs`,
   `SESSION_STACK_WORDS` in `tls/src/resumption.rs` and `WITH_PSK_STACK_WORDS` in
   `tls/src/hazmat/key_schedule.rs`.
+- `stack-wipe.yml`: `dev_scripts/check_stack_wipe.sh`, on an x86-64 and an arm64 runner, each
+  under the root `Cargo.toml`'s `rust-version` as well as stable (the word it found left below a
+  frame of whole pages was left by rustc 1.88 and 1.100 and not by nightly), over
+  `dev_scripts/stack_wipe_harness`, which checks `bouncycastle_utils::stack_wipe` itself: for
+  each instance (no size, one word, the sizes around a 4 KiB page, a sweep across 16-byte
+  multiples, and the instances in its list) it paints the stack, writes a marker below
+  the caller's stack pointer under the wipe's guard, and checks that the zeros run unbroken from
+  the caller's stack pointer past the size, that no word of the marker is left, and that below the
+  zeros lies the paint or, on x86-64, the one return-address word `dev_scripts/stack_wipe_slot.rs`
+  allows. The list is the harness's `src/instances.rs`, which
+  `dev_scripts/list_stack_wipe_instances.py` writes from the symbols of built programs, each
+  instance with a row of `u64` as long as a type the harness cannot name: the workspace's test
+  programs and CLIs and the stack harnesses under `dev_scripts/` (its header has the builds). An
+  instance only another program holds is not in it. `--check` fails on an instance the programs
+  it is given hold and the list lacks: `rust-test.yml` runs it over what `cargo test --all`
+  built, and each `check_*_stack.sh` over the harness it built, where the symbols name their
+  instances (under rustc 1.88 they do not, and the script says it did not check). A caller that
+  adds a wipe size writes the list again.
 - `publish_doc_benches_to_ghpages.yaml`: builds rustdoc and runs `quality_stats.sh`; on `main` it also
   publishes docs and code stats to GitHub Pages (`https://bcgit.github.io/bc-rust/`). Its bench step is
   commented out because the benches are too slow on the hosted runner, so benchmark figures come from a
@@ -640,7 +659,7 @@ reach go is the target's. That is why the SM2, ECDSA, symmetric, TLS and ML-KEM 
 well, and why a target they do not run on is not covered by them. The wipe itself
 (`bouncycastle_utils::stack_wipe`) writes every byte from its caller's stack pointer down to the
 depth asked for and `MARGIN_WORDS` (256 bytes) past it, so a wipe size is measured and stated
-without the margin (re-measure with `MARGIN_WORDS` at 0 in a scratch copy); checked on x86-64, aarch64, thumbv6m and riscv32i: one frame holds an array of
+without the margin (re-measure with `MARGIN_WORDS` at 0 in a scratch copy, in which the frames a word longer are the sizes that are themselves multiples of 4096 bytes, so that such a size passes at 8 bytes over); checked on x86-64, aarch64, thumbv6m and riscv32i: one frame holds an array of
 that size (a word longer where that is a multiple of 4096 bytes: see `wipe_frame`), and a leaf that saves no callee-saved register then writes the 128 bytes directly
 below the caller, where that frame keeps its return address, saved registers and padding. That
 holds while the leaf stays one and the first frame keeps under 128 bytes above its array (at
@@ -666,12 +685,12 @@ result slot a by-value refusal hands back for the key and the other secrets it w
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
 `cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
 
-The gitea origin has its own copies of the sixteen pull-request checks under `.gitea/workflows/`
+The gitea origin has its own copies of the seventeen pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml`, `symmetric-stack.yml`,
-`tls-stack.yml` and `mlkem-stack.yml` run on
-x86-64 only, there being no arm64 runner (`tls-stack.yml` and `mlkem-stack.yml` under both toolchains there too); and the test job takes its vectors from the runner's read-only
+`tls-stack.yml`, `mlkem-stack.yml` and `stack-wipe.yml` run on
+x86-64 only, there being no arm64 runner (`tls-stack.yml`, `mlkem-stack.yml` and `stack-wipe.yml` under both toolchains there too); and the test job takes its vectors from the runner's read-only
 `/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
 both the same way, each naming them by the two variables. The test job builds no OpenSSL, and
 fails before the tests unless `BC_OPENSSL` in the runner's environment, or `openssl` on its path,

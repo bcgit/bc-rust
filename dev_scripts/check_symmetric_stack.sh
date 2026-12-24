@@ -73,8 +73,12 @@ rm -rf target
 status=0
 echo "== without the fips feature =="
 cargo build --release --target-dir target
+# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+# list_stack_wipe_instances.py.
+python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
 target/release/symmetric_stack_harness || status=1
 echo "== with the fips feature =="
 cargo build --release --features fips --target-dir target
+python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
 target/release/symmetric_stack_harness || status=1
 exit "$status"

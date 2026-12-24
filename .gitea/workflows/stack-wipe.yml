@@ -1,0 +1,46 @@
+name: Stack Wipe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stack-wipe-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stack-wipe:
+    name: stack-wipe (${{ matrix.toolchain }})
+    # Each compiler lays the wipe's frame out differently.
+    # x86-64 only: GitHub's copy also runs on an arm64 runner, which this platform does not offer.
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [msrv, stable]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # The minimum is read from `rust-version` in the root Cargo.toml, not written here a second
+      # time.
+      - name: Install Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          if [ "${{ matrix.toolchain }}" = msrv ]; then
+            toolchain=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+            test -n "$toolchain"
+          else
+            toolchain=stable
+          fi
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup default "$toolchain"
+
+      - name: Check stack_wipe writes the region its size names
+        run: ./dev_scripts/check_stack_wipe.sh
