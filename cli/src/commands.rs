@@ -16,7 +16,6 @@ use crate::ed448_cmd::{Ed448Action, Ed448Variant};
 #[cfg(not(bc_approved_only))]
 use crate::ed25519_cmd::{Ed25519Action, Ed25519Variant};
 use crate::error::CliError;
-#[cfg(not(bc_approved_only))]
 use crate::helpers::PreHashAlg;
 use crate::helpers::block_mode_helpers::CipherDirection;
 #[cfg(not(bc_approved_only))]
@@ -27,7 +26,6 @@ use crate::kbkdf_cmd::{
     CounterPositionArg, IterationCounterPositionArg, KbkdfKmac, KbkdfPrf, KdfInputs,
 };
 use crate::mac_cmd::HMACVariant;
-#[cfg(not(bc_approved_only))]
 use crate::mldsa_cmd::MLDSAAction;
 #[cfg(not(bc_approved_only))]
 use crate::mldsa_composite_cmd::{CompositeAction, CompositeAlg};
@@ -42,7 +40,6 @@ use crate::rsa_oaep_cmd::{OaepArgs, RSAOAEPAction, RSAOAEPHash};
 use crate::rsasve_cmd::RSASVEAction;
 use crate::sha2_cmd::SHA2Variant;
 use crate::sha3_cmd::{SHA3Variant, Strength};
-#[cfg(not(bc_approved_only))]
 use crate::slhdsa_cmd::SLHDSAAction;
 #[cfg(not(bc_approved_only))]
 use crate::sm2_cmd::SM2Action;
@@ -70,6 +67,17 @@ use bouncycastle::symmetric::sm4::hazmat::SM4Internal;
 #[cfg(not(bc_approved_only))]
 use bouncycastle::symmetric::tss1::{Poly011B, Poly011D};
 use clap::Subcommand;
+
+/// `--hash` of the `hash-mldsa*` subcommands as the approved-mode CLI describes it, which has no
+/// `--allow-weak-hash` to name.
+#[cfg(bc_approved_only)]
+const HASH_MLDSA_PRE_HASH_HELP: &str = "The pre-hash (FIPS 204 Section 5.4); it must be at least \
+    as strong as the parameter set, so sha256 and shake128 fit hash-mldsa44 only";
+/// The same of the `hash-slhdsa-*` subcommands.
+#[cfg(bc_approved_only)]
+const HASH_SLHDSA_PRE_HASH_HELP: &str = "The pre-hash. FIPS 205 Section 10.2 requires it to be at \
+    least as strong as the parameter set, and Section 10.2.2 limits sha256 and shake128 to the \
+    128-bit (category 1) sets, so a weaker one is refused";
 
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 #[derive(Subcommand)]
@@ -2564,7 +2572,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashML-DSA-44 signature algorithm, with the hash given by --hash (SHA-512 by default).
     HashMLDSA44 {
         action: MLDSAAction,
@@ -2572,9 +2579,14 @@ pub(crate) enum Subcommands {
         #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash (FIPS 204 Section 5.4); it must be at least as strong as the parameter
         /// set, so sha256 and shake128 fit hash-mldsa44 only, unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_MLDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2611,7 +2623,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashML-DSA-65 signature algorithm, with the hash given by --hash (SHA-512 by default).
     HashMLDSA65 {
         action: MLDSAAction,
@@ -2619,9 +2630,14 @@ pub(crate) enum Subcommands {
         #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash (FIPS 204 Section 5.4); it must be at least as strong as the parameter
         /// set, so sha256 and shake128 fit hash-mldsa44 only, unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_MLDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2658,7 +2674,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashML-DSA-87 signature algorithm, with the hash given by --hash (SHA-512 by default).
     HashMLDSA87 {
         action: MLDSAAction,
@@ -2666,9 +2681,14 @@ pub(crate) enum Subcommands {
         #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash (FIPS 204 Section 5.4); it must be at least as strong as the parameter
         /// set, so sha256 and shake128 fit hash-mldsa44 only, unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_MLDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2705,7 +2725,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHA2-128s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHA-256 by default). It streams the message.
     HashSLHDSA_SHA2_128s {
@@ -2715,9 +2734,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2751,7 +2775,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHA2-128f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHA-256 by default). It streams the message.
     HashSLHDSA_SHA2_128f {
@@ -2761,9 +2784,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2797,7 +2825,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHA2-192s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHA-512 by default). It streams the message.
     HashSLHDSA_SHA2_192s {
@@ -2807,9 +2834,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2843,7 +2875,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHA2-192f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHA-512 by default). It streams the message.
     HashSLHDSA_SHA2_192f {
@@ -2853,9 +2884,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2889,7 +2925,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHA2-256s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHA-512 by default). It streams the message.
     HashSLHDSA_SHA2_256s {
@@ -2899,9 +2934,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2935,7 +2975,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHA2-256f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHA-512 by default). It streams the message.
     HashSLHDSA_SHA2_256f {
@@ -2945,9 +2984,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -2981,7 +3025,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHAKE-128s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHAKE128 by default). It streams the message.
     HashSLHDSA_SHAKE_128s {
@@ -2991,9 +3034,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -3027,7 +3075,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHAKE-128f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHAKE128 by default). It streams the message.
     HashSLHDSA_SHAKE_128f {
@@ -3037,9 +3084,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -3073,7 +3125,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHAKE-192s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHAKE256 by default). It streams the message.
     HashSLHDSA_SHAKE_192s {
@@ -3083,9 +3134,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -3119,7 +3175,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHAKE-192f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHAKE256 by default). It streams the message.
     HashSLHDSA_SHAKE_192f {
@@ -3129,9 +3184,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -3165,7 +3225,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHAKE-256s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHAKE256 by default). It streams the message.
     HashSLHDSA_SHAKE_256s {
@@ -3175,9 +3234,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -3211,7 +3275,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The HashSLH-DSA-SHAKE-256f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
     /// by --hash (SHAKE256 by default). It streams the message.
     HashSLHDSA_SHAKE_256f {
@@ -3221,9 +3284,14 @@ pub(crate) enum Subcommands {
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        // The approved-mode CLI has no --allow-weak-hash to name.
+        #[cfg_attr(bc_approved_only, arg(help = HASH_SLHDSA_PRE_HASH_HELP))]
         hash: PreHashAlg,
 
-        #[arg(long)]
+        // A pre-hash weaker than the parameter set is not an approved service, so in the
+        // approved-mode CLI this is no argument, and always false.
+        #[cfg_attr(not(bc_approved_only), arg(long))]
+        #[cfg_attr(bc_approved_only, arg(skip))]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
         /// lowers the signature's strength to the hash's; it is for interoperability and
         /// validation testing.
@@ -4622,7 +4690,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The ML-DSA-44 signature algorithm.
     MLDSA44 {
         action: MLDSAAction,
@@ -4658,7 +4725,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The ML-DSA-65 signature algorithm.
     MLDSA65 {
         action: MLDSAAction,
@@ -4694,7 +4760,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The ML-DSA-87 signature algorithm.
     MLDSA87 {
         action: MLDSAAction,
@@ -4762,7 +4827,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHA2-128s signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHA2_128s {
@@ -4796,7 +4860,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHA2-128f signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHA2_128f {
@@ -4830,7 +4893,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHA2-192s signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHA2_192s {
@@ -4864,7 +4926,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHA2-192f signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHA2_192f {
@@ -4898,7 +4959,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHA2-256s signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHA2_256s {
@@ -4932,7 +4992,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHA2-256f signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHA2_256f {
@@ -4966,7 +5025,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHAKE-128s signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHAKE_128s {
@@ -5000,7 +5058,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHAKE-128f signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHAKE_128f {
@@ -5034,7 +5091,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHAKE-192s signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHAKE_192s {
@@ -5068,7 +5124,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHAKE-192f signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHAKE_192f {
@@ -5102,7 +5157,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHAKE-256s signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHAKE_256s {
@@ -5136,7 +5190,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The SLH-DSA-SHAKE-256f signature algorithm (FIPS 205). It reads the whole message before it
     /// signs or verifies.
     SLHDSA_SHAKE_256f {
@@ -5730,7 +5783,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The ML-KEM-512 key encapsulation algorithm.
     MLKEM512 {
         action: mlkem_cmd::MLKEMAction,
@@ -5752,7 +5804,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The ML-KEM-768 key encapsulation algorithm.
     MLKEM768 {
         action: mlkem_cmd::MLKEMAction,
@@ -5774,7 +5825,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// The ML-KEM-1024 key encapsulation algorithm.
     MLKEM1024 {
         action: mlkem_cmd::MLKEMAction,
@@ -5796,7 +5846,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// ML-KEM-512 with the shared secret derived through HKDF-SHA256 (MLKEM512-HKDF-SHA256):
     /// encaps and decaps with mlkem512 keys, the output being
     /// HKDF-SHA256(salt, K, info) over the ML-KEM secret K, one hash output long. Keys are made
@@ -5840,7 +5889,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// ML-KEM-768 with the shared secret derived through HKDF-SHA512 (MLKEM768-HKDF-SHA512):
     /// encaps and decaps with mlkem768 keys, the output being
     /// HKDF-SHA512(salt, K, info) over the ML-KEM secret K, one hash output long. Keys are made
@@ -5884,7 +5932,6 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// ML-KEM-1024 with the shared secret derived through HKDF-SHA512 (MLKEM1024-HKDF-SHA512):
     /// encaps and decaps with mlkem1024 keys, the output being
     /// HKDF-SHA512(salt, K, info) over the ML-KEM secret K, one hash output long. Keys are made
@@ -10182,7 +10229,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
         Some(Subcommands::BLAKE3_DeriveKey { context, length, x }) => {
             blake3_cmd::blake3_derive_key_cmd(context, *length, *x)?
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashMLDSA44 {
             action,
             hash,
@@ -10207,7 +10253,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashMLDSA65 {
             action,
             hash,
@@ -10232,7 +10277,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashMLDSA87 {
             action,
             hash,
@@ -10257,7 +10301,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHA2_128s {
             action,
             hash,
@@ -10280,7 +10323,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHA2_128f {
             action,
             hash,
@@ -10303,7 +10345,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHA2_192s {
             action,
             hash,
@@ -10326,7 +10367,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHA2_192f {
             action,
             hash,
@@ -10349,7 +10389,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHA2_256s {
             action,
             hash,
@@ -10372,7 +10411,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHA2_256f {
             action,
             hash,
@@ -10395,7 +10433,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHAKE_128s {
             action,
             hash,
@@ -10418,7 +10455,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHAKE_128f {
             action,
             hash,
@@ -10441,7 +10477,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHAKE_192s {
             action,
             hash,
@@ -10464,7 +10499,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHAKE_192f {
             action,
             hash,
@@ -10487,7 +10521,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHAKE_256s {
             action,
             hash,
@@ -10510,7 +10543,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::HashSLHDSA_SHAKE_256f {
             action,
             hash,
@@ -11011,7 +11043,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
             let s = sha3_cmd::load_customization(customization, customization_hex)?;
             mac_cmd::kmac_cmd(Strength::Bits256, *length, &s, key, key_file, verify, *x)?
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLDSA44 {
             action,
             ctxfile,
@@ -11034,7 +11065,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLDSA65 {
             action,
             ctxfile,
@@ -11057,7 +11087,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLDSA87 {
             action,
             ctxfile,
@@ -11086,7 +11115,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 mldsa_composite_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
             mldsa_composite_cmd::composite_cmd(*alg, action, &files, *x)?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHA2_128s {
             action,
             ctxfile,
@@ -11107,7 +11135,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHA2_128f {
             action,
             ctxfile,
@@ -11128,7 +11155,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHA2_192s {
             action,
             ctxfile,
@@ -11149,7 +11175,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHA2_192f {
             action,
             ctxfile,
@@ -11170,7 +11195,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHA2_256s {
             action,
             ctxfile,
@@ -11191,7 +11215,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHA2_256f {
             action,
             ctxfile,
@@ -11212,7 +11235,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHAKE_128s {
             action,
             ctxfile,
@@ -11233,7 +11255,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHAKE_128f {
             action,
             ctxfile,
@@ -11254,7 +11275,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHAKE_192s {
             action,
             ctxfile,
@@ -11275,7 +11295,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHAKE_192f {
             action,
             ctxfile,
@@ -11296,7 +11315,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHAKE_256s {
             action,
             ctxfile,
@@ -11317,7 +11335,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::SLHDSA_SHAKE_256f {
             action,
             ctxfile,
@@ -11424,19 +11441,15 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
         Some(Subcommands::TDES2_TKW { action, key, key_file, x }) => {
             tdes_tkw_cmd::tdes2_tkw_cmd(action, key, key_file, *x)?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLKEM512 { action, skfile, pkfile, ctfile, x }) => {
             mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM512_SET, action, skfile, pkfile, ctfile, *x)?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLKEM768 { action, skfile, pkfile, ctfile, x }) => {
             mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM768_SET, action, skfile, pkfile, ctfile, *x)?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLKEM1024 { action, skfile, pkfile, ctfile, x }) => {
             mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM1024_SET, action, skfile, pkfile, ctfile, *x)?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLKEM512_HKDF_SHA256 {
             action,
             skfile,
@@ -11469,7 +11482,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLKEM768_HKDF_SHA512 {
             action,
             skfile,
@@ -11502,7 +11514,6 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
                 *x,
             )?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::MLKEM1024_HKDF_SHA512 {
             action,
             skfile,

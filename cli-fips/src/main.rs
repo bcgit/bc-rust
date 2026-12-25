@@ -67,6 +67,10 @@ mod kdf_cmd;
 mod kw_cmd;
 #[path = "../../cli/src/mac_cmd.rs"]
 mod mac_cmd;
+#[path = "../../cli/src/mldsa_cmd.rs"]
+mod mldsa_cmd;
+#[path = "../../cli/src/mlkem_cmd.rs"]
+mod mlkem_cmd;
 #[path = "../../cli/src/ofb_cmd.rs"]
 mod ofb_cmd;
 #[path = "../../cli/src/rng_cmd.rs"]
@@ -75,6 +79,8 @@ mod rng_cmd;
 mod sha2_cmd;
 #[path = "../../cli/src/sha3_cmd.rs"]
 mod sha3_cmd;
+#[path = "../../cli/src/slhdsa_cmd.rs"]
+mod slhdsa_cmd;
 #[path = "../../cli/src/xts_cmd.rs"]
 mod xts_cmd;
 
@@ -407,6 +413,45 @@ mod tests {
     const ECCDH: &[&str] =
         &["<action>=keygen|pk-from-sk|check-consistency|agree", "--skfile=*", "--pkfile=*", "-x"];
     const RNG: &[&str] = &["-l,--len=0..=4294967295", "--hash=sha256|sha512", "-x"];
+    const MLKEM: &[&str] = &[
+        "<action>=keygen|keygen-from-seed|pk-from-sk|check-consistency|encaps|decaps",
+        "--skfile=*",
+        "--pkfile=*",
+        "--ctfile=*",
+        "-x",
+    ];
+    const MLKEM_HKDF: &[&str] = &[
+        "<action>=encaps|decaps",
+        "--skfile=*",
+        "--pkfile=*",
+        "--ctfile=*",
+        "--salt=*",
+        "-s,--salt-file=*",
+        "--additional-input=*",
+        "-a,--additional-input-file=*",
+        "-x",
+    ];
+    const MLDSA_ACTION: &str = "<action>=keygen|keygen-from-seed|pk-from-sk|check-consistency|\
+                                sign|verify|compute-mu|sign-mu|verify-mu";
+    const SLHDSA_ACTION: &str = "<action>=keygen|pk-from-sk|check-consistency|sign|verify";
+    // No `--allow-weak-hash`, and no hash but these four.
+    const PRE_HASH: &str = "--hash=sha256|sha512|shake128|shake256";
+    const MLDSA: &[&str] = &[
+        MLDSA_ACTION, "--ctxfile=*", "--skfile=*", "--pkfile=*", "--sigfile=*", "--mufile=*",
+        "--deterministic", "-x",
+    ];
+    const HASH_MLDSA: &[&str] = &[
+        MLDSA_ACTION, PRE_HASH, "--ctxfile=*", "--skfile=*", "--pkfile=*", "--sigfile=*",
+        "--mufile=*", "--deterministic", "-x",
+    ];
+    const SLHDSA: &[&str] = &[
+        SLHDSA_ACTION, "--ctxfile=*", "--skfile=*", "--pkfile=*", "--sigfile=*", "--deterministic",
+        "-x",
+    ];
+    const HASH_SLHDSA: &[&str] = &[
+        SLHDSA_ACTION, PRE_HASH, "--ctxfile=*", "--skfile=*", "--pkfile=*", "--sigfile=*",
+        "--deterministic", "-x",
+    ];
 
     /// Every subcommand the approved CLI offers, by `walk`'s key, with its arguments: the
     /// reviewed allow-list. A subcommand, an alias, an argument or a value added to `cli/src`
@@ -487,6 +532,21 @@ mod tests {
         ("ecdsa-secp256k1", ECDSA),
         ("fips-info", NONE),
         ("fips-self-test", NONE),
+        ("hash-mldsa44", HASH_MLDSA),
+        ("hash-mldsa65", HASH_MLDSA),
+        ("hash-mldsa87", HASH_MLDSA),
+        ("hash-slhdsa-sha2-128f", HASH_SLHDSA),
+        ("hash-slhdsa-sha2-128s", HASH_SLHDSA),
+        ("hash-slhdsa-sha2-192f", HASH_SLHDSA),
+        ("hash-slhdsa-sha2-192s", HASH_SLHDSA),
+        ("hash-slhdsa-sha2-256f", HASH_SLHDSA),
+        ("hash-slhdsa-sha2-256s", HASH_SLHDSA),
+        ("hash-slhdsa-shake-128f", HASH_SLHDSA),
+        ("hash-slhdsa-shake-128s", HASH_SLHDSA),
+        ("hash-slhdsa-shake-192f", HASH_SLHDSA),
+        ("hash-slhdsa-shake-192s", HASH_SLHDSA),
+        ("hash-slhdsa-shake-256f", HASH_SLHDSA),
+        ("hash-slhdsa-shake-256s", HASH_SLHDSA),
         ("hkdf-sha256", HKDF),
         ("hkdf-sha384", HKDF),
         ("hkdf-sha512", HKDF),
@@ -504,6 +564,15 @@ mod tests {
         ("kmac256", KMAC),
         ("kmacxof128", KMAC_XOF),
         ("kmacxof256", KMAC_XOF),
+        ("mldsa44", MLDSA),
+        ("mldsa65", MLDSA),
+        ("mldsa87", MLDSA),
+        ("mlkem1024", MLKEM),
+        ("mlkem1024-hkdf-sha512", MLKEM_HKDF),
+        ("mlkem512", MLKEM),
+        ("mlkem512-hkdf-sha256", MLKEM_HKDF),
+        ("mlkem768", MLKEM),
+        ("mlkem768-hkdf-sha512", MLKEM_HKDF),
         ("parallelhash128", PARALLELHASH),
         ("parallelhash256", PARALLELHASH),
         ("parallelhashxof128", PARALLELHASH),
@@ -521,6 +590,18 @@ mod tests {
         ("sha512-256", HASH),
         ("shake128", XOF),
         ("shake256", XOF),
+        ("slhdsa-sha2-128f", SLHDSA),
+        ("slhdsa-sha2-128s", SLHDSA),
+        ("slhdsa-sha2-192f", SLHDSA),
+        ("slhdsa-sha2-192s", SLHDSA),
+        ("slhdsa-sha2-256f", SLHDSA),
+        ("slhdsa-sha2-256s", SLHDSA),
+        ("slhdsa-shake-128f", SLHDSA),
+        ("slhdsa-shake-128s", SLHDSA),
+        ("slhdsa-shake-192f", SLHDSA),
+        ("slhdsa-shake-192s", SLHDSA),
+        ("slhdsa-shake-256f", SLHDSA),
+        ("slhdsa-shake-256s", SLHDSA),
         ("tuplehash128", TUPLEHASH),
         ("tuplehash256", TUPLEHASH),
         ("tuplehashxof128", TUPLEHASH),

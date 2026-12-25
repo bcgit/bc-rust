@@ -4,22 +4,30 @@
 //!
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
-//! refusal.
+//! refusal. For `AnyStrength` and FrodoKEM that is the `compile_fail` doctests of
+//! `ApprovedSignature` and `ApprovedKEM`.
 
 use std::any::TypeId;
 use std::fmt::Debug;
 
-use bouncycastle_core::errors::{KeyAgreementError, RNGError, SignatureError};
-use bouncycastle_core::key_material::{KeyMaterial0, KeyMaterial256, KeyMaterial512, KeyType};
+use bouncycastle_core::errors::{KEMError, KeyAgreementError, RNGError, SignatureError};
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
+use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
+use bouncycastle_core::key_material::{
+    KeyMaterial0, KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
+};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey, SigningKey};
 use bouncycastle_core::traits::{CollisionResistantHash, KeyPairGenerator, SignatureSigner};
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
+use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
 use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521};
 use bouncycastle_fips::approved::*;
+use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 use bouncycastle_rng::SP800_90A_DRBG;
 use bouncycastle_rng::hazmat::NewUninitialized;
 
@@ -157,6 +165,216 @@ fn the_drbg_strength_check_still_applies() {
 
     <ECCDHPrivateKey<P256>>::generate_approved(&mut d).unwrap();
     assert!(insufficient(<ECCDHPrivateKey<P384>>::generate_approved(&mut d)));
+}
+
+/// One ML-KEM key type through the facade against the same calls made directly on
+/// `bouncycastle-pqc`: the same key pair, ciphertext and shared secret, which the private key
+/// decapsulates.
+fn mlkem_same_as_direct<SK, const CT_LEN: usize>()
+where
+    SK: ApprovedMLKEMKey + DecapsulatingKey<(), CT_LEN, 32> + PartialEq + Debug,
+    SK::PublicKey: EncapsulatingKey<(), CT_LEN, 32> + PartialEq + Debug,
+    <SK::PublicKey as EncapsulatingKey<(), CT_LEN, 32>>::Algorithm: ApprovedKEM,
+{
+    let mut facade = drbg_sha512(4);
+    let mut direct = drbg_sha512(4);
+    let (pk, sk) = SK::generate_approved(&mut facade).unwrap();
+    let (direct_pk, direct_sk) = SK::generate(&mut direct).unwrap();
+    assert_eq!(pk, direct_pk);
+    assert_eq!(sk, direct_sk);
+
+    let (ct, ss) = mlkem_encaps(&pk, (), &mut facade).unwrap();
+    let (direct_ct, direct_ss) = pk.encaps(&mut direct, ()).unwrap();
+    assert_eq!(ct, direct_ct);
+    assert_eq!(ss.ref_to_bytes(), direct_ss.ref_to_bytes());
+    assert_eq!(sk.decaps(&ct, ()).unwrap().ref_to_bytes(), ss.ref_to_bytes());
+
+    let mut ct_out = [0xffu8; CT_LEN];
+    let mut ss_out = KeyMaterial256::new();
+    assert_eq!(mlkem_encaps_out(&pk, (), &mut facade, &mut ct_out, &mut ss_out).unwrap(), CT_LEN);
+    let (direct_ct, direct_ss) = pk.encaps(&mut direct, ()).unwrap();
+    assert_eq!(ct_out, direct_ct);
+    assert_eq!(ss_out.ref_to_bytes(), direct_ss.ref_to_bytes());
+    // The randomness is drawn afresh each time.
+    assert_ne!(ct, ct_out);
+}
+
+#[test]
+fn mlkem_wrappers_match_bouncycastle_pqc() {
+    mlkem_same_as_direct::<mlkem::MLKEM512PrivateKey, 768>();
+    mlkem_same_as_direct::<mlkem::MLKEM768PrivateKey, 1088>();
+    mlkem_same_as_direct::<mlkem::MLKEM1024PrivateKey, 1568>();
+    mlkem_same_as_direct::<mlkem_lowmemory::MLKEM512SeedPrivateKey, 768>();
+    mlkem_same_as_direct::<mlkem_lowmemory::MLKEM768SeedPrivateKey, 1088>();
+    mlkem_same_as_direct::<mlkem_lowmemory::MLKEM1024SeedPrivateKey, 1568>();
+}
+
+/// A pairing with HKDF through [`mlkem_encaps`]: the key `pk.encaps` derives, which the private
+/// key derives from the ciphertext.
+#[test]
+fn mlkem_encaps_takes_the_hkdf_pairings() {
+    let mut facade = drbg_sha512(5);
+    let mut direct = drbg_sha512(5);
+    let (pk, sk) = mlkem::MLKEM768PrivateKey::generate_approved(&mut facade).unwrap();
+    mlkem::MLKEM768PrivateKey::generate(&mut direct).unwrap();
+
+    let hkdf = HKDFDescription::<SHA512>::new();
+    let params = || KDFParams::new(&hkdf, b"approved_tests", KeyLen);
+    let (ct, key): ([u8; 1088], KeyMaterial512) = mlkem_encaps(&pk, params(), &mut facade).unwrap();
+    let (direct_ct, direct_key): ([u8; 1088], KeyMaterial512) =
+        pk.encaps(&mut direct, params()).unwrap();
+    assert_eq!(ct, direct_ct);
+    assert_eq!(key.ref_to_bytes(), direct_key.ref_to_bytes());
+    let decapsulated: KeyMaterial512 = sk.decaps(&ct, params()).unwrap();
+    assert_eq!(decapsulated.ref_to_bytes(), key.ref_to_bytes());
+}
+
+/// One signing key through [`pqc_sign`] and [`pqc_sign_out`] against the key's own one-shots,
+/// each side with its own identically seeded DRBG.
+fn pqc_sign_same_as_direct<A, K, const SIG_LEN: usize>(sk: &K, verify: impl Fn(&[u8], &[u8]))
+where
+    A: ApprovedSignature
+        + for<'c> bouncycastle_core::signature_key::SignatureAlgorithm<Context<'c> = &'c [u8]>,
+    K: OneShotSigningKey<A, SIG_LEN>,
+{
+    let mut facade = drbg_sha512(6);
+    let mut direct = drbg_sha512(6);
+    let msg = b"approved-only facade";
+    let sig = pqc_sign(sk, msg, b"ctx", &mut facade).unwrap();
+    assert_eq!(sig, sk.sign(msg, b"ctx", &mut direct).unwrap());
+    verify(msg, &sig);
+
+    let mut out = [0xffu8; SIG_LEN];
+    assert_eq!(pqc_sign_out(sk, msg, b"ctx", &mut facade, &mut out).unwrap(), SIG_LEN);
+    assert_eq!(out, sk.sign(msg, b"ctx", &mut direct).unwrap());
+    verify(msg, &out);
+    // The signature is hedged: the randomness is drawn afresh each time.
+    assert_ne!(sig, out);
+}
+
+/// One ML-DSA parameter set, pure and with a pre-hash of its strength, and its streaming signer.
+macro_rules! mldsa_same_as_direct {
+    ($form:ident, $sk:ident, $alg:ident, $params:ident, $sig_len:expr) => {{
+        let mut facade = drbg_sha512(7);
+        let mut direct = drbg_sha512(7);
+        let (pk, sk) = $form::$sk::generate_approved(&mut facade).unwrap();
+        let (direct_pk, direct_sk) = $form::$sk::generate(&mut direct).unwrap();
+        assert_eq!(pk, direct_pk);
+        assert_eq!(sk, direct_sk);
+
+        pqc_sign_same_as_direct::<$form::$alg, _, { $sig_len }>(&sk, |msg, sig| {
+            OneShotVerifyingKey::<$form::$alg, { $sig_len }>::verify(&pk, msg, b"ctx", sig).unwrap()
+        });
+        pqc_sign_same_as_direct::<$form::HashMLDSA<$form::$params, SHA512>, _, { $sig_len }>(
+            &sk.as_prehash::<SHA512>(),
+            |msg, sig| pk.as_prehash::<SHA512>().verify(msg, b"ctx", sig).unwrap(),
+        );
+        pqc_sign_same_as_direct::<$form::HashMLDSA<$form::$params, SHAKE256>, _, { $sig_len }>(
+            &sk.as_prehash::<SHAKE256>(),
+            |msg, sig| pk.as_prehash::<SHAKE256>().verify(msg, b"ctx", sig).unwrap(),
+        );
+
+        let msg = b"approved-only facade";
+        let mut signer =
+            pqc_create_signer::<$form::$alg, _, { $sig_len }>(&sk, b"ctx", &mut facade).unwrap();
+        signer.do_update(&msg[..5]);
+        signer.do_update(&msg[5..]);
+        let streamed = signer.do_final().unwrap();
+        assert_eq!(
+            streamed,
+            OneShotSigningKey::<$form::$alg, { $sig_len }>::sign(&sk, msg, b"ctx", &mut direct)
+                .unwrap()
+        );
+    }};
+}
+
+#[test]
+fn mldsa_wrappers_match_bouncycastle_pqc() {
+    mldsa_same_as_direct!(mldsa, MLDSA44PrivateKey, MLDSA44, MLDSA44Params, 2420);
+    mldsa_same_as_direct!(mldsa, MLDSA65PrivateKey, MLDSA65, MLDSA65Params, 3309);
+    mldsa_same_as_direct!(mldsa, MLDSA87PrivateKey, MLDSA87, MLDSA87Params, 4627);
+    mldsa_same_as_direct!(mldsa_lowmemory, MLDSA44SeedPrivateKey, MLDSA44, MLDSA44Params, 2420);
+    mldsa_same_as_direct!(mldsa_lowmemory, MLDSA65SeedPrivateKey, MLDSA65, MLDSA65Params, 3309);
+    mldsa_same_as_direct!(mldsa_lowmemory, MLDSA87SeedPrivateKey, MLDSA87, MLDSA87Params, 4627);
+}
+
+/// SLH-DSA on a fast set of each hash family, pure and pre-hashed.
+macro_rules! slhdsa_same_as_direct {
+    ($sk:ident, $alg:ident, $params:ident, $sig_len:expr) => {{
+        let mut facade = drbg_sha512(8);
+        let mut direct = drbg_sha512(8);
+        let (pk, sk) = slhdsa::$sk::generate_approved(&mut facade).unwrap();
+        let (direct_pk, direct_sk) = slhdsa::$sk::generate(&mut direct).unwrap();
+        assert_eq!(pk, direct_pk);
+        assert_eq!(sk, direct_sk);
+
+        pqc_sign_same_as_direct::<slhdsa::$alg, _, { $sig_len }>(&sk, |msg, sig| {
+            pk.verify(msg, b"ctx", sig).unwrap()
+        });
+        pqc_sign_same_as_direct::<slhdsa::HashSLHDSA<slhdsa::$params, SHAKE128>, _, { $sig_len }>(
+            &sk.as_prehash::<SHAKE128>(),
+            |msg, sig| pk.as_prehash::<SHAKE128>().verify(msg, b"ctx", sig).unwrap(),
+        );
+    }};
+}
+
+#[test]
+fn slhdsa_wrappers_match_bouncycastle_pqc() {
+    slhdsa_same_as_direct!(
+        SLHDSA_SHA2_128fPrivateKey,
+        SLHDSA_SHA2_128f,
+        SLHDSA_SHA2_128fParams,
+        17088
+    );
+    slhdsa_same_as_direct!(
+        SLHDSA_SHAKE_128fPrivateKey,
+        SLHDSA_SHAKE_128f,
+        SLHDSA_SHAKE_128fParams,
+        17088
+    );
+}
+
+/// An approved pre-hash is still held to the parameter set's strength, and a 128-bit Hash_DRBG
+/// to the 128-bit sets.
+#[test]
+fn the_pqc_strength_checks_still_apply() {
+    let mut d = drbg_sha512(9);
+    let (_, sk) = mldsa::MLDSA87PrivateKey::generate_approved(&mut d).unwrap();
+    assert_eq!(
+        pqc_sign::<mldsa::HashMLDSA<mldsa::MLDSA87Params, SHA256>, _, 4627>(
+            &sk.as_prehash::<SHA256>(),
+            b"m",
+            b"",
+            &mut d
+        ),
+        Err(SignatureError::PreHashTooWeak)
+    );
+    let (_, sk) = slhdsa::SLHDSA_SHA2_192fPrivateKey::generate_approved(&mut d).unwrap();
+    assert_eq!(
+        pqc_sign::<slhdsa::HashSLHDSA<slhdsa::SLHDSA_SHA2_192fParams, SHAKE128>, _, 35664>(
+            &sk.as_prehash::<SHAKE128>(),
+            b"m",
+            b"",
+            &mut d
+        ),
+        Err(SignatureError::PreHashTooWeak)
+    );
+
+    let mut d = drbg_sha256(9);
+    let (pk, _) = mlkem::MLKEM512PrivateKey::generate_approved(&mut d).unwrap();
+    mlkem_encaps::<_, _, 768, 32>(&pk, (), &mut d).unwrap();
+    mldsa::MLDSA44PrivateKey::generate_approved(&mut d).unwrap();
+    slhdsa::SLHDSA_SHAKE_128fPrivateKey::generate_approved(&mut d).unwrap();
+    assert!(insufficient::<_, KEMError>(mlkem::MLKEM768PrivateKey::generate_approved(&mut d)));
+    assert!(insufficient::<_, KEMError>(mlkem::MLKEM1024PrivateKey::generate_approved(&mut d)));
+    assert!(insufficient(mlkem_lowmemory::MLKEM768SeedPrivateKey::generate_approved(&mut d)));
+    assert!(insufficient(mldsa::MLDSA65PrivateKey::generate_approved(&mut d)));
+    assert!(insufficient(mldsa::MLDSA87PrivateKey::generate_approved(&mut d)));
+    assert!(insufficient(mldsa_lowmemory::MLDSA87SeedPrivateKey::generate_approved(&mut d)));
+    assert!(insufficient(slhdsa::SLHDSA_SHA2_192fPrivateKey::generate_approved(&mut d)));
+    assert!(insufficient(slhdsa::SLHDSA_SHAKE_256fPrivateKey::generate_approved(&mut d)));
+    let (pk, _) = mlkem::MLKEM768PrivateKey::generate_approved(&mut drbg_sha512(9)).unwrap();
+    assert!(insufficient(mlkem_encaps::<_, _, 1088, 32>(&pk, (), &mut d)));
 }
 
 #[test]

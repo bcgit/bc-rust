@@ -13,14 +13,14 @@ workspace = true
 
 # The library keeps its package name, `bouncycastle_approved_facade`, so that its outputs do not
 # collide with the root umbrella's `libbouncycastle`; `cli-fips` renames the dependency to
-# `bouncycastle`. This crate has no tests or doctests of its own.
+# `bouncycastle`. Its tests are the doctests of src/lib.rs: what must not resolve through it.
 [lib]
 test = false
-doctest = false
 
 [dependencies]
 bouncycastle-core = { workspace = true, features = ["std"] }
 bouncycastle-digest = { workspace = true, features = ["std"] }
 bouncycastle-ec = { workspace = true, features = ["std"] }
+bouncycastle-pqc = { workspace = true, features = ["std"] }
 bouncycastle-rng = { workspace = true, features = ["std"] }
 bouncycastle-symmetric = { workspace = true, features = ["std"] }

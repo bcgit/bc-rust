@@ -188,7 +188,8 @@
 //! The module boundary holds non-approved services as well as approved ones, and the algorithm
 //! crates are generic over hashes and RNGs that need not be approved. With the `approved-only`
 //! feature, the `approved` module names some approved services: HMAC and the KDFs over the
-//! approved hashes as type aliases, and ECDSA and ECC CDH key generation and signing through
+//! approved hashes as type aliases, and ECDSA and ECC CDH key generation and signing, and
+//! ML-KEM, ML-DSA and SLH-DSA key generation, encapsulation and hedged signing, through
 //! wrappers that take only a Hash_DRBG. The aliased types keep every method they have, so it
 //! narrows nothing for a caller who does not keep to those names; its docs list what stays
 //! reachable. The feature is recorded in [`toolchain`]; it adds no gate and removes nothing.

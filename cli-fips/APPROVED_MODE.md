@@ -23,7 +23,11 @@ What remains is:
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
    in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
-   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It closes nothing:
+   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It does the same
+   for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
+   SLH-DSA signing, through traits sealed to those algorithms and, for the pre-hash forms, to
+   SHA-256, SHA-512, SHAKE128 and SHAKE256 under their own names, which `AnyStrength` is not. It
+   closes nothing:
    the aliases are the algorithm crates' own types, so their other methods stay one call away
    (`ECDSAPrivateKey::with_hash`, `KeyPairGenerator::generate` with any RNG,
    `HMACKey::from_key_material_allow_weak`, the `hazmat` modules, a Hash_DRBG the caller seeded;
@@ -70,10 +74,13 @@ without embed the same module table and module HMAC. `tests/approved_mode_tests.
 `cli-fips/` builds `bc-rust-fips` from `cli/src`: its `main.rs` compiles the command modules and
 `cli/src/commands.rs` (the one clap `Subcommands` enum and its dispatch) in by `#[path]`, against
 `cli-fips/facade`, which it depends on under the name `bouncycastle` and which re-exports only
-the crates of the module boundary that offer an approved service through it (not `-hybrid` or
-`-modexp`, outside the boundary, nor yet `-pqc`: SLH-DSA, ML-KEM and ML-DSA have their self-tests
-and
-gates, and no place in the facade or this CLI). `cli-fips/build.rs` sets
+the crates of the module boundary that offer an approved service through it: not `-hybrid` or
+`-modexp`, outside the boundary, and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
+their three `hazmat` paths, so neither FrodoKEM nor the low-memory forms (its doctests are that
+those paths do not resolve). That is all the facade removes: `core` is re-exported whole, with
+`core::hazmat` (`AnyStrength`, `FixedSeedRNG`), and the generic methods take any hash or RNG, so
+what keeps a weak pre-hash or a caller's RNG out of `bc-rust-fips` is the cfg on its
+subcommands and options, the surface test below, and review. `cli-fips/build.rs` sets
 `bc_approved_only`, and every subcommand that is not an approved service carries
 `#[cfg(not(bc_approved_only))]` on its variant, its dispatch arm and the imports only it uses.
 **A new subcommand that is not an approved service needs that cfg on its variant and arm**;
@@ -87,7 +94,8 @@ self-test: AES in every mode but GCM-SIV, SHA-2 and SHA-3 (and SHAKE, cSHAKE, KM
 ParallelHash), HMAC over SHA-2 and SHA-3, HKDF and the X9.63 KDF over SHA-256, SHA-384 and
 SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the Ascon hashes and
 Ascon-AEAD128, ECDSA and ECC CDH on the curves of their gates (ECC CDH without its DHKEM
-actions), and the Hash_DRBG. Not offered although inside the module: Triple-DES, approved for legacy
+actions), the Hash_DRBG, and ML-KEM, ML-DSA and SLH-DSA (see below). Not offered although inside
+the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; PBKDF2 and KBKDF, which have no
 self-test yet.
 An offered subcommand loses the options that would make it a service that is not approved:
@@ -95,7 +103,8 @@ HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9
 verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM
 encryption and GMAC generation always draw their IV from the DRBG, taking `--iv` and `--iv-file`
 for decryption and verification only (IG C.H), and Ascon-AEAD128 encryption draws its nonce the
-same way, taking `--nonce` and `--nonce-file` for decryption only (SP 800-232 Section 4.3 R3).
+same way, taking `--nonce` and `--nonce-file` for decryption only (SP 800-232 Section 4.3 R3),
+and `hash-mldsa*` and `hash-slhdsa-*` have no `--allow-weak-hash`.
 Every invocation runs the pre-operational self-tests first, before it parses its arguments
 (`bouncycastle_fips::pre_operational_self_tests()`: the software integrity test, behind the
 SHA-512 and HMAC CASTs), and nothing else runs if they fail, not `--help`, `--version` or a usage
@@ -110,6 +119,54 @@ start, whatever the command: one line on stderr before anything else, beginning
 `bc-rust-fips: NOT THE VALIDATED BINARY`, with stdout left to the command's output. Its
 `fips-info` prints `toolchain.cfg.bouncycastle_fips_integrity off` and its `fips-self-test`
 `software integrity: not compiled in`. A binary built with the cfg writes no such line.
+
+**ML-KEM, ML-DSA and SLH-DSA** are offered on every parameter set (IG D.S Scenario 1 for
+ML-KEM; FIPS 204 Table 1; IG 10.3.A Resolution 16 for the twelve of SLH-DSA), through
+`bouncycastle-pqc`'s standard forms (`pqc::mlkem`, `pqc::mldsa`): the low-memory forms have
+their own self-tests and no subcommand in either CLI. Key generation, encapsulation and hedged
+signing draw from the Hash_DRBG over SHA-512 the module instantiates for the invocation, which
+has the 256 bits of strength the largest sets ask of the RBG (FIPS 203 Section 3.3, FIPS 204
+Section 3.6.1, FIPS 205 Section 10.1). What each subcommand offers, and why:
+
+* `--deterministic` signing. FIPS 204 Section 3.4: "This document also permits a fully
+  deterministic variant of the signing procedure in case the signer has no access to a fresh
+  source of randomness at signing time"; FIPS 205 Section 9.2 has the same of SLH-DSA.
+* `hash-mldsa*` and `hash-slhdsa-*` with `--hash` sha256, sha512, shake128 or shake256, each
+  refused where it is weaker than the parameter set. FIPS 204 Section 5.4: "the digest that is
+  signed needs to be generated using an approved hash function or XOF (e.g., from FIPS 180 [8]
+  or FIPS 202 [7]) that provides at least λ bits of classical security strength against both
+  collision and second preimage attacks"; FIPS 205 Section 10.2.2: "SHA-256 and SHAKE128 are
+  only appropriate for use with SLH-DSA parameter sets that are claimed to be in security
+  category 1". The full CLI's `--allow-weak-hash` lifts that check, so it is not here. The four
+  hashes are the module's choice, the ones FIPS 205 Algorithm 23 names; Section 5.4.1 of FIPS
+  204 and Section 10.2.2 of FIPS 205 allow other approved hash functions.
+* `mlkem*-hkdf-*`, the shared secret through HKDF. FIPS 203 Section 3.3: "If further key
+  derivation is needed, the final symmetric keys shall be derived from this 256-bit shared
+  secret key in an approved manner, as specified in SP 800-108 and SP 800-56C", and SP 800-227
+  Section 4.6.2: "As discussed in Sec. 4.3, this publication approves the application of SP
+  800-56C KDMs to the shared secret keys of approved KEMs". HKDF over SHA-2 is the module's SP
+  800-56C service, called as such.
+* `keygen-from-seed`, and a seed as the private key of `decaps`, `sign` and `pk-from-sk`. FIPS
+  203 Section 3.3: "The seed (d, z) generated in steps 1 and 2 of ML-KEM.KeyGen can be stored
+  for later expansion using ML-KEM.KeyGen_internal"; FIPS 204 Section 3.6.3 says the same of ξ.
+  `keygen` writes the expanded key and never the seed, so a seed here is always an imported
+  one, which NIST's PQC FAQ allows ("generating the seed in one cryptographic module and then
+  importing or exporting it into another cryptographic module is allowed") and for which IG
+  10.3.A Additional Comment 1 asks no pair-wise consistency test: "PCT is not required by
+  AS10.35 when importing a key or key pair from outside of the module's cryptographic
+  boundary" (the module runs one all the same). An all-zero seed is refused. Where any other
+  seed came from is a Security Policy statement, below.
+* `compute-mu`, `sign-mu` and `verify-mu`, the external-mu interface. FIPS 204 Algorithm 7, line
+  6, calls μ a "message representative that may optionally be computed in a different
+  cryptographic module", and IG 10.3.A Resolution 15 provides for a module that "supports a
+  modified version of Algorithm 7 (per PQC FAQ)". Also the maintainers' call, with its
+  statement below.
+
+Not offered, in the library either way: encapsulation or signing with the caller's randomness
+(`hazmat::EncapsWithRandomness`, SLH-DSA's `hazmat::Internal*`; FIPS 203 Section 3.3: "the
+sampling of random values required for key generation (as specified in ML-KEM.KeyGen) and
+encapsulation (as specified in ML-KEM.Encaps) shall be performed by the cryptographic module"),
+`mldsa-composite`, and anything of `bouncycastle-hybrid`.
 
 **A caller's IV for the confidentiality modes is taken.** CBC, CBC-CS, CFB, CFB8, OFB and CTR
 encryption draw a fresh IV from the DRBG and write it ahead of the ciphertext (for CTR a 12-byte
@@ -208,6 +265,26 @@ functions, and should only be set to values defined by NIST". The statement:
 
 > The operator shall leave the cSHAKE function name empty unless computing a function NIST has
 > specified, and shall use the customization string for a separation of its own.
+
+**A seed given to ML-KEM or ML-DSA.** `keygen-from-seed`, and `decaps`, `sign` and `pk-from-sk`
+given a seed as the private key, expand what the operator supplies; the module cannot tell how
+it was made, and refuses only an all-zero one. The statement:
+
+> A seed given to the ML-KEM or ML-DSA services shall be one that the key generation of a
+> validated cryptographic module produced (the (d, z) of ML-KEM.KeyGen, the ξ of
+> ML-DSA.KeyGen), and shall be protected as the private key it expands to.
+
+**An external message representative.** `sign-mu` signs, and `verify-mu` verifies over, the 64
+bytes it is given as μ, and cannot tell what they were computed from. FIPS 204 computes μ from
+the formatted message M′ (Algorithm 7, line 6; Algorithm 8, line 7), which Algorithm 2, line 10
+or Algorithm 4, line 23 builds. NIST's response on FIPS 204 Section 6: "The signing (or
+verifying) module must complete the ML-DSA SigGen (or ML-DSA SigVer) FIPS 204 tests with the
+modified internal signature interface along with any prerequisite algorithm tests", so the
+lab's ACVP testing of ML-DSA signing and verifying goes through this interface. The statement:
+
+> The message representative given to `mldsa* sign-mu` or `verify-mu` shall be the μ of FIPS
+> 204 Algorithm 7, line 6, computed over M′ as Algorithm 2 or Algorithm 4 forms it, by
+> `compute-mu` or by another validated cryptographic module.
 
 **Which binary is the module.** A `bc-rust-fips` built without
 `--cfg bouncycastle_fips_integrity` runs every command and has no software integrity test. The

@@ -546,7 +546,8 @@ pub(crate) enum SeedError {
 ///
 /// A seed is required to be unpredictable at the parameter set's strength; the CLI cannot know
 /// whether it is, so an all-zero seed is accepted with a warning, which is what test vectors
-/// need.
+/// need. The approved-mode CLI refuses one: it has no strength to give the key, and no approved
+/// key generation produced it.
 pub(crate) fn parse_seed<const SEED_LEN: usize>(
     bytes: &[u8],
 ) -> Result<KeyMaterial<SEED_LEN>, SeedError> {
@@ -554,14 +555,24 @@ pub(crate) fn parse_seed<const SEED_LEN: usize>(
     if bytes.len() != SEED_LEN {
         return Err(SeedError::Length { got: bytes.len() });
     }
-    let mut seed =
-        KeyMaterial::<SEED_LEN>::from_bytes_as_type(bytes, KeyType::Seed).map_err(|e| {
-            SeedError::Other(CliError::Error(format!(
-                "couldn't hold the seed as key material: {e:?}"
-            )))
-        })?;
-    if seed.key_type() == KeyType::Zeroized || seed.security_strength() < SecurityStrength::_256bit
+    let seed = KeyMaterial::<SEED_LEN>::from_bytes_as_type(bytes, KeyType::Seed).map_err(|e| {
+        SeedError::Other(CliError::Error(format!("couldn't hold the seed as key material: {e:?}")))
+    })?;
+    if seed.key_type() != KeyType::Zeroized && seed.security_strength() >= SecurityStrength::_256bit
     {
+        return Ok(seed);
+    }
+    #[cfg(bc_approved_only)]
+    {
+        Err(SeedError::Other(CliError::Error(
+            "the seed is all zero, which approved mode refuses: a seed must be one that the key \
+             generation of a validated module produced."
+                .to_string(),
+        )))
+    }
+    #[cfg(not(bc_approved_only))]
+    {
+        let mut seed = seed;
         eprintln!(
             "Warning: low entropy seed provided. We'll still process it, but it may be insecure."
         );
@@ -570,8 +581,8 @@ pub(crate) fn parse_seed<const SEED_LEN: usize>(
             seed.set_security_strength(SecurityStrength::_256bit)
         })
         .map_err(|e| SeedError::Other(CliError::Error(format!("couldn't tag the seed: {e:?}"))))?;
+        Ok(seed)
     }
-    Ok(seed)
 }
 
 /// The report for a refused seed.

@@ -20,6 +20,17 @@
 //!   SHA-2 hash of its strength ([`ECDSAP256PrivateKey`] is `ECDSAPrivateKey<P256, SHA256>`, and
 //!   so on); for ECC CDH the NIST and Brainpool curves. Deterministic ECDSA, verification and
 //!   agreement draw nothing, and are used on those key types through `bouncycastle-ec` directly.
+//! * ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204 and 205), every parameter set, where they draw:
+//!   key generation ([`ApprovedMLKEMKey`], [`ApprovedMLDSAKey`], [`ApprovedSLHDSAKey`]),
+//!   encapsulation ([`mlkem_encaps`]) and hedged signing ([`pqc_sign`] and its siblings), each
+//!   from an [`ApprovedDRBG`]. [`ApprovedKEM`] and [`ApprovedSignature`] are sealed to the
+//!   algorithms: ML-KEM and its pairings with HKDF, and ML-DSA and SLH-DSA with their pre-hash
+//!   forms over an [`ApprovedPreHash`], which hazmat's `AnyStrength` is not. The four pre-hashes
+//!   are the module's choice, the ones FIPS 205 Algorithm 23 names; FIPS 204 Section 5.4.1 and
+//!   FIPS 205 Section 10.2.2 allow other approved hash functions. Both forms of ML-KEM
+//!   and ML-DSA are named, each having its self-test. Decapsulation, verification and the
+//!   deterministic variants (FIPS 204 Section 3.4, FIPS 205 Section 9.2) draw nothing, and are
+//!   used through `bouncycastle-pqc` directly.
 //!
 //! It does not name the other approved services: AES in its modes, SHA-2, SHA-3, SHAKE and the
 //! SP 800-185 functions (cSHAKE, KMAC, TupleHash, ParallelHash), and Ascon. An application uses
@@ -41,6 +52,19 @@
 //! * `HMACKey::from_key_material_allow_weak` builds an HMAC key under 112 bits.
 //! * The `hazmat` modules of the family crates, such as `bouncycastle_digest::hmac::hazmat`'s
 //!   `inner_state` and `finish_out`, and the curve arithmetic of `bouncycastle_ec::hazmat`.
+//! * In `bouncycastle-pqc`: the `hazmat` modules (`AnyStrength`, which lets a pre-hash weaker
+//!   than the parameter set sign, ML-KEM's `EncapsWithRandomness` and SLH-DSA's internal
+//!   functions, whose randomness is the caller's), `as_prehash` with a hash that is not an
+//!   [`ApprovedPreHash`], FrodoKEM, and the `generate`, `encaps` and signing methods that take
+//!   any `&mut dyn RNG`.
+//! * `KeyPairFromSeed` on the ML-KEM and ML-DSA key types expands the caller's seed, which FIPS
+//!   203 Section 3.3 and FIPS 204 Section 3.6.3 let a key be stored as. The seed must be one
+//!   that the key generation of a validated module produced; the module runs its pair-wise
+//!   consistency test on the pair and cannot check where the seed came from, so that is the
+//!   operator's responsibility.
+//! * [`mlkem_encaps`] and [`pqc_sign`] and its siblings are sealed on the algorithm marker,
+//!   not on the key type: a key type of the caller's own that names `Algorithm = MLKEM512`, or
+//!   implements the signing traits for `MLDSA44`, passes.
 //! * [`ApprovedDRBG`] restricts the type of the DRBG, not how it was seeded: a Hash_DRBG the
 //!   caller instantiated through `bouncycastle_rng::hazmat::NewUninitialized` from a seed of its
 //!   own choosing passes.
@@ -91,17 +115,22 @@
 //! # fn main() {}
 //! ```
 
-use bouncycastle_core::errors::{KeyAgreementError, SignatureError};
-use bouncycastle_core::signature_key::{OneShotSigningKey, SigningKey};
+use bouncycastle_core::errors::{KEMError, KeyAgreementError, SignatureError};
+use bouncycastle_core::kem_key::{EncapsulatingKey, KEMAlgorithm};
+use bouncycastle_core::key_material::KeyMaterial;
+use bouncycastle_core::signature_key::{
+    OneShotSigningKey, PreHash, SignatureAlgorithm, SigningKey,
+};
 use bouncycastle_core::traits::{CollisionResistantHash, KeyPairGenerator, RNG};
 use bouncycastle_digest::hmac::HMACKey;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
-use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
+use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256};
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::{
     ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey, ECDSASigner,
 };
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
 pub use bouncycastle_digest::concatkdf::{
     ConcatKDF_SHA3_224, ConcatKDF_SHA3_256, ConcatKDF_SHA3_384, ConcatKDF_SHA3_512,
@@ -182,8 +211,7 @@ pub type ECDSASecp256K1PrivateKey = ECDSAPrivateKey<Secp256K1, SHA256>;
 /// An ECDSA secp256k1 public key, with SHA-256.
 pub type ECDSASecp256K1PublicKey = ECDSAPublicKey<Secp256K1, SHA256>;
 
-/// The seal: only this module can implement [`ApprovedDRBG`], [`ApprovedECDSAKey`] and
-/// [`ApprovedECCDHKey`].
+/// The seal: only this module can implement the `Approved` traits.
 mod sealed {
     pub trait Sealed {}
 }
@@ -313,4 +341,336 @@ where
     H: ECDSAHash + CollisionResistantHash,
 {
     OneShotSigningKey::<ECDSA<C, H>, SIG_LEN>::sign_out(sk, msg, (), drbg, output)
+}
+
+/// An ML-KEM private key of either form, `bouncycastle_pqc::mlkem`'s or `mlkem_lowmemory`'s, of
+/// any parameter set. Sealed.
+pub trait ApprovedMLKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError> {
+    /// A new key pair, `(pk, sk)`, drawn from `drbg`: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// As that function: [`KEMError::RNGError`] if `drbg` offers less security strength than
+    /// the parameter set (so [`HashDRBG_SHA256`] is refused for ML-KEM-768 and ML-KEM-1024) or
+    /// fails. Also the [self-test errors](self#self-test-errors).
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::PublicKey, Self), KEMError> {
+        Self::generate(drbg)
+    }
+}
+
+impl sealed::Sealed for mlkem::MLKEM512PrivateKey {}
+impl ApprovedMLKEMKey for mlkem::MLKEM512PrivateKey {}
+impl sealed::Sealed for mlkem::MLKEM768PrivateKey {}
+impl ApprovedMLKEMKey for mlkem::MLKEM768PrivateKey {}
+impl sealed::Sealed for mlkem::MLKEM1024PrivateKey {}
+impl ApprovedMLKEMKey for mlkem::MLKEM1024PrivateKey {}
+impl sealed::Sealed for mlkem_lowmemory::MLKEM512SeedPrivateKey {}
+impl ApprovedMLKEMKey for mlkem_lowmemory::MLKEM512SeedPrivateKey {}
+impl sealed::Sealed for mlkem_lowmemory::MLKEM768SeedPrivateKey {}
+impl ApprovedMLKEMKey for mlkem_lowmemory::MLKEM768SeedPrivateKey {}
+impl sealed::Sealed for mlkem_lowmemory::MLKEM1024SeedPrivateKey {}
+impl ApprovedMLKEMKey for mlkem_lowmemory::MLKEM1024SeedPrivateKey {}
+
+/// An ML-DSA private key of either form, `bouncycastle_pqc::mldsa`'s or `mldsa_lowmemory`'s, of
+/// any parameter set. Sealed.
+pub trait ApprovedMLDSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureError> {
+    /// A new key pair, `(pk, sk)`, drawn from `drbg`: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// As that function: [`SignatureError::RNGError`] if `drbg` offers less security strength
+    /// than the parameter set (so [`HashDRBG_SHA256`] is refused for ML-DSA-65 and ML-DSA-87) or
+    /// fails. Also the [self-test errors](self#self-test-errors).
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::PublicKey, Self), SignatureError> {
+        Self::generate(drbg)
+    }
+}
+
+impl sealed::Sealed for mldsa::MLDSA44PrivateKey {}
+impl ApprovedMLDSAKey for mldsa::MLDSA44PrivateKey {}
+impl sealed::Sealed for mldsa::MLDSA65PrivateKey {}
+impl ApprovedMLDSAKey for mldsa::MLDSA65PrivateKey {}
+impl sealed::Sealed for mldsa::MLDSA87PrivateKey {}
+impl ApprovedMLDSAKey for mldsa::MLDSA87PrivateKey {}
+impl sealed::Sealed for mldsa_lowmemory::MLDSA44SeedPrivateKey {}
+impl ApprovedMLDSAKey for mldsa_lowmemory::MLDSA44SeedPrivateKey {}
+impl sealed::Sealed for mldsa_lowmemory::MLDSA65SeedPrivateKey {}
+impl ApprovedMLDSAKey for mldsa_lowmemory::MLDSA65SeedPrivateKey {}
+impl sealed::Sealed for mldsa_lowmemory::MLDSA87SeedPrivateKey {}
+impl ApprovedMLDSAKey for mldsa_lowmemory::MLDSA87SeedPrivateKey {}
+
+/// An SLH-DSA private key of any of the twelve parameter sets. Sealed.
+pub trait ApprovedSLHDSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureError> {
+    /// A new key pair, `(pk, sk)`, drawn from `drbg`: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// As that function: [`SignatureError::RNGError`] if `drbg` offers less security strength
+    /// than the parameter set (so [`HashDRBG_SHA256`] is refused for the 192- and 256-bit sets)
+    /// or fails. Also the [self-test errors](self#self-test-errors).
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::PublicKey, Self), SignatureError> {
+        Self::generate(drbg)
+    }
+}
+
+impl<P: slhdsa::SLHDSAParams> sealed::Sealed for slhdsa::SLHDSAPrivateKey<P> {}
+impl<P: slhdsa::SLHDSAParams> ApprovedSLHDSAKey for slhdsa::SLHDSAPrivateKey<P> {}
+
+/// A pre-hash for HashML-DSA and HashSLH-DSA: SHA-256, SHA-512, SHAKE128 or SHAKE256, the four
+/// of FIPS 205, Algorithms 23 and 25. Sealed, so hazmat's `AnyStrength` is not one, and each
+/// is held to the parameter set's strength (FIPS 204 Section 5.4, FIPS 205 Section 10.2) when a
+/// signature is made.
+pub trait ApprovedPreHash: PreHash + sealed::Sealed {}
+
+impl sealed::Sealed for SHA256 {}
+impl ApprovedPreHash for SHA256 {}
+impl sealed::Sealed for SHA512 {}
+impl ApprovedPreHash for SHA512 {}
+impl sealed::Sealed for SHAKE128 {}
+impl ApprovedPreHash for SHAKE128 {}
+impl sealed::Sealed for SHAKE256 {}
+impl ApprovedPreHash for SHAKE256 {}
+
+/// ML-DSA or SLH-DSA, pure or pre-hashed with an [`ApprovedPreHash`]: the algorithm markers of
+/// `bouncycastle_pqc::mldsa`, `mldsa_lowmemory` and `slhdsa`. Sealed.
+///
+/// A pre-hash signs through [`pqc_sign`] under its own name and not under `AnyStrength`:
+///
+/// ```
+/// use bouncycastle_digest::sha2::SHA512;
+/// use bouncycastle_fips::approved::{HashDRBG_SHA512, pqc_sign};
+/// use bouncycastle_pqc::mldsa::{HashMLDSA, MLDSA87Params, MLDSA87PrivateKey};
+///
+/// fn sign(sk: &MLDSA87PrivateKey, drbg: &mut HashDRBG_SHA512) {
+///     let view = sk.as_prehash::<SHA512>();
+///     let _ = pqc_sign::<HashMLDSA<MLDSA87Params, SHA512>, _, 4627>(&view, b"m", b"", drbg);
+/// }
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha2::SHA512;
+/// use bouncycastle_fips::approved::{HashDRBG_SHA512, pqc_sign};
+/// use bouncycastle_pqc::mldsa::hazmat::AnyStrength;
+/// use bouncycastle_pqc::mldsa::{HashMLDSA, MLDSA87Params, MLDSA87PrivateKey};
+///
+/// fn sign(sk: &MLDSA87PrivateKey, drbg: &mut HashDRBG_SHA512) {
+///     let view = sk.as_prehash::<AnyStrength<SHA512>>();
+///     let _ = pqc_sign::<HashMLDSA<MLDSA87Params, AnyStrength<SHA512>>, _, 4627>(
+///         &view, b"m", b"", drbg,
+///     );
+/// }
+/// ```
+///
+/// and a hash that is not an [`ApprovedPreHash`] names no approved algorithm, SHA-256 doing so
+/// where SHA-384 does not:
+///
+/// ```
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::ApprovedSignature;
+/// use bouncycastle_pqc::mldsa::{HashMLDSA, MLDSA44Params};
+///
+/// fn approved<A: ApprovedSignature>() {}
+/// approved::<HashMLDSA<MLDSA44Params, SHA256>>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha2::SHA384;
+/// use bouncycastle_fips::approved::ApprovedSignature;
+/// use bouncycastle_pqc::mldsa::{HashMLDSA, MLDSA44Params};
+///
+/// fn approved<A: ApprovedSignature>() {}
+/// approved::<HashMLDSA<MLDSA44Params, SHA384>>();
+/// ```
+pub trait ApprovedSignature: SignatureAlgorithm + sealed::Sealed {}
+
+impl sealed::Sealed for mldsa::MLDSA44 {}
+impl ApprovedSignature for mldsa::MLDSA44 {}
+impl<H: ApprovedPreHash> sealed::Sealed for mldsa::HashMLDSA<mldsa::MLDSA44Params, H> {}
+impl<H: ApprovedPreHash> ApprovedSignature for mldsa::HashMLDSA<mldsa::MLDSA44Params, H> {}
+impl sealed::Sealed for mldsa::MLDSA65 {}
+impl ApprovedSignature for mldsa::MLDSA65 {}
+impl<H: ApprovedPreHash> sealed::Sealed for mldsa::HashMLDSA<mldsa::MLDSA65Params, H> {}
+impl<H: ApprovedPreHash> ApprovedSignature for mldsa::HashMLDSA<mldsa::MLDSA65Params, H> {}
+impl sealed::Sealed for mldsa::MLDSA87 {}
+impl ApprovedSignature for mldsa::MLDSA87 {}
+impl<H: ApprovedPreHash> sealed::Sealed for mldsa::HashMLDSA<mldsa::MLDSA87Params, H> {}
+impl<H: ApprovedPreHash> ApprovedSignature for mldsa::HashMLDSA<mldsa::MLDSA87Params, H> {}
+impl sealed::Sealed for mldsa_lowmemory::MLDSA44 {}
+impl ApprovedSignature for mldsa_lowmemory::MLDSA44 {}
+impl<H: ApprovedPreHash> sealed::Sealed
+    for mldsa_lowmemory::HashMLDSA<mldsa_lowmemory::MLDSA44Params, H>
+{
+}
+impl<H: ApprovedPreHash> ApprovedSignature
+    for mldsa_lowmemory::HashMLDSA<mldsa_lowmemory::MLDSA44Params, H>
+{
+}
+impl sealed::Sealed for mldsa_lowmemory::MLDSA65 {}
+impl ApprovedSignature for mldsa_lowmemory::MLDSA65 {}
+impl<H: ApprovedPreHash> sealed::Sealed
+    for mldsa_lowmemory::HashMLDSA<mldsa_lowmemory::MLDSA65Params, H>
+{
+}
+impl<H: ApprovedPreHash> ApprovedSignature
+    for mldsa_lowmemory::HashMLDSA<mldsa_lowmemory::MLDSA65Params, H>
+{
+}
+impl sealed::Sealed for mldsa_lowmemory::MLDSA87 {}
+impl ApprovedSignature for mldsa_lowmemory::MLDSA87 {}
+impl<H: ApprovedPreHash> sealed::Sealed
+    for mldsa_lowmemory::HashMLDSA<mldsa_lowmemory::MLDSA87Params, H>
+{
+}
+impl<H: ApprovedPreHash> ApprovedSignature
+    for mldsa_lowmemory::HashMLDSA<mldsa_lowmemory::MLDSA87Params, H>
+{
+}
+impl<P: slhdsa::SLHDSAParams> sealed::Sealed for slhdsa::SLHDSA<P> {}
+impl<P: slhdsa::SLHDSAParams> ApprovedSignature for slhdsa::SLHDSA<P> {}
+impl<P: slhdsa::SLHDSAParams, H: ApprovedPreHash> sealed::Sealed for slhdsa::HashSLHDSA<P, H> {}
+impl<P: slhdsa::SLHDSAParams, H: ApprovedPreHash> ApprovedSignature for slhdsa::HashSLHDSA<P, H> {}
+
+/// ML-KEM of either form, or one of its pairings with HKDF (ML-KEM-512 with HKDF-SHA-256,
+/// ML-KEM-768 and ML-KEM-1024 with HKDF-SHA-512), which derive from the shared secret as
+/// FIPS 203 Section 3.3 allows, by SP 800-56C. Sealed.
+///
+/// An ML-KEM public key encapsulates through [`mlkem_encaps`], and a FrodoKEM one does not:
+///
+/// ```
+/// use bouncycastle_fips::approved::{HashDRBG_SHA512, mlkem_encaps};
+/// use bouncycastle_pqc::mlkem::MLKEM768PublicKey;
+///
+/// fn encaps(pk: &MLKEM768PublicKey, drbg: &mut HashDRBG_SHA512) {
+///     let _ = mlkem_encaps::<_, _, 1088, 32>(pk, (), drbg);
+/// }
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_fips::approved::{HashDRBG_SHA512, mlkem_encaps};
+/// use bouncycastle_pqc::frodokem::{
+///     FRODOKEM976_CT_LEN, FRODOKEM976_SS_LEN, FrodoKEM976SHAKEPublicKey,
+/// };
+///
+/// fn encaps(pk: &FrodoKEM976SHAKEPublicKey, drbg: &mut HashDRBG_SHA512) {
+///     let _ =
+///         mlkem_encaps::<_, _, FRODOKEM976_CT_LEN, FRODOKEM976_SS_LEN>(pk, (), drbg);
+/// }
+/// ```
+pub trait ApprovedKEM: KEMAlgorithm + sealed::Sealed {}
+
+impl sealed::Sealed for mlkem::MLKEM512 {}
+impl ApprovedKEM for mlkem::MLKEM512 {}
+impl sealed::Sealed for mlkem::MLKEM768 {}
+impl ApprovedKEM for mlkem::MLKEM768 {}
+impl sealed::Sealed for mlkem::MLKEM1024 {}
+impl ApprovedKEM for mlkem::MLKEM1024 {}
+impl sealed::Sealed for mlkem_lowmemory::MLKEM512 {}
+impl ApprovedKEM for mlkem_lowmemory::MLKEM512 {}
+impl sealed::Sealed for mlkem_lowmemory::MLKEM768 {}
+impl ApprovedKEM for mlkem_lowmemory::MLKEM768 {}
+impl sealed::Sealed for mlkem_lowmemory::MLKEM1024 {}
+impl ApprovedKEM for mlkem_lowmemory::MLKEM1024 {}
+impl sealed::Sealed for mlkem::MLKEM512_HKDF_SHA256 {}
+impl ApprovedKEM for mlkem::MLKEM512_HKDF_SHA256 {}
+impl sealed::Sealed for mlkem::MLKEM768_HKDF_SHA512 {}
+impl ApprovedKEM for mlkem::MLKEM768_HKDF_SHA512 {}
+impl sealed::Sealed for mlkem::MLKEM1024_HKDF_SHA512 {}
+impl ApprovedKEM for mlkem::MLKEM1024_HKDF_SHA512 {}
+
+/// A ciphertext and shared secret for the ML-KEM public key `pk`, with the randomness drawn from
+/// `drbg`: the key's `EncapsulatingKey::encaps`. `params` is `()` for ML-KEM and the `KDFParams`
+/// for a pairing with HKDF.
+///
+/// # Errors
+/// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the
+/// parameter set or fails. Also the [self-test errors](self#self-test-errors).
+pub fn mlkem_encaps<K, Params, const CT_LEN: usize, const SS_LEN: usize>(
+    pk: &K,
+    params: Params,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError>
+where
+    K: EncapsulatingKey<Params, CT_LEN, SS_LEN>,
+    K::Algorithm: ApprovedKEM,
+{
+    pk.encaps(drbg, params)
+}
+
+/// As [`mlkem_encaps`], into `ct` and `ss`, both zeroized first; returns the number of
+/// ciphertext bytes written, always `CT_LEN`.
+///
+/// # Errors
+/// As [`mlkem_encaps`].
+pub fn mlkem_encaps_out<K, Params, const CT_LEN: usize, const SS_LEN: usize>(
+    pk: &K,
+    params: Params,
+    drbg: &mut impl ApprovedDRBG,
+    ct: &mut [u8; CT_LEN],
+    ss: &mut KeyMaterial<SS_LEN>,
+) -> Result<usize, KEMError>
+where
+    K: EncapsulatingKey<Params, CT_LEN, SS_LEN>,
+    K::Algorithm: ApprovedKEM,
+{
+    pk.encaps_out(drbg, params, ct, ss)
+}
+
+/// Begins a hedged signature with `sk`, an ML-DSA key or a pre-hash view of an ML-DSA or SLH-DSA
+/// key, drawing its randomness from `drbg`: the key's `SigningKey::create_signer`.
+///
+/// # Errors
+/// As `create_signer`: [`SignatureError::RNGError`] if `drbg` fails,
+/// [`SignatureError::LengthError`] if `ctx` is over 255 bytes, and
+/// [`SignatureError::PreHashTooWeak`] for a pre-hash weaker than the parameter set. Also the
+/// [self-test errors](self#self-test-errors).
+pub fn pqc_create_signer<'k, A, K, const SIG_LEN: usize>(
+    sk: &'k K,
+    ctx: A::Context<'_>,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<K::Signer<'k>, SignatureError>
+where
+    A: ApprovedSignature,
+    K: SigningKey<A, SIG_LEN>,
+{
+    sk.create_signer(ctx, drbg)
+}
+
+/// The hedged signature of `msg` under `sk`, an ML-DSA or SLH-DSA key or a pre-hash view of one,
+/// with its randomness drawn from `drbg`: the key's `OneShotSigningKey::sign`.
+///
+/// # Errors
+/// Those of [`pqc_create_signer`], and those of the algorithm's signing.
+pub fn pqc_sign<A, K, const SIG_LEN: usize>(
+    sk: &K,
+    msg: &[u8],
+    ctx: A::Context<'_>,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<[u8; SIG_LEN], SignatureError>
+where
+    A: ApprovedSignature,
+    K: OneShotSigningKey<A, SIG_LEN>,
+{
+    sk.sign(msg, ctx, drbg)
+}
+
+/// As [`pqc_sign`], into `output`, which is zeroized first; returns the number of bytes written,
+/// always `SIG_LEN`.
+///
+/// # Errors
+/// As [`pqc_sign`].
+pub fn pqc_sign_out<A, K, const SIG_LEN: usize>(
+    sk: &K,
+    msg: &[u8],
+    ctx: A::Context<'_>,
+    drbg: &mut impl ApprovedDRBG,
+    output: &mut [u8; SIG_LEN],
+) -> Result<usize, SignatureError>
+where
+    A: ApprovedSignature,
+    K: OneShotSigningKey<A, SIG_LEN>,
+{
+    sk.sign_out(msg, ctx, drbg, output)
 }

@@ -19,6 +19,7 @@ bouncycastle = { package = "bouncycastle-approved-facade", path = "facade" }
 bouncycastle-utils.workspace = true
 
 [dev-dependencies]
+bouncycastle-core-test-framework.workspace = true # for the test-data loaders
 # The FIPS tests include bouncycastle-fips's installer by path
 # (cli/tests/common/fips_install.rs), which names these two.
 bouncycastle-fips-image.workspace = true

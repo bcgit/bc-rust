@@ -219,6 +219,17 @@ mod fips {
         let pt = run(&["aes128-gcm", "--direction", "decrypt", "--key", key], &ct.stdout);
         assert!(pt.status.success(), "{}", String::from_utf8_lossy(&pt.stderr));
         assert_eq!(pt.stdout, b"attack at dawn");
+
+        // ML-KEM, ML-DSA and SLH-DSA: key generation, with its pair-wise consistency test.
+        for (args, sk_len) in [
+            (["mlkem512", "keygen"], 1632),
+            (["mldsa44", "keygen"], 2560),
+            (["slhdsa-sha2-128f", "keygen"], 64),
+        ] {
+            let sk = run(&args, b"");
+            assert!(sk.status.success(), "{}", String::from_utf8_lossy(&sk.stderr));
+            assert_eq!(sk.stdout.len(), sk_len, "{args:?}");
+        }
     }
 
     /// An ordinary `fips` build has no failure hook: the flag is an unknown argument, rejected
@@ -252,6 +263,9 @@ mod fips {
             &["--fips-simulate-failure", "sm3"][..],
             &["--fips-simulate-failure", "ed25519", "keygen"][..],
             &["--fips-simulate-failure", "x25519", "keygen"][..],
+            &["--fips-simulate-failure", "mlkem512", "keygen"][..],
+            &["--fips-simulate-failure", "mldsa44", "keygen"][..],
+            &["--fips-simulate-failure", "slhdsa-sha2-128f", "keygen"][..],
             // Found before clap parses the arguments, wherever it is.
             &["sha256", "--fips-simulate-failure"][..],
             &["--fips-simulate-failure", "--help"][..],

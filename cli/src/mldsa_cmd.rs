@@ -23,6 +23,7 @@ use bouncycastle::core::traits::{
 };
 use bouncycastle::digest::sha2::{SHA256, SHA512};
 use bouncycastle::digest::sha3::{SHAKE128, SHAKE256};
+#[cfg(not(bc_approved_only))]
 use bouncycastle::pqc::mldsa::hazmat::AnyStrength;
 use bouncycastle::pqc::mldsa::{
     MLDSA, MLDSA_MU_LEN, MLDSA_SEED_LEN, MLDSA44, MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44_SK_LEN,
@@ -34,6 +35,16 @@ use bouncycastle::pqc::mldsa::{
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use core::marker::PhantomData;
+
+/// The pre-hash type of an `--allow-weak-hash` arm: in the full CLI `AnyStrength<H>`, which
+/// lifts the comparison with the parameter set.
+#[cfg(not(bc_approved_only))]
+type UnderAllowWeakHash<H> = AnyStrength<H>;
+/// The approved-mode CLI has no `--allow-weak-hash`, a pre-hash weaker than the parameter set
+/// not being an approved service (FIPS 204 Section 5.4), so those arms are never taken there, and
+/// are given `H` itself, which is held to the parameter set.
+#[cfg(bc_approved_only)]
+type UnderAllowWeakHash<H> = H;
 
 #[derive(ValueEnum, Clone, Debug, PartialEq)]
 pub(crate) enum MLDSAAction {
@@ -271,25 +282,33 @@ where
                             sign_ph::<P, SHA256, SIG_LEN>(&sk, &mut rng, ctx, det)
                         }
                         (PreHashAlg::Sha256, true) => {
-                            sign_ph::<P, AnyStrength<SHA256>, SIG_LEN>(&sk, &mut rng, ctx, det)
+                            sign_ph::<P, UnderAllowWeakHash<SHA256>, SIG_LEN>(
+                                &sk, &mut rng, ctx, det,
+                            )
                         }
                         (PreHashAlg::Sha512, false) => {
                             sign_ph::<P, SHA512, SIG_LEN>(&sk, &mut rng, ctx, det)
                         }
                         (PreHashAlg::Sha512, true) => {
-                            sign_ph::<P, AnyStrength<SHA512>, SIG_LEN>(&sk, &mut rng, ctx, det)
+                            sign_ph::<P, UnderAllowWeakHash<SHA512>, SIG_LEN>(
+                                &sk, &mut rng, ctx, det,
+                            )
                         }
                         (PreHashAlg::Shake128, false) => {
                             sign_ph::<P, SHAKE128, SIG_LEN>(&sk, &mut rng, ctx, det)
                         }
                         (PreHashAlg::Shake128, true) => {
-                            sign_ph::<P, AnyStrength<SHAKE128>, SIG_LEN>(&sk, &mut rng, ctx, det)
+                            sign_ph::<P, UnderAllowWeakHash<SHAKE128>, SIG_LEN>(
+                                &sk, &mut rng, ctx, det,
+                            )
                         }
                         (PreHashAlg::Shake256, false) => {
                             sign_ph::<P, SHAKE256, SIG_LEN>(&sk, &mut rng, ctx, det)
                         }
                         (PreHashAlg::Shake256, true) => {
-                            sign_ph::<P, AnyStrength<SHAKE256>, SIG_LEN>(&sk, &mut rng, ctx, det)
+                            sign_ph::<P, UnderAllowWeakHash<SHAKE256>, SIG_LEN>(
+                                &sk, &mut rng, ctx, det,
+                            )
                         }
                     },
                 }
@@ -311,23 +330,23 @@ where
                 Some(hash) => match (hash, allow_weak_hash) {
                     (PreHashAlg::Sha256, false) => verify_ph::<P, SHA256, SIG_LEN>(&pk, ctx, &sig),
                     (PreHashAlg::Sha256, true) => {
-                        verify_ph::<P, AnyStrength<SHA256>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, UnderAllowWeakHash<SHA256>, SIG_LEN>(&pk, ctx, &sig)
                     }
                     (PreHashAlg::Sha512, false) => verify_ph::<P, SHA512, SIG_LEN>(&pk, ctx, &sig),
                     (PreHashAlg::Sha512, true) => {
-                        verify_ph::<P, AnyStrength<SHA512>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, UnderAllowWeakHash<SHA512>, SIG_LEN>(&pk, ctx, &sig)
                     }
                     (PreHashAlg::Shake128, false) => {
                         verify_ph::<P, SHAKE128, SIG_LEN>(&pk, ctx, &sig)
                     }
                     (PreHashAlg::Shake128, true) => {
-                        verify_ph::<P, AnyStrength<SHAKE128>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, UnderAllowWeakHash<SHAKE128>, SIG_LEN>(&pk, ctx, &sig)
                     }
                     (PreHashAlg::Shake256, false) => {
                         verify_ph::<P, SHAKE256, SIG_LEN>(&pk, ctx, &sig)
                     }
                     (PreHashAlg::Shake256, true) => {
-                        verify_ph::<P, AnyStrength<SHAKE256>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, UnderAllowWeakHash<SHAKE256>, SIG_LEN>(&pk, ctx, &sig)
                     }
                 },
             }

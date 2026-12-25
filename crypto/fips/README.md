@@ -290,7 +290,7 @@ source pin (the module table and module HMAC).
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
   `cargo test -p bouncycastle-digest`, `-p bouncycastle-symmetric`, `-p bouncycastle-rng` and
   `-p bouncycastle-ec` to test those crates without the feature (`bouncycastle-pqc` is, by
-  `rust-test.yml`'s optimised `-p` run), `approved_tests` with
+  `rust-test.yml`'s optimised `-p` run), `approved_tests` and the doctests with
   `approved-only`, `cargo test -p cli --features fips` and again with `fips-failure-hook`, the
   tests that pass with `--cfg bouncycastle_fips_integrity` (`bouncycastle-fips-image`'s, the two
   `integrity_*unwritten_slot_tests`, `bouncycastle-digest`'s `integrity_fips_sha1_gate_tests`,
@@ -747,7 +747,8 @@ through a gate.
   `enter_error_state`; `corrupt_kat_tests` here, for `power_on_self_tests()` under each value;
   and `cli-fips`'s `a_known_answer_mismatch_stops_the_first_command_that_uses_the_algorithm`
   and `..._in_a_hash_stops_the_command_with_the_same_status`, which build `bc-rust-fips` with a
-  wrong AES answer and a wrong SHA-256 one: every command runs but those that use the
+  wrong AES answer and a wrong SHA-256 one, and `..._in_a_pqc_algorithm_stops_its_commands`,
+  with a wrong ML-KEM, ML-DSA and SLH-DSA one in turn: every command runs but those that use the
   algorithm. The other KATs (SHA-1, SHA-512, HMAC, SHA-3, TDES,
   Ascon, the KDFs, ECC CDH) take the same four lines each when a lab asks to see each one fail.
 * **`enter_error_state` stays `pub`**: the ECDSA and ECC CDH pair-wise consistency tests, in
@@ -797,8 +798,7 @@ Not in this crate yet, and needed before a validation:
   computes the current one for its validated build), and is meaningful only once a version is
   frozen for validation. Whether the HMAC of the published `.crate` files
   (which cargo rewrites `Cargo.toml` in) should replace that of the checkout is open.
-* CASTs for every other approved algorithm the module will offer; SLH-DSA, ML-KEM and ML-DSA
-  in the approved facade and `bc-rust-fips`, which offer none of `bouncycastle-pqc` yet; RSA
+* CASTs for every other approved algorithm the module will offer; RSA
   signatures and RSA-OAEP, with theirs; EdDSA
   (Resolution 10: generation and verification, Note12: covering both Ed25519 and Ed448), a
   non-approved service behind the module-wide gate until it has one; and

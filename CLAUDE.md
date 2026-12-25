@@ -450,7 +450,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   caller-memory tests; then
   `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng` and `-ec` without `fips` (the workspace runs have
   it on), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, and `bouncycastle-fips`'s
-  `approved_tests` with `approved-only`; `cargo test -p cli --features
+  `approved_tests` and doctests with `approved-only`; `cargo test -p cli --features
   fips`, and again with `fips-failure-hook` for the tests of a module that has failed before a command starts, and the `#[ignore]`d tests of `cli` and `cli-fips` that build a CLI again with a FIPS `cfg` (`--test fips_cli_tests -- --ignored`), which no workspace run makes; and the builds the three FIPS `cfg`s gate (the `#[ignore]`d CLI tests also build `bc-rust` with the first and `bc-rust-fips` with the first two; nothing else compiles the third): with `--cfg
   bouncycastle_fips_integrity`, `bouncycastle-fips-image`'s tests, the unwritten-slot tests of
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's

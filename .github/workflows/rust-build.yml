@@ -91,8 +91,9 @@ jobs:
       # algorithm crates' `fips` features (see "Feature unification" in its crate docs), and the
       # workspace test run covers the self-tests and the gates. This step covers what that run
       # does not: the self-tested crates without `fips`, as most users build them, the
-      # self-tests without std, and the approved facade's tests, which need `approved-only` and
-      # run in the workspace run only because `cli-fips` happens to turn it on.
+      # self-tests without std, and the approved facade's tests and doctests (what its sealed
+      # traits refuse is a `compile_fail` doctest), which need `approved-only` and run in the
+      # workspace run only because `cli-fips` happens to turn it on.
       - name: Test with and without the FIPS self-tests
         run: |
           cargo test -p bouncycastle-digest
@@ -102,6 +103,7 @@ jobs:
           cargo test -p bouncycastle-core --no-default-features --features fips
           cargo test -p bouncycastle-fips --no-default-features
           cargo test -p bouncycastle-fips --features approved-only --test approved_tests
+          cargo test -p bouncycastle-fips --features approved-only --doc
 
       # The workspace runs build `cli` without its `fips` feature, so they run none of the
       # self-test, failure-hook, `fips-info` and integrity-build tests in
