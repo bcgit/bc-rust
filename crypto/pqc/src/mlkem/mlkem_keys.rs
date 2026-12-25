@@ -1,5 +1,5 @@
 use crate::PreferredKeyFormat;
-use crate::key_id::fmt_private_key;
+use crate::key_id::{fmt_private_key, fmt_public_key_encoding};
 use crate::mlkem::aux_functions::expandA;
 use crate::mlkem::matrix::MatrixTrait;
 use crate::mlkem::matrix::VectorTrait;
@@ -123,7 +123,9 @@ pub trait MLKEMPublicKeyTrait<P: MLKEMParams>: Sized {
     fn pk_decode<const PK_LEN: usize>(pk: &[u8; PK_LEN]) -> Result<Self, KEMError>
     where
         P: PublicKeyLen<PK_LEN>;
-    /// Get the hash of the public key
+    /// H(ek), SHA3-256 of the public key's encoding (FIPS 203 Algorithm 16, step 3). A hash
+    /// service: with the `fips` feature it panics in the FIPS 140-3 error state, as SHA-3 does,
+    /// where the key's `Debug` and its encoding still answer.
     fn compute_hash(&self) -> [u8; 32];
 }
 
@@ -292,17 +294,30 @@ impl<P: MLKEMParams> PartialEq for MLKEMPublicKey<P> {
     }
 }
 
-impl<P: MLKEMParams> Debug for MLKEMPublicKey<P> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let hash = self.compute_hash();
-        write!(f, "MLKEMPublicKey {{ alg: {}, pub_key_hash: {:x?} }}", P::ALG_NAME, hash)
+impl<P: MLKEMParams> MLKEMPublicKey<P> {
+    /// The `Debug` of a public key type named `type_name` that holds this key.
+    fn fmt_debug(&self, f: &mut Formatter<'_>, type_name: &str) -> fmt::Result {
+        fmt_public_key_encoding(f, format_args!("{type_name}<{}>", P::ALG_NAME), |fold| {
+            for t in self.t_hat.elems() {
+                fold(&byte_encode::<12, POLY_BYTES>(t));
+            }
+            fold(&self.rho);
+        })
     }
 }
 
+/// The key's type, its parameter set and an identifier: a 20-byte XOR fold of its encoding
+/// ([`bouncycastle_core::key_id::public_key_id`]). No hash is run for it.
+impl<P: MLKEMParams> Debug for MLKEMPublicKey<P> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.fmt_debug(f, "MLKEMPublicKey")
+    }
+}
+
+/// The same as `Debug`.
 impl<P: MLKEMParams> Display for MLKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let hash = self.compute_hash();
-        write!(f, "MLKEMPublicKey {{ alg: {}, pub_key_hash: {:x?} }}", P::ALG_NAME, hash)
+        Debug::fmt(self, f)
     }
 }
 
@@ -363,6 +378,9 @@ impl<P: MLKEMParams + PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK_LE
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        #[cfg(feature = "fips")]
+        crate::mlkem::self_test::require_passed()
+            .map_err(|_| KeyDecodingError(crate::mlkem::self_test::NOT_OPERATIONAL))?;
         Ok(Self::from(&MLKEMPublicKey::from_bytes(bytes)?))
     }
 }
@@ -375,17 +393,17 @@ impl<P: MLKEMParams> PartialEq for MLKEMPublicKeyExpanded<P> {
 
 impl<P: MLKEMParams> Eq for MLKEMPublicKeyExpanded<P> {}
 
+/// As [`MLKEMPublicKey`]'s, with the identifier of the key it was made from.
 impl<P: MLKEMParams> Debug for MLKEMPublicKeyExpanded<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let hash = self.compute_hash();
-        write!(f, "MLKEMPublicKeyExpanded {{ alg: {}, pub_key_hash: {:x?} }}", P::ALG_NAME, hash)
+        self.ek.fmt_debug(f, "MLKEMPublicKeyExpanded")
     }
 }
 
+/// The same as `Debug`.
 impl<P: MLKEMParams> Display for MLKEMPublicKeyExpanded<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let hash = self.compute_hash();
-        write!(f, "MLKEMPublicKeyExpanded {{ alg: {}, pub_key_hash: {:x?} }}", P::ALG_NAME, hash)
+        Debug::fmt(self, f)
     }
 }
 
@@ -394,6 +412,8 @@ impl<P: MLKEMParams> MLKEMPublicKeyTrait<P> for MLKEMPublicKeyExpanded<P> {
     where
         P: PublicKeyLen<PK_LEN>,
     {
+        #[cfg(feature = "fips")]
+        crate::mlkem::self_test::require_passed()?;
         Ok(Self::from(&MLKEMPublicKey::pk_decode(pk)?))
     }
 
@@ -409,6 +429,16 @@ impl<P: MLKEMParams> From<&MLKEMPublicKey<P>> for MLKEMPublicKeyExpanded<P> {
     // stayed in the caller's frame, up to a matrix's worth of stack (the module's memory table).
     #[inline(never)]
     fn from(ek: &MLKEMPublicKey<P>) -> Self {
+        #[cfg(feature = "fips")]
+        crate::mlkem::self_test::assert_passed();
+        Self::expand(ek)
+    }
+}
+
+impl<P: MLKEMParams> MLKEMPublicKeyExpanded<P> {
+    /// A copy of `ek` with its 𝐀̂: what `from` returns, below its gate.
+    #[inline(always)]
+    pub(in crate::mlkem) fn expand(ek: &MLKEMPublicKey<P>) -> Self {
         // 𝐀̂ is expanded in the value returned, not in a local that is then moved into it.
         let mut expanded = Self { ek: ek.clone(), A_hat: P::MatrixA::new() };
         expandA::<P>(ek.rho(), &mut expanded.A_hat);
@@ -510,6 +540,29 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         (sk.ek_copy(), sk)
     }
 
+    /// As [`Self::pair_from_seed`], the key having passed the pair-wise consistency test before
+    /// the pair is made of it: what key generation by value returns with the `fips` feature. On
+    /// a failure the key is zeroized and no pair is made.
+    #[cfg(feature = "fips")]
+    #[inline(never)]
+    pub(in crate::mlkem) fn tested_pair_from_seed(
+        seed: &KeyMaterial<64>,
+    ) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
+        let mut sk = Self::zeroized();
+        sk.fill(seed);
+        match crate::mlkem::self_test::accept_generated(&mut sk) {
+            Ok(()) => Ok(sk.into_pair()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The key with a copy of its public key.
+    #[cfg(feature = "fips")]
+    #[inline(never)]
+    fn into_pair(self) -> (MLKEMPublicKey<P>, Self) {
+        (self.ek_copy(), self)
+    }
+
     /// A copy of ek. Never inlined, for [`Self::pair_from_seed`]: the copy is then written
     /// where the pair is returned, and inlined it is made in a temporary of that frame, a
     /// public key more for `KEYGEN_PAIR` to reach; re-measure it if this is edited.
@@ -570,7 +623,10 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
 
     /// As described on Algorithm 16 line
     ///   3: dk ← (dkPKE ‖ ek ‖ H(ek) ‖ 𝑧)
-    fn sk_encode_out<const SK_LEN: usize>(&self, out: &mut [u8; SK_LEN]) -> usize {
+    pub(in crate::mlkem) fn sk_encode_out<const SK_LEN: usize>(
+        &self,
+        out: &mut [u8; SK_LEN],
+    ) -> usize {
         out.fill(0);
 
         debug_assert_eq!(
@@ -717,6 +773,8 @@ pub(in crate::mlkem) trait MLKEMPrivateKeyInternalTrait<P: MLKEMParams>:
 
 impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMPrivateKey<P> {
     fn seed(&self) -> Option<KeyMaterial<64>> {
+        #[cfg(feature = "fips")]
+        crate::mlkem::self_test::assert_encodable();
         let seed_d = self.seed_d.as_ref()?;
 
         let mut tmp = Secret::<[u8; 64]>::new();
@@ -752,6 +810,8 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMPrivateKey<P> {
         P: PrivateKeyLen<SK_LEN>,
     {
         in_wiped_frame_scaled::<P::VecK, SK_DECODE_WIPE_VECS, SK_DECODE_WIPE_WORDS, _>(|| {
+            #[cfg(feature = "fips")]
+            crate::mlkem::self_test::require_passed()?;
             Self::sk_decode_from(sk)
         })
     }
@@ -818,6 +878,8 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
 {
     fn encode(&self) -> [u8; SK_LEN] {
         in_wiped_frame_scaled::<P::VecK, ENCODE_PAIR_WIPE_VECS, ENCODE_PAIR_WIPE_WORDS, _>(|| {
+            #[cfg(feature = "fips")]
+            crate::mlkem::self_test::assert_encodable();
             let mut out = [0u8; SK_LEN];
             self.sk_encode_out(&mut out);
             out
@@ -826,6 +888,8 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
 
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         out.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mlkem::self_test::assert_encodable();
 
         self.sk_encode_out(out)
     }
@@ -834,8 +898,10 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
         if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
-
         in_wiped_frame_scaled::<P::VecK, DECODE_WIPE_VECS, DECODE_WIPE_WORDS, _>(|| {
+            #[cfg(feature = "fips")]
+            crate::mlkem::self_test::require_passed()
+                .map_err(|_| KeyDecodingError(crate::mlkem::self_test::NOT_OPERATIONAL))?;
             Self::sk_decode_from(bytes).map_err(decoding_error)
         })
     }
@@ -901,7 +967,7 @@ impl<P: MLKEMParams> Clone for MLKEMPrivateKeyExpanded<P> {
 impl<P: MLKEMParams> MLKEMPrivateKeyExpanded<P> {
     /// A copy of `dk` with its 𝐀̂: what `from` and the decoding functions return from under
     /// their wipe.
-    fn expand(dk: &MLKEMPrivateKey<P>) -> Self {
+    pub(in crate::mlkem) fn expand(dk: &MLKEMPrivateKey<P>) -> Self {
         // 𝐀̂ is expanded in the value returned, not in a local that is then moved into it.
         let mut expanded =
             Self { dk: dk.copy_with_format(dk.preferred_format), A_hat: P::MatrixA::new() };
@@ -917,6 +983,8 @@ impl<P: MLKEMParams> From<&MLKEMPrivateKey<P>> for MLKEMPrivateKeyExpanded<P> {
     #[inline(never)]
     fn from(dk: &MLKEMPrivateKey<P>) -> Self {
         in_wiped_frame_scaled::<P::VecK, EXPAND_WIPE_VECS, EXPAND_WIPE_WORDS, _>(|| {
+            #[cfg(feature = "fips")]
+            crate::mlkem::self_test::assert_passed();
             Self::expand(dk)
         })
     }
@@ -937,9 +1005,11 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
         if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
-
         in_wiped_frame_scaled::<P::VecK, EXPANDED_DECODE_WIPE_VECS, EXPANDED_DECODE_WIPE_WORDS, _>(
             || {
+                #[cfg(feature = "fips")]
+                crate::mlkem::self_test::require_passed()
+                    .map_err(|_| KeyDecodingError(crate::mlkem::self_test::NOT_OPERATIONAL))?;
                 let dk = MLKEMPrivateKey::sk_decode_from(bytes).map_err(decoding_error)?;
                 Ok(Self::expand(&dk))
             },
@@ -997,6 +1067,8 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMPrivateKeyExpanded<P> {
             EXPANDED_SK_DECODE_WIPE_WORDS,
             _,
         >(|| {
+            #[cfg(feature = "fips")]
+            crate::mlkem::self_test::require_passed()?;
             let dk = MLKEMPrivateKey::sk_decode_from(sk)?;
             Ok(Self::expand(&dk))
         })

@@ -392,23 +392,23 @@ mod mlkem_key_tests {
         // fmt
 
         let pk_str = format!("{}", pk512);
-        assert!(pk_str.contains("MLKEMPublicKey { alg: ML-KEM-512, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKey<ML-KEM-512>("));
 
         let pk_str = format!("{}", pk768);
-        assert!(pk_str.contains("MLKEMPublicKey { alg: ML-KEM-768, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKey<ML-KEM-768>("));
 
         let pk_str = format!("{}", pk1024);
-        assert!(pk_str.contains("MLKEMPublicKey { alg: ML-KEM-1024, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKey<ML-KEM-1024>("));
 
         // debug
         let pk_str = format!("{:?}", pk512);
-        assert!(pk_str.contains("MLKEMPublicKey { alg: ML-KEM-512, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKey<ML-KEM-512>("));
 
         let pk_str = format!("{:?}", pk768);
-        assert!(pk_str.contains("MLKEMPublicKey { alg: ML-KEM-768, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKey<ML-KEM-768>("));
 
         let pk_str = format!("{:?}", pk1024);
-        assert!(pk_str.contains("MLKEMPublicKey { alg: ML-KEM-1024, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKey<ML-KEM-1024>("));
 
         /*** MLDSAPrivateKey ***/
         // fmt
@@ -455,23 +455,23 @@ mod mlkem_key_tests {
         // fmt
 
         let pk_str = format!("{}", pk512);
-        assert!(pk_str.contains("MLKEMPublicKeyExpanded { alg: ML-KEM-512, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKeyExpanded<ML-KEM-512>("));
 
         let pk_str = format!("{}", pk768);
-        assert!(pk_str.contains("MLKEMPublicKeyExpanded { alg: ML-KEM-768, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKeyExpanded<ML-KEM-768>("));
 
         let pk_str = format!("{}", pk1024);
-        assert!(pk_str.contains("MLKEMPublicKeyExpanded { alg: ML-KEM-1024, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKeyExpanded<ML-KEM-1024>("));
 
         // debug
         let pk_str = format!("{:?}", pk512);
-        assert!(pk_str.contains("MLKEMPublicKeyExpanded { alg: ML-KEM-512, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKeyExpanded<ML-KEM-512>("));
 
         let pk_str = format!("{:?}", pk768);
-        assert!(pk_str.contains("MLKEMPublicKeyExpanded { alg: ML-KEM-768, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKeyExpanded<ML-KEM-768>("));
 
         let pk_str = format!("{:?}", pk1024);
-        assert!(pk_str.contains("MLKEMPublicKeyExpanded { alg: ML-KEM-1024, pub_key_hash:"));
+        assert!(pk_str.starts_with("MLKEMPublicKeyExpanded<ML-KEM-1024>("));
 
         /*** MLDSAPrivateKey ***/
         // fmt

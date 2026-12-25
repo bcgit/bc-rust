@@ -81,3 +81,28 @@ point that handles a secret, one size for each operation and form of the key, ch
   aarch64-unknown-linux-gnu -- --emit=asm -C linker=/bin/true` on the harness leaves the
   post-LTO assembly of every crate, with no cross linker; its frames were the native build's,
   or 32 bytes over where it kept a closure the native build inlined.
+- **A test run under a wipe is sized with it, per build.** The `fips` pair-wise consistency test
+  is an encapsulation and a decapsulation under key generation's wipe, twice its depth, so the
+  key-generation sizes are chosen by `cfg(feature = "fips")` and the harness is built and run
+  both ways. Its two halves are `#[inline(never)]`: rustc 1.88 merged their frames into one of
+  both sizes. The gates moved the hybrid's own frames by up to 192 bytes, which the frame
+  audit caught under rustc 1.88.
+- **A gate is asked under the wipe, never above it.** A gate that preceded
+  `in_wiped_frame_scaled`, or a provided one-shot that went through a gated `create_*`, gave
+  the entry point a frame of its own between its caller and the wipe: 64 to 96 bytes on
+  x86-64, which the check allowed, and 176 to 224 on arm64, which it did not (99 lines with
+  "no wipe ... was seen"). The gate is the first statement inside the wiped closure, and each
+  key's one-shots are overridden to call the wiped entry points directly. The harness takes a
+  zeroing whose top is within 160 bytes of the call as starting at the call (`settled`), so a
+  frame above a wipe counts toward its least until it is too large and then fails the line:
+  `measure` prints each line's top, and the two builds should print the same ones.
+- **A search needs a value that is there.** The pair-wise consistency test's 𝐾 and 𝑟 are held
+  in `Secret`s and hashed in frames SHA-3 wipes, so their names cannot be found under any wipe
+  size; what a short key-generation wipe leaves is arithmetic, which the two-run comparison
+  finds, and in the low-memory form the matrix's XOF output, which has a name. Shrink the
+  wipe in a scratch copy and see what the harness reports before trusting a name.
+- **The harness's own `memcpy` must be a leaf.** With one that called a helper, it pushed a
+  register holding a byte of a public key directly below a library wipe, and the two runs
+  differed there. `check_mlkem_stack.sh` reads the harness's `memset` and `memcpy` and fails on
+  a push or a use of the stack pointer; find such a byte's writer with a gdb watchpoint before
+  resizing anything.

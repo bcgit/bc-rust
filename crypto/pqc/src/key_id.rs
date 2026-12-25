@@ -1,4 +1,5 @@
-//! What an ML-KEM, ML-DSA, SLH-DSA or FrodoKEM key's `Debug` shows as its identifier.
+//! What an ML-KEM, ML-DSA, SLH-DSA or FrodoKEM private key's `Debug` shows as its identifier, and
+//! a FrodoKEM or ML-KEM public key's.
 
 use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use core::fmt;
@@ -38,4 +39,25 @@ pub(crate) fn fmt_public_key(
     pk_hash: &[u8],
 ) -> fmt::Result {
     fmt_private_key(f, key_type, pk_hash)
+}
+
+/// A public key's `Debug`: `key_type`, then in brackets
+/// [`public_key_id`](bouncycastle_core::key_id::public_key_id) of the key's encoding, which
+/// `encoding` yields in order, a piece at a time. It runs no hash, so it answers in every state
+/// of the FIPS module, and so it is not the identifier the matching private key shows, which
+/// is folded from the hash of the public key that the private key holds.
+pub(crate) fn fmt_public_key_encoding(
+    f: &mut fmt::Formatter<'_>,
+    key_type: impl fmt::Display,
+    encoding: impl FnOnce(&mut dyn FnMut(&[u8])),
+) -> fmt::Result {
+    let mut id = [0u8; KEY_ID_LEN];
+    let mut at = 0usize;
+    encoding(&mut |piece: &[u8]| {
+        for byte in piece {
+            id[at % KEY_ID_LEN] ^= byte;
+            at += 1;
+        }
+    });
+    fmt_private_key_with_id(f, key_type, Some(&id))
 }

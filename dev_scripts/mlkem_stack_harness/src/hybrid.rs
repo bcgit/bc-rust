@@ -21,6 +21,8 @@ struct Set {
     pk: Vec<u8>,
     ct: Vec<u8>,
     key_values: Values,
+    /// `key_values` and what else ML-KEM's key generation handles ([`KeySet`]'s).
+    generated_values: Values,
     encaps_values: Values,
     decaps_values: Values,
     public: Vec<u8>,
@@ -76,6 +78,8 @@ impl Set {
 
         let mut key_values = half.key_values.clone();
         key_values.extend(x25519_values("x25519 key", &key_draws[1]));
+        let mut generated_values = half.generated_values.clone();
+        generated_values.extend(x25519_values("x25519 key", &key_draws[1]));
         let mut shared: Values = vec![
             ("x25519 shared secret".to_string(), ss[32..].to_vec()),
             ("shared secret".to_string(), ss.clone()),
@@ -93,6 +97,7 @@ impl Set {
             pk: pk.to_vec(),
             ct: ct.to_vec(),
             key_values,
+            generated_values,
             encaps_values,
             decaps_values,
             public,
@@ -108,8 +113,10 @@ pub fn run(scan: &mut Scan) {
     ];
     for (which, sets) in &pairs {
         let label = |what: &str| format!("X25519MLKEM768 {what}{which}");
-        let key_out =
-            |i: usize| Out { values: sets[i].key_values.clone(), public: sets[i].public.clone() };
+        let generated = |i: usize| Out {
+            values: sets[i].generated_values.clone(),
+            public: sets[i].public.clone(),
+        };
 
         let mut rng = Box::new(rng_of(&[]));
         let mut sk = Box::new(X25519MLKEM768PrivateKey::zeroized());
@@ -122,14 +129,14 @@ pub fn run(scan: &mut Scan) {
             *rng = rng_of(&[&sets[i].key_draws[0], &sets[i].key_draws[1]]);
             scan.run(|| X25519MLKEM768PrivateKey::generate_out(&mut *rng, &mut sk)).unwrap();
             assert_eq!(sk.pub_key().unwrap().encode()[..], sets[i].pk[..]);
-            key_out(i)
+            generated(i)
         });
         scan.line(&label("generate (by value)"), |scan, i| {
             *rng = rng_of(&[&sets[i].key_draws[0], &sets[i].key_draws[1]]);
             let (public, _private) =
                 scan.run(|| X25519MLKEM768PrivateKey::generate(&mut *rng)).unwrap();
             assert_eq!(public.encode()[..], sets[i].pk[..]);
-            key_out(i)
+            generated(i)
         });
         scan.line(&label("pub_key"), |scan, i| {
             *sk = key_of(&sets[i].key_draws);
@@ -151,13 +158,13 @@ pub fn run(scan: &mut Scan) {
             *sk = key_of(&sets[i].key_draws);
             let copy = scan.run(|| (*sk).clone());
             assert!(copy == *sk);
-            key_out(i)
+            generated(i)
         });
         scan.line(&label("PartialEq::eq (equal)"), |scan, i| {
             *sk = key_of(&sets[i].key_draws);
             *other = key_of(&sets[i].key_draws);
             assert!(scan.run(|| *sk == *other));
-            key_out(i)
+            generated(i)
         });
         scan.line(&label("PartialEq::eq (unequal)"), |scan, i| {
             *sk = key_of(&sets[i].key_draws);

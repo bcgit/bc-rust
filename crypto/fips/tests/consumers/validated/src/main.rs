@@ -21,11 +21,12 @@ use std::process::ExitCode;
 
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{
-    KDFError, KeyAgreementError, MACError, RNGError, SignatureError, SuspendableError,
+    KDFError, KEMError, KeyAgreementError, MACError, RNGError, SignatureError, SuspendableError,
     SymmetricCipherError,
 };
 use bouncycastle_core::fips::error_state;
 use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kem_key::EncapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{DeterministicSigningKey, OneShotVerifyingKey};
@@ -48,6 +49,11 @@ use bouncycastle_fips::{
     ModuleTableEntry, SELF_TESTED, SelfTestError, SelfTestStatus, SelfTestedAlgorithm, module_hmac,
     module_info, module_table, power_on_self_tests, pre_operational_self_tests, run_self_tests,
     self_test_status,
+};
+use bouncycastle_pqc::mlkem::{MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM512PublicKeyExpanded};
+use bouncycastle_pqc::mlkem_lowmemory::{
+    MLKEM512PublicKey as LowMemoryMLKEM512PublicKey, MLKEM512SeedPrivateKey,
+    MLKEMPrivateKeyTrait as _,
 };
 use bouncycastle_pqc::slhdsa::hazmat::InternalSigningKey;
 use bouncycastle_pqc::slhdsa::{
@@ -182,6 +188,23 @@ const RETURNING: &[Service] = &[
             other => panic!("{other:?}"),
         }
     }),
+    // An encapsulation to the key the all-zero encoding decodes to, in each implementation.
+    ("ML-KEM", || {
+        let key = MLKEM512PublicKey::from_bytes(&[0u8; 800]).expect("a public key");
+        match EncapsulatingKey::<(), 768, 32>::create_encapsulator(&key, ()) {
+            Ok(_) => Ok(()),
+            Err(KEMError::SelfTestNotPassed(status)) => Err(status),
+            Err(e) => panic!("{e:?}"),
+        }
+    }),
+    ("ML-KEM (low-memory)", || {
+        let key = LowMemoryMLKEM512PublicKey::from_bytes(&[0u8; 800]).expect("a public key");
+        match EncapsulatingKey::<(), 768, 32>::create_encapsulator(&key, ()) {
+            Ok(_) => Ok(()),
+            Err(KEMError::SelfTestNotPassed(status)) => Err(status),
+            Err(e) => panic!("{e:?}"),
+        }
+    }),
     ("module HMAC", || match module_hmac() {
         Ok(_) => Ok(()),
         Err(e) => Err(e.status()),
@@ -211,6 +234,17 @@ const PANICKING: &[Service] = &[
     ("SLH-DSA", || {
         let key = SLHDSA_SHA2_128fPrivateKey::from_bytes(&[0x11; 64]).expect("a private key");
         Ok(drop(key.encode()))
+    }),
+    // A public key expanded, a private key that was never filled written out, and a seed
+    // decoded into a key, none of which returns a `Result`.
+    ("ML-KEM", || {
+        let key = MLKEM512PublicKey::from_bytes(&[0u8; 800]).expect("a public key");
+        Ok(drop(MLKEM512PublicKeyExpanded::from(&key)))
+    }),
+    ("ML-KEM", || Ok(drop(PrivateKey::<1632>::encode(&MLKEM512PrivateKey::zeroized())))),
+    ("ML-KEM (low-memory)", || Ok(drop(MLKEM512SeedPrivateKey::sk_decode(&[0x11; 64])))),
+    ("ML-KEM (low-memory)", || {
+        Ok(drop(PrivateKey::<64>::encode(&MLKEM512SeedPrivateKey::zeroized())))
     }),
     ("SM3", || Ok(drop(SM3::hash(b"abc")))),
     ("The binary HMAC", || {

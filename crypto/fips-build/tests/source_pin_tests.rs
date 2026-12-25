@@ -735,5 +735,8 @@ fn the_corrupt_kat_cfg_names_known_answer_tests_only() {
         let e = parse_corrupt_kat(Some(bad)).expect_err(bad);
         assert!(e.contains("bouncycastle_fips_corrupt_kat") && e.contains("\"sha256\""), "{e}");
     }
-    assert_eq!(CORRUPTIBLE_KATS, ["sha256", "aes", "hash_drbg", "ecdsa", "slhdsa"]);
+    assert_eq!(
+        CORRUPTIBLE_KATS,
+        ["sha256", "aes", "hash_drbg", "ecdsa", "slhdsa", "mlkem", "mlkem_lowmemory"]
+    );
 }

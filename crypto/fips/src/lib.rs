@@ -69,14 +69,17 @@
 //! | ECDSA | `bouncycastle_ec::ecdsa::self_test` | every ECDSA key generation, public key, signer and verifier with SHA-1 or a SHA-2 or SHA-3 hash, on the NIST and Brainpool curves and secp256k1 |
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
 //! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
+//! | ML-KEM | `bouncycastle_pqc::mlkem::self_test` | every key generation, key-pair check, private-key decoding, key expansion, worker, encapsulation and decapsulation of `pqc::mlkem`, on all three parameter sets |
+//! | ML-KEM (low-memory) | `bouncycastle_pqc::mlkem_lowmemory::self_test` | the same of `pqc::mlkem_lowmemory`, with the deriving of a public key or of the FIPS 203 encoding from a private key |
 //!
 //! SHA-1 and the SHA-2 hashes come first, so that HMAC, and any later self-test built on a hash,
 //! runs over a hash that has passed; the KDFs and Hash_DRBG, built on the hashes and HMAC, come
 //! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, and ECC CDH,
-//! and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, last. Every generated
-//! ECDSA, ECC CDH and SLH-DSA key pair also passes a pair-wise consistency test before it is
+//! and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two
+//! implementations of ML-KEM, which hash with SHA-3 and SHAKE, last. Every generated ECDSA, ECC
+//! CDH, SLH-DSA and ML-KEM key pair also passes a pair-wise consistency test before it is
 //! returned. Each algorithm crate has one `fips` feature for all of its CASTs, so every build of
-//! this crate runs all sixteen.
+//! this crate runs all eighteen.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
@@ -122,7 +125,7 @@
 //!   of `hazmat`;
 //! * `core::hazmat::FixedSeedRNG`, which is for tests.
 //!
-//! `bouncycastle-pqc` is in the boundary for SLH-DSA. Its ML-KEM, ML-DSA and FrodoKEM modules
+//! `bouncycastle-pqc` is in the boundary for SLH-DSA and ML-KEM. Its ML-DSA and FrodoKEM modules
 //! have no self-test and no gate of their own yet, and are not approved services of this
 //! module: like the crates outside the boundary (`bouncycastle-modexp`, `-hybrid`), their own
 //! argument checks, key codecs and arithmetic answer, and every operation of theirs that hashes,
@@ -134,7 +137,8 @@
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
 //! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA or ECC CDH key pair, signer,
-//! verifier or agreement, an SLH-DSA key pair, signature or verification -- runs its self-test,
+//! verifier or agreement, an SLH-DSA key pair, signature or verification, an ML-KEM key pair,
+//! encapsulation or decapsulation -- runs its self-test,
 //! and a failure there refuses that use and every later one):
 //!
 //! ```
@@ -255,8 +259,9 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
 //! algorithm's compiled-in known answer wrong: `sha256` (the SHA-256 digest), `aes` (the
-//! AES-GCM tag), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature) or `slhdsa`
-//! (the SHA-256 of the SLH-DSA-SHA2-128f signature). The
+//! AES-GCM tag), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `slhdsa`
+//! (the SHA-256 of the SLH-DSA-SHA2-128f signature), or `mlkem` or `mlkem_lowmemory` (the
+//! shared secret of that implementation's encapsulation). The
 //! implementation is untouched, so its self-test runs as in any build, computes the right
 //! value, and fails on the comparison: the first use of the algorithm is refused,
 //! [`power_on_self_tests`] returns [`SelfTestError::KnownAnswerMismatch`] naming it, and the
@@ -442,8 +447,42 @@
 //!   PK.SEED for SLH-DSA) is shared by the resulting public and private key following
 //!   generation". That is the PCT on every generated SLH-DSA pair, PK.root compared with it; a
 //!   signature made and verified would cost from seven to twenty-eight key generations.
-//! * ML-KEM and ML-DSA (Resolutions 14 and 15) have no CAST yet, so they, and FrodoKEM, are in
-//!   the boundary as non-approved services.
+//!
+//! What, for ML-KEM:
+//! * IG 10.3.A Resolution 14: a CAST for encapsulation, "using fixed/predetermined values (i.e.,
+//!   ek and m) to compare the resulting outputs to pre-computed values (i.e., c and K)", one for
+//!   decapsulation, "using fixed/predetermined values (i.e., dk and c) to compare the resulting
+//!   output to pre-computed value (i.e., K')", and one for key generation, "using
+//!   fixed/predetermined random values (i.e., z and d) to compare the resulting output to the
+//!   pre-computed dk value. It is not necessary to compare the values of ek, as dk contains a
+//!   copy of ek", each through FIPS 203's external algorithm or its internal one; the internal
+//!   ones are tested (Algorithms 16, 17 and 18). Note21: "The ML-KEM decapsulation CASTs shall
+//!   cover both the implicit rejection and (unnamed) non-rejection paths": two ciphertexts are
+//!   decapsulated. Note22: "The above CASTs shall be performed on at least one of the following
+//!   parameter-sets for ML-KEM that are implemented in the approved mode: ML-KEM-512,
+//!   ML-KEM-768, or ML-KEM-1024": ML-KEM-512, the smallest and the quickest.
+//! * IG 10.3.A GeneralNote1: "If the module contains different implementations (e.g., separate
+//!   libraries, or two instances on the same or different hardware) of a single algorithm in an
+//!   approved mode, each implementation of this algorithm shall be self-tested separately."
+//!   `pqc::mlkem` and `pqc::mlkem_lowmemory` are two, each with its own status, CAST and gates,
+//!   over the same known answers.
+//! * IG 10.3.A Additional Comment 1: "For key pairs generated for use with approved KEMs in
+//!   FIPS 203, the PCT (described by the tester in TE10.35.01) shall consist of applying the
+//!   encapsulation key ek to encapsulate a shared secret K leading to ciphertext c, and then
+//!   applying decapsulation key dk to retrieve the same shared secret K. The PCT passes if the
+//!   two shared secret K values are equal." And: "For key pairs generated from stored seeds per
+//!   FIPS 203 (section 3.3) ... a PCT is only required to be performed on the key pair prior to
+//!   the first exportation of the seed or key pair or prior to the first operational use of the
+//!   key pair after the seed has been generated within the module. Subsequent generations of
+//!   the key pair from the stored seed are considered a reconstitution of the key pair and a
+//!   PCT is not required", and "PCT is not required by AS10.35 when importing a key or key pair
+//!   from outside of the module's cryptographic boundary". The module cannot tell a seed it
+//!   drew and has tested from one it has not, so every key generation runs the test, from an
+//!   RNG or from a seed (`generate`, `from_seed`, their `_out` forms, and the low-memory key's
+//!   `new` and `from_keymaterial`); decoding a private key from bytes, the checked import
+//!   `keygen_from_seed_and_encoded` and `decaps_from_seed` do not.
+//! * ML-DSA (Resolution 15) has no CAST yet, so it, and FrodoKEM, are in the boundary as
+//!   non-approved services.
 //!
 //! On failure:
 //! * A known-answer test whose output differs from the known answer "shall fail" (§7.10.3.2
@@ -516,13 +555,18 @@
 //! | | deterministic signature generation on both (Algorithm 19): the SHA-256 of the signature | 16, Note29, Note30, GeneralNote7 | ACVP sample `SLH-DSA-sigGen`, `vsId` 2622824, `tgId = 1`, `tcId = 6`, and `vsId` 2622830, `tgId = 1`, `tcId = 7` |
 //! | | signature verification on both (Algorithm 20): that signature is accepted | 16, Note29, Note30 | the same records |
 //! | | signature verification on both: the signature with one bit changed is rejected | beyond 16 | the same records |
+//! | ML-KEM, and again for ML-KEM (low-memory) | ML-KEM-512 key generation (FIPS 203, Algorithm 16): the whole decapsulation key | 14, Note22 | ACVP sample `ML-KEM-keyGen`, `vsId` 2622882, `tgId = 1`, `tcId = 1` |
+//! | | ML-KEM-512 encapsulation (Algorithm 17): the ciphertext and the shared secret | 14, Note22 | ACVP sample `ML-KEM-encapDecap`, `vsId` 2622885, `tgId = 1`, `tcId = 1` |
+//! | | ML-KEM-512 decapsulation (Algorithm 18) of a ciphertext made to the key | 14, Note21, Note22 | the same set, `tgId = 2`, `tcId = 27` |
+//! | | ML-KEM-512 decapsulation of a ciphertext that is implicitly rejected | 14, Note21, Note22 | the same set, `tgId = 2`, `tcId = 26` |
 //!
 //! AES-128 and three-key TDEA are the smallest key lengths ([10.29]); the HMAC key, 160 bits, is
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
 //! `bouncycastle_digest::sha1`, `::sha2`, `::hmac`, `::sha3`, `::hkdf`, `::concatkdf`, `::x963kdf`,
 //! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `bouncycastle_rng`,
-//! `bouncycastle_ec::ecdsa`, `::eccdh` and `bouncycastle_pqc::slhdsa` (private modules;
-//! read them in the source) give the download each vector came from.
+//! `bouncycastle_ec::ecdsa`, `::eccdh`, `bouncycastle_pqc::slhdsa` and
+//! `bouncycastle_pqc::mlkem_common::self_test_kat` (private modules; read them in the source)
+//! give the download each vector came from.
 //!
 //! # Feature unification
 //!
@@ -618,6 +662,8 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::ECDSA,
     SelfTestedAlgorithm::ECC_CDH,
     SelfTestedAlgorithm::SLHDSA,
+    SelfTestedAlgorithm::MLKEM,
+    SelfTestedAlgorithm::MLKEMLowMemory,
 ];
 
 /// One algorithm crate's self-test entry point.
@@ -743,6 +789,18 @@ const SELF_TESTS: &[SelfTest] = &[
         algorithm: SelfTestedAlgorithm::SLHDSA,
         run: bouncycastle_pqc::slhdsa::self_test,
         status: bouncycastle_pqc::slhdsa::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::MLKEM,
+        run: bouncycastle_pqc::mlkem::self_test,
+        status: bouncycastle_pqc::mlkem::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::MLKEMLowMemory,
+        run: bouncycastle_pqc::mlkem_lowmemory::self_test,
+        status: bouncycastle_pqc::mlkem_lowmemory::self_test_status,
         pre_operational: false,
     },
 ];

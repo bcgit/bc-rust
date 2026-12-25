@@ -129,7 +129,7 @@ jobs:
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test integrity_fips_unwritten_slot_tests --test integrity_fips_module_gate_tests --test integrity_fips_sha1_gate_tests --test integrity_fips_sha3_gate_tests --test integrity_fips_concatkdf_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test integrity_fips_module_gate_tests --test integrity_fips_foreign_cipher_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test integrity_fips_module_gate_tests --test integrity_fips_encode_gate_tests
-          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_integrity_fips_gate_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_integrity_fips_gate_tests --test mlkem_integrity_fips_gate_tests --test mlkem_lowmemory_integrity_fips_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test integrity_unwritten_slot_tests
 
       # A real known-answer mismatch through a gate. `bouncycastle_fips_corrupt_kat="<algorithm>"`
@@ -149,6 +149,10 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem_lowmemory"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_lowmemory_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem_lowmemory"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
 
       # With `bouncycastle_fips_validated`, the build fails unless the module HMAC of the boundary
       # crates equals the value in crypto/digest/expected_module_hmac.hex. No version of

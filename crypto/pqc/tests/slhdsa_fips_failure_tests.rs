@@ -60,8 +60,8 @@ fn a_failure_stops_new_and_existing_slhdsa_for_good() {
     assert_every_service_refused(SelfTestStatus::Failed);
     // A private key made before the failure is not written out.
     assert_private_key_encoding_refused();
-    // It is still printed, as is a key of an algorithm with no gate of its own: `Debug` and
-    // `Display` run no hash.
+    // It is still printed, as is a key of the crate's other algorithms: `Debug` and `Display`
+    // run no hash and ask no gate.
     assert_eq!(
         [format!("{sk:?}"), format!("{sk}"), format!("{mlkem_sk:?}"), format!("{mldsa_sk:?}")],
         shown

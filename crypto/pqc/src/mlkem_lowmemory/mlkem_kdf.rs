@@ -20,7 +20,7 @@ use bouncycastle_core::errors::KEMError;
 use bouncycastle_core::kdf_params::{KDFDescription, KDFParams};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::KeyMaterial;
-use bouncycastle_core::traits::RNG;
+use bouncycastle_core::traits::{KEMDecapsulator, KEMEncapsulator, RNG};
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -91,7 +91,32 @@ where
         &'k self,
         params: KDFParams<'p, D, SS_LEN>,
     ) -> Result<Self::Encapsulator<'k>, KEMError> {
+        #[cfg(feature = "fips")]
+        crate::mlkem_lowmemory::self_test::require_passed()?;
         Ok(MLKEMKDFEncapsulator::new(self, params))
+    }
+
+    // The one-shots go to the wiped entry points, whose bodies ask the gate, and not through
+    // `create_encapsulator`: with the `fips` feature its refusal would give each of them a frame
+    // between its caller and the wipe.
+    fn encaps_out(
+        &self,
+        rng: &mut dyn RNG,
+        params: KDFParams<'p, D, SS_LEN>,
+        ct: &mut [u8; CT_LEN],
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        let worker: Self::Encapsulator<'_> = MLKEMKDFEncapsulator::new(self, params);
+        KEMEncapsulator::<CT_LEN, SS_LEN>::encaps_out(&worker, rng, ct, ss)
+    }
+
+    fn encaps(
+        &self,
+        rng: &mut dyn RNG,
+        params: KDFParams<'p, D, SS_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
+        let worker: Self::Encapsulator<'_> = MLKEMKDFEncapsulator::new(self, params);
+        KEMEncapsulator::<CT_LEN, SS_LEN>::encaps(&worker, rng)
     }
 }
 
@@ -113,7 +138,31 @@ where
         &'k self,
         params: KDFParams<'p, D, SS_LEN>,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
+        #[cfg(feature = "fips")]
+        crate::mlkem_lowmemory::self_test::require_passed()?;
         Ok(MLKEMKDFDecapsulator::new(self, params))
+    }
+
+    // The one-shots go to the wiped entry points, whose bodies ask the gate, and not through
+    // `create_decapsulator`: with the `fips` feature its refusal would give each of them a frame
+    // between its caller and the wipe.
+    fn decaps_out(
+        &self,
+        ct: &[u8; CT_LEN],
+        params: KDFParams<'p, D, SS_LEN>,
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        let worker: Self::Decapsulator<'_> = MLKEMKDFDecapsulator::new(self, params);
+        KEMDecapsulator::<CT_LEN, SS_LEN>::decaps_out(&worker, ct, ss)
+    }
+
+    fn decaps(
+        &self,
+        ct: &[u8; CT_LEN],
+        params: KDFParams<'p, D, SS_LEN>,
+    ) -> Result<KeyMaterial<SS_LEN>, KEMError> {
+        let worker: Self::Decapsulator<'_> = MLKEMKDFDecapsulator::new(self, params);
+        KEMDecapsulator::<CT_LEN, SS_LEN>::decaps(&worker, ct)
     }
 }
 
@@ -135,6 +184,30 @@ where
         &'k self,
         params: KDFParams<'p, D, SS_LEN>,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
+        #[cfg(feature = "fips")]
+        crate::mlkem_lowmemory::self_test::require_passed()?;
         Ok(MLKEMKDFDecapsulator::new(self, params))
+    }
+
+    // The one-shots go to the wiped entry points, whose bodies ask the gate, and not through
+    // `create_decapsulator`: with the `fips` feature its refusal would give each of them a frame
+    // between its caller and the wipe.
+    fn decaps_out(
+        &self,
+        ct: &[u8; CT_LEN],
+        params: KDFParams<'p, D, SS_LEN>,
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        let worker: Self::Decapsulator<'_> = MLKEMKDFDecapsulator::new(self, params);
+        KEMDecapsulator::<CT_LEN, SS_LEN>::decaps_out(&worker, ct, ss)
+    }
+
+    fn decaps(
+        &self,
+        ct: &[u8; CT_LEN],
+        params: KDFParams<'p, D, SS_LEN>,
+    ) -> Result<KeyMaterial<SS_LEN>, KEMError> {
+        let worker: Self::Decapsulator<'_> = MLKEMKDFDecapsulator::new(self, params);
+        KEMDecapsulator::<CT_LEN, SS_LEN>::decaps(&worker, ct)
     }
 }

@@ -38,11 +38,12 @@
 //! one-shots and `_boxed` finals of the core traits. `alloc` also turns on the crate's one item of its own that allocates, FrodoKEM's expanded keys, which
 //! hold the public matrix on the heap. Without either the crate needs no allocator.
 //!
-//! `fips`, off by default and for `bouncycastle-fips` to turn on, adds SLH-DSA's FIPS 140-3
-//! self-test and pair-wise consistency test and gates SLH-DSA and HashSLH-DSA on them; see "The
-//! `fips` feature" in [`slhdsa`]. It is a self-test, not a validated module. ML-KEM, ML-DSA and
-//! FrodoKEM have no self-test and no gate yet: in the error state they stop where the SHA-3 or
-//! AES under them does, with a panic.
+//! `fips`, off by default and for `bouncycastle-fips` to turn on, adds the FIPS 140-3 self-tests
+//! and pair-wise consistency tests of SLH-DSA and of ML-KEM in each of its two forms, and gates
+//! their services on them; see "The `fips` feature" in [`slhdsa`], [`mlkem`] and
+//! [`mlkem_lowmemory`]. It is a self-test, not a validated module. ML-DSA and FrodoKEM have no
+//! self-test and no gate yet: in the error state they stop where the SHA-3 or AES under them
+//! does, with a panic.
 
 #![no_std]
 #![forbid(unsafe_code)]

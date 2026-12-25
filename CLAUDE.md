@@ -149,7 +149,8 @@ gates on. That is fine: each gate runs its algorithm's self-test on first use, s
 every test passes with them on. The crates without `fips`, as most users build them, are tested only by a
 `-p <crate>` run, which leaves the features off. `crypto/fips-tests` (`bouncycastle-fips-tests`, `publish = false`)
 holds the tests that need both `bouncycastle-fips` and `bouncycastle-fips-build`: a dev-dependency of the second on
-the first would turn `fips` on in the digest the build script links.
+the first would turn `fips` on in the digest the build script links. It also holds the test of an X25519MLKEM768
+public key's `Debug` in the error state: `bouncycastle-hybrid` has no `fips` feature to dev-depend on itself with.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
 tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under
@@ -451,9 +452,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `approved_tests` with `approved-only`; `cargo test -p cli --features
   fips`, and again with `fips-failure-hook` for the tests of a module that has failed before a command starts, and the `#[ignore]`d tests of `cli` and `cli-fips` that build a CLI again with a FIPS `cfg` (`--test fips_cli_tests -- --ignored`), which no workspace run makes; and the builds the three FIPS `cfg`s gate (the `#[ignore]`d CLI tests also build `bc-rust` with the first and `bc-rust-fips` with the first two; nothing else compiles the third): with `--cfg
   bouncycastle_fips_integrity`, `bouncycastle-fips-image`'s tests, the unwritten-slot tests of
-  `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding and `-pqc`'s of SLH-DSA's gates (the commands are in those tests' headers; each of these and of the next runs through
+  `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding and `-pqc`'s of SLH-DSA's and ML-KEM's gates (the commands are in those tests' headers; each of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
-  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg`, `ecdsa` and `slhdsa`, that algorithm
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem` and `mlkem_lowmemory`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests`, and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its
@@ -589,7 +590,10 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   of a private key, encapsulation and decapsulation in every form and through the HKDF pairing, and
   `hybrid::x25519mlkem768`'s key generation, copy, encapsulation and decapsulation, searching for
   the seed, the noise seed, s-hat, m, K, r, the implicit-rejection value, the derived key and the
-  hybrid's X25519 keys and secrets, and comparing two runs over different secrets. Each runner
+  hybrid's X25519 keys and secrets, and comparing two runs over different secrets. The script
+  builds and runs the harness twice, without and with its `fips` feature, the second with every
+  self-test passed first and key generation's pair-wise consistency test under its wipe, whose
+  `KEYGEN*` and `NEW` sizes are that build's own (`#[cfg(feature = "fips")]`). Each runner
   runs it under the root `Cargo.toml`'s `rust-version` as well as stable: rustc 1.88 on arm64 is
   the one build in which X25519MLKEM768's `encaps_out` leaves a byte without its wipe. A line
   whose operation has a wipe fails when no wipe of its own is seen to end it, and the script

@@ -68,7 +68,7 @@ compile_error!(
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"aes\", \"hash_drbg\", \
-     \"ecdsa\", \"slhdsa\")"
+     \"ecdsa\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -334,6 +334,15 @@ pub enum SelfTestedAlgorithm {
     /// on a SHAKE parameter set (IG 10.3.A Resolution 16, Note29), which cover every parameter
     /// set and HashSLH-DSA (Notes 27, 28 and 30).
     SLHDSA,
+    /// ML-KEM (FIPS 203) as `bouncycastle-pqc`'s `mlkem` implements it: key generation,
+    /// encapsulation and decapsulation, the last on a ciphertext that is accepted and on one
+    /// that is implicitly rejected (IG 10.3.A Resolution 14, Note21), on one parameter set,
+    /// which covers all three (Note22).
+    MLKEM,
+    /// ML-KEM as `bouncycastle-pqc`'s `mlkem_lowmemory` implements it, with the same self-tests:
+    /// a second implementation of the algorithm is self-tested separately (IG 10.3.A
+    /// GeneralNote1).
+    MLKEMLowMemory,
 }
 
 impl SelfTestedAlgorithm {
@@ -342,8 +351,9 @@ impl SelfTestedAlgorithm {
     /// passed; then the software integrity test, whose HMAC-SHA-512 must first pass its
     /// self-test, and which must pass before any other algorithm is offered. The
     /// KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which hashes and
-    /// keys an HMAC, ECC CDH, and SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC.
-    pub const ALL: [Self; 18] = [
+    /// keys an HMAC, ECC CDH, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and
+    /// the two implementations of ML-KEM, which hash with SHA-3.
+    pub const ALL: [Self; 20] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -362,6 +372,8 @@ impl SelfTestedAlgorithm {
         Self::ECDSA,
         Self::ECC_CDH,
         Self::SLHDSA,
+        Self::MLKEM,
+        Self::MLKEMLowMemory,
     ];
 
     /// The algorithm's position in [`Self::ALL`].
@@ -385,6 +397,8 @@ impl SelfTestedAlgorithm {
             Self::ECDSA => 15,
             Self::ECC_CDH => 16,
             Self::SLHDSA => 17,
+            Self::MLKEM => 18,
+            Self::MLKEMLowMemory => 19,
         }
     }
 
@@ -409,6 +423,8 @@ impl SelfTestedAlgorithm {
             Self::ECDSA => "ECDSA",
             Self::ECC_CDH => "ECC CDH",
             Self::SLHDSA => "SLH-DSA",
+            Self::MLKEM => "ML-KEM",
+            Self::MLKEMLowMemory => "ML-KEM (low-memory)",
         }
     }
 }

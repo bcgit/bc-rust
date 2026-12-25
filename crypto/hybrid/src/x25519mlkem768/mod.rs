@@ -87,7 +87,7 @@ use bouncycastle_core::traits::{
 use bouncycastle_ec::x25519::{self, X25519PrivateKey, X25519PublicKey};
 use bouncycastle_pqc::mlkem::{
     MLKEM_SS_LEN, MLKEM768, MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768PrivateKey,
-    MLKEM768PublicKey, MLKEMPrivateKeyTrait, MLKEMPublicKeyTrait,
+    MLKEM768PublicKey, MLKEMPrivateKeyTrait,
 };
 use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::in_wiped_frame;
@@ -169,12 +169,7 @@ impl Debug for X25519MLKEM768PublicKey {
 
 impl Display for X25519MLKEM768PublicKey {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "X25519MLKEM768PublicKey {{ mlkem_pub_key_hash: {:x?}, x25519: {} }}",
-            self.mlkem.compute_hash(),
-            self.x25519
-        )
+        write!(f, "X25519MLKEM768PublicKey {{ mlkem: {}, x25519: {} }}", self.mlkem, self.x25519)
     }
 }
 
@@ -209,14 +204,15 @@ pub struct X25519MLKEM768PrivateKey {
 /// most 6,560 and 6,480 bytes below where the wipe starts (`dev_scripts/check_mlkem_stack.sh
 /// measure`).
 const GENERATE_PAIR_WIPE_WORDS: usize = 1540;
-/// The same for a key pair generated into the caller's key: 4,240 bytes, over frames of 3,392
-/// bytes on x86-64 and 3,376 on arm64.
-const GENERATE_WIPE_WORDS: usize = 530;
-/// The same for an encapsulation into the caller's buffers: 664 bytes, over frames of 528 bytes on
-/// arm64 and 496 on x86-64, which hold both halves of the shared secret, their concatenation and
-/// the ephemeral X25519 key, each zeroized when it is dropped. Under rustc 1.88.0 on arm64 a byte
+/// The same for a key pair generated into the caller's key: 4,280 bytes, over frames of 3,392
+/// bytes on x86-64 and 3,408 on arm64, the latter with the crates' `fips` features.
+const GENERATE_WIPE_WORDS: usize = 535;
+/// The same for an encapsulation into the caller's buffers: 704 bytes, over frames of 528 bytes on
+/// arm64 and 560 on x86-64 (rustc 1.88.0, with the crates' `fips` features), which hold both
+/// halves of the shared secret, their concatenation and the ephemeral X25519 key, each zeroized
+/// when it is dropped. Under rustc 1.88.0 on arm64 a byte
 /// of the X25519 share, which is public, lies 460 bytes below: 575 with a quarter.
-const ENCAPS_WIPE_WORDS: usize = 83;
+const ENCAPS_WIPE_WORDS: usize = 88;
 /// The same for a decapsulation into the caller's buffer: 560 bytes, over frames of 448 bytes on
 /// arm64 and 384 on x86-64.
 const DECAPS_WIPE_WORDS: usize = 70;

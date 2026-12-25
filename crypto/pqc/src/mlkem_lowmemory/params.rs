@@ -29,18 +29,51 @@ pub trait MLKEMParams: MLKEMParamsBase {
 
     /// The packed 𝐭̂, of [`MLKEMParams::T_PACKED_LEN`] bytes.
     type TPacked: ByteBuffer;
+
+    /// The encapsulation and decapsulation of the pair-wise consistency test, with the
+    /// ciphertext length of the parameter set, which key generation does not have as a const:
+    /// `self_test::encaps_decaps_agree`.
+    #[cfg(feature = "fips")]
+    #[doc(hidden)]
+    fn encaps_decaps_agree(
+        pk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMPublicKey<Self>,
+        sk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMSeedPrivateKey<Self>,
+    ) -> bool
+    where
+        Self: Sized;
 }
 
 impl MLKEMParams for MLKEM512Params {
     type TPacked = [u8; 768]; // 384 * 2
+    #[cfg(feature = "fips")]
+    fn encaps_decaps_agree(
+        pk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMPublicKey<Self>,
+        sk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMSeedPrivateKey<Self>,
+    ) -> bool {
+        crate::mlkem_lowmemory::self_test::encaps_decaps_agree::<Self, { Self::CT_LEN }>(pk, sk)
+    }
 }
 
 impl MLKEMParams for MLKEM768Params {
     type TPacked = [u8; 1152]; // 384 * 3
+    #[cfg(feature = "fips")]
+    fn encaps_decaps_agree(
+        pk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMPublicKey<Self>,
+        sk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMSeedPrivateKey<Self>,
+    ) -> bool {
+        crate::mlkem_lowmemory::self_test::encaps_decaps_agree::<Self, { Self::CT_LEN }>(pk, sk)
+    }
 }
 
 impl MLKEMParams for MLKEM1024Params {
     type TPacked = [u8; 1536]; // 384 * 4
+    #[cfg(feature = "fips")]
+    fn encaps_decaps_agree(
+        pk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMPublicKey<Self>,
+        sk: &crate::mlkem_lowmemory::mlkem_keys::MLKEMSeedPrivateKey<Self>,
+    ) -> bool {
+        crate::mlkem_lowmemory::self_test::encaps_decaps_agree::<Self, { Self::CT_LEN }>(pk, sk)
+    }
 }
 
 #[cfg(test)]

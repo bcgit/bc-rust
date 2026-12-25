@@ -35,6 +35,11 @@
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of 𝑑 left in a
 //! frame must be found, and copies of two must differ.
 //!
+//! Built with the `fips` feature, the same operations run through the FIPS 140-3 gates, every
+//! self-test having passed first, and each key generation ends with its pair-wise consistency
+//! test, an encapsulation to the new key and a decapsulation with it, whose (𝐾, 𝑟) is searched
+//! for as well ([`pct_values`] says what that search can and cannot find).
+//!
 //!   target/release/mlkem_stack_harness
 //!
 //! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
@@ -46,7 +51,7 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
-use bouncycastle_digest::sha3::{SHA3_256, SHA3_512, SHAKE256};
+use bouncycastle_digest::sha3::{SHA3_256, SHA3_512, SHAKE128, SHAKE256};
 use bouncycastle_pqc::mlkem::hazmat::EncapsWithRandomness;
 use bouncycastle_pqc::mlkem::{
     KDFParams, KeyLen, MLKEM512, MLKEM512PrivateKey, MLKEM512PrivateKeyExpanded,
@@ -364,15 +369,15 @@ impl Scan {
                 least = Some(furthest.max(deepest).saturating_sub(start));
                 println!(
                     "depth {label}: used {used}, left {residue}; before its wipe differs \
-                     {furthest}, deepest secret {deepest}, wipe starts {start} below the call; \
-                     {constant} of {form} must reach {}",
+                     {furthest}, deepest secret {deepest}, wipe starts {start} below the call \
+                     (its zeroing's top {tops:?}); {constant} of {form} must reach {}",
                     furthest.max(deepest).saturating_sub(start)
                 );
             } else {
                 println!(
                     "depth {label}: used {used}, left {residue}; NOT SEEN: the stack was not, \
-                     after a zeroing through memset or memcpy, as the run left it: {constant} \
-                     of {form} is not measured"
+                     after a zeroing through memset or memcpy, as the run left it (the last \
+                     zeroing's top {tops:?}): {constant} of {form} is not measured"
                 );
             }
             let set = ["512", "768", "1024"].iter().position(|k| label.contains(k)).unwrap_or(0);
@@ -503,8 +508,9 @@ mod before_wipe {
         })
     }
 
-    /// Called before `len` bytes at `dest` are zeroed, while armed.
-    #[inline(never)]
+    /// Called before `len` bytes at `dest` are zeroed, while armed. Inlined, and calling
+    /// nothing: see [`super::memset`].
+    #[inline(always)]
     pub fn zeroing(dest: usize, len: usize) {
         let top = REGION_TOP.load(Ordering::Relaxed);
         let end = dest + len;
@@ -532,6 +538,12 @@ mod before_wipe {
 /// `memset` for the whole program, in place of the C library's, so that a measuring run sees
 /// each wipe before it is done (see [`before_wipe`]). Written with volatile stores, which the
 /// compiler does not turn back into a call of `memset`.
+///
+/// It and [`memcpy`] call nothing, so that they are leaves that save no register, as the C
+/// library's are: a callee-saved register pushed here would lie directly below the frame a wipe
+/// has just zeroed, with whatever the library had in it (a byte of X25519MLKEM768's share,
+/// with `fips`). `../check_mlkem_stack.sh` reads the two from the binary and fails on a use of
+/// the stack in either.
 ///
 /// # Safety
 ///
@@ -694,6 +706,16 @@ fn shake256(parts: &[&[u8]], len: usize) -> Vec<u8> {
     out
 }
 
+fn shake128(parts: &[&[u8]], len: usize) -> Vec<u8> {
+    let mut out = vec![0u8; len];
+    let mut h = SHAKE128::new();
+    for part in parts {
+        h.do_update(part);
+    }
+    h.into_squeezer().do_output_out(&mut out);
+    out
+}
+
 fn sha3_256(parts: &[&[u8]]) -> Vec<u8> {
     let mut h = SHA3_256::default();
     for part in parts {
@@ -760,6 +782,9 @@ struct KeySet {
     ss_rejected: Vec<u8>,
     ss: Vec<u8>,
     key_values: Values,
+    /// `key_values` and, with the `fips` feature, what the pair-wise consistency test of a key
+    /// generation handles.
+    generated_values: Values,
     decaps_values: Values,
     /// What the key makes public, as the comparison lets it differ: ek's encoding, 𝐭̂ as
     /// coefficients, 𝜌 and H(ek).
@@ -797,6 +822,18 @@ impl KeySet {
             ("dkPKE", dk_pke),
             ("s-hat", &coefficient_image(dk_pke)),
         ]);
+        let mut generated_values = key_values.clone();
+        // Algorithm 13, step 5: 𝐀̂[𝑖, 𝑗] ← SampleNTT(𝜌 ‖ 𝑗 ‖ 𝑖), of which the XOF's first four
+        // blocks are looked for. They are public, and they are what the deepest frames of a
+        // key generation hold: the name a wipe that falls short of them is reported under.
+        for i in 0..k {
+            for j in 0..k {
+                let name = format!("the XOF output of A-hat[{i}][{j}] (public)");
+                generated_values.push((name, shake128(&[rho, &[j as u8, i as u8]], 4 * 168)));
+            }
+        }
+        #[cfg(feature = "fips")]
+        generated_values.extend(pct_values(&h));
         let mut decaps_values = key_values.clone();
         decaps_values.extend(encaps_values_of(pk, m, ss));
         decaps_values.extend(named(&[("K-bar", &k_bar)]));
@@ -811,6 +848,7 @@ impl KeySet {
             ss_rejected,
             ss: ss.to_vec(),
             key_values,
+            generated_values,
             decaps_values,
             pk_image,
         }
@@ -820,6 +858,97 @@ impl KeySet {
     fn public_with(&self, ct: &[u8]) -> Vec<u8> {
         [&self.pk_image[..], ct].concat()
     }
+}
+
+/// 𝑚 of the pair-wise consistency test's encapsulation, a copy of the library's, which is
+/// private to it (`mlkem_common::self_test_gate::PCT_M`): the search for the test's (𝐾, 𝑟)
+/// depends on the two being the same, which [`pct_controls`] checks; the comparison of the two
+/// runs does not.
+#[cfg(feature = "fips")]
+const PCT_M: &[u8; 32] = b"ML-KEM pairwise consistency test";
+
+/// (𝐾, 𝑟) ← G(𝑚 ‖ H(ek)) of the pair-wise consistency test's encapsulation to the key whose
+/// hash is `h` (FIPS 203 Algorithm 17, step 1), and of its decapsulation (Algorithm 18, step 6).
+///
+/// The library holds both in a `Secret`, which zeroizes itself, as it does the test's
+/// ciphertext and the PRF's output, and SHA-3 wipes the frames G ran in: so neither is on the
+/// stack whatever the size of key generation's wipe, and the search for them guards that. What
+/// a key generation wipe that is too small leaves of the test is its arithmetic, which has no
+/// name and which the comparison of the two runs finds, and the matrix's XOF output.
+#[cfg(feature = "fips")]
+fn pct_values(h: &[u8]) -> Values {
+    let kr = sha3_512(&[PCT_M, h]);
+    vec![
+        ("the PCT's K".to_string(), kr[..32].to_vec()),
+        ("the PCT's r".to_string(), kr[32..].to_vec()),
+    ]
+}
+
+/// With the `fips` feature, the controls of the search for the pair-wise consistency test's
+/// values: that [`PCT_M`] is the library's, by its source and by the library's own
+/// encapsulation of it, and that a copy of the test's 𝐾 left in a frame is found under its
+/// name.
+#[cfg(feature = "fips")]
+fn pct_controls(scan: &mut Scan) {
+    let source = include_str!("../../../crypto/pqc/src/mlkem_common/self_test_gate.rs");
+    let declared = format!(
+        "pub(crate) const PCT_M: [u8; 32] = *b\"{}\";",
+        std::str::from_utf8(PCT_M).unwrap()
+    );
+    scan.control(
+        "control, the harness's PCT_M is the library's",
+        source.matches(&declared).count() == 1,
+        "mlkem_common/self_test_gate.rs does not declare PCT_M as the harness has it",
+    );
+
+    let (pk, _sk) = MLKEM512PrivateKey::from_seed(&seed_of(&bytes_of("PCT control", 64))).unwrap();
+    let (_ct, ss): ([u8; MLKEM512_CT_LEN], _) =
+        pk.encaps_with_randomness(&randomness_of(PCT_M)).unwrap();
+    let encoded: [u8; MLKEM512_PK_LEN] = pk.encode();
+    let values = pct_values(&sha3_256(&[&encoded]));
+    scan.control(
+        "control, the PCT's K is what the library encapsulates with PCT_M",
+        values[0].1 == ss.ref_to_bytes(),
+        "the harness does not derive the test's K as the library does",
+    );
+
+    let mut k = Box::new([0u8; 32]);
+    k.copy_from_slice(&values[0].1);
+    scan.run(|| leak(&k));
+    let found = scan.search(&values);
+    scan.control(
+        "control, a copy of the PCT's K left in a frame",
+        found.len() == 1 && found[0].starts_with("the PCT's K"),
+        "not found under its name",
+    );
+}
+
+/// With the `fips` feature: every self-test the operations here reach, run before anything is
+/// measured. A gate runs its self-test on first use, and that run would be measured as part of
+/// the operation that made it.
+#[cfg(feature = "fips")]
+fn self_tests() {
+    use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
+    use bouncycastle_digest::{hkdf, hmac, sha2, sha3};
+    use bouncycastle_pqc::{mlkem, mlkem_lowmemory};
+    type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
+    let all: [SelfTest; 7] = [
+        ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
+        ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
+        ("HMAC", hmac::self_test, hmac::self_test_status),
+        ("SHA-3", sha3::self_test, sha3::self_test_status),
+        ("HKDF", hkdf::self_test, hkdf::self_test_status),
+        ("ML-KEM", mlkem::self_test, mlkem::self_test_status),
+        ("ML-KEM (low-memory)", mlkem_lowmemory::self_test, mlkem_lowmemory::self_test_status),
+    ];
+    for (name, self_test, _) in all {
+        self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));
+    }
+    // After all of them, since one self-test runs others: none may be left for a measured call.
+    for (name, _, status) in all {
+        assert_eq!(status(), SelfTestStatus::Passed, "the self-test of {name} has not passed");
+    }
+    println!("built with `fips`: the self-tests have passed, the gates and the PCTs are measured");
 }
 
 /// The secrets of an encapsulation to the key encoded as `pk` with `m`, whose shared secret is
@@ -906,26 +1035,26 @@ macro_rules! std_form {
             *rng = rng_of(&[&sets[i].seed]);
             scan.run(|| <$sk>::generate_out(&mut *rng, &mut sk)).unwrap();
             assert_eq!(PrivateKey::<SK>::encode(&*sk)[..], sets[i].sk[..]);
-            Out { values: sets[i].key_values.clone(), public: sets[i].pk_image.clone() }
+            Out { values: sets[i].generated_values.clone(), public: sets[i].pk_image.clone() }
         });
         scan.line(&label("generate (by value)"), |scan, i| {
             *rng = rng_of(&[&sets[i].seed]);
             let (public, private) = scan.run(|| <$sk>::generate(&mut *rng)).unwrap();
             assert_eq!(PrivateKey::<SK>::encode(&private)[..], sets[i].sk[..]);
             assert_eq!(PublicKey::<PK>::encode(&public)[..], sets[i].pk[..]);
-            Out { values: sets[i].key_values.clone(), public: sets[i].pk_image.clone() }
+            Out { values: sets[i].generated_values.clone(), public: sets[i].pk_image.clone() }
         });
         scan.line(&label("from_seed_out"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
             scan.run(|| <$sk>::from_seed_out(&seed, &mut sk)).unwrap();
             assert_eq!(PrivateKey::<SK>::encode(&*sk)[..], sets[i].sk[..]);
-            Out { values: sets[i].key_values.clone(), public: sets[i].pk_image.clone() }
+            Out { values: sets[i].generated_values.clone(), public: sets[i].pk_image.clone() }
         });
         scan.line(&label("from_seed (by value)"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
             let (_, private) = scan.run(|| <$sk>::from_seed(&seed)).unwrap();
             assert_eq!(PrivateKey::<SK>::encode(&private)[..], sets[i].sk[..]);
-            Out { values: sets[i].key_values.clone(), public: sets[i].pk_image.clone() }
+            Out { values: sets[i].generated_values.clone(), public: sets[i].pk_image.clone() }
         });
         scan.line(&label("keygen_from_seed_and_encoded (by value)"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
@@ -1217,6 +1346,8 @@ fn main() {
             std::process::exit(2);
         }
     }
+    #[cfg(feature = "fips")]
+    self_tests();
     let mut scan = Scan::new();
     let mut key = Box::new([0u8; 32]);
 
@@ -1250,6 +1381,8 @@ fn main() {
         differ,
         "not found, so an operation that leaves the same stack proves nothing",
     );
+    #[cfg(feature = "fips")]
+    pct_controls(&mut scan);
 
     std_form!(
         scan,

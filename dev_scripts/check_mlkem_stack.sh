@@ -51,6 +51,11 @@
 # `<name>_WIPE_VECS` vectors and `<name>_WIPE_WORDS` 64-bit words have to come to the least
 # with the constant's headroom, the deepest of every compiler and target measured. `None` is a
 # constant with an operation whose wipe was not seen, which is then not measured.
+# A least is counted from the call: a wipe whose zeroing begins within 160 bytes of the call is
+# taken as starting there, so a frame above a wipe counts toward its least, and one of more
+# than that is a wipe not seen. `STACK_DETAIL=1` prints each line's `depth`, with where its
+# zeroing begins (`its zeroing's top`): the same in both builds, when no gate has a frame
+# above a wipe.
 # A constant whose least is 0 is not one to make 0: nothing was found under its wipe in the
 # builds measured, and it is sized over the frames under that wipe, as its comment says. For
 # X25519MLKEM768's `generate_out`, `encaps_out` and `decaps_out` the check reads those frames
@@ -88,6 +93,12 @@
 #   cargo +1.88.0 run --release --manifest-path dev_scripts/mlkem_stack_harness/Cargo.toml --target-dir target/mlkem-stack-msrv -- measure
 #   cargo +1.88.0 run --release --manifest-path dev_scripts/mlkem_stack_harness/Cargo.toml --target-dir target/mlkem-stack-msrv -- depths
 #
+# The check builds and runs the harness twice, without and with its `fips` feature: the second
+# with the FIPS 140-3 gates, every self-test passed before the first line, and the pair-wise
+# consistency test at the end of each key generation, an encapsulation and a decapsulation
+# under key generation's wipe. `measure` does the same and prints both sets of leasts: a size is
+# over the deeper of the two builds.
+#
 # MLKEM_STACK_ONLY=<text> runs the lines whose label contains the text, and STACK_DETAIL=1 prints
 # where each finding lies and, when measuring, each operation's line.
 #
@@ -109,12 +120,26 @@ if [ -n "${2:-}" ]; then
     cargo=(cargo "+$2")
 fi
 
-# Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
+# Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says: `build`
+# with the features given.
 rm -rf target
-"${cargo[@]}" build --release --target-dir target
-# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
-# list_stack_wipe_instances.py.
-python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
+build() {
+    "${cargo[@]}" build --release --target-dir target "$@"
+    # Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+    # list_stack_wipe_instances.py.
+    python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
+    # The harness's own `memset` and `memcpy`, which every wipe here is made through, are to be
+    # leaves that save nothing, as the C library's are: what one pushed would lie directly below
+    # the frame a wipe had just zeroed. Neither may name the stack pointer.
+    if objdump -d --no-show-raw-insn target/release/mlkem_stack_harness | awk '
+        /^[0-9a-f]+ <(memset|memcpy)>:$/ { fn = $2; seen++; next }
+        /^$/ { fn = "" }
+        fn != "" && /%rsp|[ \t,\[]sp[],]|\tpush|\tstp/ { print fn " " $0; bad = 1 }
+        END { exit !(bad || seen != 2) }'; then
+        echo "FAIL the harness's memset or memcpy uses the stack, or one of them was not found" >&2
+        exit 1
+    fi
+}
 
 # The frame audit. `measure` finds nothing left under X25519MLKEM768's three `_out` wipes on
 # x86-64, so their sizes are not leasts but the frames under them with a quarter more. This
@@ -174,41 +199,73 @@ audit() {
         "of the frames of ${*:2}, the call into them and their leaves apart"
 }
 
-if [ "$mode" != measure ]; then
-    status=0
+# One build's check: the harness, then the frame audit.
+check() {
+    local status=0
     target/release/mlkem_stack_harness || status=1
     frames="$(read_frames)"
     audit GENERATE generate_cleared || status=1
     audit ENCAPS encaps_cleared concatenate || status=1
     audit DECAPS decaps_cleared concatenate || status=1
+    return "$status"
+}
+
+# One build's measuring run, and its comparison with the check's depths.
+measure() {
+    # The check's own result is not this run's: only its depths are read.
+    env -u MLKEM_STACK_MEASURE target/release/mlkem_stack_harness depths > "$out/checked" || true
+    target/release/mlkem_stack_harness measure > "$out/measuring"
+    if [ -n "${STACK_DETAIL:-}" ]; then
+        cat "$out/measuring"
+    else
+        grep -v '^depth ' "$out/measuring"
+    fi
+    awk -F': used ' '
+        /^depth / {
+            split($2, rest, ",")
+            if (FILENAME == ARGV[1]) { checked[$1] = rest[1]; next }
+            if (!($1 in checked)) {
+                print "DISAGREE " substr($1, 7) ": not in the checked run"
+                bad++
+                next
+            }
+            d = rest[1] - checked[$1]
+            if (d < 0) d = -d
+            lines++
+            if (d > largest) largest = d
+            if (d > 64) {
+                print "DISAGREE " substr($1, 7) ": wrote to " checked[$1] \
+                    " in the checked run, " rest[1] " in the measuring run"
+                bad++
+            }
+        }
+        END {
+            printf "the two runs: %d operations compared, ", lines
+            printf "%d differ by more than 64 bytes, ", bad
+            printf "the largest difference %d bytes\n", largest
+            exit (bad > 0 || lines == 0)
+        }' "$out/checked" "$out/measuring"
+}
+
+# The second build is run even if the first one's run fails, so that one run of the script
+# reports every finding; a build that does not compile stops it.
+status=0
+if [ "$mode" != measure ]; then
+    echo "== without the fips feature =="
+    build
+    check || status=1
+    echo "== with the fips feature =="
+    build --features fips
+    check || status=1
     exit "$status"
 fi
 
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-# The check's own result is not this run's: only its depths are read.
-env -u MLKEM_STACK_MEASURE target/release/mlkem_stack_harness depths > "$out/checked" || true
-target/release/mlkem_stack_harness measure > "$out/measuring"
-if [ -n "${STACK_DETAIL:-}" ]; then
-    cat "$out/measuring"
-else
-    grep -v '^depth ' "$out/measuring"
-fi
-awk -F': used ' '
-    /^depth / {
-        split($2, rest, ",")
-        if (FILENAME == ARGV[1]) { checked[$1] = rest[1]; next }
-        if (!($1 in checked)) { print "DISAGREE " substr($1, 7) ": not in the checked run"; bad++; next }
-        d = rest[1] - checked[$1]
-        if (d < 0) d = -d
-        lines++
-        if (d > largest) largest = d
-        if (d > 64) {
-            print "DISAGREE " substr($1, 7) ": wrote to " checked[$1] " in the checked run, " rest[1] " in the measuring run"
-            bad++
-        }
-    }
-    END {
-        printf "the two runs: %d operations compared, %d differ by more than 64 bytes, the largest difference %d bytes\n", lines, bad, largest
-        exit (bad > 0 || lines == 0)
-    }' "$out/checked" "$out/measuring"
+echo "== without the fips feature =="
+build
+measure || status=1
+echo "== with the fips feature =="
+build --features fips
+measure || status=1
+exit "$status"

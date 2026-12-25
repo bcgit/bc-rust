@@ -20,14 +20,16 @@ workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std", "bouncycastle-symmetric/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-symmetric/alloc"]
-# `fips` adds the FIPS 140-3 self-test (CAST) of SLH-DSA (`slhdsa::self_test`) and gates on it
-# every SLH-DSA and HashSLH-DSA service: key generation, which also runs a pair-wise consistency
-# test on every pair, signing and verifying. It turns on the `fips` features of
-# `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2, HMAC and SHA-3 self-tests the
-# SLH-DSA self-test runs first, and of `bouncycastle-symmetric`, FrodoKEM's AES. ML-KEM, ML-DSA and FrodoKEM have no self-test and no gate of
-# their own yet (crypto/fips/README.md, "Scope"). Off by default, for `bouncycastle-fips` to turn
-# on. Additive: every test of the crate passes with it on; the `slhdsa_fips_*` tests, one binary
-# per process-global scenario, test the self-test and the gates.
+# `fips` adds the FIPS 140-3 self-tests (CASTs) of SLH-DSA (`slhdsa::self_test`) and of the two
+# implementations of ML-KEM (`mlkem::self_test`, `mlkem_lowmemory::self_test`) and gates on each
+# every service of its algorithm: key generation, which also runs a pair-wise consistency test
+# on every pair, signing and verifying, encapsulation and decapsulation. It turns on the `fips`
+# features of `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2, HMAC and SHA-3
+# self-tests those self-tests run first, and of `bouncycastle-symmetric`, FrodoKEM's AES. ML-DSA
+# and FrodoKEM have no self-test and no gate of their own yet (crypto/fips/README.md, "Scope").
+# Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes
+# with it on; the `slhdsa_fips_*`, `mlkem_fips_*` and `mlkem_lowmemory_fips_*` tests, one binary
+# per process-global scenario, test the self-tests and the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips", "bouncycastle-symmetric/fips"]
 
 [dependencies]
@@ -76,6 +78,52 @@ required-features = ["fips"]
 # The same gates in a build with `--cfg bouncycastle_fips_integrity`; empty without.
 [[test]]
 name = "slhdsa_integrity_fips_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "public_key_debug_fips_failure_tests"
+required-features = ["fips"]
+
+# ML-KEM's, as SLH-DSA's above, for each of its two implementations. The corrupt-KAT binaries are
+# empty without `--cfg 'bouncycastle_fips_corrupt_kat="mlkem"'` and `="mlkem_lowmemory"`.
+[[test]]
+name = "mlkem_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_integrity_fips_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_lowmemory_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_lowmemory_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_lowmemory_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_lowmemory_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "mlkem_lowmemory_integrity_fips_gate_tests"
 required-features = ["fips"]
 
 [[bench]]

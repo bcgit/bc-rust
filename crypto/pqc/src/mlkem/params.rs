@@ -24,21 +24,42 @@ pub trait MLKEMParams: MLKEMParamsBase {
     type VecK: VectorTrait;
     /// The 𝑘 × 𝑘 public matrix 𝐀̂.
     type MatrixA: MatrixTrait<Vec = Self::VecK>;
+
+    /// The encapsulation and decapsulation of the pair-wise consistency test, with the
+    /// ciphertext length of the parameter set, which key generation does not have as a const:
+    /// `self_test::encaps_decaps_agree`.
+    #[cfg(feature = "fips")]
+    #[doc(hidden)]
+    fn encaps_decaps_agree(sk: &crate::mlkem::mlkem_keys::MLKEMPrivateKey<Self>) -> bool
+    where
+        Self: Sized;
 }
 
 impl MLKEMParams for MLKEM512Params {
     type VecK = Vector<2>;
     type MatrixA = Matrix<2, 2>;
+    #[cfg(feature = "fips")]
+    fn encaps_decaps_agree(sk: &crate::mlkem::mlkem_keys::MLKEMPrivateKey<Self>) -> bool {
+        crate::mlkem::self_test::encaps_decaps_agree::<Self, { Self::CT_LEN }>(sk)
+    }
 }
 
 impl MLKEMParams for MLKEM768Params {
     type VecK = Vector<3>;
     type MatrixA = Matrix<3, 3>;
+    #[cfg(feature = "fips")]
+    fn encaps_decaps_agree(sk: &crate::mlkem::mlkem_keys::MLKEMPrivateKey<Self>) -> bool {
+        crate::mlkem::self_test::encaps_decaps_agree::<Self, { Self::CT_LEN }>(sk)
+    }
 }
 
 impl MLKEMParams for MLKEM1024Params {
     type VecK = Vector<4>;
     type MatrixA = Matrix<4, 4>;
+    #[cfg(feature = "fips")]
+    fn encaps_decaps_agree(sk: &crate::mlkem::mlkem_keys::MLKEMPrivateKey<Self>) -> bool {
+        crate::mlkem::self_test::encaps_decaps_agree::<Self, { Self::CT_LEN }>(sk)
+    }
 }
 
 #[cfg(test)]

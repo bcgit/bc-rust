@@ -3,6 +3,9 @@
 //! the hash of the public key that the key holds (`H(ek)`, `tr`, PK.root, `pkh`), and `no key`
 //! for a key never filled. The standard and low-memory forms of one key show the same identifier. The framework's key suites hold every
 //! key type to showing nothing of the private key. `Display` on each of them is the same text.
+//!
+//! And of the ML-KEM public keys: the type with its parameter set and the XOR fold
+//! to 20 bytes of the key's encoding, for which no hash is run.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOF, XOFSqueezer};
@@ -22,6 +25,12 @@ fn id(pk_hash: &[u8]) -> String {
         running ^= byte;
         id[i % 20] ^= running;
     }
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A public key's identifier: the XOR fold of its encoding.
+fn public_id(encoding: &[u8]) -> String {
+    let id = bouncycastle_core::key_id::public_key_id(encoding);
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -50,6 +59,28 @@ fn mlkem_keys_show_the_folded_public_key_hash() {
         format!("{expanded:?}"),
         format!("MLKEMSeedPrivateKeyExpanded<ML-KEM-768>({expected})")
     );
+}
+
+#[test]
+fn mlkem_public_keys_show_the_fold_of_their_encoding() {
+    let seed = seed::<64>();
+    let (pk, _) = mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
+    let (low, _) = mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
+    let encoded: [u8; 1184] = pk.encode();
+    let expected = public_id(&encoded);
+
+    assert_eq!(format!("{pk:?}"), format!("MLKEMPublicKey<ML-KEM-768>({expected})"));
+    assert_eq!(format!("{pk}"), format!("{pk:?}"));
+    // The low-memory module's key of the same pair is the same public key.
+    assert_eq!(format!("{low:?}"), format!("{pk:?}"));
+    assert_eq!(format!("{low}"), format!("{pk:?}"));
+    let expanded = mlkem::MLKEM768PublicKeyExpanded::from(&pk);
+    assert_eq!(format!("{expanded:?}"), format!("MLKEMPublicKeyExpanded<ML-KEM-768>({expected})"));
+    assert_eq!(format!("{expanded}"), format!("{expanded:?}"));
+
+    // Another key has another identifier.
+    let (other, _) = mlkem::MLKEM768PrivateKey::from_seed(&self::seed::<64>()).unwrap();
+    assert_ne!(format!("{other:?}"), format!("{pk:?}"));
 }
 
 #[test]

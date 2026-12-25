@@ -44,5 +44,5 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.toolchain }}
 
-      - name: Search the stack ML-KEM and X25519MLKEM768 used for what they handled
+      - name: Search the stack ML-KEM and X25519MLKEM768 used for what they handled, without and with fips
         run: ./dev_scripts/check_mlkem_stack.sh

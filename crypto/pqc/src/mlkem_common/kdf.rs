@@ -205,12 +205,12 @@ impl<const SS_LEN: usize> MLKEMKDFPairing<HKDFDescription<'_, SHA512>, SS_LEN> f
 /// What the stack wipe overwrites after an encapsulation by value through a KDF pairing, in
 /// ciphertexts of the parameter set: 2,304 bytes for ML-KEM-512, 3,264 for ML-KEM-768 and 4,704 for
 /// ML-KEM-1024, for the frame the ciphertext and the derived key are made in. The derived key lies
-/// in that frame at most 1,728, 2,432 and 3,392 bytes below where the wipe starts on x86-64 and
-/// 1,494, 2,072 and 2,113 on arm64, measured as `mlkem`'s wipe sizes are.
+/// in that frame at most 1,741, 2,445 and 3,405 bytes below where the wipe starts on x86-64 and
+/// 1,037, 1,421 and 1,901 on arm64, measured as `mlkem`'s wipe sizes are.
 const ENCAPS_PAIR_WIPE_CTS: usize = 3;
 const ENCAPS_PAIR_WIPE_WORDS: usize = 0;
-/// The same for a decapsulation by value, in 64-bit words: 320 bytes, over a depth of 160 on x86-64
-/// and 208 on arm64.
+/// The same for a decapsulation by value, in 64-bit words: 320 bytes, over a depth of 173 on x86-64
+/// and 221 on arm64.
 const DECAPS_PAIR_WIPE_WORDS: usize = 40;
 
 /// The plain ML-KEM encapsulation of a public key, which is where the two ML-KEM modules

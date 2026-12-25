@@ -89,35 +89,35 @@
 //! less that of one with nothing run, as `mem_usage_benches/src/measure.rs` describes.
 //! Deriving a private key from its seed reaches deeper than decapsulating with it does.
 //! A wipe's frame is its full size on every target, whatever the operation used there: among these
-//! rows from 5.4 kB (encapsulation into the caller's buffers) to 12.4 kB (ML-KEM-1024
+//! rows from 4.3 kB (encapsulation into the caller's buffers) to 12.9 kB (ML-KEM-1024
 //! decapsulation), and 0.4 kB of margin. Where frames are smaller than x86-64's, the wipe can be the peak.
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 8.8 (14.2)             | 39.8 (40.3)       |
+//! | MLKEM512_lowmemory/KeyGen  | 8.8 (13.8)             | 39.8 (40.3)       |
 //! | MLKEM768_lowmemory/KeyGen  | 9.5 (20.4)             | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 10.3 (26.5)            | 13.9 (15.7)       |
+//! | MLKEM1024_lowmemory/KeyGen | 10.3 (27.1)            | 13.9 (15.7)       |
 //! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 8.8 (7.8)   |                   |
 //! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 10.3 (11.4) |                   |
 //! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 11.9 (15.0) |                   |
-//! | MLKEM512_lowmemory/Encaps  | 9.9 (14.7)             | 35.8 (48.8)       |
-//! | MLKEM768_lowmemory/Encaps  | 11.3 (21.5)            | 21.1 (28.8)       |
-//! | MLKEM1024_lowmemory/Encaps | 13.0 (28.6)            | 14.4 (19.7)       |
-//! | MLKEM512_lowmemory/Decaps  | 11.3 (12.5)            | 19.2 (37.4)       |
-//! | MLKEM768_lowmemory/Decaps  | 12.0 (18.1)            | 10.8 (28.6)       |
-//! | MLKEM1024_lowmemory/Decaps | 12.8 (23.7)            | 7.1 (20.4)        |
-//! | MLKEM512_lowmemory/KdfEncaps  | 9.8 (15.2)          |                   |
-//! | MLKEM768_lowmemory/KdfEncaps  | 13.1 (21.0)         |                   |
-//! | MLKEM1024_lowmemory/KdfEncaps | 15.1 (28.1)         |                   |
-//! | MLKEM512_lowmemory/KdfDecaps  | 12.2 (13.5)         |                   |
-//! | MLKEM768_lowmemory/KdfDecaps  | 12.3 (19.8)         |                   |
-//! | MLKEM1024_lowmemory/KdfDecaps | 13.1 (25.4)         |                   |
+//! | MLKEM512_lowmemory/Encaps  | 9.2 (15.2)             | 35.8 (48.8)       |
+//! | MLKEM768_lowmemory/Encaps  | 10.3 (22.0)            | 21.1 (28.8)       |
+//! | MLKEM1024_lowmemory/Encaps | 12.0 (29.1)            | 14.4 (19.7)       |
+//! | MLKEM512_lowmemory/Decaps  | 11.7 (13.1)            | 19.2 (37.4)       |
+//! | MLKEM768_lowmemory/Decaps  | 12.5 (18.7)            | 10.8 (28.6)       |
+//! | MLKEM1024_lowmemory/Decaps | 13.2 (24.3)            | 7.1 (20.4)        |
+//! | MLKEM512_lowmemory/KdfEncaps  | 11.0 (15.7)         |                   |
+//! | MLKEM768_lowmemory/KdfEncaps  | 12.2 (21.5)         |                   |
+//! | MLKEM1024_lowmemory/KdfEncaps | 14.2 (28.5)         |                   |
+//! | MLKEM512_lowmemory/KdfDecaps  | 12.7 (14.0)         |                   |
+//! | MLKEM768_lowmemory/KdfDecaps  | 12.8 (20.3)         |                   |
+//! | MLKEM1024_lowmemory/KdfDecaps | 13.6 (26.0)         |                   |
 //!
 //! The Kdf rows derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.
 //!
 //! Values in parentheses are the comparison values from the un-optimized implementation in the [`pqc::mlkem`](crate::mlkem) module.
-//! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-12-20,
+//! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-12-25,
 //! in a release build for x86-64 with rustc 1.97 nightly, `main` calling that bench alone;
 //! throughput figures come from the modules' criterion benches on 2026-11-24, on a developer desktop
 //! shared with other work, where a figure moves by up to 15% between runs.
@@ -301,6 +301,52 @@
 //! assert_eq!(ss, ss1);
 //! ```
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, this implementation of ML-KEM carries
+//! its FIPS 140-3 self-test (CAST), `self_test()`, and `self_test_status()`;
+//! [`mlkem`](crate::mlkem) is a second implementation, with a self-test and a status of its
+//! own. This is a self-test, not a validated module; the `bouncycastle-fips` crate documents
+//! the requirements, and `self_test()` what it runs.
+//!
+//! * Key generation ([`MLKEMSeedPrivateKey::new`] and `from_keymaterial` included),
+//!   [`MLKEMTrait::keypair_consistency_check`] and
+//!   [`MLKEMTrait::keygen_from_seed_and_encoded`], the making of an encapsulator or
+//!   decapsulator, encapsulation and decapsulation (with a KDF pairing or without, from a seed,
+//!   and [`hazmat`]'s), and a seed key's `pk` and `pub_key`, which derive the public key, on
+//!   every parameter set, return `KEMError::SelfTestNotPassed` until the self-test has passed;
+//!   a private key's `from_bytes`, whose error has no such variant, returns a
+//!   `KeyDecodingError` that says so. If the self-test has not run, the first of them runs it,
+//!   after the SHA-3 self-test; others called meanwhile wait for that run.
+//! * `sk_decode`, `encode_full_sk`, `encode_full_sk_out` and
+//!   `MLKEMSeedPrivateKeyExpanded::from`, which derive a key or its FIPS 203 encoding from the
+//!   seed, return no `Result`, and panic instead.
+//! * A public key's encoding and decoding, an expanded key's `pk`, and a key's copy, comparison
+//!   and `Debug` are not gated. A private key's `encode`, `encode_out` and `seed`, which give
+//!   out the seed, do not wait for the self-test, but a plaintext private key is data output:
+//!   they panic in the error state and, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
+//! * Every generated key pair, from an RNG or from a seed, passes a pair-wise consistency test
+//!   before it is returned: a shared secret is encapsulated to the new public key and
+//!   decapsulated with the new private key. A pair that fails is zeroized, the call returns
+//!   `KEMError::ConsistencyCheckFailed`, and the module enters the error state. A key decoded
+//!   from bytes, or checked by `keygen_from_seed_and_encoded`, is not tested.
+//! * A failure of any self-test puts the module in the error state for the rest of the process:
+//!   every service above is refused, and a call its gate had admitted before the failure panics
+//!   at its next hash.
+//!
+//! The self-test runs on the stack of whichever call runs it and takes 10.0 kB there (x86-64,
+//! optimised, rustc 1.100) and 0.4 to 0.7 ms: 3.2 kB more than a later encapsulation does,
+//! and less than a decapsulation (11.6 kB or more). Its peak is the decapsulation with the
+//! expanded ML-KEM-512 key, held in the frame above it. Where that is too much, call
+//! `self_test()`, or `bouncycastle-fips`'s `power_on_self_tests()`, once from a context with
+//! the room. The pair-wise consistency test is a decapsulation under key generation, which
+//! makes it four to five times as long (0.12, 0.20 and 0.32 ms where it was 0.03, 0.05 and
+//! 0.08) and, with the stack it wipes, about twice as deep: 17.2, 20.2 and 23.3 kB for
+//! `generate_out`, where it was 8.7, 10.2 and 11.8, and 16.3, 18.6 and 20.9 kB for the
+//! by-value `generate`, where it was 7.7, 8.1 and 8.5 (each from the call down, the returned
+//! pair's slot not counted).
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! This module intends to expose only APIs that are secure to use.
@@ -368,6 +414,8 @@ mod mlkem;
 mod mlkem_kdf;
 mod mlkem_keys;
 mod params;
+#[cfg(feature = "fips")]
+mod self_test;
 
 /*** Exported types ***/
 #[doc(inline)]
@@ -398,6 +446,8 @@ pub use mlkem_keys::{
 };
 pub use mlkem_keys::{MLKEMPrivateKeyTrait, MLKEMPublicKeyTrait};
 pub use params::{CiphertextLen, PrivateKeyLen, PublicKeyLen};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 /*** Exported constants ***/
 pub use mlkem::ML_KEM_512_NAME;

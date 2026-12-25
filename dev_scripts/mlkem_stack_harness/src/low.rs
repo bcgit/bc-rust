@@ -54,6 +54,12 @@ macro_rules! low_form {
             .collect();
         let key_out =
             |i: usize| Out { values: sets[i].key_values.clone(), public: sets[i].pk_image.clone() };
+        // A key generation's, which with the `fips` feature ends with the pair-wise consistency
+        // test.
+        let generated_out = |i: usize| Out {
+            values: sets[i].generated_values.clone(),
+            public: sets[i].pk_image.clone(),
+        };
         let decaps_out = |i: usize| Out {
             values: sets[i].decaps_values.clone(),
             public: sets[i].public_with(&sets[i].ct),
@@ -78,38 +84,38 @@ macro_rules! low_form {
             *rng = rng_of(&[&sets[i].seed]);
             scan.run(|| <$sk>::generate_out(&mut *rng, &mut sk)).unwrap();
             assert_eq!(sk.encode()[..], sets[i].seed[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("generate (by value)"), |scan, i| {
             *rng = rng_of(&[&sets[i].seed]);
             let (public, private) = scan.run(|| <$sk>::generate(&mut *rng)).unwrap();
             assert_eq!(private.encode()[..], sets[i].seed[..]);
             assert_eq!(PublicKey::<PK>::encode(&public)[..], sets[i].pk[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("from_seed_out"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
             scan.run(|| <$sk>::from_seed_out(&seed, &mut sk)).unwrap();
             assert_eq!(sk.encode()[..], sets[i].seed[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("from_seed (by value)"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
             let (_, private) = scan.run(|| <$sk>::from_seed(&seed)).unwrap();
             assert_eq!(private.encode()[..], sets[i].seed[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("new (by value)"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
             let private = scan.run(|| <$sk>::new(&seed)).unwrap();
             assert_eq!(private.encode()[..], sets[i].seed[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("from_keymaterial (by value)"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
             let private = scan.run(|| <$sk>::from_keymaterial(&seed)).unwrap();
             assert_eq!(private.encode()[..], sets[i].seed[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("keygen_from_seed_and_encoded (by value)"), |scan, i| {
             *seed = seed_of(&sets[i].seed);
@@ -199,7 +205,7 @@ macro_rules! low_form {
             *seed = seed_of(&sets[i].seed);
             let expanded = scan.run(|| <$ske>::from_keymaterial(&seed)).unwrap();
             assert_eq!(expanded.encode()[..], sets[i].seed[..]);
-            key_out(i)
+            generated_out(i)
         });
         scan.line(&label("expanded from_bytes (by value)"), |scan, i| {
             encoded.copy_from_slice(&sets[i].seed);

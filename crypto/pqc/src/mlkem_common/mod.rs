@@ -26,6 +26,10 @@ pub mod kdf;
 #[doc(hidden)]
 pub mod params;
 pub(crate) mod polynomial;
+#[cfg(feature = "fips")]
+pub(crate) mod self_test_gate;
+#[cfg(feature = "fips")]
+pub(crate) mod self_test_kat;
 
 use bouncycastle_digest::sha3::{SHA3_256, SHA3_512, SHAKE256};
 
