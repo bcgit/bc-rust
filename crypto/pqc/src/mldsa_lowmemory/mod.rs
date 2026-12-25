@@ -498,6 +498,69 @@
 //! A verification is suspended the same way: the `mu` from the resumed builder goes to
 //! [`MLDSAPublicKeyTrait::verify_mu`].
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, this implementation of ML-DSA carries
+//! its FIPS 140-3 self-test (CAST), `self_test()`, and `self_test_status()`;
+//! [`mldsa`](crate::mldsa) is a second implementation, with a self-test and
+//! a status of its own. This is a self-test, not a validated module; the `bouncycastle-fips`
+//! crate documents the requirements, and `self_test()` what it runs.
+//!
+//! * Key generation ([`MLDSASeedPrivateKey::new`] and `from_keymaterial` included),
+//!   [`MLDSATrait::keypair_consistency_check`] and
+//!   [`MLDSATrait::keygen_from_seed_and_encoded`], the making of a signer, a verifier or a
+//!   [`MuBuilder`] from a key, every signature and verification (ML-DSA and HashML-DSA,
+//!   one-shot, streaming and over a `mu`), and a private key's `pub_key`, on every parameter
+//!   set, return `SignatureError::SelfTestNotPassed` until the self-test has
+//!   passed; a private key's `from_bytes`, whose error has no such variant, returns a
+//!   `KeyDecodingError` that says so. If the self-test has not run, the first of them runs it,
+//!   after the SHA-3 self-test; others called meanwhile wait for that run.
+//! * `derive_pk`, `encode_full_sk` and `encode_full_sk_out`, which derive a public key or the FIPS
+//!   204 encoding from the seed, return no `Result`, and panic instead. A signer's or verifier's
+//!   `do_update` does not wait for the self-test, which the making of it has passed, and panics in
+//!   the error state.
+//! * A public key's encoding and decoding, a key's copy, comparison and `Debug`, and `tr` are not
+//!   gated; `compute_tr` and a [`MuBuilder`] made from a `tr` are SHA-3's services, which panic in
+//!   the error state. A private key's `encode`, `encode_out` and `seed`, which give out the seed,
+//!   do not wait for the self-test, but a plaintext private key is data output: they panic in the
+//!   error state and, in a program built with `--cfg bouncycastle_fips_integrity`, unless the
+//!   software integrity test has passed.
+//! * Every generated key pair, from an RNG or from a seed, passes a pair-wise consistency test
+//!   before it is returned: the new private key signs a fixed message, deterministically, and
+//!   the new public key verifies the signature. A pair that fails is zeroized, the call returns
+//!   `SignatureError::ConsistencyCheckFailed`, and the module enters the error state. A key
+//!   decoded from bytes (`from_bytes` takes the same 32 bytes `new` does), or checked by
+//!   `keygen_from_seed_and_encoded`, is not tested.
+//! * A failure of any self-test puts the module in the error state for the rest of the process:
+//!   every service above is refused, and a call its gate had admitted before the failure panics
+//!   at its next hash.
+//!
+//! The self-test is of ML-DSA-44, through FIPS 204's Algorithms 6, 7 and 8 with the `mu` of a
+//! fixed 𝑀′. It does not run the building of 𝑀′ (the context string, the pre-hash and its
+//! OID), the drawing of 𝑟𝑛𝑑, or the arithmetic only ML-DSA-65 and ML-DSA-87 have (𝜂 = 4,
+//! 𝛾1 = 2^19, 𝛾2 = (𝑞 − 1)/32); the pair-wise consistency test runs the first on every
+//! generated pair of any set, with an empty context.
+//!
+//! What the feature costs, as measured on x86-64 with rustc 1.100, optimised:
+//!
+//! * The first use of any ML-DSA service runs the self-test on the stack of that call: 20 kB,
+//!   whatever the parameter set, which is an ML-DSA-44 signature's. Where that is too much,
+//!   call `self_test()`, or `bouncycastle-fips`'s `power_on_self_tests()`, once from a context
+//!   with the room.
+//! * Every key generation signs and verifies, and every construction of a key from a seed
+//!   (`new`, `from_keymaterial`, `from_seed`) is one. A signature here costs ten times a key
+//!   generation, so that is six to fourteen times the instructions of a generation without
+//!   the feature (16.6, 34.0 and 51.6 million a pair on ML-DSA-44, -65 and -87, where it ran
+//!   1.4, 2.4 and 4.3), and 20, 21 and 20 kB of stack in `keygen_out`, where it took 10. The
+//!   forms that return the pair by value hold it above that: 25, 27 and 29 kB, and 28, 30 and
+//!   34 kB when the call is also the first use, the deepest calls of the module.
+//! * A private key's `from_bytes`, which takes the same 32 bytes, and
+//!   `keygen_from_seed_and_encoded` run no pair-wise consistency test: they are how a key that
+//!   was tested when it was generated is read back without that cost.
+//!
+//! This module wipes no stack, with the feature or without it, so the self-test and the
+//! pair-wise consistency test leave there what a signature does ("What is zeroized" below).
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! This module intends to expose only APIs that are secure to use.
@@ -559,6 +622,7 @@
 // so that private traits can be used to hide internal stuff that needs to be generic within the
 // MLDSA implementation, but should not get accessed from outside, such as FIPS-internal functions.
 #![allow(private_bounds)]
+#![allow(private_interfaces)]
 
 // imports needed just for docs
 #[allow(unused_imports)]
@@ -575,6 +639,8 @@ mod low_memory_helpers;
 mod mldsa;
 mod mldsa_keys;
 mod params;
+#[cfg(feature = "fips")]
+mod self_test;
 
 /*** Exported types ***/
 pub use hash_mldsa::HashMLDSA44_with_SHA256;
@@ -589,6 +655,8 @@ pub use mldsa_keys::{
 pub use mldsa_keys::{MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait};
 pub use params::{FullPrivateKeyLen, PrivateKeyLen, PublicKeyLen, SignatureLen};
 pub use params::{MLDSA44Params, MLDSA65Params, MLDSA87Params};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 /*** Exported constants ***/
 pub use mldsa::ML_DSA_44_NAME;

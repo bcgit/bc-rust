@@ -23,7 +23,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(bouncycastle_rsa_ct_harness)',
     'cfg(bouncycastle_fips_integrity)',
     'cfg(bouncycastle_fips_validated)',
-    'cfg(bouncycastle_fips_corrupt_kat, values(none(), "sha256", "aes", "hash_drbg", "ecdsa", "slhdsa", "mlkem", "mlkem_lowmemory"))',
+    'cfg(bouncycastle_fips_corrupt_kat, values(none(), "sha256", "aes", "hash_drbg", "ecdsa", "slhdsa", "mlkem", "mlkem_lowmemory", "mldsa", "mldsa_lowmemory"))',
     'cfg(bc_approved_only)',
 ] }
 

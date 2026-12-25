@@ -14,6 +14,8 @@ use crate::mldsa::{
     MLDSAPrivateKey, MLDSAPrivateKeyExpanded, MLDSAPublicKey, MLDSAPublicKeyExpanded,
 };
 use crate::mldsa_common::aux_functions::sample_in_ball;
+#[cfg(all(test, feature = "fips"))]
+use crate::mldsa_common::rejection_counts::{Round, count, z_check_is_off};
 use bouncycastle_core::errors::{KeyMaterialError, RNGError, SignatureError};
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial256, KeyMaterialTrait, KeyType};
@@ -123,7 +125,9 @@ impl<P: MLDSAParams> MLDSA<P> {
     }
 
     /// [`keygen_internal`](Self::keygen_internal) into keys the caller holds: every field is
-    /// computed where it will live. Both keys are cleared first and left so on an error.
+    /// computed where it will live. Both keys are cleared first and left so on an error. With
+    /// the `fips` feature the pair passes the pair-wise consistency test before it is the
+    /// caller's.
     pub(in crate::mldsa) fn keygen_internal_out(
         seed: &KeyMaterial256,
         pk: &mut MLDSAPublicKey<P>,
@@ -131,7 +135,24 @@ impl<P: MLDSAParams> MLDSA<P> {
     ) -> Result<(), SignatureError> {
         pk.clear();
         sk.clear();
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
+        Self::keygen_below_gate_out(seed, pk, sk)?;
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::accept_generated(pk, sk)?;
+        Ok(())
+    }
 
+    /// Algorithm 6 from a seed that is checked here, with no gate and no pair-wise consistency
+    /// test: what [`keygen_internal_out`](Self::keygen_internal_out) runs between the two, and
+    /// what rebuilds the key of a checked import. The caller gives it cleared keys, which an
+    /// error leaves as they were.
+    #[inline(always)]
+    fn keygen_below_gate_out(
+        seed: &KeyMaterial256,
+        pk: &mut MLDSAPublicKey<P>,
+        sk: &mut MLDSAPrivateKey<P>,
+    ) -> Result<(), SignatureError> {
         if !(seed.key_type() == KeyType::Seed || seed.key_type() == KeyType::CryptographicRandom)
             || seed.key_len() != 32
         {
@@ -219,6 +240,8 @@ pub(in crate::mldsa) fn sign_internal<
         if kappa > 1000 * P::k as u16 {
             return Err(SignatureError::RejectionLimitExceeded);
         }
+        #[cfg(all(test, feature = "fips"))]
+        count(Round::Began);
 
         // The values of a round derived from 𝐲 and the key are secret, the rejected rounds' too:
         // each is a `Secret` scoped to the round, and wiped when it ends.
@@ -281,7 +304,12 @@ pub(in crate::mldsa) fn sign_internal<
         //  ▷ validity checks
         // This is done out-of-order on purpose for performance reasons:
         // rejection sampling check is done before any extra heavy computation
-        if sig_val_z.check_norm(P::gamma1_minus_beta) {
+        let z_rejected = sig_val_z.check_norm(P::gamma1_minus_beta);
+        #[cfg(all(test, feature = "fips"))]
+        let z_rejected = z_rejected && !z_check_is_off();
+        if z_rejected {
+            #[cfg(all(test, feature = "fips"))]
+            count(Round::Z);
             kappa += P::l as u16;
             continue;
         };
@@ -307,6 +335,8 @@ pub(in crate::mldsa) fn sign_internal<
         //      ‖w0 − cs2‖∞ < γ2 − β, where w0 is the low part of w. If this check passes, w0 − cs2
         //      is the low part of w − cs2."
         if r0.check_norm(P::gamma2_minus_beta) {
+            #[cfg(all(test, feature = "fips"))]
+            count(Round::R0);
             kappa += P::l as u16;
             continue;
         };
@@ -319,8 +349,11 @@ pub(in crate::mldsa) fn sign_internal<
         // 28 (first half): if ||⟨⟨𝑐𝐭0⟩⟩||∞ ≥ 𝛾2 or the number of 1’s in 𝐡 is greater than 𝜔, then (z, h) ← ⊥
         // This is done out-of-order on purpose for performance reasons:
         // rejection sampling check is done before any extra heavy computation
-        // mutants note: there is currently no unit test that triggers this branch
+        // mutants note: the `fips` self-test's vector takes this branch, and no other test
+        // does
         if ct0.check_norm(P::gamma2) {
+            #[cfg(all(test, feature = "fips"))]
+            count(Round::Ct0);
             kappa += P::l as u16;
             continue;
         };
@@ -338,8 +371,11 @@ pub(in crate::mldsa) fn sign_internal<
         };
 
         // 28 (second half): if ||⟨⟨𝑐𝐭0⟩⟩||∞ ≥ 𝛾2 or the number of 1’s in 𝐡 is greater than 𝜔, then (z, h) ← ⊥
-        // mutants note: there is no test KAT that triggers this branch
+        // mutants note: the `fips` self-test's vector takes this branch, and no other test
+        // does
         if hint_hamming_weight > P::omega {
+            #[cfg(all(test, feature = "fips"))]
+            count(Round::Hint);
             kappa += P::l as u16;
             continue;
         };
@@ -484,7 +520,12 @@ impl<P: MLDSAParams> MLDSATrait<P> for MLDSA<P> {
     where
         P: PrivateKeyLen<SK_LEN>,
     {
-        let (pk, sk) = Self::keygen_internal(seed)?;
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
+        // An import, checked against the encoding it came with: no pair-wise consistency test.
+        let mut pk = MLDSAPublicKey::<P>::zeroized();
+        let mut sk = MLDSAPrivateKey::<P>::zeroized();
+        Self::keygen_below_gate_out(seed, &mut pk, &mut sk)?;
 
         let sk_from_bytes = MLDSAPrivateKey::<P>::sk_decode(encoded_sk)?;
 
@@ -499,6 +540,8 @@ impl<P: MLDSAParams> MLDSATrait<P> for MLDSA<P> {
         pk: &MLDSAPublicKey<P>,
         sk: &MLDSAPrivateKey<P>,
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         // Two keys that were never filled agree with each other, and are not a key pair.
         pk.check_filled()?;
         sk.check_filled()?;
@@ -520,6 +563,8 @@ pub trait MLDSATrait<P: MLDSAParams>: Sized {
     fn keygen(
         rng: &mut dyn RNG,
     ) -> Result<(MLDSAPublicKey<P>, MLDSAPrivateKey<P>), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         // Source the seed from the provided RNG
         if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
@@ -539,6 +584,8 @@ pub trait MLDSATrait<P: MLDSAParams>: Sized {
     ) -> Result<(), SignatureError> {
         pk.clear();
         sk.clear();
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
         }
@@ -601,6 +648,8 @@ pub(in crate::mldsa) fn check_filled_tr(tr: &[u8; MLDSA_TR_LEN]) -> Result<(), S
 /// cryptographic module that generates the signature (i.e., that runs ML-DSA.Sign_internal)").
 /// Into `rnd`, so that the bytes go from the RNG to a wiped slot and not through a return value.
 pub(in crate::mldsa) fn draw_rnd(rng: &mut dyn RNG, rnd: &mut Rnd) -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::mldsa::self_test::require_passed()?;
     rng.next_bytes_exact_out(&mut rnd[..])?;
     Ok(())
 }
@@ -623,6 +672,8 @@ fn new_signer<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>>(
     rnd: &[u8; MLDSA_RND_LEN],
     ctx: &[u8],
 ) -> Result<MLDSASigner<'k, P, SK>, SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::mldsa::self_test::require_passed()?;
     check_filled_tr(sk.tr())?;
     let mut signer = MLDSASigner {
         _phantom: PhantomData,
@@ -643,6 +694,8 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, const SIG_LEN: usize
     SignatureSigner<SIG_LEN> for MLDSASigner<'_, P, SK>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_operational();
         self.mu_builder.do_update(msg_chunk);
     }
 
@@ -651,6 +704,9 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, const SIG_LEN: usize
         token: &FinishToken,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
+        output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         let mu = self.mu_builder.finish(token);
         self.sk.sign_mu_with_rnd_out(&mu, &self.rnd, output)
     }
@@ -683,6 +739,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, const SIG_LEN: usize>
     for MLDSAVerifier<'_, P, PK, SIG_LEN>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_operational();
         self.mu_builder.do_update(msg_chunk);
     }
 
@@ -691,6 +749,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, const SIG_LEN: usize>
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         let mu = self.mu_builder.finish(token);
         let sig: &[u8; SIG_LEN] = sig.try_into().map_err(|_| {
             SignatureError::LengthError("Signature value is not the correct length.")
@@ -714,6 +774,8 @@ fn sign_msg_with_rnd<
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
     output.fill(0);
+    #[cfg(feature = "fips")]
+    crate::mldsa::self_test::require_passed()?;
     check_filled_tr(sk.tr())?;
     let mut mu_builder = sk.create_mu_builder(ctx)?;
     mu_builder.do_update(msg);
@@ -866,6 +928,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> VerifyingKey<MLDSA<P>, SIG_
         Self: 'k;
 
     fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         self.check_filled()?;
         new_verifier(self, ctx)
     }
@@ -889,6 +953,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> VerifyingKey<MLDSA<P>, SIG_
         Self: 'k;
 
     fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         self.pk.check_filled()?;
         new_verifier(self, ctx)
     }
@@ -936,6 +1002,8 @@ impl<P: MLDSAParams> bouncycastle_core::traits::KeyPairGenerator for MLDSAPrivat
     }
 
     fn pub_key(&self) -> Result<MLDSAPublicKey<P>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         check_filled_tr(self.tr())?;
         Ok(crate::mldsa::MLDSAPrivateKeyTrait::derive_pk(self))
     }

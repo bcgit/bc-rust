@@ -225,6 +225,8 @@ fn new_ph_signer<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>, H: PreHash>(
     rnd: &[u8; MLDSA_RND_LEN],
     ctx: &[u8],
 ) -> Result<HashMLDSASigner<'k, P, SK, H>, SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::mldsa_lowmemory::self_test::require_passed()?;
     check_hash_strength::<P, H>()?;
     check_filled_tr(sk.tr())?;
     let (ctx, ctx_len) = parse_ctx(ctx)?;
@@ -251,6 +253,8 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, H: PreHash, const SI
     SignatureSigner<SIG_LEN> for HashMLDSASigner<'_, P, SK, H>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_operational();
         self.hash.do_update(msg_chunk);
     }
 
@@ -260,6 +264,8 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, H: PreHash, const SI
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         const { assert!(H::OUTPUT_LEN <= MAX_PH_LEN, "the pre-hash digest fits MAX_PH_LEN") };
         let mut ph = [0u8; MAX_PH_LEN];
         let ph = &mut ph[..H::OUTPUT_LEN];
@@ -290,6 +296,8 @@ fn sign_msg_with_rnd<
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
     output.fill(0);
+    #[cfg(feature = "fips")]
+    crate::mldsa_lowmemory::self_test::require_passed()?;
     check_filled_tr(sk.tr())?;
     check_hash_strength::<P, H>()?;
     const { assert!(H::OUTPUT_LEN <= MAX_PH_LEN, "the pre-hash digest fits MAX_PH_LEN") };
@@ -316,6 +324,8 @@ fn sign_ph_with_rnd<
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
     output.fill(0);
+    #[cfg(feature = "fips")]
+    crate::mldsa_lowmemory::self_test::require_passed()?;
     check_hash_strength::<P, H>()?;
     check_ph_len::<H>(ph)?;
     // Algorithm 4, lines 1 and 23, and Algorithm 7, line 6
@@ -336,6 +346,8 @@ fn verify_ph<
     ctx: &[u8],
     sig: &[u8],
 ) -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::mldsa_lowmemory::self_test::require_passed()?;
     check_hash_strength::<P, H>()?;
     check_ph_len::<H>(ph)?;
     let sig: &[u8; SIG_LEN] = sig
@@ -374,6 +386,8 @@ fn new_ph_verifier<
     pk: &'k PK,
     ctx: &[u8],
 ) -> Result<HashMLDSAVerifier<'k, P, PK, H, SIG_LEN>, SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::mldsa_lowmemory::self_test::require_passed()?;
     check_hash_strength::<P, H>()?;
     let (ctx, ctx_len) = parse_ctx(ctx)?;
     Ok(HashMLDSAVerifier { _phantom: PhantomData, pk, hash: H::default(), ctx, ctx_len })
@@ -390,6 +404,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
     SignatureVerifier for HashMLDSAVerifier<'_, P, PK, H, SIG_LEN>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_operational();
         self.hash.do_update(msg_chunk);
     }
 
@@ -398,6 +414,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         const { assert!(H::OUTPUT_LEN <= MAX_PH_LEN, "the pre-hash digest fits MAX_PH_LEN") };
         let mut ph = [0u8; MAX_PH_LEN];
         let ph = &mut ph[..H::OUTPUT_LEN];

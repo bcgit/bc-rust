@@ -107,6 +107,8 @@ fn this_build_self_tests_the_hashes_then_hmac_then_the_ciphers() {
             SelfTestedAlgorithm::SLHDSA,
             SelfTestedAlgorithm::MLKEM,
             SelfTestedAlgorithm::MLKEMLowMemory,
+            SelfTestedAlgorithm::MLDSA,
+            SelfTestedAlgorithm::MLDSALowMemory,
         ]
     );
 }

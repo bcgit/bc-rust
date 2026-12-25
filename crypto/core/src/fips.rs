@@ -68,7 +68,7 @@ compile_error!(
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"aes\", \"hash_drbg\", \
-     \"ecdsa\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\")"
+     \"ecdsa\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \"mldsa_lowmemory\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -343,6 +343,15 @@ pub enum SelfTestedAlgorithm {
     /// a second implementation of the algorithm is self-tested separately (IG 10.3.A
     /// GeneralNote1).
     MLKEMLowMemory,
+    /// ML-DSA (FIPS 204) as `bouncycastle-pqc`'s `mldsa` implements it: key generation,
+    /// signature generation, on a vector whose signing takes each check of the rejection
+    /// sampling loop (IG 10.3.A Resolution 15, Note23), and signature verification, on one
+    /// parameter set, which covers all three (Note26) and HashML-DSA (Notes 24 and 25).
+    MLDSA,
+    /// ML-DSA as `bouncycastle-pqc`'s `mldsa_lowmemory` implements it, with the same self-tests:
+    /// a second implementation of the algorithm is self-tested separately (IG 10.3.A
+    /// GeneralNote1).
+    MLDSALowMemory,
 }
 
 impl SelfTestedAlgorithm {
@@ -352,8 +361,8 @@ impl SelfTestedAlgorithm {
     /// self-test, and which must pass before any other algorithm is offered. The
     /// KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which hashes and
     /// keys an HMAC, ECC CDH, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and
-    /// the two implementations of ML-KEM, which hash with SHA-3.
-    pub const ALL: [Self; 20] = [
+    /// the two implementations of ML-KEM and of ML-DSA, which hash with SHA-3.
+    pub const ALL: [Self; 22] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -374,6 +383,8 @@ impl SelfTestedAlgorithm {
         Self::SLHDSA,
         Self::MLKEM,
         Self::MLKEMLowMemory,
+        Self::MLDSA,
+        Self::MLDSALowMemory,
     ];
 
     /// The algorithm's position in [`Self::ALL`].
@@ -399,6 +410,8 @@ impl SelfTestedAlgorithm {
             Self::SLHDSA => 17,
             Self::MLKEM => 18,
             Self::MLKEMLowMemory => 19,
+            Self::MLDSA => 20,
+            Self::MLDSALowMemory => 21,
         }
     }
 
@@ -425,6 +438,8 @@ impl SelfTestedAlgorithm {
             Self::SLHDSA => "SLH-DSA",
             Self::MLKEM => "ML-KEM",
             Self::MLKEMLowMemory => "ML-KEM (low-memory)",
+            Self::MLDSA => "ML-DSA",
+            Self::MLDSALowMemory => "ML-DSA (low-memory)",
         }
     }
 }

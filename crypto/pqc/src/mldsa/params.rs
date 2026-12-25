@@ -30,6 +30,20 @@ pub trait MLDSAParams: MLDSAParamsBase {
     type PkEncoded: ByteBuffer;
     /// `[u8; SK_LEN]`, likewise.
     type SkEncoded: ByteBuffer;
+
+    /// The signature and verification of the pair-wise consistency test, with the signature
+    /// length of the parameter set, which key generation does not have as a const:
+    /// `self_test::signs_and_verifies`. It runs below the self-test gate, and its last
+    /// argument is one no other crate can give.
+    #[cfg(feature = "fips")]
+    #[doc(hidden)]
+    fn signs_and_verifies(
+        pk: &crate::mldsa::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa::mldsa_keys::MLDSAPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool
+    where
+        Self: Sized;
 }
 
 impl MLDSAParams for MLDSA44Params {
@@ -38,6 +52,14 @@ impl MLDSAParams for MLDSA44Params {
     type VecK = Vector<4>;
     type VecL = Vector<4>;
     type MatrixA = Matrix<4, 4>;
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        pk: &crate::mldsa::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa::mldsa_keys::MLDSAPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool {
+        crate::mldsa::self_test::signs_and_verifies::<Self, { Self::SIG_LEN }>(pk, sk)
+    }
 }
 
 impl MLDSAParams for MLDSA65Params {
@@ -46,6 +68,14 @@ impl MLDSAParams for MLDSA65Params {
     type VecK = Vector<6>;
     type VecL = Vector<5>;
     type MatrixA = Matrix<6, 5>;
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        pk: &crate::mldsa::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa::mldsa_keys::MLDSAPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool {
+        crate::mldsa::self_test::signs_and_verifies::<Self, { Self::SIG_LEN }>(pk, sk)
+    }
 }
 
 impl MLDSAParams for MLDSA87Params {
@@ -54,6 +84,14 @@ impl MLDSAParams for MLDSA87Params {
     type VecK = Vector<8>;
     type VecL = Vector<7>;
     type MatrixA = Matrix<8, 7>;
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        pk: &crate::mldsa::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa::mldsa_keys::MLDSAPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool {
+        crate::mldsa::self_test::signs_and_verifies::<Self, { Self::SIG_LEN }>(pk, sk)
+    }
 }
 
 /// A parameter set's public key length as a const generic: `P: PublicKeyLen<N>` has exactly one

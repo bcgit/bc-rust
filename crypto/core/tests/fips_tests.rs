@@ -177,6 +177,8 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::SLHDSA,
             SelfTestedAlgorithm::MLKEM,
             SelfTestedAlgorithm::MLKEMLowMemory,
+            SelfTestedAlgorithm::MLDSA,
+            SelfTestedAlgorithm::MLDSALowMemory,
         ]
     );
     assert_eq!(SelfTestedAlgorithm::SHA1.name(), "SHA-1");
@@ -199,6 +201,8 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::SLHDSA.name(), "SLH-DSA");
     assert_eq!(SelfTestedAlgorithm::MLKEM.name(), "ML-KEM");
     assert_eq!(SelfTestedAlgorithm::MLKEMLowMemory.name(), "ML-KEM (low-memory)");
+    assert_eq!(SelfTestedAlgorithm::MLDSA.name(), "ML-DSA");
+    assert_eq!(SelfTestedAlgorithm::MLDSALowMemory.name(), "ML-DSA (low-memory)");
 }
 
 // What a gate refuses with after each error: `Failed` for a mismatch, and otherwise the status

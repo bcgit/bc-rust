@@ -39,11 +39,11 @@
 //! hold the public matrix on the heap. Without either the crate needs no allocator.
 //!
 //! `fips`, off by default and for `bouncycastle-fips` to turn on, adds the FIPS 140-3 self-tests
-//! and pair-wise consistency tests of SLH-DSA and of ML-KEM in each of its two forms, and gates
-//! their services on them; see "The `fips` feature" in [`slhdsa`], [`mlkem`] and
-//! [`mlkem_lowmemory`]. It is a self-test, not a validated module. ML-DSA and FrodoKEM have no
-//! self-test and no gate yet: in the error state they stop where the SHA-3 or AES under them
-//! does, with a panic.
+//! and pair-wise consistency tests of SLH-DSA and of ML-KEM and ML-DSA in each of their two
+//! forms, and gates their services on them; see "The `fips` feature" in [`slhdsa`], [`mlkem`],
+//! [`mlkem_lowmemory`], [`mldsa`] and [`mldsa_lowmemory`]. It is a self-test, not a validated
+//! module. FrodoKEM has no self-test and no gate yet: in the error state it stops where the
+//! SHA-3 or AES under it does, with a panic.
 
 #![no_std]
 #![forbid(unsafe_code)]

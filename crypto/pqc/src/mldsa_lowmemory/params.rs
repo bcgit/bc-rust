@@ -40,24 +40,62 @@ pub trait MLDSAParams: MLDSAParamsBase {
     type S2Packed: ByteBuffer;
     /// The whole of 𝐭1 packed, of [`MLDSAParams::T1_PACKED_LEN`] bytes.
     type T1Packed: ByteBuffer;
+
+    /// The signature and verification of the pair-wise consistency test, with the signature
+    /// length of the parameter set, which key generation does not have as a const:
+    /// `self_test::signs_and_verifies`. It runs below the self-test gate, and its last
+    /// argument is one no other crate can give.
+    #[cfg(feature = "fips")]
+    #[doc(hidden)]
+    fn signs_and_verifies(
+        pk: &crate::mldsa_lowmemory::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa_lowmemory::mldsa_keys::MLDSASeedPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool
+    where
+        Self: Sized;
 }
 
 impl MLDSAParams for MLDSA44Params {
     type S1Packed = [u8; 384]; // 96 * 4
     type S2Packed = [u8; 384]; // 96 * 4
     type T1Packed = [u8; 1280]; // 320 * 4
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        pk: &crate::mldsa_lowmemory::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa_lowmemory::mldsa_keys::MLDSASeedPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool {
+        crate::mldsa_lowmemory::self_test::signs_and_verifies::<Self, { Self::SIG_LEN }>(pk, sk)
+    }
 }
 
 impl MLDSAParams for MLDSA65Params {
     type S1Packed = [u8; 640]; // 128 * 5
     type S2Packed = [u8; 768]; // 128 * 6
     type T1Packed = [u8; 1920]; // 320 * 6
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        pk: &crate::mldsa_lowmemory::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa_lowmemory::mldsa_keys::MLDSASeedPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool {
+        crate::mldsa_lowmemory::self_test::signs_and_verifies::<Self, { Self::SIG_LEN }>(pk, sk)
+    }
 }
 
 impl MLDSAParams for MLDSA87Params {
     type S1Packed = [u8; 672]; // 96 * 7
     type S2Packed = [u8; 768]; // 96 * 8
     type T1Packed = [u8; 2560]; // 320 * 8
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        pk: &crate::mldsa_lowmemory::mldsa_keys::MLDSAPublicKey<Self>,
+        sk: &crate::mldsa_lowmemory::mldsa_keys::MLDSASeedPrivateKey<Self>,
+        _: crate::mldsa_common::self_test_gate::CrateOnly,
+    ) -> bool {
+        crate::mldsa_lowmemory::self_test::signs_and_verifies::<Self, { Self::SIG_LEN }>(pk, sk)
+    }
 }
 
 /// A parameter set's public key length as a const generic: `P: PublicKeyLen<N>` has exactly one

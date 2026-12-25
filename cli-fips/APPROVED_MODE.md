@@ -71,8 +71,9 @@ without embed the same module table and module HMAC. `tests/approved_mode_tests.
 `cli/src/commands.rs` (the one clap `Subcommands` enum and its dispatch) in by `#[path]`, against
 `cli-fips/facade`, which it depends on under the name `bouncycastle` and which re-exports only
 the crates of the module boundary that offer an approved service through it (not `-hybrid` or
-`-modexp`, outside the boundary, nor yet `-pqc`: SLH-DSA and ML-KEM have their self-tests and gates,
-and no place in the facade or this CLI). `cli-fips/build.rs` sets
+`-modexp`, outside the boundary, nor yet `-pqc`: SLH-DSA, ML-KEM and ML-DSA have their self-tests
+and
+gates, and no place in the facade or this CLI). `cli-fips/build.rs` sets
 `bc_approved_only`, and every subcommand that is not an approved service carries
 `#[cfg(not(bc_approved_only))]` on its variant, its dispatch arm and the imports only it uses.
 **A new subcommand that is not an approved service needs that cfg on its variant and arm**;

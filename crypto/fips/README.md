@@ -5,11 +5,11 @@ The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in t
 module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm
 self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3, AES, three-key Triple-DES, the Ascon
 hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, Hash_DRBG, ECDSA, ECC CDH,
-SLH-DSA and the two implementations of ML-KEM, which run on first use or at power-on, the gates
-that hold those algorithms back until the self-tests have passed, the pair-wise consistency test
-on every ECDSA, ECC CDH, SLH-DSA and ML-KEM key pair the module generates, the software
-integrity test over the program's own file, and the module source pin (the module table and
-module HMAC).
+SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on first use or at
+power-on, the gates that hold those algorithms back until the self-tests have passed, the
+pair-wise consistency test on every ECDSA, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair the
+module generates, the software integrity test over the program's own file, and the module
+source pin (the module table and module HMAC).
 
 ## Design decisions
 
@@ -19,7 +19,8 @@ module HMAC).
    `::x963kdf::self_test`, `bouncycastle_symmetric::aes::self_test`, `::tdes::self_test`,
    `::ascon::self_test`, `bouncycastle_rng::self_test`, `bouncycastle_ec::ecdsa::self_test`,
    `::eccdh::self_test`, `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
-   `::mlkem_lowmemory::self_test`), so nothing outside that crate
+   `::mlkem_lowmemory::self_test`, `::mldsa::self_test`, `::mldsa_lowmemory::self_test`), so
+   nothing outside that crate
    can record a pass. With the KATs here and the statuses in a table in `bouncycastle-core`,
    whichever crate wrote to the table first could record `Passed` for an algorithm that was
    never tested.
@@ -49,7 +50,10 @@ module HMAC).
    being `bouncycastle-digest`'s public, gated ones, runs the SHA-256, SHA-512, HMAC and SHA-3
    self-tests first. Each ML-KEM KAT calls its implementation's `keygen`, `encaps` and `decaps`
    internals (FIPS 203, Algorithms 16 to 18), which every public entry point reaches after its
-   gate, and runs the SHA-3 self-test first. The KAT needs no internals made public.
+   gate, and runs the SHA-3 self-test first. Each ML-DSA KAT likewise calls its implementation's
+   key generation, `sign_internal` and `verify_internal` (FIPS 204, Algorithms 6 to 8) through
+   the key types' functions below the gates, after the SHA-3 self-test. The KAT needs no
+   internals made public.
 3. **The gate admits `Passed` only.** Not `NotRun`, not `Running` (so no thread can use an
    algorithm while its first KAT is running), not `Failed`.
 4. **The self-test runs on first use, or at power-on.** A gate that finds its algorithm's
@@ -88,7 +92,7 @@ module HMAC).
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
    `bouncycastle-rng` offers Hash_DRBG alone, which is self-tested. `bouncycastle-pqc`'s
-   ML-DSA and FrodoKEM do not pass the module-wide gate yet, and are the exception
+   FrodoKEM does not pass the module-wide gate yet, and is the exception
    (Scope). What else has no gate produces no cryptographic output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -120,7 +124,7 @@ module HMAC).
    normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`,
    `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
    (`getrandom` and what it needs), pinned with `=`, and this crate itself. `bouncycastle-pqc`
-   is in it for SLH-DSA and ML-KEM, with ML-DSA to follow (Scope). `bouncycastle-modexp` and
+   is in it for SLH-DSA, ML-KEM and ML-DSA (Scope). `bouncycastle-modexp` and
    `-hybrid` are outside it: their own argument checks, key codecs and arithmetic are not
    services of the module, and whatever they hash, encipher or do with one of the module's keys
    goes through its gates. Each family crate's `links` key and
@@ -280,7 +284,7 @@ module HMAC).
   extract in progress stops at its next update or final, over any hash.
 * The feature is build-wide (Cargo unifies features), so `cargo test --workspace`, which builds
   this crate, runs every SHA-1, SHA-2, HMAC, SHA-3, KDF, AES, TDES, Ascon, Hash_DRBG, ECDSA,
-  ECC CDH, SLH-DSA and ML-KEM test -- and every test of a crate built on them, ML-DSA and Ed448
+  ECC CDH, SLH-DSA, ML-KEM and ML-DSA test -- and every test of a crate built on them, Ed448
   over SHA-3 and every test that draws from a Hash_DRBG included -- with the gates on. That
   works because
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
@@ -339,7 +343,8 @@ The pattern every CAST follows:
    or zeroize it and enter the error state) is a crate-private function a unit test can hand a
    mismatched pair. That test enters the error state, so it re-runs the unit-test binary for an
    `#[ignore]`d child test (`ecdsa/self_test.rs`, `eccdh/self_test.rs`,
-   `slhdsa/self_test.rs`, `mlkem/self_test.rs`, `mlkem_lowmemory/self_test.rs`).
+   `slhdsa/self_test.rs`, `mlkem/self_test.rs`, `mlkem_lowmemory/self_test.rs`,
+   `mldsa/self_test.rs`, `mldsa_lowmemory/self_test.rs`).
 
 ## Mutation testing
 
@@ -410,6 +415,17 @@ $M -p bouncycastle-pqc -f crypto/pqc/src/mlkem/mlkem.rs -f crypto/pqc/src/mlkem/
    -f crypto/pqc/src/mlkem_lowmemory/mlkem_keys.rs -f crypto/pqc/src/mlkem_lowmemory/mlkem_kdf.rs \
    -- --lib --test 'mlkem_fips_*' --test 'mlkem_lowmemory_fips_*' --test mlkem_mlkem_tests \
    --test mlkem_lowmemory_mlkem_tests
+# the ML-DSA CASTs and PCTs, and the gates of the two implementations
+$M -p bouncycastle-pqc -f crypto/pqc/src/mldsa/self_test.rs \
+   -f crypto/pqc/src/mldsa_lowmemory/self_test.rs -f crypto/pqc/src/mldsa_common/self_test_gate.rs \
+   -- --lib --test 'mldsa_fips_*' --test 'mldsa_lowmemory_fips_*'
+$M -p bouncycastle-pqc -f crypto/pqc/src/mldsa/mldsa.rs -f crypto/pqc/src/mldsa/mldsa_keys.rs \
+   -f crypto/pqc/src/mldsa/hash_mldsa.rs -f crypto/pqc/src/mldsa/external_mu.rs \
+   -f crypto/pqc/src/mldsa_lowmemory/mldsa.rs -f crypto/pqc/src/mldsa_lowmemory/mldsa_keys.rs \
+   -f crypto/pqc/src/mldsa_lowmemory/hash_mldsa.rs \
+   -- --lib --test 'mldsa_fips_*' --test 'mldsa_lowmemory_fips_*' --test mldsa_mldsa_tests \
+   --test mldsa_lowmemory_mldsa_tests --test mldsa_hash_mldsa_tests \
+   --test mldsa_lowmemory_hash_mldsa_tests --test mldsa_external_mu_tests
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
@@ -554,20 +570,71 @@ Reading the results:
   one it was given, and test every time. A low-memory private key is its seed, so its
   `from_bytes` and `sk_decode` take the same 64 bytes: they are that form's import route, and
   run no test.
-* **ML-DSA and FrodoKEM are in the boundary as non-approved services, with no CAST
-  and no gate of their own.** `bouncycastle-pqc` holds them beside SLH-DSA and ML-KEM, so the
-  source pin covers them. ML-DSA is to get its CAST (Resolution 15), pair-wise consistency
-  test and gates next, and is not offered as approved until then; FrodoKEM is not
-  a NIST algorithm. Until they have gates, what stops them in the error state is the gate of
-  the SHA-3 or AES under them, which panics, and their own argument checks and codecs answer
-  first; this is the exception to decision 5. A codec that hashes nothing answers in the error
-  state: the `encode` of an ML-DSA private key writes the key out there, and a
-  plaintext private key is data output. The gates arrive with the CAST, and decision 5 will
-  then ask of the two: every key generation, encapsulation and decapsulation, signature and
-  verification, every worker, and every private key's encoding asks its gate first, and
-  returns an `Err` where it now panics at SHA-3. FrodoKEM, not an approved algorithm, gets no
-  CAST: its gate is the module-wide one, for good. GeneralNote1 bears on the two forms of
-  ML-DSA as it does on ML-KEM's: `mldsa` and `mldsa_lowmemory` each need a CAST of their own.
+* **ML-DSA**: two statuses, `pqc::mldsa`'s and `pqc::mldsa_lowmemory`'s, under GeneralNote1 as
+  ML-KEM's are. The two share the known answers and the gate's logic
+  (`mldsa_common::self_test_kat`, `::self_test_gate`), and of the arithmetic under test the
+  polynomial's (`mldsa_common::polynomial`), the samplers', the rounding's and the codec's
+  (`mldsa_common::aux_functions`) and the message representative's (`::mu_builder`). Each
+  form's own are its keys, its `sign_internal` and `verify_internal`, and how it holds or
+  regenerates 𝐀̂ and the secret vectors. Each runs the three CASTs of Resolution 15 on
+  ML-DSA-44 through FIPS 204's internal algorithms: key generation (Algorithm 6) compared on
+  the whole private key and the public key, deterministic signature generation (Algorithm 7)
+  on the signature, and verification (Algorithm 8) of that signature and of two that must be
+  refused: it with one bit of 𝑐̃ changed, and one whose only fault is a 𝐳 out of range. The
+  vector is the second ML-DSA-44 case of the list Note23 names: its signature takes five
+  rounds of the rejection loop, one rejected by each of the checks on 𝐳, 𝐫0, 𝑐𝐭0 and the hint,
+  which a unit test of each form counts in that form's own loop. The second and not the
+  first, because its first round is rejected on 𝐳 alone: a signer without that check returns
+  another signature, where on the first case it returns the same one. That
+  round's candidate, encoded, is the signature with 𝐳 out of range, which no published vector
+  supplies: a unit test of each form makes it again with the check on 𝐳 off and compares it,
+  and OpenSSL 3.5 refuses it. ML-DSA-44 is the set whose loop has all four to take (on the
+  other two the check on 𝑐𝐭0 cannot fail), and Note26 asks for "at least one" set; that is why one is tested, not that
+  the others run the same code: ML-DSA-65 samples with 𝜂 = 4, and it and ML-DSA-87 have
+  𝛾1 = 2^19, 𝛾2 = (𝑞 − 1)/32 and their own 𝜔 and vector lengths, which the ML-DSA-44 answers
+  do not reach. The values are compared whole, 8.8 kB of them in one `static` the two share,
+  not by a hash (GeneralNote7 permits it; SHA-3 is the only hash ML-DSA needs tested, and a
+  digest of the signature would bring in SHA-256's CAST). The library's Algorithms 7 and 8
+  take 𝜇 in place of 𝑀′ (the "modified version ... per the PQC FAQ" the Resolution names), so
+  the KAT computes 𝜇 = H(𝑡𝑟 ‖ 𝑀′) itself; what builds 𝑀′ and 𝜇 for a caller (the context
+  string and domain separator of Algorithms 2 to 5, `MuBuilder`, the pre-hash and its OID, the
+  drawing of 𝑟𝑛𝑑) is therefore not in the CAST. The pair-wise consistency test runs
+  `MuBuilder` with an empty context on every generated pair, and nothing else of those. The
+  standard form's KAT signs and
+  verifies twice, with keys decoded from the vector's encodings and with the expanded keys of
+  the pair it generated; the low-memory form's generates the pair twice, by the constructor
+  and into keys that exist. The standard form's decoded private key is also encoded again and
+  compared, since 𝐬2 hardly enters a signature: the vector's is the same under most other
+  values of it, and the same with 𝑐𝐬2 left out of line 21. What covers 𝐬2 is the
+  key-generation comparison. Nor does the CAST reach the refusal of a signature
+  that does not decode (a malformed hint, line 3 of Algorithm 8): neither refused signature
+  is one. Each
+  gates its key generation, key-pair check, private-key decoding and encoding (a seed read out
+  with them), the deriving of a public key, every signer, verifier and message representative
+  builder, every signature and verification, pure, pre-hash and over a 𝜇 from outside, and the
+  drawing of 𝑟𝑛𝑑; the standard form also the expanding of a key and the signer over a key in a
+  device, the low-memory form also the encoding of FIPS 204, Algorithm 24. A public key's
+  codec, a key's copy, comparison and `Debug` (a fold of the encoding, which runs no hash), the
+  HashML-DSA views and `tr` read back are not gated; `compute_tr` and a `MuBuilder` in progress
+  are SHA-3's to stop. Decoding a private key is gated though it signs nothing: the standard
+  form's runs the NTT on the secret vectors, and the low-memory form's is a key generation.
+  Every key generation, from an RNG or from a seed, passes the pair-wise consistency test of
+  Additional Comment 1 before the pair is returned: a deterministic signature of a fixed
+  message by the new private key, verified by the new public key; a failure enters the error
+  state and zeroizes both keys. Decoding a private key and the checked import
+  `keygen_from_seed_and_encoded` run none: both take a key from outside the boundary.
+  `from_seed` and the low-memory `new` and `from_keymaterial` cannot tell a seed the module
+  generated from one it was given, and test every time, so a caller that reconstitutes a key
+  from a stored seed through them pays a signature and a verification each time; the
+  low-memory form's `from_bytes` takes the same 32 bytes as an import, with no test. ML-DSA
+  has no stack wipes, with the feature or without it, so what the self-test and the pair-wise
+  consistency test leave on the stack is what a signature already leaves there.
+* **FrodoKEM is in the boundary as a non-approved service, with no CAST and no gate of its
+  own.** `bouncycastle-pqc` holds it beside SLH-DSA, ML-KEM and ML-DSA, so the source pin
+  covers it. It is not a NIST algorithm and gets no CAST: its gate is to be the module-wide
+  one. Until it has that, what stops it in the error state is the gate of the SHA-3 or AES
+  under it, which panics, and its own argument checks and codecs answer first; this is the
+  exception to decision 5.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
   module-wide gate**: Ed25519 and Ed448 (approved by FIPS 186-5, but with no CAST yet), X25519
   and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
@@ -659,8 +726,9 @@ error state refuses, not that a mismatch sets it. These drive a real known-answe
 through a gate.
 
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
-  compiled-in known answer: `sha256`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem` or
-  `mlkem_lowmemory`: one per algorithm crate, and in `bouncycastle-pqc` one per status.
+  compiled-in known answer: `sha256`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem`,
+  `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, and in
+  `bouncycastle-pqc` one per status.
   The implementation is untouched, so the self-test fails on its own comparison. The value
   names the algorithm because one switch for all of them would fail SHA-256 first in every crate,
   and ECDSA's own mismatch would never be reached. A `cfg`, set by no feature, recorded as
@@ -673,7 +741,8 @@ through a gate.
 * **Tests**, each its own binary and empty without the cfg: `sha2_fips_corrupt_kat_tests`
   (digest), `aes_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
   `ecdsa_fips_corrupt_kat_tests` (ec), `slhdsa_fips_corrupt_kat_tests`,
-  `mlkem_fips_corrupt_kat_tests` and `mlkem_lowmemory_fips_corrupt_kat_tests` (pqc), which ask
+  `mlkem_fips_corrupt_kat_tests`, `mlkem_lowmemory_fips_corrupt_kat_tests`,
+  `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), which ask
   for a service and call neither a self-test nor
   `enter_error_state`; `corrupt_kat_tests` here, for `power_on_self_tests()` under each value;
   and `cli-fips`'s `a_known_answer_mismatch_stops_the_first_command_that_uses_the_algorithm`
@@ -728,9 +797,9 @@ Not in this crate yet, and needed before a validation:
   computes the current one for its validated build), and is meaningful only once a version is
   frozen for validation. Whether the HMAC of the published `.crate` files
   (which cargo rewrites `Cargo.toml` in) should replace that of the checkout is open.
-* CASTs for every other approved algorithm the module will offer: ML-DSA, with
-  its pair-wise consistency test and gates, next; SLH-DSA and ML-KEM in the approved facade and
-  `bc-rust-fips`, which offer none of `bouncycastle-pqc` yet; RSA signatures and RSA-OAEP, with theirs; EdDSA
+* CASTs for every other approved algorithm the module will offer; SLH-DSA, ML-KEM and ML-DSA
+  in the approved facade and `bc-rust-fips`, which offer none of `bouncycastle-pqc` yet; RSA
+  signatures and RSA-OAEP, with theirs; EdDSA
   (Resolution 10: generation and verification, Note12: covering both Ed25519 and Ed448), a
   non-approved service behind the module-wide gate until it has one; and
   PBKDF2, should it be offered as an approved service (IG 10.3.A Resolution 8 asks for a CAST of

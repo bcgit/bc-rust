@@ -1,4 +1,4 @@
-use crate::key_id::fmt_private_key;
+use crate::key_id::{fmt_private_key, fmt_public_key_encoding};
 use crate::mldsa_common::aux_functions::{
     bit_pack_eta, bit_pack_t0, power_2_round, rej_bounded_poly_out, simple_bit_pack_t1,
     simple_bit_unpack_t1,
@@ -165,6 +165,8 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     /// Refused for a key that was never filled, and so are its verifiers.
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         self.check_filled()?;
         MuBuilder::from_tr(&self.compute_tr(), ctx)
     }
@@ -181,6 +183,24 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     }
 
     fn verify_mu<const SIG_LEN: usize>(
+        &self,
+        mu: &[u8; MLDSA_MU_LEN],
+        sig: &[u8; SIG_LEN],
+    ) -> Result<(), SignatureError>
+    where
+        P: SignatureLen<SIG_LEN>,
+    {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
+        self.verify_mu_below_gate(mu, sig)
+    }
+}
+
+impl<P: MLDSAParams> MLDSAPublicKey<P> {
+    /// [`verify_mu`](MLDSAPublicKeyTrait::verify_mu) below its gate, which the `fips` feature's
+    /// self-test and pair-wise consistency test call as well.
+    #[inline(always)]
+    pub(in crate::mldsa_lowmemory) fn verify_mu_below_gate<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         sig: &[u8; SIG_LEN],
@@ -251,25 +271,22 @@ impl<P: MLDSAParams> PartialEq for MLDSAPublicKey<P> {
     }
 }
 
+/// The key's type and a 20-byte XOR fold of its encoding. It runs no hash, so it is not
+/// [`compute_tr`](MLDSAPublicKeyTrait::compute_tr), nor the identifier the private key shows,
+/// which is folded from `tr`.
 impl<P: MLDSAParams> fmt::Debug for MLDSAPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPublicKey {{ alg: {}, pub_key_hash (tr): {:x?} }}",
-            P::ALG_NAME,
-            self.compute_tr(),
-        )
+        fmt_public_key_encoding(f, format_args!("MLDSAPublicKey<{}>", P::ALG_NAME), |fold| {
+            fold(&self.rho);
+            fold(self.t1_packed.as_ref());
+        })
     }
 }
 
+/// The same as `Debug`.
 impl<P: MLDSAParams> Display for MLDSAPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPublicKey {{ alg: {}, pub_key_hash (tr): {:x?} }}",
-            P::ALG_NAME,
-            self.compute_tr(),
-        )
+        Debug::fmt(self, f)
     }
 }
 
@@ -278,7 +295,25 @@ impl<P: MLDSAParams> Display for MLDSAPublicKey<P> {
 /// public methods draw it from the caller's RNG (the hedged variant of Section 3.4), and a
 /// known-answer test that must reproduce a vector's `rnd` passes an RNG that returns it.
 pub(in crate::mldsa_lowmemory) trait SignMuWithRnd<P: MLDSAParams> {
+    /// `output` is zeroized first and left so on every error.
     fn sign_mu_with_rnd_out<const SIG_LEN: usize>(
+        &self,
+        mu: &[u8; MLDSA_MU_LEN],
+        rnd: &[u8; MLDSA_RND_LEN],
+        output: &mut [u8; SIG_LEN],
+    ) -> Result<usize, SignatureError>
+    where
+        P: SignatureLen<SIG_LEN>,
+    {
+        output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
+        self.sign_mu_below_gate_out(mu, rnd, output)
+    }
+
+    /// [`sign_mu_with_rnd_out`](Self::sign_mu_with_rnd_out) below its gate, which the `fips`
+    /// feature's self-test and pair-wise consistency test call as well.
+    fn sign_mu_below_gate_out<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         rnd: &[u8; MLDSA_RND_LEN],
@@ -328,6 +363,8 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         // A key that was never filled is refused here, so its signers are too.
         check_filled_tr(self.tr())?;
         MuBuilder::from_tr(self.tr(), ctx)
@@ -517,7 +554,8 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
 
     /// FIPS 204 Algorithm 6 (ML-DSA.KeyGen_internal) from `seed` into this key and `pk`, both
     /// cleared first and left so on an error: the seed is copied, and 𝜌, 𝜌′ and 𝐾 derived, where
-    /// they live in the key.
+    /// they live in the key. With the `fips` feature the pair passes the pair-wise consistency
+    /// test before it is the caller's.
     pub(in crate::mldsa_lowmemory) fn fill_out(
         &mut self,
         seed: &KeyMaterial<32>,
@@ -525,6 +563,23 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
     ) -> Result<(), SignatureError> {
         self.clear();
         pk.clear();
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
+        self.fill_below_gate_out(seed, pk)?;
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::accept_generated(pk, self)?;
+        Ok(())
+    }
+
+    /// [`fill_out`](Self::fill_out) with no gate and no pair-wise consistency test, which the
+    /// `fips` feature's self-test calls as well. The caller gives it cleared keys, which an
+    /// error leaves cleared.
+    #[inline(always)]
+    pub(in crate::mldsa_lowmemory) fn fill_below_gate_out(
+        &mut self,
+        seed: &KeyMaterial<32>,
+        pk: &mut MLDSAPublicKey<P>,
+    ) -> Result<(), SignatureError> {
         Self::check_seed(seed)?;
 
         // Copied in place: a `clone` would stage the seed in a temporary and move it in.
@@ -596,11 +651,34 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
     /// The seed's `SecurityStrength` must be at least the parameter set's: 128-bit (ML-DSA-44),
     /// 192-bit (ML-DSA-65) or 256-bit (ML-DSA-87); otherwise [`SignatureError::KeyGenError`].
     pub fn new(seed: &KeyMaterial<32>) -> Result<Self, SignatureError> {
-        Self::new_with_pk(seed).map(|(sk, _pk)| sk)
+        Self::generate_with_pk(seed).map(|(sk, _pk)| sk)
     }
 
-    /// [`Self::new`], also returning the public key the construction derives on the way to
-    /// `tr`, so that key generation does not derive it twice.
+    /// A key generation from `seed`: [`new_with_pk`](Self::new_with_pk).
+    #[cfg(not(feature = "fips"))]
+    #[inline(always)]
+    pub(in crate::mldsa_lowmemory) fn generate_with_pk(
+        seed: &KeyMaterial<32>,
+    ) -> Result<(Self, MLDSAPublicKey<P>), SignatureError> {
+        Self::new_with_pk(seed)
+    }
+
+    /// A key generation from `seed`: [`new_with_pk`](Self::new_with_pk) behind the gate, and
+    /// the pair-wise consistency test on the pair before it is returned.
+    #[cfg(feature = "fips")]
+    pub(in crate::mldsa_lowmemory) fn generate_with_pk(
+        seed: &KeyMaterial<32>,
+    ) -> Result<(Self, MLDSAPublicKey<P>), SignatureError> {
+        crate::mldsa_lowmemory::self_test::require_passed()?;
+        let (mut sk, mut pk) = Self::new_with_pk(seed)?;
+        crate::mldsa_lowmemory::self_test::accept_generated(&mut pk, &mut sk)?;
+        Ok((sk, pk))
+    }
+
+    /// The key of `seed` and the public key the construction derives on the way to `tr`, with
+    /// no gate and no pair-wise consistency test: what [`generate_with_pk`](Self::generate_with_pk)
+    /// runs between the two, what an import of a seed makes, and what the `fips` feature's
+    /// self-test calls.
     // Its own assembly rather than a wrapper over `fill_out`: as a wrapper it cost the KeyGen
     // rows of the module's memory table 0.8 to 2.5 kB of stack. `keygen_out` is the form that
     // leaves no copy of the key behind.
@@ -619,9 +697,17 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
             K,
             tr: [0u8; 64],
         };
-        let pk = sk.derive_pk();
+        let pk = sk.derive_pk_below_gate();
         sk.tr = pk.compute_tr();
         Ok((sk, pk))
+    }
+
+    /// [`derive_pk`](MLDSAPrivateKeyTrait::derive_pk) below its gate.
+    #[inline(always)]
+    fn derive_pk_below_gate(&self) -> MLDSAPublicKey<P> {
+        let mut t1_packed = <P::T1Packed as ZeroizablePrimitive>::ZEROED;
+        self.derive_t1_packed_into(&mut t1_packed);
+        MLDSAPublicKey { rho: self.rho, t1_packed }
     }
 
     fn compute_rhos_and_K(
@@ -694,6 +780,8 @@ impl<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_LEN> for MLDSA
     /// All zero for a key that was never filled.
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         out.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_encodable();
         if !self.is_filled() {
             return SK_LEN;
         }
@@ -720,7 +808,14 @@ impl<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_LEN> for MLDSA
         })
         .map_err(|_| KeyDecodingError("Invalid ML-DSA seed private key"))?;
 
-        Self::new(&keymat).map_err(|_| KeyDecodingError("Invalid ML-DSA seed private key"))
+        #[cfg(feature = "fips")]
+        if crate::mldsa_lowmemory::self_test::require_passed().is_err() {
+            return Err(KeyDecodingError(crate::mldsa_lowmemory::self_test::NOT_OPERATIONAL));
+        }
+        // An import: the key of a seed the caller holds, with no pair-wise consistency test.
+        Self::new_with_pk(&keymat)
+            .map(|(sk, _pk)| sk)
+            .map_err(|_| KeyDecodingError("Invalid ML-DSA seed private key"))
     }
 }
 
@@ -730,6 +825,8 @@ impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSASeedPrivateKey<P> {
     }
 
     fn seed(&self) -> Option<&KeyMaterial<32>> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_encodable();
         self.is_filled().then_some(&self.seed)
     }
 
@@ -738,9 +835,9 @@ impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSASeedPrivateKey<P> {
     }
 
     fn derive_pk(&self) -> MLDSAPublicKey<P> {
-        let mut t1_packed = <P::T1Packed as ZeroizablePrimitive>::ZEROED;
-        self.derive_t1_packed_into(&mut t1_packed);
-        MLDSAPublicKey { rho: self.rho, t1_packed }
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_passed();
+        self.derive_pk_below_gate()
     }
     fn encode_full_sk<const FULL_SK_LEN: usize>(&self) -> [u8; FULL_SK_LEN]
     where
@@ -752,6 +849,24 @@ impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSASeedPrivateKey<P> {
         out
     }
     fn encode_full_sk_out<const FULL_SK_LEN: usize>(&self, out: &mut [u8; FULL_SK_LEN]) -> usize
+    where
+        P: FullPrivateKeyLen<FULL_SK_LEN>,
+    {
+        out.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_passed();
+        self.encode_full_sk_below_gate_out(out)
+    }
+}
+
+impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
+    /// [`encode_full_sk_out`](MLDSAPrivateKeyTrait::encode_full_sk_out) below its gate, which
+    /// the `fips` feature's self-test calls as well.
+    #[inline(always)]
+    pub(in crate::mldsa_lowmemory) fn encode_full_sk_below_gate_out<const FULL_SK_LEN: usize>(
+        &self,
+        out: &mut [u8; FULL_SK_LEN],
+    ) -> usize
     where
         P: FullPrivateKeyLen<FULL_SK_LEN>,
     {
@@ -857,7 +972,7 @@ impl<P: MLDSAParams> MLDSAPrivateKeyInternalTrait<P> for MLDSASeedPrivateKey<P> 
     fn from_keymaterial_with_pk(
         seed: &KeyMaterial<32>,
     ) -> Result<(Self, MLDSAPublicKey<P>), SignatureError> {
-        Self::new_with_pk(seed)
+        Self::generate_with_pk(seed)
     }
 
     fn K(&self) -> &[u8; 32] {
@@ -920,7 +1035,8 @@ impl<P: MLDSAParams> MLDSAPrivateKeyInternalTrait<P> for MLDSASeedPrivateKey<P> 
 }
 
 impl<P: MLDSAParams> SignMuWithRnd<P> for MLDSASeedPrivateKey<P> {
-    fn sign_mu_with_rnd_out<const SIG_LEN: usize>(
+    #[inline(always)]
+    fn sign_mu_below_gate_out<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         rnd: &[u8; MLDSA_RND_LEN],

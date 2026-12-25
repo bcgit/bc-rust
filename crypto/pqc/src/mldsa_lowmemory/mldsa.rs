@@ -2,6 +2,8 @@
 
 use crate::mldsa_common::aux_functions::{bitpack_gamma1_out, sample_in_ball};
 use crate::mldsa_common::polynomial::Polynomial;
+#[cfg(all(test, feature = "fips"))]
+use crate::mldsa_common::rejection_counts::{Round, count, z_check_is_off};
 use crate::mldsa_lowmemory::aux_functions::{
     ZEROED_HINT_ROW, hint_get, make_hint_row, unpack_c_tilde, unpack_h_row, use_hint_row,
 };
@@ -157,11 +159,16 @@ impl<P: MLDSAParams> MLDSATrait<P> for MLDSA<P> {
     where
         P: FullPrivateKeyLen<FULL_SK_LEN>,
     {
-        let (pk, sk) = Self::keygen_internal(seed)?;
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
+        // An import, checked against the encoding it came with: no pair-wise consistency test.
+        let (sk, pk) = MLDSASeedPrivateKey::<P>::new_with_pk(seed)?;
 
         // The stored form of a key here is the seed itself, so the only encoding worth checking
         // against is the FIPS 204 Algorithm 24 one a conventionally exported key arrives in.
-        if !bouncycastle_utils::ct::ct_eq_bytes(&sk.encode_full_sk(), encoded_sk) {
+        let mut encoded = Secret::<[u8; FULL_SK_LEN]>::new();
+        sk.encode_full_sk_below_gate_out(&mut encoded);
+        if !bouncycastle_utils::ct::ct_eq_bytes(&encoded[..], encoded_sk) {
             return Err(SignatureError::KeyGenError("Encoded key does not match generated key"));
         }
 
@@ -179,6 +186,8 @@ impl<P: MLDSAParams> MLDSATrait<P> for MLDSA<P> {
         pk: &MLDSAPublicKey<P>,
         sk: &MLDSASeedPrivateKey<P>,
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         // Two keys that were never filled agree with each other, and are not a key pair.
         pk.check_filled()?;
         sk.check_filled()?;
@@ -264,6 +273,8 @@ pub(in crate::mldsa_lowmemory) fn sign_internal<
             output.fill(0);
             return Err(SignatureError::RejectionLimitExceeded);
         }
+        #[cfg(all(test, feature = "fips"))]
+        count(Round::Began);
 
         // 11-15: derive c_tilde without materializing y_hat or w as full vectors.
         let sig_val_c_tilde = {
@@ -301,7 +312,13 @@ pub(in crate::mldsa_lowmemory) fn sign_internal<
             // 𝐳 = 𝐲 + 𝑐𝐬1, secret until a round is accepted, and in a rejected one for good.
             let mut z = Secret::<Polynomial>::new();
             s_unpack_out::<P, _>(&s1_packed, col, &mut key_row);
-            if !compute_z_component::<P>(&key_row, &rho_p_p, &c_hat, kappa, col, &mut z) {
+            let z_rejected =
+                !compute_z_component::<P>(&key_row, &rho_p_p, &c_hat, kappa, col, &mut z);
+            #[cfg(all(test, feature = "fips"))]
+            let z_rejected = z_rejected && !z_check_is_off();
+            if z_rejected {
+                #[cfg(all(test, feature = "fips"))]
+                count(Round::Z);
                 rejected = true;
                 break;
             }
@@ -311,7 +328,8 @@ pub(in crate::mldsa_lowmemory) fn sign_internal<
         }
 
         if rejected {
-            // mutants note: we don't have access to a test vector that exercises this
+            // mutants note: the `fips` self-test's vector takes this branch, and no other test
+            // does
             kappa += P::l as u16;
             continue;
         }
@@ -326,6 +344,8 @@ pub(in crate::mldsa_lowmemory) fn sign_internal<
             let mut ct0 = Secret::<Polynomial>::new();
             s_unpack_out::<P, _>(&s2_packed, row, &mut key_row);
             if !compute_w0cs2_component::<P>(&key_row, &w, &c_hat, &mut w0_cs2_ct0) {
+                #[cfg(all(test, feature = "fips"))]
+                count(Round::R0);
                 rejected = true;
                 break;
             }
@@ -334,6 +354,8 @@ pub(in crate::mldsa_lowmemory) fn sign_internal<
             // packed s1 and s2 each time.
             sk.compute_t0_row_out(row, &s1_packed, &s2_packed, &mut key_row);
             if !compute_ct0_component::<P>(&key_row, &c_hat, &mut ct0) {
+                #[cfg(all(test, feature = "fips"))]
+                count(Round::Ct0);
                 rejected = true;
                 break;
             }
@@ -346,9 +368,11 @@ pub(in crate::mldsa_lowmemory) fn sign_internal<
             let weight = make_hint_row::<P>(&w0_cs2_ct0, &w, &mut hint_row);
             let next_hint_count = hint_count + weight as usize;
 
-            // mutants note: don't have a test vector that exercises this condition,
-            //  not even in bc-test-data
+            // mutants note: the `fips` self-test's vector takes this branch, and no other test
+            // does
             if next_hint_count > P::omega as usize {
+                #[cfg(all(test, feature = "fips"))]
+                count(Round::Hint);
                 rejected = true;
                 break;
             }
@@ -460,6 +484,8 @@ pub trait MLDSATrait<P: MLDSAParams>: Sized {
     fn keygen(
         rng: &mut dyn RNG,
     ) -> Result<(MLDSAPublicKey<P>, MLDSASeedPrivateKey<P>), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         // Source the seed from the provided RNG
         if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
@@ -479,6 +505,8 @@ pub trait MLDSATrait<P: MLDSAParams>: Sized {
     ) -> Result<(), SignatureError> {
         pk.clear();
         sk.clear();
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
             return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
         }
@@ -534,6 +562,8 @@ pub(in crate::mldsa_lowmemory) fn draw_rnd(
     rng: &mut dyn RNG,
     rnd: &mut Rnd,
 ) -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::mldsa_lowmemory::self_test::require_passed()?;
     rng.next_bytes_exact_out(&mut rnd[..])?;
     Ok(())
 }
@@ -568,6 +598,7 @@ fn new_signer<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>>(
     rnd: &[u8; MLDSA_RND_LEN],
     ctx: &[u8],
 ) -> Result<MLDSASigner<'k, P, SK>, SignatureError> {
+    // With `fips`, `create_mu_builder` asks the self-test gate, before anything else is done.
     let mut signer = MLDSASigner {
         _phantom: PhantomData,
         sk,
@@ -587,6 +618,8 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, const SIG_LEN: usize
     SignatureSigner<SIG_LEN> for MLDSASigner<'_, P, SK>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_operational();
         self.mu_builder.do_update(msg_chunk);
     }
 
@@ -595,6 +628,9 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, const SIG_LEN: usize
         token: &FinishToken,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
+        output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         let mu = self.mu_builder.finish(token);
         self.sk.sign_mu_with_rnd_out(&mu, &self.rnd, output)
     }
@@ -613,6 +649,7 @@ fn new_verifier<'k, P: MLDSAParams, PK: MLDSAPublicKeyTrait<P>, const SIG_LEN: u
     pk: &'k PK,
     ctx: &[u8],
 ) -> Result<MLDSAVerifier<'k, P, PK, SIG_LEN>, SignatureError> {
+    // With `fips`, `create_mu_builder` asks the self-test gate, before anything else is done.
     Ok(MLDSAVerifier { _phantom: PhantomData, pk, mu_builder: pk.create_mu_builder(ctx)? })
 }
 
@@ -627,6 +664,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, const SIG_LEN: usize>
     for MLDSAVerifier<'_, P, PK, SIG_LEN>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::assert_operational();
         self.mu_builder.do_update(msg_chunk);
     }
 
@@ -635,6 +674,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, const SIG_LEN: usize>
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         let mu = self.mu_builder.finish(token);
         let sig: &[u8; SIG_LEN] = sig.try_into().map_err(|_| {
             SignatureError::LengthError("Signature value is not the correct length.")
@@ -658,6 +699,7 @@ fn sign_msg_with_rnd<
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
     output.fill(0);
+    // With `fips`, `create_mu_builder` asks the self-test gate first.
     let mut mu_builder = sk.create_mu_builder(ctx)?;
     mu_builder.do_update(msg);
     let mu = mu_builder.do_final();
@@ -788,6 +830,8 @@ impl<P: MLDSAParams> bouncycastle_core::traits::KeyPairGenerator for MLDSASeedPr
     }
 
     fn pub_key(&self) -> Result<MLDSAPublicKey<P>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa_lowmemory::self_test::require_passed()?;
         self.check_filled()?;
         Ok(crate::mldsa_lowmemory::MLDSAPrivateKeyTrait::derive_pk(self))
     }

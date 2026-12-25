@@ -170,7 +170,8 @@ impl Polynomial {
             let x = make_hint::<P>(self[i], r[i]);
             out[i] = x;
 
-            // mutants note: this chains up to hint_hamming_weight > OMEGA and there is no test KAT that triggers this branch
+            // mutants note: this chains up to hint_hamming_weight > OMEGA, a branch the `fips`
+            // self-test's vector takes and no other test does
             count += x;
         }
 

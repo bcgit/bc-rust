@@ -1,5 +1,5 @@
 use crate::PreferredKeyFormat;
-use crate::key_id::fmt_private_key;
+use crate::key_id::{fmt_private_key, fmt_public_key_encoding};
 use crate::mldsa::aux_functions::{expandA, expandS, power_2_round_vec};
 use crate::mldsa::matrix::{MatrixTrait, VectorTrait};
 use crate::mldsa::mldsa::{H, MuBuilder, Rnd, draw_rnd, sign_internal, verify_internal};
@@ -200,6 +200,8 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         MuBuilder::from_tr(&self.compute_tr(), ctx)
     }
 
@@ -237,6 +239,24 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     }
 
     fn verify_mu<const SIG_LEN: usize>(
+        &self,
+        mu: &[u8; MLDSA_MU_LEN],
+        sig: &[u8; SIG_LEN],
+    ) -> Result<(), SignatureError>
+    where
+        P: SignatureLen<SIG_LEN>,
+    {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
+        self.verify_mu_below_gate(mu, sig)
+    }
+}
+
+impl<P: MLDSAParams> MLDSAPublicKey<P> {
+    /// [`verify_mu`](MLDSAPublicKeyTrait::verify_mu) below its gate, which the `fips` feature's
+    /// self-test and pair-wise consistency test call as well.
+    #[inline(always)]
+    pub(in crate::mldsa) fn verify_mu_below_gate<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         sig: &[u8; SIG_LEN],
@@ -298,25 +318,31 @@ impl<P: MLDSAParams> PartialEq for MLDSAPublicKey<P> {
     }
 }
 
-impl<P: MLDSAParams> Debug for MLDSAPublicKey<P> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPublicKey {{ alg: {}, pub_key_hash (tr): {:x?} }}",
-            P::ALG_NAME,
-            <Self as MLDSAPublicKeyTrait<P>>::compute_tr(self),
-        )
+impl<P: MLDSAParams> MLDSAPublicKey<P> {
+    /// The `Debug` of a public key type named `type_name` that holds this key.
+    fn fmt_debug(&self, f: &mut Formatter<'_>, type_name: &str) -> fmt::Result {
+        fmt_public_key_encoding(f, format_args!("{type_name}<{}>", P::ALG_NAME), |fold| {
+            fold(&self.rho);
+            for t1_i in self.t1.elems() {
+                fold(&simple_bit_pack_t1(t1_i));
+            }
+        })
     }
 }
 
+/// The key's type and a 20-byte XOR fold of its encoding. It runs no hash, so it is not
+/// [`compute_tr`](MLDSAPublicKeyTrait::compute_tr), nor the identifier the private key shows,
+/// which is folded from `tr`.
+impl<P: MLDSAParams> Debug for MLDSAPublicKey<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_debug(f, "MLDSAPublicKey")
+    }
+}
+
+/// The same as `Debug`.
 impl<P: MLDSAParams> Display for MLDSAPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPublicKey {{ alg: {}, pub_key_hash (tr): {:x?} }}",
-            P::ALG_NAME,
-            <Self as MLDSAPublicKeyTrait<P>>::compute_tr(self),
-        )
+        Debug::fmt(self, f)
     }
 }
 
@@ -351,25 +377,17 @@ impl<P: MLDSAParams> PartialEq for MLDSAPublicKeyExpanded<'_, P> {
 
 impl<P: MLDSAParams> Eq for MLDSAPublicKeyExpanded<'_, P> {}
 
+/// The key's type and the identifier [`MLDSAPublicKey`]'s `Debug` shows.
 impl<P: MLDSAParams> Debug for MLDSAPublicKeyExpanded<'_, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPublicKeyExpanded {{ alg: {}, pub_key_hash (tr): {:x?} }}",
-            P::ALG_NAME,
-            self.pk.compute_tr(),
-        )
+        self.pk.fmt_debug(f, "MLDSAPublicKeyExpanded")
     }
 }
 
+/// The same as `Debug`.
 impl<P: MLDSAParams> Display for MLDSAPublicKeyExpanded<'_, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPublicKeyExpanded {{ alg: {}, pub_key_hash (tr): {:x?} }}",
-            P::ALG_NAME,
-            self.pk.compute_tr(),
-        )
+        Debug::fmt(self, f)
     }
 }
 
@@ -380,9 +398,9 @@ impl<'k, P: MLDSAParams> From<&'k MLDSAPublicKey<P>> for MLDSAPublicKeyExpanded<
     // more (the module's memory table).
     #[inline(never)]
     fn from(pk: &'k MLDSAPublicKey<P>) -> Self {
-        let mut expanded = Self { pk, A_hat: P::MatrixA::new() };
-        expandA::<P>(&pk.rho, &mut expanded.A_hat);
-        expanded
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_passed();
+        Self::expand_below_gate(pk)
     }
 }
 
@@ -400,8 +418,34 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKeyExpanded<'_, P> {
     where
         P: SignatureLen<SIG_LEN>,
     {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
+        self.verify_mu_below_gate(mu, sig)
+    }
+}
+
+impl<'k, P: MLDSAParams> MLDSAPublicKeyExpanded<'k, P> {
+    /// [`verify_mu`](MLDSAPublicKeyTrait::verify_mu) below its gate; see
+    /// [`MLDSAPublicKey::verify_mu_below_gate`].
+    #[inline(always)]
+    pub(in crate::mldsa) fn verify_mu_below_gate<const SIG_LEN: usize>(
+        &self,
+        mu: &[u8; MLDSA_MU_LEN],
+        sig: &[u8; SIG_LEN],
+    ) -> Result<(), SignatureError>
+    where
+        P: SignatureLen<SIG_LEN>,
+    {
         self.pk.check_filled()?;
         verify_internal::<P, MLDSAPublicKey<P>, SIG_LEN>(self.pk, &self.A_hat, mu, sig)
+    }
+
+    /// The expansion [`From`] makes, below its gate.
+    #[inline(always)]
+    pub(in crate::mldsa) fn expand_below_gate(pk: &'k MLDSAPublicKey<P>) -> Self {
+        let mut expanded = Self { pk, A_hat: P::MatrixA::new() };
+        expandA::<P>(&pk.rho, &mut expanded.A_hat);
+        expanded
     }
 }
 
@@ -679,6 +723,22 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
     where
         P: PrivateKeyLen<SK_LEN>,
     {
+        #[cfg(feature = "fips")]
+        if crate::mldsa::self_test::require_passed().is_err() {
+            return Err(KeyDecodingError(crate::mldsa::self_test::NOT_OPERATIONAL));
+        }
+        Self::sk_decode_below_gate(sk)
+    }
+
+    /// [`sk_decode`](Self::sk_decode) below its gate, which the `fips` feature's self-test calls
+    /// as well.
+    #[inline(always)]
+    pub(in crate::mldsa) fn sk_decode_below_gate<const SK_LEN: usize>(
+        sk: &[u8; SK_LEN],
+    ) -> Result<Self, KeyDecodingError>
+    where
+        P: PrivateKeyLen<SK_LEN>,
+    {
         // Construct the (Secret-protected) key up front and unpack each field directly into it,
         // rather than decoding into unprotected temporaries and copying them in at the end. This
         // way the secret material is written straight into its protected home; and if a range
@@ -762,7 +822,25 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
 /// public methods draw it from the caller's RNG (the hedged variant of Section 3.4), and a
 /// known-answer test that must reproduce a vector's `rnd` passes an RNG that returns it.
 pub(in crate::mldsa) trait SignMuWithRnd<P: MLDSAParams> {
+    /// `output` is zeroized first and left so on every error.
     fn sign_mu_with_rnd_out<const SIG_LEN: usize>(
+        &self,
+        mu: &[u8; MLDSA_MU_LEN],
+        rnd: &[u8; MLDSA_RND_LEN],
+        output: &mut [u8; SIG_LEN],
+    ) -> Result<usize, SignatureError>
+    where
+        P: SignatureLen<SIG_LEN>,
+    {
+        output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
+        self.sign_mu_below_gate_out(mu, rnd, output)
+    }
+
+    /// [`sign_mu_with_rnd_out`](Self::sign_mu_with_rnd_out) below its gate, which the `fips`
+    /// feature's self-test and pair-wise consistency test call as well.
+    fn sign_mu_below_gate_out<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         rnd: &[u8; MLDSA_RND_LEN],
@@ -794,6 +872,8 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         MuBuilder::from_tr(self.tr(), ctx)
     }
 
@@ -888,6 +968,8 @@ pub(in crate::mldsa) trait MLDSAPrivateKeyInternalTrait<P: MLDSAParams>:
 
 impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSAPrivateKey<P> {
     fn seed(&self) -> Option<&KeyMaterial<32>> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_encodable();
         self.seed.as_ref()
     }
 
@@ -896,6 +978,8 @@ impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSAPrivateKey<P> {
     }
 
     fn derive_pk(&self) -> MLDSAPublicKey<P> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_passed();
         // 5: 𝐭 ← NTT−1(𝐀 ∘ NTT(𝐬1)) + 𝐬2
         //   ▷ compute 𝐭 = 𝐀𝐬1 + 𝐬2
         let mut t = {
@@ -952,6 +1036,8 @@ impl<P: MLDSAParams> MLDSAPrivateKeyInternalTrait<P> for MLDSAPrivateKey<P> {
 
 impl<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_LEN> for MLDSAPrivateKey<P> {
     fn encode(&self) -> [u8; SK_LEN] {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_encodable();
         let mut out = [0u8; SK_LEN];
         let bytes_written = self.sk_encode_out(&mut out);
         debug_assert_eq!(bytes_written, SK_LEN);
@@ -961,6 +1047,8 @@ impl<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_LEN> for MLDSA
 
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         out.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_encodable();
 
         self.sk_encode_out(out)
     }
@@ -1053,6 +1141,16 @@ impl<'k, P: MLDSAParams> From<&'k MLDSAPrivateKey<P>> for MLDSAPrivateKeyExpande
     // Not inlined, and neither is `sign_internal`; see the public key's `from`.
     #[inline(never)]
     fn from(sk: &'k MLDSAPrivateKey<P>) -> Self {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_passed();
+        Self::expand_below_gate(sk)
+    }
+}
+
+impl<'k, P: MLDSAParams> MLDSAPrivateKeyExpanded<'k, P> {
+    /// The expansion [`From`] makes, below its gate.
+    #[inline(always)]
+    pub(in crate::mldsa) fn expand_below_gate(sk: &'k MLDSAPrivateKey<P>) -> Self {
         let mut expanded = Self { sk, A_hat: P::MatrixA::new() };
         expandA::<P>(&sk.rho, &mut expanded.A_hat);
         expanded
@@ -1074,7 +1172,8 @@ impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSAPrivateKeyExpanded<'_, P> 
 }
 
 impl<P: MLDSAParams> SignMuWithRnd<P> for MLDSAPrivateKey<P> {
-    fn sign_mu_with_rnd_out<const SIG_LEN: usize>(
+    #[inline(always)]
+    fn sign_mu_below_gate_out<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         rnd: &[u8; MLDSA_RND_LEN],
@@ -1094,7 +1193,8 @@ impl<P: MLDSAParams> SignMuWithRnd<P> for MLDSAPrivateKey<P> {
 
 impl<P: MLDSAParams> SignMuWithRnd<P> for MLDSAPrivateKeyExpanded<'_, P> {
     /// Signs with the expanded matrix the key carries.
-    fn sign_mu_with_rnd_out<const SIG_LEN: usize>(
+    #[inline(always)]
+    fn sign_mu_below_gate_out<const SIG_LEN: usize>(
         &self,
         mu: &[u8; MLDSA_MU_LEN],
         rnd: &[u8; MLDSA_RND_LEN],

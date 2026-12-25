@@ -58,6 +58,8 @@ fn the_fips_cfgs_and_the_rustflags_in_the_record() {
         ("slhdsa", cfg!(bouncycastle_fips_corrupt_kat = "slhdsa")),
         ("mlkem", cfg!(bouncycastle_fips_corrupt_kat = "mlkem")),
         ("mlkem_lowmemory", cfg!(bouncycastle_fips_corrupt_kat = "mlkem_lowmemory")),
+        ("mldsa", cfg!(bouncycastle_fips_corrupt_kat = "mldsa")),
+        ("mldsa_lowmemory", cfg!(bouncycastle_fips_corrupt_kat = "mldsa_lowmemory")),
     ] {
         if on {
             corrupted.push(name);

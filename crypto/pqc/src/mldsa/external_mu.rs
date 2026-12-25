@@ -122,6 +122,8 @@ impl<'k, P: MLDSAParams, K: ?Sized> MLDSAMuSigner<'k, P, K> {
         P: SignatureLen<SIG_LEN>,
         K: MLDSAMuSigningKey<P, SIG_LEN>,
     {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         // Before the key is asked for anything.
         if ctx.len() > 255 {
             return Err(SignatureError::LengthError("ctx value is longer than 255 bytes"));
@@ -141,6 +143,8 @@ impl<P: SignatureLen<SIG_LEN>, K: MLDSAMuSigningKey<P, SIG_LEN> + ?Sized, const 
     SignatureSigner<SIG_LEN> for MLDSAMuSigner<'_, P, K>
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::assert_operational();
         self.mu_builder.do_update(msg_chunk);
     }
 
@@ -150,6 +154,8 @@ impl<P: SignatureLen<SIG_LEN>, K: MLDSAMuSigningKey<P, SIG_LEN> + ?Sized, const 
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
         let mu = self.mu_builder.finish(token);
         if let Err(e) = self.key.sign_mu_out(&mu, output) {
             // Nothing a failing key wrote is left.

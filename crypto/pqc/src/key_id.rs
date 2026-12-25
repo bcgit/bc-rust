@@ -1,5 +1,5 @@
 //! What an ML-KEM, ML-DSA, SLH-DSA or FrodoKEM private key's `Debug` shows as its identifier, and
-//! a FrodoKEM or ML-KEM public key's.
+//! a FrodoKEM, ML-KEM or ML-DSA public key's.
 
 use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use core::fmt;

@@ -98,7 +98,7 @@ mod fips {
              Triple-DES: Passed\nAscon-Hash256: Passed\nAscon-AEAD128: Passed\nHKDF: Passed\n\
              one-step KDF: Passed\nANSI X9.63 KDF: Passed\nHash_DRBG: Passed\nECDSA: Passed\n\
              ECC CDH: Passed\nSLH-DSA: Passed\nML-KEM: Passed\n\
-             ML-KEM (low-memory): Passed\n"
+             ML-KEM (low-memory): Passed\nML-DSA: Passed\nML-DSA (low-memory): Passed\n"
         );
     }
 
@@ -198,6 +198,8 @@ mod fips {
                 "self-test SLH-DSA: NotRun",
                 "self-test ML-KEM: NotRun",
                 "self-test ML-KEM (low-memory): NotRun",
+                "self-test ML-DSA: NotRun",
+                "self-test ML-DSA (low-memory): NotRun",
             ]
         );
     }

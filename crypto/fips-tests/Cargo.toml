@@ -17,7 +17,8 @@ workspace = true
 [dev-dependencies]
 bouncycastle-fips = { path = "../fips" }
 bouncycastle-fips-build = { path = "../fips-build" }
-# tests/hybrid_public_key_debug_tests.rs: bouncycastle-hybrid has no `fips` feature of its own, so
-# its key is put in the error state here, where bouncycastle-fips turns the features on.
+# tests/hybrid_public_key_debug_tests.rs and mldsa_composite_public_key_debug_tests.rs:
+# bouncycastle-hybrid has no `fips` feature of its own, so
+# its keys are put in the error state here, where bouncycastle-fips turns the features on.
 bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-hybrid = { workspace = true, features = ["std"] }

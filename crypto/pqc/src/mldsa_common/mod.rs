@@ -24,6 +24,12 @@ pub mod mu_builder;
 #[doc(hidden)]
 pub mod params;
 pub(crate) mod polynomial;
+#[cfg(all(test, feature = "fips"))]
+pub(crate) mod rejection_counts;
+#[cfg(feature = "fips")]
+pub(crate) mod self_test_gate;
+#[cfg(feature = "fips")]
+pub(crate) mod self_test_kat;
 
 use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
 

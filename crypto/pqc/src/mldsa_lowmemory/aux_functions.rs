@@ -138,7 +138,8 @@ pub(in crate::mldsa_lowmemory) fn make_hint_row<P: MLDSAParams>(
         debug_assert!(x == 0 || x == 1, "a hint is a boolean; see FIPS 204, Algorithm 39");
         // The bit is OR-ed in as it is, rather than set under a test of it.
         out[i / 8] |= (x as u8) << (i % 8);
-        // mutants note: this chains up to hint_hamming_weight > OMEGA and there is no test KAT that triggers this branch
+        // mutants note: this chains up to hint_hamming_weight > OMEGA, a branch the `fips`
+        // self-test's vector takes and no other test does
         count += x;
     }
 

@@ -4,7 +4,7 @@
 //! for a key never filled. The standard and low-memory forms of one key show the same identifier. The framework's key suites hold every
 //! key type to showing nothing of the private key. `Display` on each of them is the same text.
 //!
-//! And of the ML-KEM public keys: the type with its parameter set and the XOR fold
+//! And of the ML-KEM and ML-DSA public keys: the type with its parameter set and the XOR fold
 //! to 20 bytes of the key's encoding, for which no hash is run.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -96,6 +96,30 @@ fn mldsa_keys_show_the_folded_tr() {
 
     let expanded = mldsa::MLDSA65PrivateKeyExpanded::from(&full);
     assert_eq!(format!("{expanded:?}"), format!("MLDSAPrivateKeyExpanded<ML-DSA-65>({expected})"));
+}
+
+#[test]
+fn mldsa_public_keys_show_the_fold_of_their_encoding() {
+    let seed = seed::<32>();
+    let (pk, sk) = mldsa::MLDSA65PrivateKey::from_seed(&seed).unwrap();
+    let (low, _) = mldsa_lowmemory::MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
+    let encoded: [u8; 1952] = pk.encode();
+    let expected = public_id(&encoded);
+
+    assert_eq!(format!("{pk:?}"), format!("MLDSAPublicKey<ML-DSA-65>({expected})"));
+    assert_eq!(format!("{pk}"), format!("{pk:?}"));
+    // The low-memory module's key of the same pair is the same public key.
+    assert_eq!(format!("{low:?}"), format!("{pk:?}"));
+    assert_eq!(format!("{low}"), format!("{pk:?}"));
+    let expanded = mldsa::MLDSA65PublicKeyExpanded::from(&pk);
+    assert_eq!(format!("{expanded:?}"), format!("MLDSAPublicKeyExpanded<ML-DSA-65>({expected})"));
+    assert_eq!(format!("{expanded}"), format!("{expanded:?}"));
+
+    // It is not the private key's identifier, which is folded from `tr`.
+    assert_ne!(expected, id(mldsa::MLDSAPrivateKeyTrait::tr(&sk)));
+    // Another key has another identifier.
+    let (other, _) = mldsa::MLDSA65PrivateKey::from_seed(&self::seed::<32>()).unwrap();
+    assert_ne!(format!("{other:?}"), format!("{pk:?}"));
 }
 
 #[test]

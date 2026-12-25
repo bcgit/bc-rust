@@ -50,6 +50,13 @@ use bouncycastle_fips::{
     module_info, module_table, power_on_self_tests, pre_operational_self_tests, run_self_tests,
     self_test_status,
 };
+use bouncycastle_pqc::mldsa::{
+    MLDSA44, MLDSA44_SIG_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA44PublicKeyExpanded,
+};
+use bouncycastle_pqc::mldsa_lowmemory::{
+    MLDSA44 as LowMemoryMLDSA44, MLDSA44PublicKey as LowMemoryMLDSA44PublicKey,
+    MLDSA44SeedPrivateKey, MLDSAPrivateKeyTrait as _,
+};
 use bouncycastle_pqc::mlkem::{MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM512PublicKeyExpanded};
 use bouncycastle_pqc::mlkem_lowmemory::{
     MLKEM512PublicKey as LowMemoryMLKEM512PublicKey, MLKEM512SeedPrivateKey,
@@ -205,6 +212,30 @@ const RETURNING: &[Service] = &[
             Err(e) => panic!("{e:?}"),
         }
     }),
+    // A verification of what is not a signature, in each implementation.
+    ("ML-DSA", || {
+        let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key");
+        let sig = [0u8; MLDSA44_SIG_LEN];
+        match OneShotVerifyingKey::<MLDSA44, MLDSA44_SIG_LEN>::verify(&key, b"abc", &[], &sig) {
+            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
+            Err(_) => Ok(()),
+            Ok(()) => panic!("verified"),
+        }
+    }),
+    ("ML-DSA (low-memory)", || {
+        let key = LowMemoryMLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key");
+        let sig = [0u8; MLDSA44_SIG_LEN];
+        match OneShotVerifyingKey::<LowMemoryMLDSA44, MLDSA44_SIG_LEN>::verify(
+            &key,
+            b"abc",
+            &[],
+            &sig,
+        ) {
+            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
+            Err(_) => Ok(()),
+            Ok(()) => panic!("verified"),
+        }
+    }),
     ("module HMAC", || match module_hmac() {
         Ok(_) => Ok(()),
         Err(e) => Err(e.status()),
@@ -245,6 +276,19 @@ const PANICKING: &[Service] = &[
     ("ML-KEM (low-memory)", || Ok(drop(MLKEM512SeedPrivateKey::sk_decode(&[0x11; 64])))),
     ("ML-KEM (low-memory)", || {
         Ok(drop(PrivateKey::<64>::encode(&MLKEM512SeedPrivateKey::zeroized())))
+    }),
+    // A public key expanded, and private keys that were never filled written out, the
+    // low-memory one in the encoding of FIPS 204 as well as its own.
+    ("ML-DSA", || {
+        let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key");
+        Ok(drop(MLDSA44PublicKeyExpanded::from(&key)))
+    }),
+    ("ML-DSA", || Ok(drop(PrivateKey::<2560>::encode(&MLDSA44PrivateKey::zeroized())))),
+    ("ML-DSA (low-memory)", || {
+        Ok(drop(MLDSA44SeedPrivateKey::zeroized().encode_full_sk::<2560>()))
+    }),
+    ("ML-DSA (low-memory)", || {
+        Ok(drop(PrivateKey::<32>::encode(&MLDSA44SeedPrivateKey::zeroized())))
     }),
     ("SM3", || Ok(drop(SM3::hash(b"abc")))),
     ("The binary HMAC", || {

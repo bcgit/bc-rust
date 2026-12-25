@@ -238,23 +238,23 @@ mod mldsa_key_tests {
         // fmt
 
         let pk_str = format!("{}", pk44);
-        assert!(pk_str.contains("MLDSAPublicKey { alg: ML-DSA-44, pub_key_hash (tr):"));
+        assert!(pk_str.starts_with("MLDSAPublicKey<ML-DSA-44>("));
 
         let pk_str = format!("{}", pk65);
-        assert!(pk_str.contains("MLDSAPublicKey { alg: ML-DSA-65, pub_key_hash (tr):"));
+        assert!(pk_str.starts_with("MLDSAPublicKey<ML-DSA-65>("));
 
         let pk_str = format!("{}", pk87);
-        assert!(pk_str.contains("MLDSAPublicKey { alg: ML-DSA-87, pub_key_hash (tr):"));
+        assert!(pk_str.starts_with("MLDSAPublicKey<ML-DSA-87>("));
 
         // debug
         let pk_str = format!("{:?}", pk44);
-        assert!(pk_str.contains("MLDSAPublicKey { alg: ML-DSA-44, pub_key_hash (tr):"));
+        assert!(pk_str.starts_with("MLDSAPublicKey<ML-DSA-44>("));
 
         let pk_str = format!("{:?}", pk65);
-        assert!(pk_str.contains("MLDSAPublicKey { alg: ML-DSA-65, pub_key_hash (tr):"));
+        assert!(pk_str.starts_with("MLDSAPublicKey<ML-DSA-65>("));
 
         let pk_str = format!("{:?}", pk87);
-        assert!(pk_str.contains("MLDSAPublicKey { alg: ML-DSA-87, pub_key_hash (tr):"));
+        assert!(pk_str.starts_with("MLDSAPublicKey<ML-DSA-87>("));
 
         /*** MLDSAPrivateKey ***/
         // fmt
