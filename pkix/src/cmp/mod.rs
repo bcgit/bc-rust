@@ -6,7 +6,7 @@
 //! A sender fills in a [`PKIHeader`] and a [`PKIBody`] and has a [`PKIMessageBuilder`]
 //! protect and write the [`PKIMessage`]. A receiver reads it with [`PKIMessage::from_der`]
 //! and checks the protection with [`PKIMessage::verify_signature`] or
-//! [`PKIMessage::verify_mac`] before using anything in it. Moving the messages is the
+//! `PKIMessage::verify_mac` (feature `mac`) before using anything in it. Moving the messages is the
 //! caller's.
 //!
 //! # Usage Examples
@@ -80,13 +80,13 @@
 //! certificate, or `messageTime`.
 //!
 //! An unprotected message decodes like any other, and [`PKIMessage::verify_signature`] and
-//! [`PKIMessage::verify_mac`] refuse it with [`CMPError::NotProtected`]. The verifying
+//! `PKIMessage::verify_mac` refuse it with [`CMPError::NotProtected`]. The verifying
 //! method is the caller's statement of the kind of protection it expects; a receiver that
 //! accepts both kinds decides from `protectionAlg` which secret or key applies, and a MAC
 //! must not be accepted where a signature is required.
 //!
 //! MAC protection from a password is as strong as the password; see
-//! [`crate::operator::mac`]. The DH-based and KEM-based MACs are carried as types
+//! `crate::operator::mac`. The DH-based and KEM-based MACs are carried as types
 //! ([`DHBMParameter`], [`KemBMParameter`]) and not computed here.
 //!
 //! Replay within and across operations is what the transaction identifier and nonces are

@@ -88,7 +88,7 @@
 //! # The `fips` feature
 //!
 //! With the off-by-default `fips` cargo feature, the crate carries the FIPS 140-3 power-on
-//! self-test (CAST) of Hash_DRBG, [`self_test()`], and [`self_test_status()`]. This is a
+//! self-test (CAST) of Hash_DRBG, `self_test()`, and `self_test_status()`. This is a
 //! self-test, not a validated module; the `bouncycastle-fips` crate documents the requirements,
 //! and `self_test()` names the CAVP record it embeds.
 //!

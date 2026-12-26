@@ -614,11 +614,13 @@ impl<'a> Place for InPlace<'a> {
 /// 1.8 kB with `rsa` and not `mldsa`, an RSA-4096 key.
 /// [`from_private_key_info`](Self::from_private_key_info) returns it by value, and a caller
 /// that moves it leaves copies behind that nothing wipes:
-/// [`from_private_key_info_boxed`](Self::from_private_key_info_boxed) and
+/// `from_private_key_info_boxed` (feature `alloc`) and
 /// [`from_private_key_info_out`](Self::from_private_key_info_out) put it where it is to
 /// stay. All three have the key from its type's reader by value and move it to where it is
 /// held, so up to two copies of the key itself, at its own size, may be left in the stack
 /// the constructor used.
+///
+/// [`KeySigner`]: crate::operator::KeySigner
 pub struct AnyPrivateKey {
     keys: Keys,
 }

@@ -28,7 +28,7 @@ pub type ArchiveTimeStampSequence<'a> = SequenceOf<'a, WithRaw<'a, ArchiveTimeSt
 ///
 /// One is read with [`from_ber`](Self::from_ber) and checked against the data with
 /// [`verify_data_objects`](Self::verify_data_objects) or
-/// [`verify_data_group`](Self::verify_data_group).
+/// `verify_data_group` (feature `alloc`).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct EvidenceRecord<'a> {
     /// `INTEGER { v1(1) }`.

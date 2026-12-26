@@ -424,7 +424,7 @@ impl<'a> PFX<'a> {
     /// counts as absent.
     ///
     /// No signature is checked and nothing is validated: this is the file's account of
-    /// the chain, which [`certpath`](crate::certpath) judges. The certificates are sought
+    /// the chain, which `certpath` judges. The certificates are sought
     /// where keys are, so every encrypted `SafeContents` is opened, and one `decryptor`
     /// cannot open fails the search. They are written to `out`, one DER after another,
     /// which is read there; [`certificate_chain_out_len`](Self::certificate_chain_out_len)
@@ -1329,7 +1329,7 @@ pub struct PKCS12Decryptor<'p> {
 /// it.
 pub const DEFAULT_MAX_TOTAL_ITERATIONS: u64 = 64 * DEFAULT_MAX_ITERATIONS as u64;
 
-/// The most iterations a [`PFXCredentialStore`](crate::pkcs12::PFXCredentialStore) makes
+/// The most iterations a `PFXCredentialStore` makes
 /// in opening a file whose MAC has verified: sixteen times
 /// [`DEFAULT_MAX_TOTAL_ITERATIONS`], the store opening each part once for each key.
 pub const STORE_MAX_TOTAL_ITERATIONS: u64 = 16 * DEFAULT_MAX_TOTAL_ITERATIONS;

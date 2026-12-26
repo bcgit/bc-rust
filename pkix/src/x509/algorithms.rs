@@ -13,10 +13,10 @@ use crate::x509::certificate::SubjectPublicKeyInfo;
 ///
 /// Implemented for the ML-DSA keys (feature `mldsa`), the SLH-DSA keys (feature `slhdsa`),
 /// `ECDSAPublicKey<C, H>` on a
-/// [`NamedCurve`] (feature `ecdsa`; the hash is the caller's choice, a
+/// `NamedCurve` (feature `ecdsa`; the hash is the caller's choice, a
 /// `SubjectPublicKeyInfo` naming none) and the RSA keys (feature `rsa`): a PKCS #1 v1.5
 /// key from `rsaEncryption`, an RSASSA-PSS key from that or from `id-RSASSA-PSS` with
-/// parameters that allow it, as [`rsa_pss_public_key_from_spki`] describes.
+/// parameters that allow it, as `rsa_pss_public_key_from_spki` describes.
 pub trait SubjectPublicKey: Sized {
     /// A length of `scratch` that serves [`to_spki`](Self::to_spki) for every key of the
     /// type: `[0u8; MLDSA65PublicKey::SPKI_SCRATCH_LEN]`.

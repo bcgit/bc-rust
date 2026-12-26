@@ -422,7 +422,7 @@ where
 /// algorithm that cannot take its message in pieces, as Ed25519 and Ed448 cannot: what is
 /// signed is gathered in the caller's `scratch` and signed at the end, with the empty
 /// context. `scratch` must hold everything the structure signs, a `TBSCertificate` or a
-/// CMS signer's attributes; [`OneShotKeyVerifierProvider`](crate::operator::eddsa::OneShotKeyVerifierProvider)
+/// CMS signer's attributes; `OneShotKeyVerifierProvider` (feature `eddsa`)
 /// has an example.
 ///
 /// ```
@@ -520,7 +520,7 @@ where
 /// A [`ContentSigner`] over a key that signs a whole message and draws from an RNG as it
 /// does, for an algorithm that cannot take its message in pieces, as SLH-DSA cannot: as
 /// [`OneShotKeySigner`], with the RNG. `scratch` must hold everything the structure signs;
-/// [`SLHDSAKeyVerifierProvider`](crate::operator::slhdsa::SLHDSAKeyVerifierProvider) has an
+/// `SLHDSAKeyVerifierProvider` (feature `slhdsa`) has an
 /// example.
 pub struct RandomizedOneShotKeySigner<'k, 'b, A, K, const SIG_LEN: usize>
 where

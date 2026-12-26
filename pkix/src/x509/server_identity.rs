@@ -137,7 +137,7 @@ impl Certificate<'_> {
     /// identify a service" (Section 2).
     ///
     /// Nothing else about the certificate is checked here: its path, validity and usage are
-    /// [`certpath`](crate::certpath)'s.
+    /// `certpath`'s.
     ///
     /// # Errors
     /// [`PKIXError::ServerNameMismatch`] if no entry matches, which includes a certificate

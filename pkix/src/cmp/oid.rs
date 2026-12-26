@@ -1,5 +1,5 @@
 //! The object identifiers of RFC 9810, each checked arc by arc in `tests/cmp_oid_tests.rs`.
-//! `id-PasswordBasedMac` is [`crate::operator::mac::ID_PASSWORD_BASED_MAC`].
+//! `id-PasswordBasedMac` is `crate::operator::mac::ID_PASSWORD_BASED_MAC`.
 
 use crate::asn1::{OID, oid};
 

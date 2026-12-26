@@ -374,7 +374,7 @@ pub(crate) const fn with_null(algorithm: OID<'static>) -> AlgorithmIdentifier<'s
 
 /// A length of `scratch` that serves the password-based operators that encode their
 /// parameters into one, for a salt of `salt_len` octets: [`PasswordBasedMACCalculator`],
-/// [`PBMAC1Calculator`], [`PBES2Encryptor`](crate::operator::pbe::PBES2Encryptor) and the
+/// [`PBMAC1Calculator`], `PBES2Encryptor` and the
 /// CMS password recipient wrappers. `[0u8; params_scratch_len(16)]` is an array of it.
 pub const fn params_scratch_len(salt_len: usize) -> usize {
     // The largest, `PBES2-params`, is 68 octets beside the salt and the headers of the four

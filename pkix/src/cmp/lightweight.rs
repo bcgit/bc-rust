@@ -7,7 +7,7 @@
 //! the final response answers ([`Transaction::renew_nonce_for_poll`]).
 //!
 //! A received message is checked in two steps, both the caller's to make: its protection,
-//! with [`PKIMessage::verify_signature`] or [`PKIMessage::verify_mac`], and then the
+//! with [`PKIMessage::verify_signature`] or `PKIMessage::verify_mac`, and then the
 //! profile's rules, with [`Transaction::accept`]. What the profile leaves to local policy
 //! is not checked here: path validation and authorization of the protection certificate,
 //! that `sender` names it, and `messageTime`.

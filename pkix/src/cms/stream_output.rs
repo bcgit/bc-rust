@@ -228,7 +228,7 @@ impl<W: Write> StreamOutput<W> {
         self.write_with(capacity, |out| writer.signer_over_content_out(sid, signer, out))
     }
 
-    /// As [`write_signer`](Self::write_signer), with `digest` the content's under the
+    /// As `write_signer` (feature `digest`), with `digest` the content's under the
     /// signer's digest algorithm, computed by the caller.
     ///
     /// # Errors

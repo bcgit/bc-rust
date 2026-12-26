@@ -184,12 +184,12 @@ impl<'a> TimeStampToken<'a> {
         self.verify(tsa_certificate, &provider)
     }
 
-    /// As [`verify`](Self::verify), with `H` the one hash a certificate identifier may use:
+    /// As `verify`, with `H` the one hash a certificate identifier may use:
     /// SHA-1 for a token with the signing-certificate attribute alone, the `hashAlgorithm`
     /// of its identifier for one with signing-certificate-v2 alone.
     ///
     /// # Errors
-    /// Those of [`verify`](Self::verify); [`TSPError::CertificateHashAlgorithm`] is an
+    /// Those of `verify`; [`TSPError::CertificateHashAlgorithm`] is an
     /// identifier under another hash.
     pub fn verify_as<H, P>(&self, tsa_certificate: &[u8], provider: &P) -> Result<(), TSPError>
     where

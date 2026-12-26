@@ -12,8 +12,8 @@
 //! (RFC 9846 Appendix E.4) unless its configuration turns it off.
 //! [`shangmi`] is RFC 8998's profile, TLS_SM4_GCM_SM3 or TLS_SM4_CCM_SM3 over curveSM2
 //! under sm2sig_sm3, which a configuration is made for and has nothing else of.
-//! It needs no feature: nothing in it allocates. With `std`, [`stream`] runs a connection
-//! over a [`std::io`] transport as a `Read` and a `Write`.
+//! It needs no feature: nothing in it allocates. With `std`, `stream` runs a connection
+//! over a `std::io` transport as a `Read` and a `Write`.
 //!
 //! Under it are [`codec`], the presentation language the protocol's messages are written
 //! in, [`alert`], the alert protocol, [`record`], the record layer's framing,
@@ -24,7 +24,7 @@
 //! # Usage Examples
 //! [`client`] and [`server`] each open with a whole connection over a socket: a
 //! configuration, the caller's buffers, and the loop of `read_tls`, `process` and
-//! `write_tls_out`. [`stream`] opens with the same two with that loop left to it.
+//! `write_tls_out`. `stream` opens with the same two with that loop left to it.
 //!
 //! # Memory Usage
 //! A connection allocates nothing and works in the three buffers of

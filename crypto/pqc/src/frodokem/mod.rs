@@ -105,8 +105,8 @@
 //!
 //! ## Expanded keys
 //!
-//! With the `alloc` feature, on by default, [`FrodoKEMPublicKeyExpanded`] and
-//! [`FrodoKEMPrivateKeyExpanded`] hold the public matrix A on the heap beside the key, generated
+//! With the `alloc` feature, on by default, `FrodoKEMPublicKeyExpanded` and
+//! `FrodoKEMPrivateKeyExpanded` hold the public matrix A on the heap beside the key, generated
 //! once, so that each encapsulation, and each decapsulation's re-encryption, reads A instead of
 //! generating it. They implement the same roles as the keys they expand and give the same
 //! results; they are for a key that serves many operations. Generating into an expanded private

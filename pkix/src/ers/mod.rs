@@ -2,12 +2,12 @@
 //! good as algorithms and certificates age, on [`crate::tsp`]'s time-stamp tokens.
 //!
 //! A relying party reads an [`EvidenceRecord`] and checks it against the data with
-//! [`EvidenceRecord::verify_data_objects`] or [`EvidenceRecord::verify_data_group`], then
+//! [`EvidenceRecord::verify_data_objects`] or `EvidenceRecord::verify_data_group`, then
 //! verifies the time-stamps it relies on. An archive collects data objects in an
-//! [`ArchiveTimeStampBuilder`], has the root of its hash tree time-stamped and takes an
+//! `ArchiveTimeStampBuilder`, has the root of its hash tree time-stamped and takes an
 //! evidence record for each object; later it renews the record, with
-//! [`EvidenceRecord::renew_time_stamp`] before a time-stamp's algorithms or certificate
-//! fail and with [`EvidenceRecord::renew_hash_tree`] before the hash algorithm does.
+//! `EvidenceRecord::renew_time_stamp` before a time-stamp's algorithms or certificate
+//! fail and with `EvidenceRecord::renew_hash_tree` before the hash algorithm does.
 //! `verify_data_objects` works without an allocator; `verify_data_group`, creation and
 //! renewal need the `alloc` feature. The time-stamps themselves are requested and made
 //! with [`crate::tsp`].
@@ -28,7 +28,7 @@
 //! # Ok::<(), bouncycastle_pkix::ers::ERSError>(())
 //! ```
 //!
-//! [`ArchiveTimeStampBuilder`] has an example of creation.
+//! `ArchiveTimeStampBuilder` has an example of creation.
 //!
 //! # Memory Usage
 //!
@@ -60,7 +60,7 @@
 //! A record that verifies for a data object shows that the object existed when the first
 //! time-stamp was made. The first hash value list may hold the hash values of other
 //! objects, a group's or those beside the object in the archive's tree, and the record
-//! verifies for each of them; [`EvidenceRecord::verify_data_group`] shows that the objects
+//! verifies for each of them; `EvidenceRecord::verify_data_group` shows that the objects
 //! given are all of them, and does not accept a single object under a tree as a group of
 //! one.
 //!

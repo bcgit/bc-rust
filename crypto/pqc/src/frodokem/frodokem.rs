@@ -1104,7 +1104,7 @@ impl<P: FrodoKEMParams> DecapsulatorKey<P> for FrodoKEMPrivateKey<P> {
 
 /// The encapsulator a FrodoKEM public key hands out through [`EncapsulatingKey`]: it borrows the
 /// key, a [`FrodoKEMPublicKey`] or a
-/// [`FrodoKEMPublicKeyExpanded`](crate::frodokem::FrodoKEMPublicKeyExpanded), and draws
+/// `FrodoKEMPublicKeyExpanded` (with the `alloc` feature), and draws
 /// 𝑢 ‖ 𝑠𝑎𝑙𝑡 from the RNG of each call.
 pub struct FrodoKEMEncapsulator<'k, P: FrodoKEMParams, K = FrodoKEMPublicKey<P>> {
     pub(in crate::frodokem) pk: &'k K,
@@ -1143,7 +1143,7 @@ impl<
 
 /// The decapsulator a FrodoKEM private key hands out through [`DecapsulatingKey`]: it borrows the
 /// key, a [`FrodoKEMPrivateKey`] or a
-/// [`FrodoKEMPrivateKeyExpanded`](crate::frodokem::FrodoKEMPrivateKeyExpanded).
+/// `FrodoKEMPrivateKeyExpanded` (with the `alloc` feature).
 pub struct FrodoKEMDecapsulator<'k, P: FrodoKEMParams, K = FrodoKEMPrivateKey<P>> {
     pub(in crate::frodokem) sk: &'k K,
     pub(in crate::frodokem) _params: PhantomData<P>,

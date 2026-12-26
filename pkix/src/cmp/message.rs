@@ -29,7 +29,7 @@ pub(in crate::cmp) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T
 ///
 /// Made with a [`PKIMessageBuilder`]; read with [`from_der`](Self::from_der), and its
 /// protection checked with [`verify_signature`](Self::verify_signature) or
-/// [`verify_mac`](Self::verify_mac) before anything in it is relied on.
+/// `verify_mac` (feature `mac`) before anything in it is relied on.
 #[derive(Asn1, Clone, Debug)]
 #[allow(clippy::upper_case_acronyms)]
 pub struct PKIMessage<'a> {

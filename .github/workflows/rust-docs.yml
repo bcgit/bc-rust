@@ -24,3 +24,21 @@ jobs:
 
       - name: Build documentation
         run: cargo doc --all
+
+      # The workspace build has every feature on, so a link to an item behind a feature
+      # resolves there and in no build a dependent project makes: each library crate's docs
+      # are built alone, with its default features, with none and with `alloc` alone, and the
+      # root's as a bare `cargo doc` builds them.
+      - name: Build each crate's documentation with warnings denied
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          for crate in utils core digest symmetric ec pqc modexp hybrid rng fips fips-image pkix tls; do
+            cargo doc -p "bouncycastle-$crate" --no-deps
+            cargo doc -p "bouncycastle-$crate" --no-deps --no-default-features
+          done
+          for crate in core digest symmetric ec pqc modexp hybrid rng fips pkix tls; do
+            cargo doc -p "bouncycastle-$crate" --no-deps --no-default-features --features alloc
+          done
+          cargo doc
+          cargo doc --workspace --no-deps

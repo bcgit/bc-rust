@@ -720,7 +720,7 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// ("Verifiers MAY reject a signature if the signer's choice of digest algorithm does not
 /// meet the security requirements of their choice of ML-DSA parameter set"). With an Ed25519
 /// key it may name SHA-512, and with an Ed448 key SHAKE256 at 512 bits, as
-/// [`shake256_512_as`](crate::operator::eddsa::shake256_512_as) reads it (RFC 8419 Section
+/// `shake256_512_as` (feature `eddsa`) reads it (RFC 8419 Section
 /// 2.3). With an SLH-DSA key it may name SHA-256, SHA-384, SHA-512, SHAKE128 (a 256-bit
 /// output) or SHAKE256 (a 512-bit output), whichever of them is "at least twice the size of
 /// the hash function used in the SLH-DSA tree" (RFC 9814 Section 4): any for the 128-bit

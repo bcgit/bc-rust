@@ -4,7 +4,7 @@
 //! A requester hashes its data, sends a [`TimeStampReq`], reads the [`TimeStampResp`], checks
 //! it against the request with [`TimeStampResp::validate`] and verifies the
 //! [`TimeStampToken`] that gives against the TSA's certificate with
-//! [`TimeStampToken::verify`]. A token kept for later is read with
+//! `TimeStampToken::verify`. A token kept for later is read with
 //! [`TimeStampToken::from_ber`] and matched to the data with [`TSTInfo::check_imprint`]. A
 //! TSA reads the request and answers it with a [`TimeStampTokenBuilder`], which takes a
 //! time and a serial number of the TSA's own and signs the token or the whole response;
@@ -67,7 +67,7 @@
 //! token's policy and hash algorithm are acceptable.
 //!
 //! [`TimeStampResp::validate`] checks the response against the request and does not verify
-//! the signature; [`TimeStampToken::verify`] does that and does not look at the request.
+//! the signature; `TimeStampToken::verify` does that and does not look at the request.
 //! Without a nonce in the request, replay is detected only by comparing `genTime` with a
 //! local clock, which this module does not have.
 //!

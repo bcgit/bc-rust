@@ -241,7 +241,7 @@ impl<'a> CertReqMsg<'a> {
     /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), failing that, the
     /// bytes as decoded. A
     /// `poposkInput` authenticated by a `publicKeyMAC` is refused here:
-    /// [`verify_pop_signature_with_mac`](Self::verify_pop_signature_with_mac) takes it.
+    /// `verify_pop_signature_with_mac` (feature `mac`) takes it.
     ///
     /// The name in a `sender` is the caller's to check.
     ///

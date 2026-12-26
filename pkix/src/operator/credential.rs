@@ -12,7 +12,7 @@ use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
 
 /// A private key as a store hands it out: what it can do, and nothing of what it is. The
-/// key may be in memory ([`AnyPrivateKey`](crate::operator::AnyPrivateKey)) or in a token or
+/// key may be in memory (`AnyPrivateKey`) or in a token or
 /// an HSM, so the trait has no way to the key's octets; a key that can be written out says
 /// so by its own type's
 /// [`ExportablePrivateKey`](crate::pkcs::algorithms::ExportablePrivateKey).
@@ -430,7 +430,7 @@ pub trait StreamingPrivateKeyHandle: PrivateKeyHandle {
 /// One entry of a [`CredentialStore`]: a private key and its certificate chain, the key's
 /// own certificate first, then its issuer, and so on, as far as the store has them. The
 /// chain is the store's account of it: nothing in it has been validated, which is
-/// [`certpath`](crate::certpath)'s to do.
+/// `certpath`'s to do.
 pub struct Credential<'s> {
     key: &'s dyn PrivateKeyHandle,
     certificates: &'s [u8],
@@ -484,7 +484,7 @@ impl core::fmt::Debug for Credential<'_> {
 /// A set of private keys with their certificate chains, each under an alias: a PKCS #12
 /// file read into memory (`PFXCredentialStore`), or the keys of a token or an HSM. An
 /// entry is a key; certificates that are trusted and not owned are not credentials, and
-/// are [`TrustAnchor`](crate::certpath::TrustAnchor)s.
+/// are `TrustAnchor`s.
 ///
 /// The trait can be used as `dyn CredentialStore`, so that which kind of store a program
 /// has is decided when it runs.

@@ -498,7 +498,12 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
 - `rust-clippy.yml`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` on a
   pinned stable toolchain, and again with `RUSTFLAGS="--cfg bouncycastle_fips_integrity"`, for the code only
   that `cfg` compiles; see [Common commands](#common-commands).
-- `rust-docs.yml`: `cargo doc --all` on stable.
+- `rust-docs.yml`: `cargo doc --all` on stable, then, with rustdoc's warnings denied, since a link to an item
+  behind a feature resolves in the workspace build, where every feature is on: `cargo doc -p <crate> --no-deps`
+  for each library crate `rust-build.yml` checks without std, with its default features, with
+  `--no-default-features` and with `--features alloc` added where the crate has it, a bare `cargo doc` at the
+  root (what a dependent project builds) and `cargo doc --workspace --no-deps`. A doc comment compiled
+  without a feature names an item behind that feature as code, not as a link.
 - `aes-ct-asm.yml`: `dev_scripts/check_aes_ct_asm.sh` on **nightly** with `rust-src`: builds
   `dev_scripts/aes_ct_harness` for thumbv6m and riscv32i and greps the assembly of the AES round-key
   widening for a multiply, call or branch (see the comment on `PlaneWord::splat` in `crypto/symmetric/src/aes/bitslice.rs`),
@@ -699,7 +704,8 @@ constants in `crypto/pqc/src/frodokem/frodokem.rs` and
 result slot a by-value refusal hands back for the key and the other secrets it was given.
 
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
-`cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
+`cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied under the feature
+sets `rust-docs.yml` does not build (`fips` alone, `pkix` with one feature).
 
 The gitea origin has its own copies of the seventeen pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed

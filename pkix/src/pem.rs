@@ -4,8 +4,8 @@
 //! A text holds any number of blocks, each between a `-----BEGIN <label>-----` boundary and
 //! its `-----END <label>-----` boundary; text outside the blocks is ignored. The parser finds the
 //! blocks without decoding them, so a caller picks one by its label and decodes it into a
-//! buffer of its own. Nothing allocates unless the `alloc` feature's [`encode`] and
-//! [`PEMBlock::decode`] are used.
+//! buffer of its own. Nothing allocates unless the `alloc` feature's `encode` and
+//! `PEMBlock::decode` are used.
 //!
 //! ```
 //! use bouncycastle_pkix::pem::{self, label};

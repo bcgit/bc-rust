@@ -15,7 +15,7 @@ use crate::pkcs::PrivateKeyInfo;
 ///
 /// Implemented for the ML-DSA keys (feature `mldsa`), the ML-KEM keys (feature `mlkem`),
 /// `ECDSAPrivateKey<C, H>` and `ECCDHPrivateKey<C>` on a
-/// [`NamedCurve`](crate::x509::algorithms::NamedCurve) (feature `ecdsa`), the X25519 and X448
+/// `NamedCurve` (feature `ecdsa`), the X25519 and X448
 /// keys (feature `ecdh`), the Ed25519 and Ed448 keys (feature `eddsa`), the SLH-DSA keys
 /// (feature `slhdsa`) and `RSAPrivateKey<A>` (feature `rsa`). The first two are read from any of the three forms their RFCs give,
 /// `seed`, `expandedKey` and `both`.

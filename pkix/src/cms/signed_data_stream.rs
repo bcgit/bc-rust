@@ -205,7 +205,7 @@ enum State {
 /// [`SignedDataStreamBuilder::start_stream_out`].
 ///
 /// With the `digest` feature the writer digests the content it is given under each
-/// signer's algorithm, for [`signer_over_content_out`](Self::signer_over_content_out).
+/// signer's algorithm, for `signer_over_content_out`.
 pub struct SignedDataStreamWriter<'a> {
     certificates: &'a [Certificate<'a>],
     crls: &'a [CertificateList<'a>],

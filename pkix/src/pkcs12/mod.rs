@@ -97,11 +97,11 @@
 //!
 //! `examples/pkcs12_mldsa.rs` is the same with a generated key and its certificate. With
 //! the `alloc` feature the builders take a `Vec` for their scratch (`new_vec_backed`) and
-//! [`PFXBuilder::finish`] returns one.
+//! `PFXBuilder::finish` returns one.
 //!
 //! # Memory Usage
 //!
-//! Nothing allocates unless a `Vec`-backed builder or [`PFXBuilder::finish`] is used. Sizes
+//! Nothing allocates unless a `Vec`-backed builder or `PFXBuilder::finish` is used. Sizes
 //! on a 64-bit target:
 //!
 //! | Type | Bytes |
@@ -123,7 +123,7 @@
 //! * **Verify the MAC first.** [`PFX::from_ber`] verifies nothing, and the encryption is
 //!   CBC, which gives no integrity: what a file's bags decrypt to is only as trustworthy as
 //!   [`PFX::verify_mac`] has shown the file to be. A file with no MAC, or one in a mode
-//!   not served, is refused there. [`PFXCredentialStore::from_ber_allow_no_mac`] opens a
+//!   not served, is refused there. `PFXCredentialStore::from_ber_allow_no_mac` opens a
 //!   file with none, which a file whose MAC has been cut off is too.
 //! * **The password is all there is.** Anyone holding the file can test guesses offline at
 //!   the cost its iteration counts set, so a file is as strong as its password. Write

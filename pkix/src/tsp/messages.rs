@@ -425,7 +425,7 @@ impl<'a> TimeStampResp<'a> {
     /// ([`MessageImprint::matches`]), its nonce is the request's if the request had one, and
     /// its policy is the request's if the request named one.
     ///
-    /// The signature is not checked here: [`TimeStampToken::verify`] does that. Whether the
+    /// The signature is not checked here: `TimeStampToken::verify` does that. Whether the
     /// token carries a certificate as `certReq` asked is not checked either.
     ///
     /// # Errors
