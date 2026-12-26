@@ -64,6 +64,15 @@
 # the control is made: the wipes are sized for the release profile's opt-level, and this only
 # measures how far that sizing carries to another.
 #
+# The check is made twice, each time with both copies built again: without and with the harness's
+# `fips` feature, under which every operation asks the FIPS 140-3 module-wide gate below its wipe
+# and the hashes and AES it runs ask theirs, with every self-test they reach passed before the
+# first line. The wipe sizes are the same for both, so each must hold in the deeper of the two.
+# --bisect and --profile are of the build without `fips`.
+#
+# FRODOKEM_STACK_KEEP_DEPTHS names a file to copy the measuring run's depth lines to; the build
+# with `fips` writes its own to that name with `.fips` appended.
+#
 # What a pass shows: that in a release build for the host, by the installed toolchain and these
 # flags, the wipes reach as far as the operations write, with that headroom. It says nothing of
 # another target, compiler, set of features or flags, nor of an unoptimised build, whose frames
@@ -249,9 +258,11 @@ set_margin_zero() {
     rm -f "$file.orig"
 }
 
+# Builds the harness of the copy at $1 with the cargo arguments in `features`, word by word.
+features=""
 build() {
     (cd "$1/dev_scripts/frodokem_stack_harness" \
-        && cargo build -q --release --target-dir "$1/target")
+        && cargo build -q --release --target-dir "$1/target" $features)
 }
 
 harness() {
@@ -405,242 +416,253 @@ done
 changed="$total"
 echo "control: $changed wipe size constants set to zero in all"
 
-SECONDS=0
-build "$scratch/control"
-build "$scratch/shipped"
-# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
-# list_stack_wipe_instances.py.
-python3 -I "$scratch/shipped/dev_scripts/list_stack_wipe_instances.py" --check --skip-legacy \
-    "$scratch/shipped/target/release"
-echo "time: the two builds took $SECONDS s"
-SECONDS=0
+# The whole check of the two copies as `features` builds them; $1 is what the kept depths file's
+# name ends in.
+check_build() {
+    SECONDS=0
+    build "$scratch/control"
+    build "$scratch/shipped"
+    # Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+    # list_stack_wipe_instances.py.
+    python3 -I "$scratch/shipped/dev_scripts/list_stack_wipe_instances.py" --check --skip-legacy \
+        "$scratch/shipped/target/release"
+    echo "time: the two builds took $SECONDS s"
+    SECONDS=0
 
-depths="$scratch/depths"
-FRODOKEM_STACK_MEASURE=1 harness_all "$scratch/control" "$depths"
-status="$harness_status"
-# The measuring run's inner-wipe exception (x86-64 only): each line it excepted, its summary,
-# its controls and any failure of them.
-grep -E '^(excepted |exception off |ok   exception|FAIL )' "$depths" || true
-if [ "$status" != 0 ] || ! grep -qE '^failures: 0$' "$depths"; then
-    echo "FAIL control: the measuring run exited $status or did not run to its end"
-    exit 1
-fi
-if [ -n "$report" ]; then
-    echo "profile: $report (report only)"
+    depths="$scratch/depths"
+    FRODOKEM_STACK_MEASURE=1 harness_all "$scratch/control" "$depths"
+    status="$harness_status"
+    # The measuring run's inner-wipe exception (x86-64 only): each line it excepted, its summary,
+    # its controls and any failure of them.
+    grep -E '^(excepted |exception off |ok   exception|FAIL )' "$depths" || true
+    if [ "$status" != 0 ] || ! grep -qE '^failures: 0$' "$depths"; then
+        echo "FAIL control: the measuring run exited $status or did not run to its end"
+        exit 1
+    fi
+    if [ -n "$report" ]; then
+        echo "profile: $report (report only)"
+        FRODOKEM_STACK_DEPTHS="$depths" harness_all "$scratch/shipped" "$scratch/shipped.out"
+        status="$harness_status"
+        grep -E '^record reach ' "$scratch/shipped.out" || true
+        grep -E '^FAIL ' "$scratch/shipped.out" || true
+        records="$(grep -cE '^record reach ' "$scratch/shipped.out" || true)"
+        short="$(grep -E '^record reach ' "$scratch/shipped.out" | grep -cE ' slack -' || true)"
+        fails="$(grep -cE '^FAIL ' "$scratch/shipped.out" || true)"
+        echo "profile $report: $records record lines, $short with negative slack; $fails FAIL lines; harness exit $status"
+        if { [ "$status" != 0 ] && [ "$status" != 1 ]; } \
+            || ! grep -qE '^failures: ' "$scratch/shipped.out"; then
+            echo "profile $report: the harness did not run to its end"
+            [ "$status" -gt 1 ] && exit "$status"
+            exit 1
+        fi
+        return 0
+    fi
+    # Kept before anything is judged, so that a failed run still leaves its depths.
+    if [ -n "${FRODOKEM_STACK_KEEP_DEPTHS:-}" ]; then
+        cp "$depths" "$FRODOKEM_STACK_KEEP_DEPTHS$1"
+    fi
+    [ -n "$(sed -nE 's/^depth (.*): used .*/\1/p' "$depths")" ] \
+        || { echo "FAIL control: the measuring run reported no depths"; exit 1; }
+    twice="$(sed -nE 's/^depth (.*): used .*/\1/p' "$depths" | sort | uniq -d)"
+    if [ -n "$twice" ]; then
+        echo "FAIL control: the measuring run reported a depth twice for:"
+        printf '  %s\n' "$twice"
+        exit 1
+    fi
+    # The operations the control must fail on: those that, without their wipe, leave something
+    # below the harness's top slice (1024 bytes). The rest leave nothing there even so, the guard
+    # clearing the 128 bytes under its entry point whatever its size; the harness reports them as
+    # shallow and the comparison decides them.
+    top_slice=1024
+    wiped="$(sed -nE 's/^depth (.*): used [0-9]+ residue ([0-9]+) .*/\2 \1/p' "$depths" \
+        | awk -v t="$top_slice" '$1 > t { $1 = ""; sub(/^ /, ""); print }')"
+    shallow="$(sed -nE 's/^depth (.*): used [0-9]+ residue ([0-9]+) .*/\2 \1/p' "$depths" \
+        | awk -v t="$top_slice" '$1 <= t { $1 = ""; sub(/^ /, ""); print }')"
+    if [ -n "$shallow" ]; then
+        echo "control: shallow, nothing left below the top slice without their wipe:"
+        printf '  %s\n' "$shallow"
+    fi
+    undeclared=0
+    while IFS= read -r label; do
+        [ -n "$label" ] || continue
+        declared=0
+        case "$label" in
+            *" std "*) op="${label#* std }"; for s in "${shallow_std[@]}"; do [ "$op" = "$s" ] && declared=1; done ;;
+            *" low "*) op="${label#* low }"; for s in "${shallow_low[@]}"; do [ "$op" = "$s" ] && declared=1; done ;;
+        esac
+        if [ "$declared" = 0 ]; then
+            echo "FAIL control: $label is shallow but not declared so"
+            undeclared=$((undeclared + 1))
+        fi
+    done <<< "$shallow"
+    while IFS=' ' read -r residue label; do
+        [ -n "$label" ] || continue
+        if [ "$residue" -gt "$SHALLOW_BOUND" ]; then
+            echo "FAIL control: $label leaves $residue bytes deep without its wipe, over the $SHALLOW_BOUND bytes a shallow operation may"
+            undeclared=$((undeclared + 1))
+        fi
+    done < <(sed -nE 's/^depth (.*): used [0-9]+ residue ([0-9]+) .*/\2 \1/p' "$depths" \
+        | awk -v t="$top_slice" '$1 <= t')
+    [ "$undeclared" = 0 ] || exit 1
+
+    echo "control: the harness over the library with its wipe sizes zero, which must fail on every operation that is not shallow"
+    harness_all "$scratch/control" "$scratch/control.out"
+    status="$harness_status"
+    if [ "$status" != 1 ]; then
+        echo "FAIL control: exit status $status, not the harness's failure status 1"
+        exit 1
+    fi
+    missed=0
+    while IFS= read -r label; do
+        if ! grep -qF "FAIL zero $label:" "$scratch/control.out"; then
+            echo "FAIL control: $label passed the zero criterion with its wipe zero"
+            missed=$((missed + 1))
+        fi
+    done <<< "$wiped"
+    if [ "$missed" != 0 ]; then
+        exit 1
+    fi
+    echo "ok   control: every one of $(echo "$wiped" | wc -l | tr -d ' ') operations that are not shallow failed the zero criterion without its wipe"
+
     FRODOKEM_STACK_DEPTHS="$depths" harness_all "$scratch/shipped" "$scratch/shipped.out"
     status="$harness_status"
-    grep -E '^record reach ' "$scratch/shipped.out" || true
-    grep -E '^FAIL ' "$scratch/shipped.out" || true
-    records="$(grep -cE '^record reach ' "$scratch/shipped.out" || true)"
-    short="$(grep -E '^record reach ' "$scratch/shipped.out" | grep -cE ' slack -' || true)"
-    fails="$(grep -cE '^FAIL ' "$scratch/shipped.out" || true)"
-    echo "profile $report: $records record lines, $short with negative slack; $fails FAIL lines; harness exit $status"
-    if { [ "$status" != 0 ] && [ "$status" != 1 ]; } \
-        || ! grep -qE '^failures: ' "$scratch/shipped.out"; then
-        echo "profile $report: the harness did not run to its end"
-        [ "$status" -gt 1 ] && exit "$status"
+    cat "$scratch/shipped.out"
+    # The lines whose wipe has a size: the deep ones and the shallow ones not in a zero list.
+    recorded="$wiped"
+    while IFS= read -r label; do
+        [ -n "$label" ] || continue
+        zero=0
+        case "$label" in
+            *" std "*) op="${label#* std }"; for s in "${zero_std[@]}"; do [ "$op" = "$s" ] && zero=1; done ;;
+            *" low "*) op="${label#* low }"; for s in "${zero_low[@]}"; do [ "$op" = "$s" ] && zero=1; done ;;
+        esac
+        [ "$zero" = 1 ] || recorded="$recorded"$'\n'"$label"
+    done <<< "$shallow"
+    # The control's wipes are off: on no sized line does the control's zero interval below the top
+    # slice reach as far as the shipped build's wipe does; and on every one the deepest byte the
+    # control writes, of any value, lies above where the shipped build's zeros reach. Each sized line
+    # must have exactly one record in the shipped run's output, and no other line any.
+    on=0
+    compared=0
+    expected=0
+    passed=""
+    while IFS= read -r label; do
+        [ -n "$label" ] || continue
+        expected=$((expected + 1))
+        records="$(awk -v l="$label" 'index($0, "record reach ") == 1 {
+            p = index($0, " line "); if (substr($0, p + 6) == l) print }' "$scratch/shipped.out")"
+        count="$(printf '%s' "$records" | grep -c '^record' || true)"
+        if [ "$count" != 1 ]; then
+            echo "FAIL control: $label has $count reach records in the shipped run, not 1"
+            on=$((on + 1))
+            continue
+        fi
+        reach="$(printf '%s\n' "$records" | sed -nE 's/^record reach ([0-9]+) need .*/\1/p')"
+        numbers="$(awk -v l="$label" 'index($0, "depth ") == 1 {
+            p = index($0, ": used "); if (substr($0, 7, p - 7) == l) print substr($0, p + 2) }' "$depths")"
+        used="$(printf '%s\n' "$numbers" | sed -nE 's/^used ([0-9]+) .*/\1/p')"
+        zero="$(printf '%s\n' "$numbers" | sed -nE 's/.* zero-to ([0-9]+) .*/\1/p')"
+        # Each must be exactly one integer: a label with two depth lines, or none, gives no single
+        # number, and a test on such a value would error rather than fail.
+        if ! [[ "$reach" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ && "$zero" =~ ^[0-9]+$ ]]; then
+            echo "FAIL control: $label: a record or a depth that is not exactly one integer"
+            on=$((on + 1))
+            continue
+        fi
+        compared=$((compared + 1))
+        if [ "$zero" -ge "$reach" ]; then
+            echo "FAIL control: $label's zero interval reaches $zero bytes in the control, as far as the shipped wipe ($reach)"
+            on=$((on + 1))
+        elif [ "$used" -ge "$reach" ]; then
+            echo "FAIL control: $label's control writes to $used bytes, as deep as the shipped wipe reaches ($reach)"
+            on=$((on + 1))
+        else
+            echo "ok   control off $label: the control's zeros reach $zero bytes and it writes to $used; the shipped wipe reaches $reach"
+            passed="$passed"$'\n'"$label"
+        fi
+    done <<< "$recorded"
+    while IFS= read -r label; do
+        [ -n "$label" ] || continue
+        if ! grep -qxF -- "$label" <<< "$recorded"; then
+            echo "FAIL control: $label has a reach record but its wipe has no size here"
+            on=$((on + 1))
+        fi
+    done < <(awk 'index($0, "record reach ") == 1 { p = index($0, " line "); print substr($0, p + 6) }' \
+        "$scratch/shipped.out")
+    echo "control off: compared $compared lines of $expected expected"
+    if [ "$on" != 0 ] || [ "$compared" != "$expected" ] || [ "$expected" = 0 ]; then
+        echo "FAIL control: the control-off comparison did not cover every sized line"
         exit 1
     fi
-    exit 0
-fi
-# Kept before anything is judged, so that a failed run still leaves its depths.
-if [ -n "${FRODOKEM_STACK_KEEP_DEPTHS:-}" ]; then
-    cp "$depths" "$FRODOKEM_STACK_KEEP_DEPTHS"
-fi
-[ -n "$(sed -nE 's/^depth (.*): used .*/\1/p' "$depths")" ] \
-    || { echo "FAIL control: the measuring run reported no depths"; exit 1; }
-twice="$(sed -nE 's/^depth (.*): used .*/\1/p' "$depths" | sort | uniq -d)"
-if [ -n "$twice" ]; then
-    echo "FAIL control: the measuring run reported a depth twice for:"
-    printf '  %s\n' "$twice"
-    exit 1
-fi
-# The operations the control must fail on: those that, without their wipe, leave something
-# below the harness's top slice (1024 bytes). The rest leave nothing there even so, the guard
-# clearing the 128 bytes under its entry point whatever its size; the harness reports them as
-# shallow and the comparison decides them.
-top_slice=1024
-wiped="$(sed -nE 's/^depth (.*): used [0-9]+ residue ([0-9]+) .*/\2 \1/p' "$depths" \
-    | awk -v t="$top_slice" '$1 > t { $1 = ""; sub(/^ /, ""); print }')"
-shallow="$(sed -nE 's/^depth (.*): used [0-9]+ residue ([0-9]+) .*/\2 \1/p' "$depths" \
-    | awk -v t="$top_slice" '$1 <= t { $1 = ""; sub(/^ /, ""); print }')"
-if [ -n "$shallow" ]; then
-    echo "control: shallow, nothing left below the top slice without their wipe:"
-    printf '  %s\n' "$shallow"
-fi
-undeclared=0
-while IFS= read -r label; do
-    [ -n "$label" ] || continue
-    declared=0
-    case "$label" in
-        *" std "*) op="${label#* std }"; for s in "${shallow_std[@]}"; do [ "$op" = "$s" ] && declared=1; done ;;
-        *" low "*) op="${label#* low }"; for s in "${shallow_low[@]}"; do [ "$op" = "$s" ] && declared=1; done ;;
-    esac
-    if [ "$declared" = 0 ]; then
-        echo "FAIL control: $label is shallow but not declared so"
-        undeclared=$((undeclared + 1))
-    fi
-done <<< "$shallow"
-while IFS=' ' read -r residue label; do
-    [ -n "$label" ] || continue
-    if [ "$residue" -gt "$SHALLOW_BOUND" ]; then
-        echo "FAIL control: $label leaves $residue bytes deep without its wipe, over the $SHALLOW_BOUND bytes a shallow operation may"
-        undeclared=$((undeclared + 1))
-    fi
-done < <(sed -nE 's/^depth (.*): used [0-9]+ residue ([0-9]+) .*/\2 \1/p' "$depths" \
-    | awk -v t="$top_slice" '$1 <= t')
-[ "$undeclared" = 0 ] || exit 1
-
-echo "control: the harness over the library with its wipe sizes zero, which must fail on every operation that is not shallow"
-harness_all "$scratch/control" "$scratch/control.out"
-status="$harness_status"
-if [ "$status" != 1 ]; then
-    echo "FAIL control: exit status $status, not the harness's failure status 1"
-    exit 1
-fi
-missed=0
-while IFS= read -r label; do
-    if ! grep -qF "FAIL zero $label:" "$scratch/control.out"; then
-        echo "FAIL control: $label passed the zero criterion with its wipe zero"
-        missed=$((missed + 1))
-    fi
-done <<< "$wiped"
-if [ "$missed" != 0 ]; then
-    exit 1
-fi
-echo "ok   control: every one of $(echo "$wiped" | wc -l | tr -d ' ') operations that are not shallow failed the zero criterion without its wipe"
-
-FRODOKEM_STACK_DEPTHS="$depths" harness_all "$scratch/shipped" "$scratch/shipped.out"
-status="$harness_status"
-cat "$scratch/shipped.out"
-# The lines whose wipe has a size: the deep ones and the shallow ones not in a zero list.
-recorded="$wiped"
-while IFS= read -r label; do
-    [ -n "$label" ] || continue
-    zero=0
-    case "$label" in
-        *" std "*) op="${label#* std }"; for s in "${zero_std[@]}"; do [ "$op" = "$s" ] && zero=1; done ;;
-        *" low "*) op="${label#* low }"; for s in "${zero_low[@]}"; do [ "$op" = "$s" ] && zero=1; done ;;
-    esac
-    [ "$zero" = 1 ] || recorded="$recorded"$'\n'"$label"
-done <<< "$shallow"
-# The control's wipes are off: on no sized line does the control's zero interval below the top
-# slice reach as far as the shipped build's wipe does; and on every one the deepest byte the
-# control writes, of any value, lies above where the shipped build's zeros reach. Each sized line
-# must have exactly one record in the shipped run's output, and no other line any.
-on=0
-compared=0
-expected=0
-passed=""
-while IFS= read -r label; do
-    [ -n "$label" ] || continue
-    expected=$((expected + 1))
-    records="$(awk -v l="$label" 'index($0, "record reach ") == 1 {
-        p = index($0, " line "); if (substr($0, p + 6) == l) print }' "$scratch/shipped.out")"
-    count="$(printf '%s' "$records" | grep -c '^record' || true)"
-    if [ "$count" != 1 ]; then
-        echo "FAIL control: $label has $count reach records in the shipped run, not 1"
-        on=$((on + 1))
-        continue
-    fi
-    reach="$(printf '%s\n' "$records" | sed -nE 's/^record reach ([0-9]+) need .*/\1/p')"
-    numbers="$(awk -v l="$label" 'index($0, "depth ") == 1 {
-        p = index($0, ": used "); if (substr($0, 7, p - 7) == l) print substr($0, p + 2) }' "$depths")"
-    used="$(printf '%s\n' "$numbers" | sed -nE 's/^used ([0-9]+) .*/\1/p')"
-    zero="$(printf '%s\n' "$numbers" | sed -nE 's/.* zero-to ([0-9]+) .*/\1/p')"
-    # Each must be exactly one integer: a label with two depth lines, or none, gives no single
-    # number, and a test on such a value would error rather than fail.
-    if ! [[ "$reach" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ && "$zero" =~ ^[0-9]+$ ]]; then
-        echo "FAIL control: $label: a record or a depth that is not exactly one integer"
-        on=$((on + 1))
-        continue
-    fi
-    compared=$((compared + 1))
-    if [ "$zero" -ge "$reach" ]; then
-        echo "FAIL control: $label's zero interval reaches $zero bytes in the control, as far as the shipped wipe ($reach)"
-        on=$((on + 1))
-    elif [ "$used" -ge "$reach" ]; then
-        echo "FAIL control: $label's control writes to $used bytes, as deep as the shipped wipe reaches ($reach)"
-        on=$((on + 1))
-    else
-        echo "ok   control off $label: the control's zeros reach $zero bytes and it writes to $used; the shipped wipe reaches $reach"
-        passed="$passed"$'\n'"$label"
-    fi
-done <<< "$recorded"
-while IFS= read -r label; do
-    [ -n "$label" ] || continue
-    if ! grep -qxF -- "$label" <<< "$recorded"; then
-        echo "FAIL control: $label has a reach record but its wipe has no size here"
-        on=$((on + 1))
-    fi
-done < <(awk 'index($0, "record reach ") == 1 { p = index($0, " line "); print substr($0, p + 6) }' \
-    "$scratch/shipped.out")
-echo "control off: compared $compared lines of $expected expected"
-if [ "$on" != 0 ] || [ "$compared" != "$expected" ] || [ "$expected" = 0 ]; then
-    echo "FAIL control: the control-off comparison did not cover every sized line"
-    exit 1
-fi
-echo "ok   control: on every one of $compared sized lines the control's zeros reach less far than the shipped wipe"
-# A line counted without rule S's word (nothing written below its zeros with every key set) must
-# owe that to its wipe: its own wipe-off control above must have passed.
-wordless=0
-while IFS= read -r label; do
-    [ -n "$label" ] || continue
-    wordless=$((wordless + 1))
-    if ! grep -qxF -- "$label" <<< "$passed"; then
-        echo "FAIL control: $label is counted without a word but has no passing wipe-off control"
-        exit 1
-    fi
-done < <(sed -n 's/^record wordless //p' "$scratch/shipped.out")
-echo "ok   control: each of the $wordless lines counted without a word has a passing wipe-off control"
-# Each word-only constant (one with no row count) against the lines it sizes: a constant that is
-# zero must have no record on any of them, and one that is not must have records, of which the
-# least slack is printed; so the constants, the harness's ZERO_SIZE_OPS and the lists above agree
-# or the script stops. The 64 bytes a sized one carries over the requirement are applied when it
-# is set; this prints them and does not enforce them.
-for form in "${forms[@]}"; do
-consts_file="$(file_of "$form")"
-names="$(grep -E "$(const_re "$form" '[A-Z_]+_WIPE_WORDS' '[0-9]+')" \
-    "$scratch/shipped/$consts_file" | sed -E 's/^pub\([^)]*\) const ([A-Z_]+): .*/\1/')"
-for name in $names; do
-    grep -qE "$(const_re "$form" "${name%_WORDS}_ROWS" '[0-9]+')" "$scratch/shipped/$consts_file" && continue
-    case "$form $name" in
-        "std DECODE_WIPE_WORDS") ops=("from_bytes_out" "from_bytes_out (bad pkh)") ;;
-        "std ENCODE_WIPE_WORDS" | "low ENCODE_WIPE_WORDS") ops=("encode_out") ;;
-        "std COMPARE_WIPE_WORDS" | "low COMPARE_WIPE_WORDS")
-            ops=("PartialEq::eq (equal)" "PartialEq::eq (unequal)") ;;
-        "low SEED_WIPE_WORDS") ops=("seed() (by value)") ;;
-        "low ENCODE_PAIR_WIPE_WORDS") ops=("encode (by value)") ;;
-        "low CLONE_WIPE_WORDS") ops=("Clone (by value)") ;;
-        *) echo "FAIL word-only: $form $name sizes no lines this script knows"; exit 1 ;;
-    esac
-    least=""
-    records=0
-    for op in "${ops[@]}"; do
-        while IFS= read -r slack; do
-            records=$((records + 1))
-            if [ -z "$least" ] || [ "$slack" -lt "$least" ]; then least="$slack"; fi
-        done < <(awk -v o=" $form $op" 'index($0, "record reach ") == 1 {
-            p = index($0, " line "); l = substr($0, p + 6)
-            if (substr(l, length(l) - length(o) + 1) == o) print }' "$scratch/shipped.out" \
-            | sed -nE 's/.* slack (-?[0-9]+) line .*/\1/p')
+    echo "ok   control: on every one of $compared sized lines the control's zeros reach less far than the shipped wipe"
+    # A line counted without rule S's word (nothing written below its zeros with every key set) must
+    # owe that to its wipe: its own wipe-off control above must have passed.
+    wordless=0
+    while IFS= read -r label; do
+        [ -n "$label" ] || continue
+        wordless=$((wordless + 1))
+        if ! grep -qxF -- "$label" <<< "$passed"; then
+            echo "FAIL control: $label is counted without a word but has no passing wipe-off control"
+            exit 1
+        fi
+    done < <(sed -n 's/^record wordless //p' "$scratch/shipped.out")
+    echo "ok   control: each of the $wordless lines counted without a word has a passing wipe-off control"
+    # Each word-only constant (one with no row count) against the lines it sizes: a constant that is
+    # zero must have no record on any of them, and one that is not must have records, of which the
+    # least slack is printed; so the constants, the harness's ZERO_SIZE_OPS and the lists above agree
+    # or the script stops. The 64 bytes a sized one carries over the requirement are applied when it
+    # is set; this prints them and does not enforce them.
+    for form in "${forms[@]}"; do
+    consts_file="$(file_of "$form")"
+    names="$(grep -E "$(const_re "$form" '[A-Z_]+_WIPE_WORDS' '[0-9]+')" \
+        "$scratch/shipped/$consts_file" | sed -E 's/^pub\([^)]*\) const ([A-Z_]+): .*/\1/')"
+    for name in $names; do
+        grep -qE "$(const_re "$form" "${name%_WORDS}_ROWS" '[0-9]+')" "$scratch/shipped/$consts_file" && continue
+        case "$form $name" in
+            "std DECODE_WIPE_WORDS") ops=("from_bytes_out" "from_bytes_out (bad pkh)") ;;
+            "std ENCODE_WIPE_WORDS" | "low ENCODE_WIPE_WORDS") ops=("encode_out") ;;
+            "std COMPARE_WIPE_WORDS" | "low COMPARE_WIPE_WORDS")
+                ops=("PartialEq::eq (equal)" "PartialEq::eq (unequal)") ;;
+            "low SEED_WIPE_WORDS") ops=("seed() (by value)") ;;
+            "low ENCODE_PAIR_WIPE_WORDS") ops=("encode (by value)") ;;
+            "low CLONE_WIPE_WORDS") ops=("Clone (by value)") ;;
+            *) echo "FAIL word-only: $form $name sizes no lines this script knows"; exit 1 ;;
+        esac
+        least=""
+        records=0
+        for op in "${ops[@]}"; do
+            while IFS= read -r slack; do
+                records=$((records + 1))
+                if [ -z "$least" ] || [ "$slack" -lt "$least" ]; then least="$slack"; fi
+            done < <(awk -v o=" $form $op" 'index($0, "record reach ") == 1 {
+                p = index($0, " line "); l = substr($0, p + 6)
+                if (substr(l, length(l) - length(o) + 1) == o) print }' "$scratch/shipped.out" \
+                | sed -nE 's/.* slack (-?[0-9]+) line .*/\1/p')
+        done
+        if grep -qE "$(const_re "$form" "$name" 0)" "$scratch/shipped/$consts_file"; then
+            if [ "$records" != 0 ]; then
+                echo "FAIL word-only: $form $name is zero, but $records of its lines have a record"
+                exit 1
+            fi
+            echo "word-only: $form $name is zero; its lines have no record and the comparison decides them"
+        else
+            if [ "$records" = 0 ]; then
+                echo "FAIL word-only: $form $name is not zero, but none of its lines has a record"
+                exit 1
+            fi
+            echo "word-only: $form $name least slack $least bytes over $records records (64 applied when it was set, not enforced here)"
+        fi
     done
-    if grep -qE "$(const_re "$form" "$name" 0)" "$scratch/shipped/$consts_file"; then
-        if [ "$records" != 0 ]; then
-            echo "FAIL word-only: $form $name is zero, but $records of its lines have a record"
-            exit 1
-        fi
-        echo "word-only: $form $name is zero; its lines have no record and the comparison decides them"
-    else
-        if [ "$records" = 0 ]; then
-            echo "FAIL word-only: $form $name is not zero, but none of its lines has a record"
-            exit 1
-        fi
-        echo "word-only: $form $name least slack $least bytes over $records records (64 applied when it was set, not enforced here)"
-    fi
-done
-done
-echo "time: the harness runs and their checks took $SECONDS s, $jobs at a time"
-# The slot rule's failing closed, with its sources unreadable, is one of the harness's own slot
-# controls (`slot_in` over `read_own_text` of files that do not exist).
-exit "$status"
+    done
+    echo "time: the harness runs and their checks took $SECONDS s, $jobs at a time"
+    # The slot rule's failing closed, with its sources unreadable, is one of the harness's own slot
+    # controls (`slot_in` over `read_own_text` of files that do not exist).
+    [ "$status" = 0 ] || exit "$status"
+}
+
+echo "== without the fips feature =="
+check_build ""
+[ -z "$report" ] || exit 0
+echo "== with the fips feature =="
+features="--features fips"
+check_build ".fips"

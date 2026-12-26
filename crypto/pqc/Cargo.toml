@@ -26,12 +26,13 @@ alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-s
 # algorithm: key generation, which also runs a pair-wise consistency test on every pair,
 # signing and verifying, encapsulation and decapsulation. It turns on the `fips` features of
 # `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2, HMAC and SHA-3 self-tests those
-# self-tests run first, and of `bouncycastle-symmetric`, FrodoKEM's AES. FrodoKEM has no
-# self-test and no gate of its own yet (crypto/fips/README.md, "Scope").
+# self-tests run first, and of `bouncycastle-symmetric`, FrodoKEM's AES. FrodoKEM, which is not
+# an approved algorithm, has no self-test: its services pass the module-wide gate
+# (crypto/fips/README.md, "Scope").
 # Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes
-# with it on; the `slhdsa_fips_*`, `mlkem_fips_*`, `mlkem_lowmemory_fips_*`, `mldsa_fips_*` and
-# `mldsa_lowmemory_fips_*` tests, one binary per process-global scenario, test the self-tests and
-# the gates.
+# with it on; the `slhdsa_fips_*`, `mlkem_fips_*`, `mlkem_lowmemory_fips_*`, `mldsa_fips_*`,
+# `mldsa_lowmemory_fips_*` and `frodokem_fips_*` tests, one binary per process-global scenario,
+# test the self-tests and the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips", "bouncycastle-symmetric/fips"]
 
 [dependencies]
@@ -126,6 +127,24 @@ required-features = ["fips"]
 
 [[test]]
 name = "public_key_debug_fips_failure_tests"
+required-features = ["fips"]
+
+# FrodoKEM has no self-test: its services pass the module-wide gate.
+[[test]]
+name = "frodokem_fips_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "frodokem_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "frodokem_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The same gate in a build with `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "frodokem_integrity_fips_gate_tests"
 required-features = ["fips"]
 
 # ML-KEM's, as SLH-DSA's above, for each of its two implementations. The corrupt-KAT binaries are

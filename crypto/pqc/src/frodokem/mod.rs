@@ -161,6 +161,25 @@
 //! | [`KeyPairGenerator::generate`](bouncycastle_core::traits::KeyPairGenerator::generate), by value | 172,664 | 234,520 |
 //! | [`keygen_from_seed_and_encoded`](FrodoKEMTrait::keygen_from_seed_and_encoded), by value | 172,536 | 234,376 |
 //!
+//! # The `fips` feature
+//!
+//! FrodoKEM is not an approved algorithm, and with the crate's off-by-default `fips` cargo
+//! feature it has no self-test and no pair-wise consistency test: its services pass the FIPS
+//! 140-3 module-wide gate, which refuses once any self-test of the module has failed (the error
+//! state) and, in a program built with `--cfg bouncycastle_fips_integrity`, until the software
+//! integrity test has passed. The `bouncycastle-fips` crate documents the requirements.
+//!
+//! * Key generation, [`FrodoKEMTrait::keypair_consistency_check`] and
+//!   [`FrodoKEMTrait::keygen_from_seed_and_encoded`], the making of an encapsulator or
+//!   decapsulator, encapsulation and decapsulation, [`hazmat`]'s included, return
+//!   `KEMError::SelfTestNotPassed`; the decoding of a private key or of an expanded public key,
+//!   whose error has no such variant, returns a `KeyDecodingError` that says so.
+//! * Expanding a key (`FrodoKEMPublicKeyExpanded::from`, `FrodoKEMPrivateKeyExpanded::from`) and
+//!   a private key's `encode` and `encode_out` return no `Result`, and panic instead;
+//!   `encode_out` leaves its buffer zeroized.
+//! * A public key's encoding and decoding, [`FrodoKEMPrivateKey::pk`] and `pub_key`, and a
+//!   key's copy, comparison and `Debug` are not gated.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! The ephemeral sets, eFrodoKEM, omit the salt that protects FrodoKEM against multi-ciphertext

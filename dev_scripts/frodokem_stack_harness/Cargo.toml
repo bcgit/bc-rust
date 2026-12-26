@@ -7,10 +7,22 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
+# `fips` builds the crates with their FIPS 140-3 gates, FrodoKEM's module-wide one among them,
+# whose frames the wipes must cover as well; `../check_frodokem_stack.sh` runs both builds.
+[features]
+fips = [
+    "bouncycastle-core/fips",
+    "bouncycastle-digest/fips",
+    "bouncycastle-pqc/fips",
+    "bouncycastle-symmetric/fips",
+]
+
 [dependencies]
 bouncycastle-core = { path = "../../crypto/core", features = ["std"] }
 bouncycastle-digest = { path = "../../crypto/digest" }
 bouncycastle-pqc = { path = "../../crypto/pqc" }
+# Named for its AES self-test, which the `fips` build runs before anything is measured.
+bouncycastle-symmetric = { path = "../../crypto/symmetric" }
 
 # The root workspace's release profile: the wipes are sized for the frames it lays out.
 [profile.release]

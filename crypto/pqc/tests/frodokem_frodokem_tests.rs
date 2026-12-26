@@ -32,7 +32,7 @@ fn fixed_rng() -> FixedSeedRNG<[u8; 4096]> {
         ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8
     }))
 }
-/// The identifier both keys of a pair show, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
+/// The identifier a private key shows, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
 /// 20 bytes, the XOR of its bytes `0..=i` XORed into byte `i mod 20`, as 40 lowercase hex digits.
 fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     use bouncycastle_core::traits::XOFOneShot;
@@ -44,6 +44,15 @@ fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     for (i, byte) in pkh.iter().enumerate() {
         running ^= byte;
         id[i % 20] ^= running;
+    }
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+/// The identifier a public key shows, computed here: its encoding folded to 20 bytes, byte `i`
+/// XORed into byte `i mod 20`, as 40 lowercase hex digits.
+fn expected_public_id(pk_encoding: &[u8]) -> String {
+    let mut id = [0u8; 20];
+    for (i, byte) in pk_encoding.iter().enumerate() {
+        id[i % 20] ^= byte;
     }
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -350,8 +359,8 @@ where
     assert_eq!(FrodoKEMPrivateKey::<P>::zeroized().encode(), [0u8; SK_LEN]);
 }
 
-/// Each key type's `Debug` is its type, its parameter set and the one identifier the public and
-/// private keys of a pair share.
+/// Each key type's `Debug` is its type, its parameter set and an identifier: the fold of 𝑝𝑘ℎ for
+/// the private key, and of the encoding for the public key.
 fn debug<P, const KG_LEN: usize, const PK_LEN: usize>()
 where
     P: FrodoKEMParams + KeyGenRandomnessLen<KG_LEN> + PublicKeyLen<PK_LEN>,
@@ -361,7 +370,9 @@ where
     let sk_shown = format!("{sk:?}");
     let id = expected_id(&pk.encode(), P::SEC_LEN);
     assert_eq!(id.len(), 40);
-    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({id})", P::ALG_NAME));
+    let pk_id = expected_public_id(&pk.encode());
+    assert_ne!(pk_id, id);
+    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({pk_id})", P::ALG_NAME));
     assert_eq!(sk_shown, format!("FrodoKEMPrivateKey<{}>({id})", P::ALG_NAME));
     assert_eq!(format!("{pk}"), pk_shown);
     assert_eq!(format!("{sk}"), sk_shown);
@@ -439,7 +450,7 @@ fn decoding_into_a_callers_key() {
 }
 
 #[test]
-fn debug_pairs_public_and_private_keys() {
+fn debug_shows_each_key_by_its_identifier() {
     on_sets!(debug, KEYGEN_RND_LEN, PK_LEN);
 }
 

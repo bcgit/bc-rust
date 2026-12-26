@@ -4,8 +4,8 @@
 //! for a key never filled. The standard and low-memory forms of one key show the same identifier. The framework's key suites hold every
 //! key type to showing nothing of the private key. `Display` on each of them is the same text.
 //!
-//! And of the ML-KEM and ML-DSA public keys: the type with its parameter set and the XOR fold
-//! to 20 bytes of the key's encoding, for which no hash is run.
+//! And of the ML-KEM, ML-DSA and FrodoKEM public keys: the type with its parameter set and the
+//! XOR fold to 20 bytes of the key's encoding, for which no hash is run.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOF, XOFSqueezer};
@@ -181,8 +181,8 @@ fn display_is_the_same_as_debug() {
     assert_eq!(format!("{unfilled}"), "MLKEMPrivateKey<ML-KEM-768>(no key)");
 }
 
-/// The identifier of a FrodoKEM-976 key pair: over pkh = SHAKE256(seedA || b, len_sec), the
-/// public key's encoding, 24 bytes for FrodoKEM-976.
+/// The identifier a FrodoKEM-976 private key shows: over pkh = SHAKE256(seedA || b, len_sec),
+/// the public key's encoding, 24 bytes for FrodoKEM-976.
 fn frodokem976_id(pk: &frodokem::FrodoKEM976SHAKEPublicKey) -> String {
     let mut pkh = [0u8; 24];
     let mut shake = SHAKE256::new();
@@ -198,18 +198,24 @@ fn frodokem_keys_show_the_folded_pkh() {
     let expected = frodokem976_id(&pk);
     assert_eq!(format!("{sk:?}"), format!("FrodoKEMPrivateKey<FrodoKEM-976-SHAKE>({expected})"));
     assert_eq!(format!("{sk}"), format!("{sk:?}"));
-    // The public key shows the same identifier, so that a pair can be matched in a log.
-    assert_eq!(format!("{pk:?}"), format!("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>({expected})"));
+    // The public key shows the fold of its encoding, for which no hash is run, in both forms.
+    let folded = public_id(&pk.encode());
+    assert_ne!(folded, expected);
+    assert_eq!(format!("{pk:?}"), format!("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>({folded})"));
+    assert_eq!(format!("{pk}"), format!("{pk:?}"));
     assert_eq!(
         format!("{:?}", frodokem::FrodoKEM976SHAKEPrivateKey::zeroized()),
         "FrodoKEMPrivateKey<FrodoKEM-976-SHAKE>(no key)"
     );
     // The seed key of the same pair shows the same identifier.
-    let (_, low) = frodokem_lowmemory::FrodoKEM976SHAKESeedPrivateKey::from_seed(&seed).unwrap();
+    let (low_pk, low) =
+        frodokem_lowmemory::FrodoKEM976SHAKESeedPrivateKey::from_seed(&seed).unwrap();
     assert_eq!(
         format!("{low:?}"),
         format!("FrodoKEMSeedPrivateKey<FrodoKEM-976-SHAKE>({expected})")
     );
+    assert_eq!(format!("{low_pk:?}"), format!("{pk:?}"));
+    assert_eq!(format!("{low_pk}"), format!("{pk:?}"));
 }
 
 /// The expanded keys, which need `alloc`, show the identifier of the pair they were made from.
@@ -228,7 +234,7 @@ fn frodokem_expanded_keys_show_the_folded_pkh() {
     let xpk = frodokem::FrodoKEM976SHAKEPublicKeyExpanded::from(&pk);
     assert_eq!(
         format!("{xpk:?}"),
-        format!("FrodoKEMPublicKeyExpanded<FrodoKEM-976-SHAKE>({expected})")
+        format!("FrodoKEMPublicKeyExpanded<FrodoKEM-976-SHAKE>({})", public_id(&pk.encode()))
     );
     assert_eq!(format!("{xpk}"), format!("{xpk:?}"));
     assert_eq!(

@@ -110,7 +110,7 @@ jobs:
           rustup toolchain install "$toolchain" --profile minimal
           rustup default "$toolchain"
 
-      - name: Check the FrodoKEM wipes against the depths the operations write
+      - name: Check the FrodoKEM wipes against the depths the operations write, without and with fips
         run: ./dev_scripts/check_frodokem_stack.sh
 
       - name: Search the result slot of each FrodoKEM by-value refusal for its secrets

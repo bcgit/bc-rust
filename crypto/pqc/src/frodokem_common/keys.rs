@@ -4,7 +4,7 @@
 
 use crate::frodokem_common::params::FrodoKEMParams;
 use crate::frodokem_common::{SEED_A_LEN, SHAKE};
-use crate::key_id::fmt_public_key;
+use crate::key_id::fmt_public_key_encoding;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 use core::fmt;
@@ -63,10 +63,13 @@ impl<P: FrodoKEMParams> PublicKeyInner<P> {
     }
 
     /// The `Debug` of a public key type named `type_name`: the type, its parameter set and its
-    /// identifier, a 20-byte XOR fold of 𝑝𝑘ℎ, which the matching private key also shows.
+    /// identifier, a 20-byte XOR fold of the encoding 𝑠𝑒𝑒𝑑A ‖ 𝑏
+    /// ([`bouncycastle_core::key_id::public_key_id`]). No hash is run for it.
     pub(crate) fn fmt_debug(&self, f: &mut fmt::Formatter<'_>, type_name: &str) -> fmt::Result {
-        let pkh = self.compute_hash();
-        fmt_public_key(f, format_args!("{type_name}<{}>", P::ALG_NAME), pkh.as_ref())
+        fmt_public_key_encoding(f, format_args!("{type_name}<{}>", P::ALG_NAME), |fold| {
+            fold(&self.seed_A);
+            fold(self.b.as_ref());
+        })
     }
 }
 

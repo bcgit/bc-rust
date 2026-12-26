@@ -40,6 +40,8 @@ pub(crate) mod matrix_gen;
 pub(crate) mod params;
 #[doc(hidden)]
 pub(crate) mod roles;
+#[doc(hidden)]
+pub(crate) mod service_gate;
 
 use bouncycastle_digest::sha3::SHAKE256;
 

@@ -12,7 +12,7 @@ use crate::frodokem::params::{
     SharedSecretLen, eFrodoKEM976AESParams, eFrodoKEM976SHAKEParams, eFrodoKEM1344AESParams,
     eFrodoKEM1344SHAKEParams,
 };
-use crate::frodokem_common::WipeGuard;
+use crate::frodokem_common::{WipeGuard, service_gate};
 use crate::key_id::fmt_private_key;
 use alloc::boxed::Box;
 use alloc::vec;
@@ -100,7 +100,12 @@ impl<P: FrodoKEMParams> FrodoKEMPublicKeyExpanded<P> {
 
 impl<P: FrodoKEMParams> From<&FrodoKEMPublicKey<P>> for FrodoKEMPublicKeyExpanded<P> {
     /// A copy of `pk` with A generated from its 𝑠𝑒𝑒𝑑A.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn from(pk: &FrodoKEMPublicKey<P>) -> Self {
+        service_gate::require();
         Self { pk: pk.clone(), A: expanded_a(pk) }
     }
 }
@@ -124,6 +129,7 @@ impl<P: FrodoKEMParams + PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK
 
     /// Decodes as [`FrodoKEMPublicKey`] does, then generates A.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        service_gate::admit_decoding()?;
         Ok(Self::from(&FrodoKEMPublicKey::from_bytes(bytes)?))
     }
 }
@@ -208,7 +214,12 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKeyExpanded<P> {
 
 impl<P: FrodoKEMParams> From<&FrodoKEMPrivateKey<P>> for FrodoKEMPrivateKeyExpanded<P> {
     /// A copy of `sk` with A generated from its 𝑠𝑒𝑒𝑑A.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn from(sk: &FrodoKEMPrivateKey<P>) -> Self {
+        service_gate::require();
         Self { sk: Self::boxed_copy(sk), A: expanded_a(&sk.pk) }
     }
 }
@@ -225,10 +236,19 @@ impl<P: FrodoKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<
     for FrodoKEMPrivateKeyExpanded<P>
 {
     /// As [`FrodoKEMPrivateKey`]'s `encode`.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn encode(&self) -> [u8; SK_LEN] {
         self.sk.encode()
     }
 
+    /// As [`FrodoKEMPrivateKey`]'s `encode_out`.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         self.sk.encode_out(out)
     }
@@ -357,7 +377,19 @@ impl<P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>, const CT_LEN: usize, co
         P: 'k;
 
     fn create_encapsulator<'k>(&'k self, _params: ()) -> Result<Self::Encapsulator<'k>, KEMError> {
+        service_gate::admit()?;
         Ok(FrodoKEMEncapsulator { pk: self, _params: PhantomData })
+    }
+
+    // To the wiped entry point and not through `create_encapsulator`, as [`FrodoKEMPublicKey`]'s.
+    fn encaps_out(
+        &self,
+        rng: &mut dyn RNG,
+        _params: (),
+        ct: &mut [u8; CT_LEN],
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        self.encaps_out_wiped(rng, ct, ss)
     }
 
     /// The pair built under the wipe and returned to the caller's slot.
@@ -381,7 +413,18 @@ impl<P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>, const CT_LEN: usize, co
 
     /// A key never filled is refused when it decapsulates, as [`FrodoKEMPrivateKey`]'s is.
     fn create_decapsulator<'k>(&'k self, _params: ()) -> Result<Self::Decapsulator<'k>, KEMError> {
+        service_gate::admit()?;
         Ok(FrodoKEMDecapsulator { sk: self, _params: PhantomData })
+    }
+
+    // To the wiped entry point and not through `create_decapsulator`, as [`FrodoKEMPrivateKey`]'s.
+    fn decaps_out(
+        &self,
+        ct: &[u8; CT_LEN],
+        _params: (),
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        self.decaps_out_wiped(ct, ss)
     }
 
     /// The shared secret built under the wipe and returned to the caller's slot.

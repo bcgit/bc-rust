@@ -109,6 +109,16 @@
 //! [`encode_full_sk`](FrodoKEMSeedPrivateKey::encode_full_sk), runs a whole key generation pass,
 //! one pass over A; a caller that needs the public key more than once keeps it.
 //!
+//! # The `fips` feature
+//!
+//! As in [`pqc::frodokem`](crate::frodokem#the-fips-feature): no self-test, and the same
+//! services behind the module-wide gate. Here the seed key's
+//! [`pk`](FrodoKEMSeedPrivateKey::pk) and `pub_key`, which regenerate the public key, are
+//! gated too and return `KEMError::SelfTestNotPassed`, and
+//! [`seed`](FrodoKEMSeedPrivateKey::seed),
+//! [`encode_full_sk`](FrodoKEMSeedPrivateKey::encode_full_sk) and `encode_full_sk_out` panic as
+//! `encode` does.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! The private key's encoding is its seed: this library's own, not the specification's, which

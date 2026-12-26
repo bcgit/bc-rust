@@ -42,8 +42,8 @@
 //! and pair-wise consistency tests of SLH-DSA and of ML-KEM and ML-DSA in each of their two
 //! forms, and gates their services on them; see "The `fips` feature" in [`slhdsa`], [`mlkem`],
 //! [`mlkem_lowmemory`], [`mldsa`] and [`mldsa_lowmemory`]. It is a self-test, not a validated
-//! module. FrodoKEM has no self-test and no gate yet: in the error state it stops where the
-//! SHA-3 or AES under it does, with a panic.
+//! module. FrodoKEM, which is not an approved algorithm, has no self-test: its services pass
+//! the module-wide gate; see "The `fips` feature" in [`frodokem`].
 
 #![no_std]
 #![forbid(unsafe_code)]

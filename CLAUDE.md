@@ -457,7 +457,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's
   wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and
   `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding and
-  `-pqc`'s of SLH-DSA's, ML-KEM's and ML-DSA's gates (the commands are in those tests' headers; each
+  `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
   'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg`, `ecdsa`,
@@ -688,7 +688,9 @@ files, weekly, and by hand: on x86-64 and arm64 (gitea's copy x86-64 only), each
 `Cargo.toml`'s `rust-version` and under stable. `dev_scripts/check_frodokem_stack.sh` runs
 `dev_scripts/frodokem_stack_harness` over every FrodoKEM operation of both forms that handles a
 secret, with the callee-saved registers zeroed as above, and compares two runs over different
-secrets; its wipes are sized by measurement for release builds and checked on macOS aarch64, arm64
+secrets, building and running it twice, without and with its `fips` feature (the module-wide
+gate asked below each wipe, the SHA-3 and AES self-tests passed first), one set of sizes holding
+for both; its wipes are sized by measurement for release builds and checked on macOS aarch64, arm64
 Linux and native x86-64 Linux, rustc 1.88 and 1.100.1. When the code under a wiped entry point, a
 dependency it calls, or the compiler changes and the check fails or its margin (reach at least the
 unwiped residue plus 25%) is no longer met, re-measure the `*_WIPE_ROWS` and `*_WIPE_WORDS`

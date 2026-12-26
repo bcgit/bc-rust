@@ -128,10 +128,8 @@
 //! * `core::hazmat::FixedSeedRNG`, which is for tests.
 //!
 //! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
-//! have no self-test and no gate of their own, and are not approved services of this
-//! module: like the crates outside the boundary (`bouncycastle-modexp`, `-hybrid`), their own
-//! argument checks, key codecs and arithmetic answer, and every operation of theirs that hashes,
-//! enciphers or uses one of this module's keys stops at this module's gate.
+//! have no self-test and are not approved services of this module: their services pass the
+//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do.
 //!
 //! # Usage Examples
 //!
@@ -535,7 +533,8 @@
 //!   `from_seed`, their `_out` forms, and the low-memory key's `new` and `from_keymaterial`);
 //!   decoding a private key from bytes and the checked import `keygen_from_seed_and_encoded` do
 //!   not.
-//! * FrodoKEM has no CAST, and is in the boundary as a non-approved service.
+//! * FrodoKEM has no CAST, and is in the boundary as a non-approved service, behind the
+//!   module-wide gate.
 //!
 //! On failure:
 //! * A known-answer test whose output differs from the known answer "shall fail" (§7.10.3.2

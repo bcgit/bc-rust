@@ -235,13 +235,14 @@ where
     // through `Debug` and `Display` alike; a private key never filled shows that it holds none.
     let plain_pk = FrodoKEMPublicKey::<P>::from_bytes(&pk.encode()).unwrap();
     let plain_sk = FrodoKEMPrivateKey::<P>::from_bytes(&sk.encode()).unwrap();
-    let id = format!("{plain_pk:?}").split_once('(').unwrap().1.to_string();
-    assert_eq!(id.len(), 41, "{name}: 20 bytes in hex and the bracket");
-    assert_eq!(format!("{plain_sk:?}").split_once('(').unwrap().1, id);
+    let pk_id = format!("{plain_pk:?}").split_once('(').unwrap().1.to_string();
+    let sk_id = format!("{plain_sk:?}").split_once('(').unwrap().1.to_string();
+    assert_eq!(pk_id.len(), 41, "{name}: 20 bytes in hex and the bracket");
+    assert_eq!(sk_id.len(), 41, "{name}: 20 bytes in hex and the bracket");
     let xpk = FrodoKEMPublicKeyExpanded::<P>::from(&plain_pk);
     let xsk = FrodoKEMPrivateKeyExpanded::<P>::from(&plain_sk);
-    assert_eq!(format!("{xpk:?}"), format!("FrodoKEMPublicKeyExpanded<{name}>({id}"));
-    assert_eq!(format!("{xsk:?}"), format!("FrodoKEMPrivateKeyExpanded<{name}>({id}"));
+    assert_eq!(format!("{xpk:?}"), format!("FrodoKEMPublicKeyExpanded<{name}>({pk_id}"));
+    assert_eq!(format!("{xsk:?}"), format!("FrodoKEMPrivateKeyExpanded<{name}>({sk_id}"));
     assert_eq!(format!("{xpk}"), format!("{xpk:?}"));
     assert_eq!(format!("{xsk}"), format!("{xsk:?}"));
     let unfilled = FrodoKEMPrivateKeyExpanded::<P>::zeroized();

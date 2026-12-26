@@ -92,8 +92,8 @@ source pin (the module table and module HMAC).
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
    `bouncycastle-rng` offers Hash_DRBG alone, which is self-tested. `bouncycastle-pqc`'s
-   FrodoKEM does not pass the module-wide gate yet, and is the exception
-   (Scope). What else has no gate produces no cryptographic output; the crate docs list it.
+   FrodoKEM passes the module-wide gate (Scope). What has no gate produces no cryptographic
+   output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
    check, are `cfg`s (decision 8).
@@ -296,8 +296,10 @@ source pin (the module table and module HMAC).
   `integrity_*unwritten_slot_tests`, `bouncycastle-digest`'s `integrity_fips_sha1_gate_tests`,
   `integrity_fips_sha3_gate_tests` and `integrity_fips_concatkdf_gate_tests`, and
   the `integrity_fips_module_gate_tests` of `bouncycastle-digest`, `bouncycastle-symmetric` and
-  `bouncycastle-ec`, `bouncycastle-symmetric`'s `integrity_fips_foreign_cipher_tests` and
-  `bouncycastle-ec`'s `integrity_fips_encode_gate_tests`), the
+  `bouncycastle-ec`, `bouncycastle-symmetric`'s `integrity_fips_foreign_cipher_tests`,
+  `bouncycastle-ec`'s `integrity_fips_encode_gate_tests` and `bouncycastle-pqc`'s
+  `slhdsa_`, `mlkem_`, `mlkem_lowmemory_`, `mldsa_`, `mldsa_lowmemory_` and
+  `frodokem_integrity_fips_gate_tests`), the
   `*corrupt_kat_tests` with each value of
   `--cfg bouncycastle_fips_corrupt_kat`, and a build with `--cfg bouncycastle_fips_integrity` and
   `--cfg bouncycastle_fips_validated`. Until a version is frozen, CI does not hold the
@@ -426,6 +428,9 @@ $M -p bouncycastle-pqc -f crypto/pqc/src/mldsa/mldsa.rs -f crypto/pqc/src/mldsa/
    -- --lib --test 'mldsa_fips_*' --test 'mldsa_lowmemory_fips_*' --test mldsa_mldsa_tests \
    --test mldsa_lowmemory_mldsa_tests --test mldsa_hash_mldsa_tests \
    --test mldsa_lowmemory_hash_mldsa_tests --test mldsa_external_mu_tests
+# FrodoKEM's module-wide gate, as both forms ask it
+$M -p bouncycastle-pqc -f crypto/pqc/src/frodokem_common/service_gate.rs \
+   -- --lib --test 'frodokem_fips_*'
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
@@ -629,12 +634,17 @@ Reading the results:
   low-memory form's `from_bytes` takes the same 32 bytes as an import, with no test. ML-DSA
   has no stack wipes, with the feature or without it, so what the self-test and the pair-wise
   consistency test leave on the stack is what a signature already leaves there.
-* **FrodoKEM is in the boundary as a non-approved service, with no CAST and no gate of its
-  own.** `bouncycastle-pqc` holds it beside SLH-DSA, ML-KEM and ML-DSA, so the source pin
-  covers it. It is not a NIST algorithm and gets no CAST: its gate is to be the module-wide
-  one. Until it has that, what stops it in the error state is the gate of the SHA-3 or AES
-  under it, which panics, and its own argument checks and codecs answer first; this is the
-  exception to decision 5.
+* **FrodoKEM is in the boundary as a non-approved service, behind the module-wide gate.**
+  `bouncycastle-pqc` holds it beside SLH-DSA, ML-KEM and ML-DSA, so the source pin covers it.
+  It is not a NIST algorithm and gets no CAST and no pair-wise consistency test. Both forms
+  (`frodokem`, `frodokem_lowmemory`) ask the gate in key generation, the making of a worker,
+  encapsulation, decapsulation, the decoding and expanding of a key, the seed key's `pk` and
+  `pub_key`, which regenerate the public key, and a private key's `encode`, `encode_out`,
+  `seed` and `encode_full_sk`. An operation that runs under a stack wipe asks below it; the
+  one that asks above a wipe is `FrodoKEMPrivateKeyExpanded::from`, in `from` itself, before
+  the copy of the key that has the wipe. A
+  public key's codec, the standard key's `pk` and `pub_key`, which copy what it holds, and a
+  key's copy, comparison and `Debug` have no gate. It is not offered in approved mode.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
   module-wide gate**: Ed25519 and Ed448 (approved by FIPS 186-5, but with no CAST yet), X25519
   and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM

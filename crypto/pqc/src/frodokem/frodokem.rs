@@ -17,7 +17,7 @@ use crate::frodokem_common::matrix_gen::MatrixGenerator;
 use crate::frodokem_common::roles::{
     check_encaps_randomness, check_rng, check_seed, shared_secret_key_out,
 };
-use crate::frodokem_common::{NBAR, SEED_A_LEN, SHAKE, WipeGuard};
+use crate::frodokem_common::{NBAR, SEED_A_LEN, SHAKE, WipeGuard, service_gate};
 use bouncycastle_core::errors::KEMError;
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
@@ -713,6 +713,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
     {
         ct.fill(0);
         ss.zeroize();
+        service_gate::admit()?;
         check_rng::<P>(rng)?;
         const { assert!(size_of::<P::EncapsRandomness>() == P::ENCAPS_RND_LEN) };
         let mut randomness = Secret::<P::EncapsRandomness>::new();
@@ -745,6 +746,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
     where
         P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
     {
+        service_gate::admit()?;
         check_encaps_randomness::<P>(randomness)?;
         // One result, filled in place and returned: a ciphertext built beside it, or a second
         // result assigned over it for an error, is another ciphertext in this frame, under
@@ -848,6 +850,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
     {
         ss.zeroize();
+        service_gate::admit()?;
         sk.check_filled()?;
         let mut k = Secret::<[u8; SS_LEN]>::new();
         Self::decaps_internal_out(sk, src, ct, &mut k);
@@ -888,6 +891,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         src: S,
     ) -> Result<(), KEMError> {
         sk.clear();
+        service_gate::admit()?;
         check_rng::<P>(rng)?;
         // 1. Choose uniformly random seeds 𝑠, 𝑠𝑒𝑒𝑑𝑆𝐸 and 𝑧, in one request.
         const { assert!(size_of::<P::KeyGenRandomness>() == P::KEYGEN_RND_LEN) };
@@ -971,6 +975,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         P: KeyGenRandomnessLen<SEED_LEN>,
     {
         sk.clear();
+        service_gate::admit()?;
         check_seed::<P>(seed)?;
         Self::keygen_internal_out(seed.ref_to_bytes(), sk, src);
         Ok(())
@@ -993,6 +998,7 @@ impl<P: FrodoKEMParams> FrodoKEMTrait<P> for FrodoKEM<P> {
         pk: &FrodoKEMPublicKey<P>,
         sk: &FrodoKEMPrivateKey<P>,
     ) -> Result<(), KEMError> {
+        service_gate::admit()?;
         // A private key that was never filled is refused, not compared. The private key holds
         // the hash of its public key, so `pk` is the only one hashed. The empty message is
         // `pqc::mlkem`'s in the same place.
@@ -1186,7 +1192,20 @@ impl<P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>, const CT_LEN: usize, co
     /// FrodoKEM's shared secret is the primitive's own 𝑠𝑠, so a worker takes nothing beyond its
     /// key.
     fn create_encapsulator<'k>(&'k self, _params: ()) -> Result<Self::Encapsulator<'k>, KEMError> {
+        service_gate::admit()?;
         Ok(FrodoKEMEncapsulator { pk: self, _params: PhantomData })
+    }
+
+    // The one-shots go to the wiped entry points, whose bodies ask the gate under the wipe, and
+    // not through `create_encapsulator`, which asks it in a frame of its own, above the wipe.
+    fn encaps_out(
+        &self,
+        rng: &mut dyn RNG,
+        _params: (),
+        ct: &mut [u8; CT_LEN],
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        FrodoKEM::<P>::encaps_with_rng(self, rng, ct, ss)
     }
 
     /// The pair built under the wipe and returned to the caller's slot.
@@ -1211,7 +1230,19 @@ impl<P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>, const CT_LEN: usize, co
     /// A key never filled is refused when it decapsulates, in `decaps_out`, not here, as
     /// `pqc::mlkem` does.
     fn create_decapsulator<'k>(&'k self, _params: ()) -> Result<Self::Decapsulator<'k>, KEMError> {
+        service_gate::admit()?;
         Ok(FrodoKEMDecapsulator { sk: self, _params: PhantomData })
+    }
+
+    // To the wiped entry point and not through `create_decapsulator`, as the public key's
+    // `encaps_out`.
+    fn decaps_out(
+        &self,
+        ct: &[u8; CT_LEN],
+        _params: (),
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        FrodoKEM::<P>::decaps_checked(self, ct, ss)
     }
 
     /// The shared secret built under the wipe and returned to the caller's slot.

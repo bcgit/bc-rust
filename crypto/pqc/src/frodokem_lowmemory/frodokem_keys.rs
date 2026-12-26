@@ -2,7 +2,7 @@
 //! as `pqc::frodokem`'s, and the private key held, and encoded, as its seed.
 
 use crate::frodokem_common::keys::PublicKeyInner;
-use crate::frodokem_common::{SEED_A_LEN, WipeGuard};
+use crate::frodokem_common::{SEED_A_LEN, WipeGuard, service_gate};
 use crate::frodokem_lowmemory::frodokem::{
     CLONE_WIPE_WORDS, COMPARE_WIPE_WORDS, DECODE_PAIR_WIPE_ROWS, DECODE_PAIR_WIPE_WORDS,
     DECODE_WIPE_ROWS, DECODE_WIPE_WORDS, ENCODE_PAIR_WIPE_WORDS, ENCODE_WIPE_WORDS,
@@ -131,8 +131,10 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPublicKey<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPublicKey<P> {}
 
-/// The key's type and its identifier, a 20-byte XOR fold of 𝑝𝑘ℎ: the identifier the matching
-/// private key shows, in either module.
+/// The key's type, its parameter set and an identifier: a 20-byte XOR fold of its encoding
+/// ([`bouncycastle_core::key_id::public_key_id`]), as `pqc::frodokem`'s public key shows. No hash
+/// is run for it, so it is not the identifier the matching private key shows, which is folded
+/// from 𝑝𝑘ℎ.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.inner.fmt_debug(f, "FrodoKEMPublicKey")
@@ -211,6 +213,10 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     ///
     /// Returns the seed by value, made under a wipe of the stack the copying used; what the
     /// caller does with it after is the caller's.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     pub fn seed<const SEED_LEN: usize>(&self) -> KeyMaterial<SEED_LEN>
     where
         P: KeyGenRandomnessLen<SEED_LEN>,
@@ -234,6 +240,7 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     where
         P: KeyGenRandomnessLen<SEED_LEN>,
     {
+        service_gate::require();
         let mut seed = KeyMaterial::<SEED_LEN>::new();
         // Inside the hazardous window the bytes are typed `Seed` even when all zero, and a full
         // seed of 64 bytes or more carries every FrodoKEM strength, so neither call can fail.
@@ -257,6 +264,7 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     /// [`Self::pk`]'s body, as [`Self::seed_body`] is.
     #[inline(never)]
     fn pk_body(&self) -> Result<FrodoKEMPublicKey<P>, KEMError> {
+        service_gate::admit()?;
         self.check_filled()?;
         Ok(FrodoKEM::<P>::derive_pk(self.seed.as_ref()))
     }
@@ -267,6 +275,10 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     ///
     /// Returns the encoding by value, made under a wipe of the stack the encoding used; what the
     /// caller does with it after is the caller's.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     pub fn encode_full_sk<const FULL_SK_LEN: usize>(&self) -> [u8; FULL_SK_LEN]
     where
         P: PrivateKeyLen<FULL_SK_LEN>,
@@ -289,6 +301,10 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
 
     /// [`encode_full_sk`](Self::encode_full_sk) into `out`, under a wipe of the stack the
     /// encoding used. Returns its length.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     pub fn encode_full_sk_out<const FULL_SK_LEN: usize>(&self, out: &mut [u8; FULL_SK_LEN]) -> usize
     where
         P: PrivateKeyLen<FULL_SK_LEN>,
@@ -303,6 +319,7 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     #[inline(never)]
     pub(in crate::frodokem_lowmemory) fn encode_full_sk_out_body(&self, out: &mut [u8]) {
         out.fill(0);
+        service_gate::require();
         if self.is_filled() {
             FrodoKEM::<P>::encode_full_sk_into(self.seed.as_ref(), out);
         }
@@ -322,6 +339,7 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     #[inline(never)]
     fn from_bytes_out_body(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
+        service_gate::admit_decoding()?;
         if bytes.len() != P::KEYGEN_RND_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
@@ -343,6 +361,7 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     /// [`PrivateKey::encode_out`]'s body, never inlined for the same reason.
     #[inline(never)]
     fn encode_out_body(&self, out: &mut [u8]) {
+        service_gate::require_or_clear(out);
         out.copy_from_slice(self.seed.as_ref());
     }
 
@@ -351,6 +370,7 @@ impl<P: FrodoKEMParams> FrodoKEMSeedPrivateKey<P> {
     /// it, lies below the entry point's frame, where the wipe covers it.
     #[inline(never)]
     fn encode_body<const SEED_LEN: usize>(&self) -> [u8; SEED_LEN] {
+        service_gate::require();
         let mut out = [0u8; SEED_LEN];
         out.copy_from_slice(self.seed.as_ref());
         out
@@ -391,12 +411,20 @@ impl<P: KeyGenRandomnessLen<SEED_LEN>, const SEED_LEN: usize> PrivateKey<SEED_LE
     /// Returns the encoding by value, made under a wipe of the stack the encoding used; what the
     /// caller does with it after is the caller's.
     /// [`encode_out`](PrivateKey::encode_out) writes into a buffer the caller holds.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn encode(&self) -> [u8; SEED_LEN] {
         let _wipe = WipeGuard::<P::Row, 0, ENCODE_PAIR_WIPE_WORDS>::new();
         self.encode_body()
     }
 
     /// Writes the encoding under a wipe of the stack the encoding used.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn encode_out(&self, out: &mut [u8; SEED_LEN]) -> usize {
         let _wipe = WipeGuard::<P::Row, 0, ENCODE_WIPE_WORDS>::new();
         self.encode_out_body(out);

@@ -1,5 +1,5 @@
 //! What an ML-KEM, ML-DSA, SLH-DSA or FrodoKEM private key's `Debug` shows as its identifier, and
-//! a FrodoKEM, ML-KEM or ML-DSA public key's.
+//! an ML-KEM, ML-DSA or FrodoKEM public key's.
 
 use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use core::fmt;
@@ -29,16 +29,6 @@ pub(crate) fn fmt_private_key(
         id[i % KEY_ID_LEN] ^= running;
     }
     fmt_private_key_with_id(f, key_type, Some(&id))
-}
-
-/// A public key's `Debug`, where the algorithm has a hash of the public key: `key_type`, then in
-/// brackets the identifier [`fmt_private_key`] shows for the matching private key.
-pub(crate) fn fmt_public_key(
-    f: &mut fmt::Formatter<'_>,
-    key_type: impl fmt::Display,
-    pk_hash: &[u8],
-) -> fmt::Result {
-    fmt_private_key(f, key_type, pk_hash)
 }
 
 /// A public key's `Debug`: `key_type`, then in brackets

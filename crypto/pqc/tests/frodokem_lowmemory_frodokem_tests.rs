@@ -33,7 +33,7 @@ fn fixed_rng() -> FixedSeedRNG<[u8; 4096]> {
         ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8
     }))
 }
-/// The identifier both keys of a pair show, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
+/// The identifier a private key shows, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
 /// 20 bytes, the XOR of its bytes `0..=i` XORed into byte `i mod 20`, as 40 lowercase hex digits.
 fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     use bouncycastle_core::traits::XOFOneShot;
@@ -45,6 +45,15 @@ fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     for (i, byte) in pkh.iter().enumerate() {
         running ^= byte;
         id[i % 20] ^= running;
+    }
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+/// The identifier a public key shows, computed here: its encoding folded to 20 bytes, byte `i`
+/// XORed into byte `i mod 20`, as 40 lowercase hex digits.
+fn expected_public_id(pk_encoding: &[u8]) -> String {
+    let mut id = [0u8; 20];
+    for (i, byte) in pk_encoding.iter().enumerate() {
+        id[i % 20] ^= byte;
     }
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -219,7 +228,8 @@ where
     assert_eq!(PrivateKey::<KG_LEN>::encode(&into), [0u8; KG_LEN], "{name}: left seed bytes");
 }
 
-/// The seed key shows the identifier its public key, and the standard key of the pair, show.
+/// The seed key shows the identifier the standard key of the pair shows, the fold of 𝑝𝑘ℎ, and
+/// the public key the fold of its encoding.
 fn debug<P, const KG_LEN: usize, const PK_LEN: usize>()
 where
     P: FrodoKEMParams + KeyGenRandomnessLen<KG_LEN> + PublicKeyLen<PK_LEN>,
@@ -230,7 +240,9 @@ where
     let pk_shown = format!("{pk:?}");
     let id = expected_id(&pk.encode(), P::SEC_LEN);
     assert_eq!(id.len(), 40);
-    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({id})", P::ALG_NAME));
+    let pk_id = expected_public_id(&pk.encode());
+    assert_ne!(pk_id, id);
+    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({pk_id})", P::ALG_NAME));
     // Display is the same text, for the public key as for the private key.
     assert_eq!(format!("{pk}"), pk_shown);
     assert_eq!(format!("{sk:?}"), format!("FrodoKEMSeedPrivateKey<{}>({id})", P::ALG_NAME));

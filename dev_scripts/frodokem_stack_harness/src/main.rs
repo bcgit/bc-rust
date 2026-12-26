@@ -65,6 +65,10 @@
 //!
 //! The library has one AES path, the bit-sliced one, so there is no second backend to run here.
 //!
+//! Built with the `fips` feature, the same operations run through the FIPS 140-3 gates:
+//! FrodoKEM's, the module-wide one, asked below each wipe, and those of the SHAKE and AES under
+//! it, whose self-tests are run before the first line ([`self_tests`]).
+//!
 //! Controls: nothing run must leave nothing, and the same stack twice; four coefficients of S^T
 //! left in a frame must fail the zero criterion and differ between two keys; and a two-byte
 //! secret left after eight public bytes must fail the comparison although the public bytes are
@@ -1976,8 +1980,32 @@ fn controls(scan: &mut Scan) {
     }
 }
 
+/// With the `fips` feature: every self-test the operations here reach, run before anything is
+/// measured. A gate runs its self-test on first use, and that run would be measured as part of
+/// the operation that made it. FrodoKEM has none of its own.
+#[cfg(feature = "fips")]
+fn self_tests() {
+    use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
+    use bouncycastle_digest::sha3;
+    use bouncycastle_symmetric::aes;
+    type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
+    let all: [SelfTest; 2] = [
+        ("SHA-3", sha3::self_test, sha3::self_test_status),
+        ("AES", aes::self_test, aes::self_test_status),
+    ];
+    for (name, self_test, _) in all {
+        self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));
+    }
+    for (name, _, status) in all {
+        assert_eq!(status(), SelfTestStatus::Passed, "the self-test of {name} has not passed");
+    }
+    println!("built with `fips`: the self-tests have passed, the gates are measured");
+}
+
 fn main() {
     use bouncycastle_pqc::frodokem::*;
+    #[cfg(feature = "fips")]
+    self_tests();
     let keys: usize = match std::env::var("FRODOKEM_STACK_KEYS") {
         Ok(k) => match k.parse::<usize>() {
             Ok(k) if k >= 2 => k,

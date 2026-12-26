@@ -11,7 +11,7 @@ use crate::frodokem::params::{
     eFrodoKEM1344AESParams, eFrodoKEM1344SHAKEParams,
 };
 use crate::frodokem_common::keys::PublicKeyInner;
-use crate::frodokem_common::{NBAR, WipeGuard};
+use crate::frodokem_common::{NBAR, WipeGuard, service_gate};
 use crate::key_id::fmt_private_key;
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyMaterialError};
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
@@ -151,8 +151,9 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPublicKey<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPublicKey<P> {}
 
-/// The key's type and its identifier, a 20-byte XOR fold of 𝑝𝑘ℎ: the identifier the matching
-/// private key shows, so that the two can be paired in a log.
+/// The key's type, its parameter set and an identifier: a 20-byte XOR fold of its encoding
+/// ([`bouncycastle_core::key_id::public_key_id`]). No hash is run for it, so it is not the
+/// identifier the matching private key shows, which is folded from 𝑝𝑘ℎ.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.inner.fmt_debug(f, "FrodoKEMPublicKey")
@@ -249,6 +250,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
         sk: &mut Self,
     ) -> Result<(), KeyDecodingError> {
         sk.clear();
+        service_gate::admit_decoding()?;
         if bytes.len() != P::SK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
@@ -298,6 +300,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
     /// [`PrivateKey::encode_out`]'s body, never inlined for the same reason.
     #[inline(never)]
     fn encode_out_body(&self, out: &mut [u8]) {
+        service_gate::require_or_clear(out);
         self.encode_into(out);
     }
 
@@ -306,6 +309,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
     /// it, lies below the entry point's frame, where the wipe covers it.
     #[inline(never)]
     fn encode_body<const SK_LEN: usize>(&self) -> [u8; SK_LEN] {
+        service_gate::require();
         let mut out = [0u8; SK_LEN];
         self.encode_into(&mut out);
         out
@@ -350,12 +354,20 @@ impl<P: FrodoKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<
     /// Returns the encoding by value, made under a wipe of the stack the encoding used; what the
     /// caller does with it after is the caller's.
     /// [`encode_out`](PrivateKey::encode_out) writes into a buffer the caller holds.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn encode(&self) -> [u8; SK_LEN] {
         let _wipe = WipeGuard::<P::Row, ENCODE_PAIR_WIPE_ROWS, ENCODE_PAIR_WIPE_WORDS>::new();
         self.encode_body()
     }
 
     /// Writes the encoding under a wipe of the stack the encoding used.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is not operational:
+    /// `bouncycastle-fips`'s `power_on_self_tests()`, called first, reports that as an `Err`.
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         let _wipe = WipeGuard::<P::Row, 0, ENCODE_WIPE_WORDS>::new();
         self.encode_out_body(out);
