@@ -5,7 +5,7 @@ use crate::mldsa::aux_functions::{
 };
 use crate::mldsa::matrix::{MatrixTrait, VectorTrait};
 use crate::mldsa::mldsa_keys::{MLDSAPrivateKeyInternalTrait, MLDSAPrivateKeyTrait};
-use crate::mldsa::mldsa_keys::{MLDSAPublicKeyInternalTrait, MLDSAPublicKeyTrait};
+use crate::mldsa::mldsa_keys::{MLDSAPublicKeyInternalTrait, MLDSAPublicKeyTrait, StoredTr};
 use crate::mldsa::params::{
     MLDSA44Params, MLDSA65Params, MLDSA87Params, MLDSAParams, MLDSAParamsBase, PrivateKeyLen,
     SignatureLen,

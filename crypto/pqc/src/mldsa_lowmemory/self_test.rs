@@ -46,7 +46,7 @@ use crate::mldsa_common::MLDSA_RND_LEN;
 use crate::mldsa_common::self_test_gate::{self, CrateOnly, kat_mu, pct_mu};
 use crate::mldsa_common::self_test_kat::{Kat, PK_LEN, SIG_LEN, SK_LEN};
 use crate::mldsa_lowmemory::mldsa_keys::{
-    MLDSAPrivateKeyTrait, MLDSAPublicKey, MLDSAPublicKeyTrait, MLDSASeedPrivateKey, SignMuWithRnd,
+    MLDSAPrivateKeyTrait, MLDSAPublicKey, MLDSASeedPrivateKey, SignMuWithRnd, StoredTr,
 };
 use crate::mldsa_lowmemory::params::{MLDSA44Params, MLDSAParams, SignatureLen};
 

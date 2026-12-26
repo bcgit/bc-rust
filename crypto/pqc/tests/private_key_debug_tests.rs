@@ -243,7 +243,6 @@ macro_rules! mldsa_public_keys_show_the_private_keys_identifier {
         for (i, key) in std_keys.iter().enumerate() {
             assert_eq!(format!("{key:?}"), shown, "{i}");
             assert_eq!(format!("{key}"), shown, "{i}");
-            assert_eq!(mldsa::MLDSAPublicKeyTrait::tr(key), &tr, "{i}");
             assert_eq!(mldsa::MLDSAPublicKeyTrait::compute_tr(key), tr, "{i}");
             assert!(*key == pk, "{i}");
         }
@@ -256,7 +255,6 @@ macro_rules! mldsa_public_keys_show_the_private_keys_identifier {
         for (i, key) in low_keys.iter().enumerate() {
             assert_eq!(format!("{key:?}"), shown, "low-memory {i}");
             assert_eq!(format!("{key}"), shown, "low-memory {i}");
-            assert_eq!(mldsa_lowmemory::MLDSAPublicKeyTrait::tr(key), &tr, "low-memory {i}");
             assert_eq!(mldsa_lowmemory::MLDSAPublicKeyTrait::compute_tr(key), tr, "{i}");
             assert!(*key == low, "low-memory {i}");
         }
@@ -265,7 +263,6 @@ macro_rules! mldsa_public_keys_show_the_private_keys_identifier {
         let shown_x = format!("MLDSAPublicKeyExpanded<{}>({expected})", $name);
         assert_eq!(format!("{expanded:?}"), shown_x);
         assert_eq!(format!("{expanded}"), shown_x);
-        assert_eq!(mldsa::MLDSAPublicKeyTrait::tr(&expanded), &tr);
 
         // Generated from an RNG: another key, with its own identifier.
         let (generated, generated_sk) =
@@ -292,7 +289,6 @@ macro_rules! mldsa_public_keys_show_the_private_keys_identifier {
         let decoded = mldsa::$sk::from_bytes(&sk_encoded).unwrap();
         let derived = decoded.pub_key().unwrap();
         assert_eq!(format!("{derived:?}"), shown);
-        assert_eq!(mldsa::MLDSAPublicKeyTrait::tr(&derived), &tr);
         assert_ne!(mldsa::MLDSAPrivateKeyTrait::tr(&decoded), &tr);
     }};
 }

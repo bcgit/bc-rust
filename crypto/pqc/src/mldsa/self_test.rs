@@ -42,7 +42,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 
 use crate::mldsa::mldsa_keys::{
     MLDSAPrivateKey, MLDSAPrivateKeyExpanded, MLDSAPrivateKeyTrait, MLDSAPublicKey,
-    MLDSAPublicKeyExpanded, MLDSAPublicKeyTrait, SignMuWithRnd,
+    MLDSAPublicKeyExpanded, SignMuWithRnd, StoredTr,
 };
 use crate::mldsa::params::{MLDSA44Params, MLDSAParams, SignatureLen};
 use crate::mldsa_common::self_test_gate::{self, CrateOnly, kat_mu, pct_mu};
@@ -517,7 +517,7 @@ mod tests {
             assert!(!expanded_key_verifies(&KAT, &pk, &mut bad), "signature byte {i}");
         }
 
-        let tr = pk.compute_tr();
+        let tr = crate::mldsa::MLDSAPublicKeyTrait::compute_tr(&pk);
         assert!(verifies_and_rejects(&KAT, &tr, &mut sig, |mu, sig| {
             pk.verify_mu_below_gate(mu, sig).is_ok()
         }));

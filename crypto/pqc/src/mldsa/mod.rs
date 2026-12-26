@@ -171,7 +171,7 @@
 //!
 //! let mu: [u8; 64] = pk.compute_mu(msg, b"").unwrap();
 //! // or, with only the public key hash in hand:
-//! let mut mb = MuBuilder::from_tr(pk.tr(), b"").unwrap();
+//! let mut mb = MuBuilder::from_tr(&pk.compute_tr(), b"").unwrap();
 //! mb.do_update(msg);
 //! let mu: [u8; 64] = mb.do_final();
 //! ```
@@ -365,7 +365,7 @@
 //! // The full keygen need to be run in order to get the full private key, at least momentarily, then
 //! // it can be discarded and only keep `tr` and `seed`.
 //! let (pk, _) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
-//! let tr: [u8; 64] = *pk.tr();
+//! let tr: [u8; 64] = pk.compute_tr();
 //!
 //! // Assume this was computed somewhere else, then
 //! // the party that computed it would have had to know pk

@@ -431,7 +431,7 @@
 //! // The public key is computed so that the signature can be verified by anyone; the private
 //! // key is the seed plus the public key hash `tr`, which binds the public key at signing time.
 //! let (pk, sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
-//! let tr: [u8; 64] = *pk.tr();
+//! let tr: [u8; 64] = pk.compute_tr();
 //!
 //! // Assume this was computed somewhere else, then
 //! // the party that computed it would have had to know pk

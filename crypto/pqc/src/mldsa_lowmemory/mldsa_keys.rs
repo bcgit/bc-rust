@@ -75,8 +75,20 @@ impl<P: MLDSAParams> Clone for MLDSAPublicKey<P> {
     }
 }
 
-/// General trait for all ML-DSA public keys types.
-pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
+/// The public key hash a public key holds, for this module's own use: a supertrait of
+/// [`MLDSAPublicKeyTrait`] that cannot be named outside the crate, which seals that trait.
+pub(in crate::mldsa_lowmemory) mod stored_tr {
+    /// See the module.
+    pub trait StoredTr {
+        /// The public key hash `tr` the key holds, computed when the key was made; all zero in
+        /// the all-zero key.
+        fn tr(&self) -> &[u8; 64];
+    }
+}
+pub(in crate::mldsa_lowmemory) use stored_tr::StoredTr;
+
+/// General trait for all ML-DSA public keys types. Sealed: its implementors are this module's.
+pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized + StoredTr {
     /// Compute the public key hash (tr) from the public key.
     ///
     /// This is exposed as a public API for a few reasons:
@@ -84,12 +96,8 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// 2. `tr` is the canonical fingerprint of an ML-DSA public key, so would be an appropriate value
     ///    to use, for example, to build a public key lookup or deny-listing table.
     ///
-    /// It hashes the encoding again; [`tr`](Self::tr) reads the one the key holds.
+    /// It hashes the key's encoding at each call.
     fn compute_tr(&self) -> [u8; 64];
-
-    /// The public key hash `tr` the key holds, computed when the key was decoded or its
-    /// private key was made; all zero in the all-zero key.
-    fn tr(&self) -> &[u8; 64];
 
     /// The message representative mu = H(tr || M') of `msg` under `ctx` (FIPS 204, Algorithm 7
     /// line 6): the public half of the external-mu interface, see
@@ -183,6 +191,12 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     }
 }
 
+impl<P: MLDSAParams> StoredTr for MLDSAPublicKey<P> {
+    fn tr(&self) -> &[u8; 64] {
+        &self.tr
+    }
+}
+
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     /// Refused for a key that was never filled, and so are its verifiers.
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
@@ -201,10 +215,6 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
         h.into_squeezer().do_output_out(&mut tr);
 
         tr
-    }
-
-    fn tr(&self) -> &[u8; 64] {
-        &self.tr
     }
 
     fn verify_mu<const SIG_LEN: usize>(

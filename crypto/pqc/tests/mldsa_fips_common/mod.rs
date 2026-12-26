@@ -282,19 +282,19 @@ pub fn assert_ungated_services_run(keys: &Keys) {
     assert!(!format!("{:?} {}", keys.sk, keys.sk).is_empty());
     assert_eq!(format!("{:?}", keys.pk.clone()), format!("{:?}", keys.pk));
     assert_eq!(format!("{}", keys.pk), format!("{:?}", keys.pk));
-    let _ = (Pk::zeroized(), Sk::zeroized(), keys.sk.tr(), keys.pk.tr());
+    let _ = (Pk::zeroized(), Sk::zeroized(), keys.sk.tr());
     let _ = (keys.sk.as_prehash::<H>(), keys.pk.as_prehash::<H>());
 }
 
-/// A public key decodes, to a key that is equal, holds the private key's `tr` and shows its
+/// A public key decodes, to a key that is equal, has the private key's `tr` and shows its
 /// identifier.
 pub fn assert_public_key_decodes(keys: &Keys) {
     let Keys { pk, sk, .. } = keys;
     let encoded: [u8; PK_LEN] = pk.encode();
     let decoded = Pk::from_bytes(&encoded).unwrap();
     assert!(decoded == *pk);
-    assert_eq!(decoded.tr(), sk.tr());
-    assert_eq!(pk.tr(), sk.tr());
+    assert_eq!(&decoded.compute_tr(), sk.tr());
+    assert_eq!(&pk.compute_tr(), sk.tr());
     assert_eq!(format!("{decoded:?}"), format!("{pk:?}"));
     let id = |shown: String| shown[shown.find('(').unwrap()..].to_string();
     assert_eq!(id(format!("{pk:?}")), id(format!("{sk:?}")));

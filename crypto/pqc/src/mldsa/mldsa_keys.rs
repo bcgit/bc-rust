@@ -191,8 +191,20 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     }
 }
 
-/// General trait for all ML-DSA public keys types.
-pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
+/// The public key hash a public key holds, for this module's own use: a supertrait of
+/// [`MLDSAPublicKeyTrait`] that cannot be named outside the crate, which seals that trait.
+pub(in crate::mldsa) mod stored_tr {
+    /// See the module.
+    pub trait StoredTr {
+        /// The public key hash `tr` the key holds, computed when the key was made; all zero in
+        /// the all-zero key.
+        fn tr(&self) -> &[u8; 64];
+    }
+}
+pub(in crate::mldsa) use stored_tr::StoredTr;
+
+/// General trait for all ML-DSA public keys types. Sealed: its implementors are this module's.
+pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized + StoredTr {
     /// Compute the public key hash (tr) from the public key.
     ///
     /// This is exposed as a public API for a few reasons:
@@ -200,12 +212,8 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// 2. `tr` is the canonical fingerprint of an ML-DSA public key, so would be an appropriate value
     ///    to use, for example, to build a public key lookup or deny-listing table.
     ///
-    /// It hashes the encoding again; [`tr`](Self::tr) reads the one the key holds.
+    /// It hashes the key's encoding at each call.
     fn compute_tr(&self) -> [u8; 64];
-
-    /// The public key hash `tr` the key holds, computed when the key was decoded, derived or
-    /// generated; all zero in the all-zero key.
-    fn tr(&self) -> &[u8; 64];
 
     /// The message representative mu = H(tr || M') of `msg` under `ctx` (FIPS 204, Algorithm 7
     /// line 6): the public half of the external-mu interface, see
@@ -250,16 +258,18 @@ pub(in crate::mldsa) trait MLDSAPublicKeyInternalTrait<P: MLDSAParams> {
     fn t1(&self) -> &P::VecK;
 }
 
+impl<P: MLDSAParams> StoredTr for MLDSAPublicKey<P> {
+    fn tr(&self) -> &[u8; 64] {
+        &self.tr
+    }
+}
+
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     fn compute_tr(&self) -> [u8; 64] {
         let mut tr = [0u8; 64];
         H::xof_out(self.encode_buf().as_ref(), &mut tr);
 
         tr
-    }
-
-    fn tr(&self) -> &[u8; 64] {
-        &self.tr
     }
 
     /// Refused for a key that was never filled, as its verifiers are.
@@ -434,13 +444,15 @@ impl<'k, P: MLDSAParams> From<&'k MLDSAPublicKey<P>> for MLDSAPublicKeyExpanded<
     }
 }
 
+impl<P: MLDSAParams> StoredTr for MLDSAPublicKeyExpanded<'_, P> {
+    fn tr(&self) -> &[u8; 64] {
+        self.pk.tr()
+    }
+}
+
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKeyExpanded<'_, P> {
     fn compute_tr(&self) -> [u8; 64] {
         self.pk.compute_tr()
-    }
-
-    fn tr(&self) -> &[u8; 64] {
-        self.pk.tr()
     }
 
     /// Refused for a key that was never filled, as its verifiers are.

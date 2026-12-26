@@ -132,7 +132,7 @@ pub trait MLKEMPublicKeyTrait<P: MLKEMParams>: Sized {
     /// Output: 𝐭̂ ∈ (ℤ𝑞^256)^𝑘, 𝜌 ∈ 𝔹^32, or an error if a coefficient is not in \[0, 𝑞 − 1].
     ///
     /// # Errors
-    /// With the `fips` feature, [`KEMError::SelfTestNotPassed`] in the FIPS 140-3 error state,
+    /// With the `fips` feature, `KEMError::SelfTestNotPassed` in the FIPS 140-3 error state,
     /// the hash being a service of the module.
     fn pk_decode<const PK_LEN: usize>(pk: &[u8; PK_LEN]) -> Result<Self, KEMError>
     where

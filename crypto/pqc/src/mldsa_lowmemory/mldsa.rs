@@ -12,7 +12,9 @@ use crate::mldsa_lowmemory::low_memory_helpers::{
     compute_z_component, s_unpack_out,
 };
 use crate::mldsa_lowmemory::mldsa_keys::{MLDSAPrivateKeyInternalTrait, MLDSAPrivateKeyTrait};
-use crate::mldsa_lowmemory::mldsa_keys::{MLDSAPublicKeyInternalTrait, MLDSAPublicKeyTrait};
+use crate::mldsa_lowmemory::mldsa_keys::{
+    MLDSAPublicKeyInternalTrait, MLDSAPublicKeyTrait, StoredTr,
+};
 use crate::mldsa_lowmemory::params::{
     FullPrivateKeyLen, MLDSA44Params, MLDSA65Params, MLDSA87Params, MLDSAParams, MLDSAParamsBase,
     SignatureLen,
