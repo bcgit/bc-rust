@@ -206,19 +206,26 @@ fn what_is_not_a_message_is_refused() {
     let CMSError::ASN1(error) = error else { panic!("{error:?}") };
     assert!(matches!(error.kind(), ErrorKind::InsufficientSize { .. }));
 
-    // A segment that is not an OCTET STRING.
+    // A segment that is not an OCTET STRING. The content's [0] is found from the end, where
+    // the lengths are fixed: before it lie the wrapped key and the IV, in which any two octets
+    // may turn up. After it, three segments of 32 octets and one of 16, each with a header of
+    // two, and the ten octets that end the five indefinite lengths.
     let mut bad = message.clone();
-    let position = bad.windows(2).position(|w| w == [0xa0, 0x80]).unwrap();
-    let position =
-        position + 2 + bad[position + 2..].windows(2).position(|w| w == [0xa0, 0x80]).unwrap();
-    assert_eq!(bad[position + 2], 0x04);
+    let position = bad.len() - 10 - 18 - 3 * 34 - 2;
+    assert_eq!(bad[position..position + 3], [0xa0, 0x80, 0x04]);
     bad[position + 2] = 0x0c;
     assert!(read(&bad, 4096).is_err());
 
-    // A changed ciphertext is the cipher's to refuse, at the padding.
+    // A changed ciphertext is the cipher's to refuse, at the padding. The content's 100 octets
+    // end in a block of 4 with 12 octets of padding, each 0x0c, the last segment; a bit changed
+    // in the last octet of the block before it is, in CBC, that bit changed in the last octet
+    // of the padding, 0x0d, which the eleven before it do not match whatever the key. (A change
+    // to the last block itself leaves 16 octets that no one chose, which are sometimes padding.)
     let mut changed = message.clone();
-    let last = changed.len() - 11;
-    changed[last] ^= 1;
+    let segment = changed.len() - 10 - 18;
+    assert_eq!(changed[segment..segment + 2], [0x04, 0x10]);
+    assert_eq!(changed[segment + 18..], [0u8; 10]);
+    changed[segment - 1] ^= 1;
     assert!(read(&changed, 4096).is_err());
 
     // The writer's buffers.
