@@ -147,8 +147,8 @@ fn sign_m_prime<A: CompositeMLDSA>(
 /// components checked. Step 2's "If Error during deserialization, output "Invalid signature""
 /// is [`SignatureError::LengthError`] for a length no signature of the algorithm has (longer
 /// than the longest, or for an RSA or EdDSA pairing, whose signatures have one length, any
-/// other), as `core`'s verifying roles have it; every other failure, a signature too short to
-/// split included, is "Invalid signature".
+/// other), as `core`'s verifying roles have it; every other failure of the signature, one too
+/// short to split included, is "Invalid signature".
 fn verify_m_prime<A: CompositeMLDSA>(
     pk: &CompositeMLDSAPublicKey<A>,
     m_prime: &[u8],
@@ -168,9 +168,24 @@ fn verify_m_prime<A: CompositeMLDSA>(
     // component fails to verify. This is okay since there are no timing attacks to consider as
     // no private keys are involved".
     <A::MLDSA as MLDSAComponent>::verify(&pk.mldsa, m_prime, A::LABEL, mldsa_sig)
-        .map_err(|_| SignatureError::SignatureVerificationFailed)?;
+        .map_err(invalid_signature)?;
     <A::Traditional as TradComponent>::verify(&pk.trad, m_prime, trad_sig)
-        .map_err(|_| SignatureError::SignatureVerificationFailed)
+        .map_err(invalid_signature)
+}
+
+/// A component verifier's error as the composite's: what it says of the signature it was given
+/// is "Invalid signature", and anything else is reported as itself. A refusal of the FIPS 140-3
+/// module is the one such case, `SelfTestNotPassed`, a variant `bouncycastle-core` has only
+/// with its `fips` feature and this crate, which has none, cannot name.
+fn invalid_signature(error: SignatureError) -> SignatureError {
+    match error {
+        SignatureError::SignatureVerificationFailed
+        | SignatureError::LengthError(_)
+        | SignatureError::DecodingError(_)
+        | SignatureError::EncodingError(_)
+        | SignatureError::GenericError(_) => SignatureError::SignatureVerificationFailed,
+        other => other,
+    }
 }
 
 /// A Composite ML-DSA signature in progress: RFC 10073 Section 3.2, PH( M ) computed as the

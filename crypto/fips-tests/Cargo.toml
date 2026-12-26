@@ -17,8 +17,9 @@ workspace = true
 [dev-dependencies]
 bouncycastle-fips = { path = "../fips" }
 bouncycastle-fips-build = { path = "../fips-build" }
-# tests/hybrid_public_key_debug_tests.rs and mldsa_composite_public_key_debug_tests.rs:
-# bouncycastle-hybrid has no `fips` feature of its own, so
+# The hybrid and Composite ML-DSA tests: bouncycastle-hybrid has no `fips` feature of its own, so
 # its keys are put in the error state here, where bouncycastle-fips turns the features on.
 bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-hybrid = { workspace = true, features = ["std"] }
+# tests/hybrid_private_key_debug_tests.rs generates its key from a DRBG the operating system seeds.
+bouncycastle-rng = { workspace = true, features = ["std"] }

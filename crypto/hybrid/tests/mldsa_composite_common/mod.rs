@@ -12,10 +12,11 @@ use bouncycastle_core::signature_key::{
     OneShotVerifyingKey, VariableLengthOneShotSigningKey, VariableLengthSigningKey, VerifyingKey,
 };
 use bouncycastle_core::traits::{
-    AlgorithmInfo, KeyPairGenerator, PrivateKey, PublicKey, RNG, SignatureVerifier,
-    VariableLengthSignatureSigner,
+    AlgorithmInfo, Hash, KeyPairGenerator, PrivateKey, PublicKey, RNG, SignatureVerifier,
+    VariableLengthSignatureSigner, XOF, XOFSqueezer,
 };
 use bouncycastle_core_test_framework::FailingRNG;
+use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_hybrid::mldsa_composite::{
     CompositeMLDSA, CompositeMLDSAPreHasher, CompositeMLDSAPrivateKey, CompositeMLDSAPublicKey,
     CompositeMaxSignatureLen, CompositePrivateKeyLen, CompositePublicKeyLen, MAX_CTX_LEN,
@@ -451,13 +452,44 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The identifier a private key shows, from its public key `pk`: the XOR of the ML-DSA key's,
+/// which is the running XOR of tr = H(pk, 64) (FIPS 204 Algorithm 6, line 9) folded to 20 bytes,
+/// and the traditional key's, the fold of its public key's encoding, for RSA of the modulus,
+/// which is the front of `n || e`.
+pub fn private_key_id<A, const PK_LEN: usize>(pk: &CompositeMLDSAPublicKey<A>) -> [u8; 20]
+where
+    A: CompositePublicKeyLen<PK_LEN>,
+{
+    let encoding = pk.encode();
+    let (mldsa, trad) = encoding.split_at(A::MLDSA_PK_LEN);
+    let mut tr = [0u8; 64];
+    let mut h = SHAKE256::new();
+    Hash::do_update(&mut h, mldsa);
+    h.into_squeezer().do_output_out(&mut tr);
+    let mut id = [0u8; 20];
+    let mut running = 0u8;
+    for (i, byte) in tr.iter().enumerate() {
+        running ^= byte;
+        id[i % 20] ^= running;
+    }
+    let modulus_len = ["RSA2048", "RSA3072", "RSA4096"]
+        .iter()
+        .zip([256, 384, 512])
+        .find_map(|(size, len)| A::ALG_NAME.contains(size).then_some(len));
+    let trad = &trad[..modulus_len.unwrap_or(trad.len())];
+    for (byte, trad) in id.iter_mut().zip(public_key_id(trad)) {
+        *byte ^= trad;
+    }
+    id
+}
+
 fn debug<A, const PK_LEN: usize>(pk: &CompositeMLDSAPublicKey<A>, sk: &CompositeMLDSAPrivateKey<A>)
 where
     A: CompositePublicKeyLen<PK_LEN>,
 {
     let name = A::ALG_NAME;
-    // The style guide's form: the type with its algorithm, then the XOR fold of the public key.
-    let id = hex(&public_key_id(&pk.encode()));
+    // The style guide's form: the type with its algorithm, then the identifier.
+    let id = hex(&private_key_id(pk));
     assert_eq!(format!("{sk:?}"), format!("CompositeMLDSAPrivateKey<{name}>({id})"));
     assert_eq!(
         format!("{:?}", CompositeMLDSAPrivateKey::<A>::zeroized()),

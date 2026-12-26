@@ -39,6 +39,7 @@
 extern crate alloc;
 
 pub mod hpke;
+mod key_id;
 pub mod mldsa_composite;
 pub mod prelude;
 pub mod x25519mlkem768;

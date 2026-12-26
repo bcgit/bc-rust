@@ -1,17 +1,35 @@
 //! The Composite ML-DSA key types; the docs are on [`CompositeMLDSAPrivateKey`].
 
+use crate::key_id::fmt_private_key;
 use crate::mldsa_composite::engine::{MLDSAComponent, TradComponent};
 use crate::mldsa_composite::{CompositeMLDSA, CompositePrivateKeyLen, CompositePublicKeyLen};
 use bouncycastle_core::errors::{KeyDecodingError, SignatureError};
-use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle_pqc::mldsa::MLDSA_SEED_LEN;
 use core::fmt;
 
-/// The longest public key of the 18 algorithms, MLDSA87-RSA4096-PSS-SHA512's, for the buffer
-/// `Debug` encodes one in, where no const generic names the algorithm's own length.
-pub(in crate::mldsa_composite) const MAX_PK_LEN: usize = 3112;
+/// What decoding a private key reports when the ML-DSA key was not expanded and the seed is not
+/// at fault: a [`KeyDecodingError`] carries a message only.
+const NOT_OPERATIONAL: &str = "the ML-DSA key was not expanded from its seed: ML-DSA's FIPS \
+     140-3 self-test has not passed, or the module is not operational";
+
+/// A failure to expand the ML-DSA seed as a decoding error: the seed's fault where the error
+/// says so, and otherwise the module's. A refusal of the FIPS 140-3 module is the one such case,
+/// `SelfTestNotPassed`, a variant `bouncycastle-core` has only with its `fips` feature and this
+/// crate, which has none, cannot name.
+fn seed_error(error: SignatureError) -> KeyDecodingError {
+    match error {
+        SignatureError::KeyMaterialError(_)
+        | SignatureError::KeyGenError(_)
+        | SignatureError::LengthError(_)
+        | SignatureError::DecodingError(_)
+        | SignatureError::GenericError(_) => {
+            KeyDecodingError("the ML-DSA seed is not a usable seed")
+        }
+        _ => KeyDecodingError(NOT_OPERATIONAL),
+    }
+}
 
 /// A Composite ML-DSA public key of the algorithm `A`: the ML-DSA public key and the traditional
 /// one, used together and only together (RFC 10073 Section 5.3: "Component keys of a composite
@@ -121,8 +139,9 @@ impl<A: CompositeMLDSA> fmt::Display for CompositeMLDSAPublicKey<A> {
 /// signing does not expand it again. A key that was never filled encodes as zeros, which no key
 /// decodes from: an all-zero seed is refused.
 ///
-/// `Debug` shows the type, the algorithm and an XOR fold of the public key's encoding
-/// ([`fmt_private_key`]), computing the public key to do so.
+/// `Debug` shows the type, the algorithm and the XOR of the identifiers the two component
+/// private keys show: ML-DSA's, folded from its public-key hash `tr`, and the traditional key's,
+/// folded from its public key (for RSA the modulus). It passes no gate of the `fips` feature.
 pub struct CompositeMLDSAPrivateKey<A: CompositeMLDSA> {
     pub(in crate::mldsa_composite) mldsa: <A::MLDSA as MLDSAComponent>::PrivateKey,
     pub(in crate::mldsa_composite) trad: <A::Traditional as TradComponent>::PrivateKey,
@@ -162,7 +181,8 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
     ///
     /// # Errors
     /// [`KeyDecodingError`] if `bytes` is not `A::SK_LEN` bytes, if the seed is all zero, or if
-    /// the traditional key does not decode.
+    /// the traditional key does not decode; and, with the `fips` feature of the component
+    /// crates, if the FIPS 140-3 module refuses, which the message says.
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
         let result = Self::decode_into(bytes, sk);
@@ -184,8 +204,7 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
         // ML-DSA.KeyGen_internal, as `from_seed_out` does.
         let seed = KeyMaterial256::from_bytes_as_type(seed, KeyType::Seed)
             .map_err(|_| KeyDecodingError("the ML-DSA seed is not a usable seed"))?;
-        <A::MLDSA as MLDSAComponent>::from_seed_out(&seed, &mut sk.mldsa)
-            .map_err(|_| KeyDecodingError("the ML-DSA seed is not a usable seed"))?;
+        <A::MLDSA as MLDSAComponent>::from_seed_out(&seed, &mut sk.mldsa).map_err(seed_error)?;
         <A::Traditional as TradComponent>::decode_private_key_out(trad, &mut sk.trad)
     }
 
@@ -273,7 +292,7 @@ impl<A: CompositeMLDSA> PartialEq for CompositeMLDSAPrivateKey<A> {
 
 impl<A: CompositeMLDSA> Eq for CompositeMLDSAPrivateKey<A> {}
 
-/// The key's type and algorithm for [`fmt_private_key`].
+/// The key's type and algorithm, as its `Debug` shows them.
 struct DebugName<A>(core::marker::PhantomData<A>);
 
 impl<A: CompositeMLDSA> fmt::Display for DebugName<A> {
@@ -284,15 +303,7 @@ impl<A: CompositeMLDSA> fmt::Display for DebugName<A> {
 
 impl<A: CompositeMLDSA> fmt::Debug for CompositeMLDSAPrivateKey<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const { assert!(A::PK_LEN <= MAX_PK_LEN) };
         let key_type = DebugName::<A>(core::marker::PhantomData);
-        let mut buffer = [0u8; MAX_PK_LEN];
-        match (self.pub_key(), buffer.get_mut(..A::PK_LEN)) {
-            (Ok(public), Some(pk)) => {
-                public.write_encoding(pk);
-                fmt_private_key(f, key_type, Some(pk))
-            }
-            _ => fmt_private_key(f, key_type, None),
-        }
+        fmt_private_key(f, key_type, &self.mldsa, &self.trad)
     }
 }

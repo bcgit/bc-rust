@@ -6,10 +6,12 @@ use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyMaterialError, RN
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
+use bouncycastle_core::key_id::public_key_id;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{Algorithm, KeyPairGenerator, PublicKey, RNG};
+use bouncycastle_core::traits::{Algorithm, Hash, KeyPairGenerator, PublicKey, RNG};
 use bouncycastle_core_test_framework::kem::TestFrameworkKEM;
+use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_hybrid::x25519mlkem768::{
     CT_LEN, PK_LEN, RNG_STRENGTH, SS_LEN, X25519MLKEM768, X25519MLKEM768PrivateKey,
@@ -269,13 +271,28 @@ fn an_rng_failure_in_the_x25519_half_is_the_rngs() {
 /// The type and 40 hexadecimal characters that identify the public key, and nothing else.
 #[test]
 fn a_private_key_shows_its_type_and_an_identifier() {
-    let (_, sk) = keygen().unwrap();
+    let (pk, sk) = keygen().unwrap();
     let (_, other) = keygen().unwrap();
     let shown = format!("{sk:?}");
     let id = shown.strip_prefix("X25519MLKEM768PrivateKey(").and_then(|s| s.strip_suffix(')'));
     let id = id.unwrap_or_else(|| panic!("{shown}"));
     assert_eq!(id.len(), 40);
     assert!(id.bytes().all(|c| c.is_ascii_hexdigit()));
+    // The XOR of the two component keys' identifiers: ML-KEM's, the running XOR of H(ek) (FIPS
+    // 203 Algorithm 16) folded to 20 bytes, and X25519's, the fold of its public key.
+    let encoding = pk.encode();
+    let (ek, x25519) = encoding.split_at(MLKEM768_PK_LEN);
+    let mut expected = public_key_id(x25519);
+    let mut h = SHA3_256::new();
+    h.do_update(ek);
+    let mut ek_hash = [0u8; 32];
+    h.do_final_out(&mut ek_hash);
+    let mut running = 0u8;
+    for (i, byte) in ek_hash.iter().enumerate() {
+        running ^= byte;
+        expected[i % 20] ^= running;
+    }
+    assert_eq!(id, expected.iter().map(|b| format!("{b:02x}")).collect::<String>());
     assert_eq!(format!("{:?}", sk.clone()), shown);
     assert_ne!(format!("{other:?}"), shown);
     assert!(

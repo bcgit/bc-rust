@@ -73,12 +73,12 @@
 
 use core::fmt::{self, Debug, Display, Formatter};
 
+use crate::key_id::fmt_private_key;
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyDecodingError};
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
-use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
@@ -238,20 +238,12 @@ impl Clone for X25519MLKEM768PrivateKey {
     }
 }
 
-/// The type and an identifier of the public key, and nothing of the private key.
+/// The type and an identifier of the public key, and nothing of the private key: the XOR of the
+/// identifiers the ML-KEM-768 and X25519 private keys show. It passes no gate of the `fips`
+/// feature.
 impl Debug for X25519MLKEM768PrivateKey {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let mut public = [0u8; 32 + x25519::PK_LEN];
-        let filled = match (self.mlkem.pk(), self.x25519.pub_key()) {
-            (Ok(_), Ok(x25519)) => {
-                let (hash, point) = public.split_at_mut(32);
-                hash.copy_from_slice(self.mlkem.pk_hash());
-                point.copy_from_slice(x25519.as_ref());
-                true
-            }
-            _ => false,
-        };
-        fmt_private_key(f, "X25519MLKEM768PrivateKey", filled.then_some(&public[..]))
+        fmt_private_key(f, "X25519MLKEM768PrivateKey", &self.mlkem, &self.x25519)
     }
 }
 

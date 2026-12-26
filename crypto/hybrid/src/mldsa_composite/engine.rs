@@ -42,7 +42,7 @@ pub trait MLDSAComponent: 'static {
     /// The parameter set's public key.
     type PublicKey: Clone + PartialEq + Eq + Debug;
     /// The parameter set's private key, which holds the seed it was expanded from.
-    type PrivateKey: Clone + PartialEq + Eq;
+    type PrivateKey: Clone + PartialEq + Eq + Debug;
     /// A signature in progress, its randomizer drawn.
     type Signer<'k>;
 
@@ -107,7 +107,7 @@ pub trait TradComponent: 'static {
     /// The traditional public key.
     type PublicKey: Clone + PartialEq + Eq + Debug;
     /// The traditional private key.
-    type PrivateKey: Clone + PartialEq + Eq;
+    type PrivateKey: Clone + PartialEq + Eq + Debug;
     /// A signature in progress, whatever randomness the algorithm needs drawn.
     type Signer<'k>;
 
