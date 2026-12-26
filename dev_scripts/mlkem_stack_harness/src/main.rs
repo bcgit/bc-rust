@@ -668,7 +668,7 @@ fn not_seen(label: &str) -> Option<&'static str> {
         | "ML-KEM-1024 low encode (by value)"
             if MARGIN_WORDS == 0 =>
         {
-            Some("built without the margin its wipe is 128 bytes, and the stack is kept from 256")
+            Some("without the margin its wipe is 256 bytes, which may be zeroed without `memset`")
         }
         _ => None,
     }
@@ -1381,6 +1381,9 @@ fn main() {
         differ,
         "not found, so an operation that leaves the same stack proves nothing",
     );
+    for (what, held) in public::controls() {
+        scan.control(&format!("control, the comparison's rule, {what}"), held, "it did not");
+    }
     #[cfg(feature = "fips")]
     pct_controls(&mut scan);
 

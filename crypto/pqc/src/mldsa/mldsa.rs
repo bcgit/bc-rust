@@ -547,7 +547,7 @@ impl<P: MLDSAParams> MLDSATrait<P> for MLDSA<P> {
         sk.check_filled()?;
         // This is maybe a computationally heavy way to compare them, but it works
         let derived_pk = sk.derive_pk();
-        if bouncycastle_utils::ct::ct_eq_bytes(&derived_pk.compute_tr(), &pk.compute_tr()) {
+        if bouncycastle_utils::ct::ct_eq_bytes(derived_pk.tr(), pk.tr()) {
             Ok(())
         } else {
             Err(SignatureError::ConsistencyCheckFailed)

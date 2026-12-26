@@ -15,14 +15,14 @@ mod mlkem_lowmemory_fips_common;
 use bouncycastle_core::fips::{SelfTestError, SelfTestStatus, SelfTestedAlgorithm, error_state};
 use bouncycastle_pqc::mlkem_lowmemory::{self_test, self_test_status};
 use mlkem_lowmemory_fips_common::{
-    assert_every_service_refused, assert_private_key_encoding_refused, keys_made_without_a_gate,
+    assert_every_service_refused, assert_private_key_encoding_refused, keys_made_without_mlkem,
 };
 
 #[test]
 fn the_first_use_of_mlkem_fails_the_self_test_and_stops_the_module() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(error_state(), None);
-    let keys = keys_made_without_a_gate();
+    let keys = keys_made_without_mlkem();
 
     // The first service asked for runs the self-test, whose encapsulation's shared secret
     // differs from the (corrupted) known answer; every later one is refused without running it

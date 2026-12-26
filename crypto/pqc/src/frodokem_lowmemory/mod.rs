@@ -69,14 +69,15 @@
 //! # Memory Usage
 //!
 //! Key sizes in bytes; figures in brackets are [`pqc::frodokem`](crate::frodokem)'s. The public
-//! key and the ciphertext are the same in both modules.
+//! key and the ciphertext are the same in both modules; a public key in memory is its encoding
+//! and 𝑝𝑘ℎ, the hash of it.
 //!
 //! | Parameter set | PK on disk | PK in memory | SK on disk | SK in memory |
 //! |---------------|-----------:|-------------:|-----------:|-------------:|
-//! | FrodoKEM-976   | 15,632 | 15,632 | 88 (31,296) | 128 (31,296) |
-//! | FrodoKEM-1344  | 21,520 | 21,520 | 112 (43,088) | 160 (43,088) |
-//! | eFrodoKEM-976  | 15,632 | 15,632 | 64 (31,296) | 104 (31,296) |
-//! | eFrodoKEM-1344 | 21,520 | 21,520 | 80 (43,088) | 128 (43,088) |
+//! | FrodoKEM-976   | 15,632 | 15,656 | 88 (31,296) | 128 (31,296) |
+//! | FrodoKEM-1344  | 21,520 | 21,552 | 112 (43,088) | 160 (43,088) |
+//! | eFrodoKEM-976  | 15,632 | 15,656 | 64 (31,296) | 104 (31,296) |
+//! | eFrodoKEM-1344 | 21,520 | 21,552 | 80 (43,088) | 128 (43,088) |
 //!
 //! Nothing in this module allocates. Decapsulation holds one 𝑛̅ × 𝑛 accumulator of 16-bit
 //! coefficients (15,616 bytes for 976, 21,504 for 1344), S′ as 8-bit samples (7,808 and 10,752)
@@ -97,8 +98,8 @@
 //! | [`encode_full_sk_out`](FrodoKEMSeedPrivateKey::encode_full_sk_out) | 18,040 | 23,192 |
 //! | Encapsulation | 20,152 (39,768) | 26,056 (52,296) |
 //! | Decapsulation | 37,624 (39,672) | 50,136 (52,184) |
-//! | [`pk`](FrodoKEMSeedPrivateKey::pk), by value | 53,208 | 71,608 |
-//! | [`KeyPairGenerator::generate`](bouncycastle_core::traits::KeyPairGenerator::generate), by value | 55,400 (172,664) | 74,584 (234,520) |
+//! | [`pk`](FrodoKEMSeedPrivateKey::pk), by value | 54,488 | 72,888 |
+//! | [`KeyPairGenerator::generate`](bouncycastle_core::traits::KeyPairGenerator::generate), by value | 55,400 (173,688) | 74,584 (235,544) |
 //! | [`keygen_from_seed_and_encoded`](FrodoKEMTrait::keygen_from_seed_and_encoded), by value | 94,328 (172,536) | 128,216 (234,376) |
 //!
 //! Key generation into a key the caller holds, and decoding, which is a key generation, take more
@@ -133,7 +134,8 @@
 //! A private key made by [`FrodoKEMSeedPrivateKey::zeroized`] and not yet filled holds the
 //! all-zero seed: its public key and decapsulation are refused, but its encoding is not. A public
 //! key has no such check: every string of the encoding's length is one, so
-//! [`FrodoKEMPublicKey::zeroized`], or `PK_LEN` zero bytes decoded, encapsulates. The one
+//! [`FrodoKEMPublicKey::zeroized`], or `PK_LEN` zero bytes decoded, encapsulates, the two
+//! alike, though the first holds no hash of itself and shows `no key`. The one
 //! [hazmat](bouncycastle_core::hazmat) item is [`hazmat::EncapsWithRandomness`], which takes
 //! 𝑢 ‖ 𝑠𝑎𝑙𝑡 from the caller. A seed given to `from_seed` must be as random as an RNG's draw.
 //!

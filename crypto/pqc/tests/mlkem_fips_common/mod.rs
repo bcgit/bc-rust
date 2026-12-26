@@ -64,7 +64,8 @@ pub fn panic_message<R>(f: impl FnOnce() -> R) -> String {
 
 /// The keys the services are asked for with.
 pub struct Keys {
-    pub pk: MLKEM512PublicKey,
+    /// `None` where none could be decoded: see [`keys_made_without_a_gate`].
+    pub pk: Option<MLKEM512PublicKey>,
     pub sk: MLKEM512PrivateKey,
     /// The FIPS 203 encoding of `sk`.
     pub encoded: [u8; MLKEM512_SK_LEN],
@@ -72,36 +73,51 @@ pub struct Keys {
     pub ct: Ct,
 }
 
+impl Keys {
+    /// The public key, of keys that have one.
+    pub fn pk(&self) -> &MLKEM512PublicKey {
+        self.pk.as_ref().expect("these keys have a public key")
+    }
+}
+
 /// A key pair of [`seed`], its encoding and a ciphertext to it: made through the gates, so only
 /// while the module admits them.
 pub fn keys() -> Keys {
     let (pk, sk) = MLKEM512PrivateKey::from_seed(&seed()).unwrap();
     let (ct, _) = pk.encaps(&mut rng(), ()).unwrap();
-    Keys { pk, encoded: sk.encode(), sk, ct }
+    Keys { pk: Some(pk), encoded: sk.encode(), sk, ct }
 }
 
 /// Keys that took no gate to make: a private key that was never filled, which every service
-/// refuses at the gate before it looks at the key, and the public key the all-zero encoding
-/// decodes to.
+/// refuses at the gate before it looks at the key. There is no public key among them: decoding
+/// one hashes it, which asks the module-wide gate and runs the SHA-3 self-test.
 pub fn keys_made_without_a_gate() -> Keys {
     Keys {
-        pk: MLKEM512PublicKey::from_bytes(&[0u8; MLKEM512_PK_LEN]).unwrap(),
+        pk: None,
         sk: MLKEM512PrivateKey::zeroized(),
         encoded: [0u8; MLKEM512_SK_LEN],
         ct: [0u8; CT_LEN],
     }
 }
 
+/// [`keys_made_without_a_gate`] with the public key the all-zero encoding decodes to, which
+/// takes the SHA-3 self-test and not ML-KEM's: to be made while the module admits it.
+pub fn keys_made_without_mlkem() -> Keys {
+    let pk = MLKEM512PublicKey::from_bytes(&[0u8; MLKEM512_PK_LEN]).unwrap();
+    Keys { pk: Some(pk), ..keys_made_without_a_gate() }
+}
+
 /// Every service of the module that returns a `KEMError`, asked for once with `keys`, with its
-/// name.
+/// name; those that take a public key only of keys that have one.
 pub fn services(keys: &Keys) -> Vec<(&'static str, Result<(), KEMError>)> {
     let Keys { pk, sk, encoded, ct } = keys;
+    let pk = pk.as_ref();
     let hkdf = HKDFDescription::<SHA256>::new();
     let kdf = || KDFParams::new(&hkdf, b"info", KeyLen::<32>);
     let mut generated = MLKEM512PrivateKey::zeroized();
     let mut ct_out = [0u8; CT_LEN];
     let mut ss = KeyMaterial::<32>::new();
-    vec![
+    let mut services = vec![
         ("generate", MLKEM512PrivateKey::generate(&mut rng()).map(|_| ())),
         ("generate, ML-KEM-768", MLKEM768PrivateKey::generate(&mut rng()).map(|_| ())),
         ("generate_out", MLKEM512PrivateKey::generate_out(&mut rng(), &mut generated)),
@@ -111,21 +127,9 @@ pub fn services(keys: &Keys) -> Vec<(&'static str, Result<(), KEMError>)> {
             "keygen_from_seed_and_encoded",
             MLKEM512::keygen_from_seed_and_encoded(&seed(), encoded).map(|_| ()),
         ),
-        ("keypair_consistency_check", MLKEM512::keypair_consistency_check(pk, sk)),
         ("decaps_from_seed", MLKEM512::decaps_from_seed(&seed(), ct).map(|_| ())),
         ("sk_decode", MLKEM512PrivateKey::sk_decode(encoded).map(|_| ())),
         ("expanded sk_decode", MLKEM512PrivateKeyExpanded::sk_decode(encoded).map(|_| ())),
-        (
-            "expanded pk_decode",
-            MLKEM512PublicKeyExpanded::pk_decode(&PublicKey::encode(pk)).map(|_| ()),
-        ),
-        ("create_encapsulator", pk.create_encapsulator(()).map(|_| ())),
-        ("encaps", EncapsulatingKey::<(), CT_LEN, 32>::encaps(pk, &mut rng(), ()).map(|_| ())),
-        ("encaps_out", pk.encaps_out(&mut rng(), (), &mut ct_out, &mut ss).map(|_| ())),
-        ("encaps_with_randomness", pk.encaps_with_randomness(&m()).map(|_: (Ct, _)| ())),
-        ("KDF create_encapsulator", pk.create_encapsulator(kdf()).map(|_| ())),
-        ("KDF encaps", pk.encaps(&mut rng(), kdf()).map(|_: (Ct, _)| ())),
-        ("KDF encaps_out", pk.encaps_out(&mut rng(), kdf(), &mut ct_out, &mut ss).map(|_| ())),
         (
             "create_decapsulator",
             DecapsulatingKey::<(), CT_LEN, 32>::create_decapsulator(sk, ()).map(|_| ()),
@@ -138,7 +142,24 @@ pub fn services(keys: &Keys) -> Vec<(&'static str, Result<(), KEMError>)> {
         ),
         ("KDF decaps", sk.decaps(ct, kdf()).map(|_: KeyMaterial<32>| ())),
         ("KDF decaps_out", sk.decaps_out(ct, kdf(), &mut ss).map(|_| ())),
-    ]
+    ];
+    if let Some(pk) = pk {
+        services.extend([
+            (
+                "expanded pk_decode",
+                MLKEM512PublicKeyExpanded::pk_decode(&PublicKey::encode(pk)).map(|_| ()),
+            ),
+            ("keypair_consistency_check", MLKEM512::keypair_consistency_check(pk, sk)),
+            ("create_encapsulator", pk.create_encapsulator(()).map(|_| ())),
+            ("encaps", EncapsulatingKey::<(), CT_LEN, 32>::encaps(pk, &mut rng(), ()).map(|_| ())),
+            ("encaps_out", pk.encaps_out(&mut rng(), (), &mut ct_out, &mut ss).map(|_| ())),
+            ("encaps_with_randomness", pk.encaps_with_randomness(&m()).map(|_: (Ct, _)| ())),
+            ("KDF create_encapsulator", pk.create_encapsulator(kdf()).map(|_| ())),
+            ("KDF encaps", pk.encaps(&mut rng(), kdf()).map(|_: (Ct, _)| ())),
+            ("KDF encaps_out", pk.encaps_out(&mut rng(), kdf(), &mut ct_out, &mut ss).map(|_| ())),
+        ]);
+    }
+    services
 }
 
 /// Every service is refused with `status`: those that return a `KEMError`, the decoders that
@@ -159,26 +180,38 @@ pub fn assert_every_service_refused(keys: &Keys, status: SelfTestStatus) {
     assert_eq!(MLKEM512PrivateKey::generate(&mut weak).map(|_| ()), refused);
     assert_eq!(MLKEM512PrivateKey::generate_out(&mut weak, &mut generated), refused);
     let (mut ct, mut ss) = ([0xA5u8; CT_LEN], KeyMaterial::<32>::new());
-    assert!(keys.pk.encaps_out(&mut rng(), (), &mut ct, &mut ss).is_err());
-    assert_eq!(ct, [0u8; CT_LEN]);
+    if let Some(pk) = &keys.pk {
+        assert!(pk.encaps_out(&mut rng(), (), &mut ct, &mut ss).is_err());
+        assert_eq!(ct, [0u8; CT_LEN]);
+    }
+    // A public key is not decoded: its hash is not taken.
+    let encoded_pk = keys.pk.as_ref().map_or([0u8; MLKEM512_PK_LEN], PublicKey::encode);
+    let e = MLKEM512PublicKey::from_bytes(&encoded_pk).err().unwrap();
+    assert!(e.0.starts_with(REFUSED), "{e:?}");
+    assert_eq!(
+        MLKEM512PublicKey::pk_decode(&encoded_pk).map(|_| ()),
+        Err(KEMError::SelfTestNotPassed(status))
+    );
 
     let not_operational = |message: &str| message.starts_with(REFUSED);
     let e = MLKEM512PrivateKey::from_bytes(&keys.encoded).err().unwrap();
     assert!(not_operational(e.0), "{e:?}");
     let e = MLKEM512PrivateKeyExpanded::from_bytes(&keys.encoded).err().unwrap();
     assert!(not_operational(e.0), "{e:?}");
-    let e = MLKEM512PublicKeyExpanded::from_bytes(&PublicKey::encode(&keys.pk)).err().unwrap();
+    let e = MLKEM512PublicKeyExpanded::from_bytes(&encoded_pk).err().unwrap();
     assert!(not_operational(e.0), "{e:?}");
 
-    let message = panic_message(|| MLKEM512PublicKeyExpanded::from(&keys.pk));
-    assert!(message.starts_with(REFUSED), "{message}");
+    if let Some(pk) = &keys.pk {
+        let message = panic_message(|| MLKEM512PublicKeyExpanded::from(pk));
+        assert!(message.starts_with(REFUSED), "{message}");
+    }
     let message = panic_message(|| MLKEM512PrivateKeyExpanded::from(&keys.sk));
     assert!(message.starts_with(REFUSED), "{message}");
 }
 
 /// The expanded forms of `keys`, made while the module admits them.
 pub fn expanded(keys: &Keys) -> (MLKEM512PublicKeyExpanded, MLKEM512PrivateKeyExpanded) {
-    (MLKEM512PublicKeyExpanded::from(&keys.pk), MLKEM512PrivateKeyExpanded::from(&keys.sk))
+    (MLKEM512PublicKeyExpanded::from(keys.pk()), MLKEM512PrivateKeyExpanded::from(&keys.sk))
 }
 
 /// Expanded keys made before a failure make no worker, with a KDF pairing or without.
@@ -221,16 +254,33 @@ pub fn assert_private_key_encoding_refused(sk: &MLKEM512PrivateKey) {
     assert!(message.starts_with(REFUSED), "{message}");
 }
 
-/// What needs no gate still answers: a public key decodes and encodes, and keys are copied,
-/// compared and printed. (A public key's hash is SHA-3's to refuse.)
+/// What needs no gate still answers: a public key encodes, and keys are copied, compared and
+/// printed, a public key with the identifier it had when it was made. (Decoding a public key
+/// takes its hash, and [`MLKEMPublicKeyTrait::compute_hash`] is SHA-3's to refuse.)
 pub fn assert_ungated_services_run(keys: &Keys) {
-    let encoded: [u8; MLKEM512_PK_LEN] = keys.pk.encode();
-    assert!(MLKEM512PublicKey::from_bytes(&encoded).unwrap() == keys.pk);
-    assert!(MLKEM512PublicKey::pk_decode(&encoded).unwrap() == keys.pk);
     assert!(keys.sk.clone() == keys.sk);
     assert!(!format!("{:?}", keys.sk).is_empty());
-    assert!(!format!("{:?} {}", keys.pk, keys.pk).is_empty());
     let _ = MLKEM512PrivateKey::zeroized();
+    let Some(pk) = &keys.pk else { return };
+    let _: [u8; MLKEM512_PK_LEN] = pk.encode();
+    assert!(pk.clone() == *pk);
+    assert_eq!(format!("{:?}", pk.clone()), format!("{pk:?}"));
+    assert_eq!(format!("{pk}"), format!("{pk:?}"));
+}
+
+/// A public key decodes, to a key that is equal and shows the identifier of the private key.
+pub fn assert_public_key_decodes(keys: &Keys) {
+    let pk = keys.pk();
+    let encoded: [u8; MLKEM512_PK_LEN] = pk.encode();
+    for decoded in [
+        MLKEM512PublicKey::from_bytes(&encoded).unwrap(),
+        MLKEM512PublicKey::pk_decode(&encoded).unwrap(),
+    ] {
+        assert!(decoded == *pk);
+        assert_eq!(format!("{decoded:?}"), format!("{pk:?}"));
+    }
+    let id = |shown: String| shown[shown.find('(').unwrap()..].to_string();
+    assert_eq!(id(format!("{pk:?}")), id(format!("{:?}", keys.sk)));
 }
 
 /// Every service runs: keys are generated, decoded and expanded, each way of encapsulating gives
@@ -240,7 +290,9 @@ pub fn assert_every_service_admitted() {
     for (name, result) in services(&keys) {
         assert_eq!(result, Ok(()), "{name}");
     }
-    let Keys { pk, sk, encoded, .. } = &keys;
+    assert_public_key_decodes(&keys);
+    let Keys { sk, encoded, .. } = &keys;
+    let pk = keys.pk();
     assert!(MLKEM512PrivateKey::from_bytes(encoded).unwrap() == *sk);
     assert!(sk.seed().is_some());
     let (epk, esk) = (MLKEM512PublicKeyExpanded::from(pk), MLKEM512PrivateKeyExpanded::from(sk));
@@ -278,7 +330,7 @@ pub struct Workers<'k> {
 /// One of each worker over `keys`.
 pub fn workers(keys: &Keys) -> Workers<'_> {
     Workers {
-        encapsulator: keys.pk.create_encapsulator(()).unwrap(),
+        encapsulator: keys.pk().create_encapsulator(()).unwrap(),
         decapsulator: DecapsulatingKey::<(), CT_LEN, 32>::create_decapsulator(&keys.sk, ())
             .unwrap(),
     }

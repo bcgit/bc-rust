@@ -1,5 +1,5 @@
 use crate::PreferredKeyFormat;
-use crate::key_id::{fmt_private_key, fmt_public_key_encoding};
+use crate::key_id::fmt_private_key;
 use crate::mldsa::aux_functions::{expandA, expandS, power_2_round_vec};
 use crate::mldsa::matrix::{MatrixTrait, VectorTrait};
 use crate::mldsa::mldsa::{H, MuBuilder, Rnd, draw_rnd, sign_internal, verify_internal};
@@ -74,9 +74,15 @@ pub type MLDSA87PrivateKeyExpanded<'k> = MLDSAPrivateKeyExpanded<'k, MLDSA87Para
 ///     let _ = pk.verify_ph(&[0u8; 64], b"", sig);
 /// }
 /// ```
+///
+/// The key holds `tr`, the hash of its encoding, which a message representative is made from
+/// (FIPS 204 Algorithm 8, line 6) and `Debug` shows a fold of. Decoding computes it, once, as
+/// does deriving the key from a private key; key generation computes it for the pair.
 pub struct MLDSAPublicKey<P: MLDSAParams> {
     rho: [u8; 32],
     t1: P::VecK,
+    /// H(𝑝𝑘, 64) of this 𝜌 and 𝐭1, or all zero in the all-zero key.
+    tr: [u8; 64],
 }
 
 impl<P: MLDSAParams> MLDSAPublicKey<P> {
@@ -89,7 +95,7 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     /// The test is on 𝜌, so a decoded key whose 𝜌 is all zero is refused in the same way; no
     /// generated key has one.
     pub fn zeroized() -> Self {
-        Self { rho: [0u8; 32], t1: P::VecK::new() }
+        Self { rho: [0u8; 32], t1: P::VecK::new(), tr: [0u8; 64] }
     }
 
     /// [`KeyMaterialError::ActingOnZeroizedKey`] unless the key holds a key. 𝜌 says so: it is 32
@@ -106,6 +112,7 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     pub(in crate::mldsa) fn clear(&mut self) {
         self.rho = [0u8; 32];
         self.t1 = P::VecK::new();
+        self.tr = [0u8; 64];
     }
 }
 
@@ -113,7 +120,7 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
 // marker for the parameter set that is never stored, only used to name the field types.
 impl<P: MLDSAParams> Clone for MLDSAPublicKey<P> {
     fn clone(&self) -> Self {
-        Self { rho: self.rho, t1: self.t1 }
+        Self { rho: self.rho, t1: self.t1, tr: self.tr }
     }
 }
 
@@ -153,6 +160,10 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     /// Reverses the procedure pkEncode.
     /// Input: Public key 𝑝𝑘 ∈ 𝔹32+32𝑘(bitlen (𝑞−1)−𝑑).
     /// Output: 𝜌 ∈ 𝔹32, 𝐭1 ∈ 𝑅𝑘 with coefficients in [0, 2bitlen (𝑞−1)−𝑑 − 1].
+    ///
+    /// With `tr` = H(𝑝𝑘, 64) taken over `pk` itself: every 10-bit value is a coefficient of
+    /// 𝐭1, so `pk` is the encoding of the key it decodes to. It asks no gate: with the `fips`
+    /// feature the caller has.
     pub(in crate::mldsa) fn pk_decode<const PK_LEN: usize>(pk: &[u8; PK_LEN]) -> Self
     where
         P: PublicKeyLen<PK_LEN>,
@@ -173,7 +184,10 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
             t1_i.coeffs.copy_from_slice(&simple_bit_unpack_t1(pk_chunk).coeffs);
         }
 
-        <Self as MLDSAPublicKeyInternalTrait<P>>::new(rho, t1)
+        let mut tr = [0u8; 64];
+        H::xof_out(pk, &mut tr);
+
+        <Self as MLDSAPublicKeyInternalTrait<P>>::new(rho, t1, tr)
     }
 }
 
@@ -185,7 +199,13 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// 1. `tr` is required for some external-prehashing schemes such as the so-called "external mu" signing mode.
     /// 2. `tr` is the canonical fingerprint of an ML-DSA public key, so would be an appropriate value
     ///    to use, for example, to build a public key lookup or deny-listing table.
+    ///
+    /// It hashes the encoding again; [`tr`](Self::tr) reads the one the key holds.
     fn compute_tr(&self) -> [u8; 64];
+
+    /// The public key hash `tr` the key holds, computed when the key was decoded, derived or
+    /// generated; all zero in the all-zero key.
+    fn tr(&self) -> &[u8; 64];
 
     /// The message representative mu = H(tr || M') of `msg` under `ctx` (FIPS 204, Algorithm 7
     /// line 6): the public half of the external-mu interface, see
@@ -202,7 +222,7 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
         #[cfg(feature = "fips")]
         crate::mldsa::self_test::require_passed()?;
-        MuBuilder::from_tr(&self.compute_tr(), ctx)
+        MuBuilder::from_tr(self.tr(), ctx)
     }
 
     /// FIPS 204 Algorithm 8 with line 7 removed: verifies `sig` over an externally computed
@@ -223,8 +243,8 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
 
 pub(in crate::mldsa) trait MLDSAPublicKeyInternalTrait<P: MLDSAParams> {
     /// Not exposing a constructor publicly because you should have to get an instance either by
-    /// running a keygen, or by decoding an existing key.
-    fn new(rho: [u8; 32], t1: P::VecK) -> Self;
+    /// running a keygen, or by decoding an existing key. `tr` is H(𝑝𝑘, 64) of the other two.
+    fn new(rho: [u8; 32], t1: P::VecK, tr: [u8; 64]) -> Self;
 
     /// Get a ref to t1
     fn t1(&self) -> &P::VecK;
@@ -236,6 +256,18 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
         H::xof_out(self.encode_buf().as_ref(), &mut tr);
 
         tr
+    }
+
+    fn tr(&self) -> &[u8; 64] {
+        &self.tr
+    }
+
+    /// Refused for a key that was never filled, as its verifiers are.
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::mldsa::self_test::require_passed()?;
+        self.check_filled()?;
+        MuBuilder::from_tr(self.tr(), ctx)
     }
 
     fn verify_mu<const SIG_LEN: usize>(
@@ -275,8 +307,8 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
 }
 
 impl<P: MLDSAParams> MLDSAPublicKeyInternalTrait<P> for MLDSAPublicKey<P> {
-    fn new(rho: [u8; 32], t1: P::VecK) -> Self {
-        Self { rho, t1 }
+    fn new(rho: [u8; 32], t1: P::VecK, tr: [u8; 64]) -> Self {
+        Self { rho, t1, tr }
     }
 
     fn t1(&self) -> &P::VecK {
@@ -303,6 +335,9 @@ impl<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK_LEN> for MLDSAPu
         if bytes.len() != PK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
+        #[cfg(feature = "fips")]
+        crate::public_key_gate::admit()
+            .map_err(|_| KeyDecodingError(crate::mldsa::self_test::NOT_OPERATIONAL))?;
         let bytes_sized: &[u8; PK_LEN] = bytes[..PK_LEN].try_into().unwrap();
         Ok(Self::pk_decode(bytes_sized))
     }
@@ -311,6 +346,7 @@ impl<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK_LEN> for MLDSAPu
 impl<P: MLDSAParams> Eq for MLDSAPublicKey<P> {}
 
 impl<P: MLDSAParams> PartialEq for MLDSAPublicKey<P> {
+    /// Over the encoding; `tr` follows from it and is not compared.
     fn eq(&self, other: &Self) -> bool {
         let self_encoded = self.encode_buf();
         let other_encoded = other.encode_buf();
@@ -321,18 +357,12 @@ impl<P: MLDSAParams> PartialEq for MLDSAPublicKey<P> {
 impl<P: MLDSAParams> MLDSAPublicKey<P> {
     /// The `Debug` of a public key type named `type_name` that holds this key.
     fn fmt_debug(&self, f: &mut Formatter<'_>, type_name: &str) -> fmt::Result {
-        fmt_public_key_encoding(f, format_args!("{type_name}<{}>", P::ALG_NAME), |fold| {
-            fold(&self.rho);
-            for t1_i in self.t1.elems() {
-                fold(&simple_bit_pack_t1(t1_i));
-            }
-        })
+        fmt_private_key(f, format_args!("{type_name}<{}>", P::ALG_NAME), &self.tr)
     }
 }
 
-/// The key's type and a 20-byte XOR fold of its encoding. It runs no hash, so it is not
-/// [`compute_tr`](MLDSAPublicKeyTrait::compute_tr), nor the identifier the private key shows,
-/// which is folded from `tr`.
+/// The key's type, its parameter set and the identifier its private key shows: a 20-byte XOR
+/// fold of the `tr` the key holds, or `no key` for the all-zero key. No hash is run for it.
 impl<P: MLDSAParams> Debug for MLDSAPublicKey<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.fmt_debug(f, "MLDSAPublicKey")
@@ -407,6 +437,15 @@ impl<'k, P: MLDSAParams> From<&'k MLDSAPublicKey<P>> for MLDSAPublicKeyExpanded<
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKeyExpanded<'_, P> {
     fn compute_tr(&self) -> [u8; 64] {
         self.pk.compute_tr()
+    }
+
+    fn tr(&self) -> &[u8; 64] {
+        self.pk.tr()
+    }
+
+    /// Refused for a key that was never filled, as its verifiers are.
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
+        self.pk.create_mu_builder(ctx)
     }
 
     /// Verifies with the expanded matrix the key carries.
@@ -596,7 +635,8 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
 
         // 9: 𝑡𝑟 ← H(𝑝𝑘, 64)
         self.rho = pk.rho;
-        self.tr = pk.compute_tr();
+        pk.tr = pk.compute_tr();
+        self.tr = pk.tr;
 
         // 10: 𝑠𝑘 ← skEncode(𝜌, 𝐾, 𝑡𝑟, 𝐬1, 𝐬2, 𝐭0)
         //   ▷ 𝐾 and 𝑡𝑟 are for use in signing
@@ -859,6 +899,8 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
     fn tr(&self) -> &[u8; 64];
 
     /// This is a partial implementation of keygen_internal(), and probably not allowed in FIPS mode.
+    ///
+    /// The key it returns holds the hash of its own encoding, computed here.
     fn derive_pk(&self) -> MLDSAPublicKey<P>;
     /// The message representative mu of `msg` under `ctx`, from the key's `tr`; see
     /// [`MLDSAPublicKeyTrait::compute_mu`].
@@ -1012,7 +1054,13 @@ impl<P: MLDSAParams> MLDSAPrivateKeyTrait<P> for MLDSAPrivateKey<P> {
         let mut t1 = P::VecK::new();
         power_2_round_vec(&mut t, &mut t1);
 
-        <MLDSAPublicKey<P> as MLDSAPublicKeyInternalTrait<P>>::new(self.rho, t1)
+        // 𝑡𝑟 is the hash of the key derived here, and not the one this key holds: a private key
+        // decoded from its encoding took its 𝑡𝑟 from there unchecked (FIPS 204, Algorithm 25),
+        // and verification is over H(𝑝𝑘, 64) (Algorithm 8, line 6).
+        let mut pk =
+            <MLDSAPublicKey<P> as MLDSAPublicKeyInternalTrait<P>>::new(self.rho, t1, [0u8; 64]);
+        pk.tr = pk.compute_tr();
+        pk
     }
 }
 

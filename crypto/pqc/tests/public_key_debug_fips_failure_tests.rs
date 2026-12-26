@@ -1,14 +1,20 @@
 //! With the `fips` feature: `Debug` and `Display` of the ML-KEM, ML-DSA and FrodoKEM public keys
-//! print in the error state what they printed before it, since they run no hash, while the hash of
-//! a public key (`compute_hash`, `compute_tr`, FrodoKEM's 𝑝𝑘ℎ) is SHA-3's to refuse there; and so
-//! do the FrodoKEM private keys, which show a fold of the 𝑝𝑘ℎ they hold. Its own test binary, as
-//! the error state is process-global and permanent.
+//! print in the error state what they printed before it, the identifier of their private keys:
+//! they show a fold of the hash the key has held since it was made, and run none. Decoding a
+//! public key takes that hash, and is refused there with the error a private key's decoding
+//! gives, as the hash computed again (`compute_hash`, `compute_tr`, FrodoKEM's 𝑝𝑘ℎ) is SHA-3's to
+//! refuse. Its own test binary, as the error state is process-global and permanent.
 
-use bouncycastle_core::fips::{SelfTestedAlgorithm, enter_error_state, error_state};
+use bouncycastle_core::errors::KEMError;
+use bouncycastle_core::fips::{
+    SelfTestStatus, SelfTestedAlgorithm, enter_error_state, error_state,
+};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOFOneShot};
 use bouncycastle_digest::sha3::SHAKE256;
+use bouncycastle_pqc::mlkem::MLKEMPublicKeyTrait as _;
+use bouncycastle_pqc::mlkem_lowmemory::MLKEMPublicKeyTrait as _;
 use bouncycastle_pqc::{
     frodokem, frodokem_lowmemory, mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory,
 };
@@ -26,16 +32,26 @@ fn shown(key: &(impl Debug + Display)) -> String {
 
 #[test]
 fn public_keys_print_in_the_error_state() {
-    let (pk, _) = mlkem::MLKEM512PrivateKey::from_seed(&seed()).unwrap();
+    let (pk, kem_sk) = mlkem::MLKEM512PrivateKey::from_seed(&seed()).unwrap();
     let expanded = mlkem::MLKEM512PublicKeyExpanded::from(&pk);
-    let (low, _) = mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed()).unwrap();
-    let (dsa, _) = mldsa::MLDSA44PrivateKey::from_seed(&seed()).unwrap();
+    let (low, low_sk) = mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed()).unwrap();
+    let kem_encoded: [u8; mlkem::MLKEM512_PK_LEN] = pk.encode();
+    let decoded = mlkem::MLKEM512PublicKey::from_bytes(&kem_encoded).unwrap();
+    let low_decoded = mlkem_lowmemory::MLKEM512PublicKey::from_bytes(&kem_encoded).unwrap();
+    let (dsa, dsa_sk) = mldsa::MLDSA44PrivateKey::from_seed(&seed()).unwrap();
     let dsa_expanded = mldsa::MLDSA44PublicKeyExpanded::from(&dsa);
-    let (dsa_low, _) = mldsa_lowmemory::MLDSA44SeedPrivateKey::from_seed(&seed()).unwrap();
+    let (dsa_low, dsa_low_sk) = mldsa_lowmemory::MLDSA44SeedPrivateKey::from_seed(&seed()).unwrap();
+    let dsa_encoded: [u8; mldsa::MLDSA44_PK_LEN] = dsa.encode();
+    let dsa_decoded = mldsa::MLDSA44PublicKey::from_bytes(&dsa_encoded).unwrap();
+    let dsa_low_decoded = mldsa_lowmemory::MLDSA44PublicKey::from_bytes(&dsa_encoded).unwrap();
     let (frodo, frodo_sk) = frodokem::FrodoKEM976SHAKEPrivateKey::from_seed(&seed()).unwrap();
     let (frodo_low, frodo_low_sk) =
         frodokem_lowmemory::FrodoKEM976SHAKESeedPrivateKey::from_seed(&seed()).unwrap();
     let (frodo_aes, _) = frodokem::FrodoKEM1344AESPrivateKey::from_seed(&seed()).unwrap();
+    let frodo_encoded: [u8; frodokem::FRODOKEM976_PK_LEN] = PublicKey::encode(&frodo);
+    let frodo_decoded = frodokem::FrodoKEM976SHAKEPublicKey::from_bytes(&frodo_encoded).unwrap();
+    let frodo_low_decoded =
+        frodokem_lowmemory::FrodoKEM976SHAKEPublicKey::from_bytes(&frodo_encoded).unwrap();
     let frodo_expanded = (
         frodokem::FrodoKEM976SHAKEPublicKeyExpanded::from(&frodo),
         frodokem::FrodoKEM976SHAKEPrivateKeyExpanded::from(&frodo_sk),
@@ -44,11 +60,17 @@ fn public_keys_print_in_the_error_state() {
         ("MLKEMPublicKey<ML-KEM-512>(", &|| shown(&pk)),
         ("MLKEMPublicKeyExpanded<ML-KEM-512>(", &|| shown(&expanded)),
         ("MLKEMPublicKey<ML-KEM-512>(", &|| shown(&low)),
+        ("MLKEMPublicKey<ML-KEM-512>(", &|| shown(&decoded)),
+        ("MLKEMPublicKey<ML-KEM-512>(", &|| shown(&low_decoded)),
         ("MLDSAPublicKey<ML-DSA-44>(", &|| shown(&dsa)),
         ("MLDSAPublicKeyExpanded<ML-DSA-44>(", &|| shown(&dsa_expanded)),
         ("MLDSAPublicKey<ML-DSA-44>(", &|| shown(&dsa_low)),
+        ("MLDSAPublicKey<ML-DSA-44>(", &|| shown(&dsa_decoded)),
+        ("MLDSAPublicKey<ML-DSA-44>(", &|| shown(&dsa_low_decoded)),
         ("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>(", &|| shown(&frodo)),
         ("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>(", &|| shown(&frodo_low)),
+        ("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>(", &|| shown(&frodo_decoded)),
+        ("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>(", &|| shown(&frodo_low_decoded)),
         ("FrodoKEMPublicKey<FrodoKEM-1344-AES>(", &|| shown(&frodo_aes)),
         ("FrodoKEMPrivateKey<FrodoKEM-976-SHAKE>(", &|| shown(&frodo_sk)),
         ("FrodoKEMSeedPrivateKey<FrodoKEM-976-SHAKE>(", &|| shown(&frodo_low_sk)),
@@ -58,6 +80,22 @@ fn public_keys_print_in_the_error_state() {
     let before: Vec<String> = keys.iter().map(|(_, show)| show()).collect();
     for ((name, _), text) in keys.iter().zip(&before) {
         assert!(text.starts_with(name), "{text}");
+        assert!(!text.contains("(no key)"), "{text}");
+    }
+    // Each public key shows the identifier of its private key.
+    let id = |text: &str| text[text.rfind('(').unwrap()..].to_string();
+    for (public, private) in [
+        (shown(&pk), shown(&kem_sk)),
+        (shown(&low), shown(&low_sk)),
+        (shown(&decoded), shown(&kem_sk)),
+        (shown(&dsa), shown(&dsa_sk)),
+        (shown(&dsa_low), shown(&dsa_low_sk)),
+        (shown(&dsa_decoded), shown(&dsa_sk)),
+        (shown(&frodo), shown(&frodo_sk)),
+        (shown(&frodo_low), shown(&frodo_low_sk)),
+        (shown(&frodo_low_decoded), shown(&frodo_sk)),
+    ] {
+        assert_eq!(id(&public), id(&private));
     }
 
     enter_error_state(SelfTestedAlgorithm::TDES);
@@ -66,7 +104,45 @@ fn public_keys_print_in_the_error_state() {
     let after: Vec<String> = keys.iter().map(|(_, show)| show()).collect();
     assert_eq!(after, before);
 
-    // The hash of a public key is a hash service, and is refused.
+    // A public key is not decoded: its hash is not taken, and the refusal is an error.
+    let refused = |e: bouncycastle_core::errors::KeyDecodingError, service: &str| {
+        assert!(e.0.starts_with(service) && e.0.contains("error state"), "{e:?}");
+    };
+    refused(mlkem::MLKEM512PublicKey::from_bytes(&kem_encoded).err().unwrap(), "ML-KEM cannot");
+    refused(
+        mlkem_lowmemory::MLKEM512PublicKey::from_bytes(&kem_encoded).err().unwrap(),
+        "ML-KEM (low-memory) cannot",
+    );
+    refused(mldsa::MLDSA44PublicKey::from_bytes(&dsa_encoded).err().unwrap(), "ML-DSA cannot");
+    refused(
+        mldsa_lowmemory::MLDSA44PublicKey::from_bytes(&dsa_encoded).err().unwrap(),
+        "ML-DSA (low-memory) cannot",
+    );
+    let frodo_refused = "FrodoKEM cannot";
+    refused(
+        frodokem::FrodoKEM976SHAKEPublicKey::from_bytes(&frodo_encoded).err().unwrap(),
+        frodo_refused,
+    );
+    refused(
+        frodokem_lowmemory::FrodoKEM976SHAKEPublicKey::from_bytes(&frodo_encoded).err().unwrap(),
+        frodo_refused,
+    );
+    // Into a key the caller holds, nothing is written: the key is left all zero.
+    let mut into = frodo.clone();
+    let e = frodokem::FrodoKEM976SHAKEPublicKey::from_bytes_out(&frodo_encoded, &mut into);
+    refused(e.err().unwrap(), frodo_refused);
+    assert!(into == frodokem::FrodoKEM976SHAKEPublicKey::zeroized());
+    assert!(shown(&into).ends_with("(no key)"));
+    let mut into = frodo_low.clone();
+    let e =
+        frodokem_lowmemory::FrodoKEM976SHAKEPublicKey::from_bytes_out(&frodo_encoded, &mut into);
+    refused(e.err().unwrap(), frodo_refused);
+    assert!(into == frodokem_lowmemory::FrodoKEM976SHAKEPublicKey::zeroized());
+    let failed = Err(KEMError::SelfTestNotPassed(SelfTestStatus::Failed));
+    assert_eq!(mlkem::MLKEM512PublicKey::pk_decode(&kem_encoded).map(|_| ()), failed);
+    assert_eq!(mlkem_lowmemory::MLKEM512PublicKey::pk_decode(&kem_encoded).map(|_| ()), failed);
+
+    // The hash of a public key, computed again, is a hash service, and is refused.
     let hashed = std::panic::catch_unwind(|| mlkem::MLKEMPublicKeyTrait::compute_hash(&pk));
     assert!(hashed.is_err(), "ML-KEM's H(ek) runs SHA3-256");
     let hashed =

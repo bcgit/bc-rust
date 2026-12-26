@@ -171,7 +171,7 @@
 //!
 //! let mu: [u8; 64] = pk.compute_mu(msg, b"").unwrap();
 //! // or, with only the public key hash in hand:
-//! let mut mb = MuBuilder::from_tr(&pk.compute_tr(), b"").unwrap();
+//! let mut mb = MuBuilder::from_tr(pk.tr(), b"").unwrap();
 //! mb.do_update(msg);
 //! let mu: [u8; 64] = mb.do_final();
 //! ```
@@ -365,7 +365,7 @@
 //! // The full keygen need to be run in order to get the full private key, at least momentarily, then
 //! // it can be discarded and only keep `tr` and `seed`.
 //! let (pk, _) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
-//! let tr: [u8; 64] = pk.compute_tr();
+//! let tr: [u8; 64] = *pk.tr();
 //!
 //! // Assume this was computed somewhere else, then
 //! // the party that computed it would have had to know pk
@@ -437,9 +437,13 @@
 //!
 //! | Key Object | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-DSA-44  | 1312            | 4128              | 2560            | 12472             |
-//! | ML-DSA-65  | 1952            | 6176              | 4032            | 17592             |
-//! | ML-DSA-87  | 2592            | 8224              | 4896            | 23736             |
+//! | ML-DSA-44  | 1312            | 4192              | 2560            | 12472             |
+//! | ML-DSA-65  | 1952            | 6240              | 4032            | 17592             |
+//! | ML-DSA-87  | 2592            | 8288              | 4896            | 23736             |
+//!
+//! A public key holds `tr`, the 64-byte hash of its encoding, computed once, where the key is
+//! decoded, derived or generated: verification reads it, and `Debug` shows the identifier the
+//! private key shows, a fold of it.
 //!
 //! The expanded key objects, which pre-expand the public matrix A for faster repeated sign() and
 //! verify() operations, borrow the key above and add the matrix; their in-memory size is that
@@ -454,17 +458,17 @@
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //!
 //! Peak stack usage of each operation, measured with `mem_usage_benches/bench_mldsa_mem_usage` under
-//! valgrind massif on 2026-12-20 (release build for x86-64 with rustc 1.97 nightly, one call; the
+//! valgrind massif on 2026-12-26 (release build for x86-64 with rustc 1.97 nightly, one call; the
 //! method is in `mem_usage_benches/src/measure.rs`):
 //!
 //! | Operation             | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
 //! |-----------------------|-----------|-----------|-----------|
-//! | KeyGen                | 38,464    | 60,448    | 95,904    |
-//! | KeyGen, `keygen_out`  | 21,696    | 36,672    | 63,936    |
+//! | KeyGen                | 38,560    | 60,496    | 95,952    |
+//! | KeyGen, `keygen_out`  | 21,696    | 36,688    | 63,936    |
 //! | Sign                  | 62,176    | 94,736    | 142,496   |
-//! | Verify                | 49,632    | 77,936    | 119,888   |
+//! | Verify                | 48,912    | 76,592    | 117,920   |
 //! | Sign, expanded key    | 64,544    | 98,000    | 147,072   |
-//! | Verify, expanded key  | 50,944    | 79,904    | 125,856   |
+//! | Verify, expanded key  | 48,640    | 76,320    | 120,992   |
 //!
 //! Values are in bytes, and are what the operation uses below its caller: the keys the caller holds
 //! and the signature it has verified are not in them, and the signature Sign returns is. The
@@ -493,7 +497,10 @@
 //! * `derive_pk`, `MLDSAPublicKeyExpanded::from` and `MLDSAPrivateKeyExpanded::from` return no
 //!   `Result`, and panic instead. A signer's or verifier's `do_update` does not wait for the
 //!   self-test, which the making of it has passed, and panics in the error state.
-//! * A public key's encoding and decoding, a key's copy, comparison and `Debug`, and `tr` are
+//! * Decoding a public key computes its `tr`, so `from_bytes` passes the module-wide gate,
+//!   after the SHA-3 self-test if that has not run, and not this self-test, and returns a
+//!   `KeyDecodingError` that says so.
+//! * A public key's encoding, a key's copy, comparison and `Debug`, and `tr` are
 //!   not gated; `compute_tr` and a [`MuBuilder`] made from a `tr` are SHA-3's services, which
 //!   panic in the error state. A private key's `encode`, `encode_out` and `seed` do not wait
 //!   for the self-test, but a plaintext private key is data output: they panic in the error

@@ -116,6 +116,7 @@ use bouncycastle_pqc::mlkem::{
     MLKEM_SS_LEN, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512PrivateKey, MLKEM512PublicKey,
     MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768PrivateKey, MLKEM768PublicKey, MLKEM1024_CT_LEN,
     MLKEM1024_PK_LEN, MLKEM1024PrivateKey, MLKEM1024PublicKey, MLKEMPrivateKeyTrait,
+    MLKEMPublicKeyTrait,
 };
 pub use bouncycastle_pqc::mlkem::{MLKEM512, MLKEM768, MLKEM1024};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
@@ -630,9 +631,17 @@ impl sealed::Exchange for X25519MLKEM768 {
         server_share: &mut [u8],
         secret: &mut Self::Secret,
     ) -> Result<(), TLSError> {
-        // The key's decoding makes the encapsulation key check of FIPS 203 Section 7.2.
+        // The key's decoding makes the encapsulation key check of FIPS 203 Section 7.2. Its
+        // error does not say whose the refusal is, so the ML-KEM half is asked again for one
+        // that does.
         let peer = X25519MLKEM768PublicKey::from_bytes(client_share).map_err(|_| {
-            TLSError::IllegalParameter("a key share that fails the encapsulation key check")
+            let mlkem = client_share
+                .get(..MLKEM768_PK_LEN)
+                .and_then(|mlkem| <&[u8; MLKEM768_PK_LEN]>::try_from(mlkem).ok());
+            match mlkem.map(MLKEM768PublicKey::pk_decode) {
+                Some(Err(e)) => share_refused(&e),
+                _ => SHARE_FAILS_CHECK,
+            }
         })?;
         let ciphertext = <&mut [u8; x25519mlkem768::CT_LEN]>::try_from(server_share)
             .map_err(|_| local("a share buffer of the wrong length"))?;
@@ -707,6 +716,44 @@ where
     Ok(())
 }
 
+/// What a client's share that is not an ML-KEM encapsulation key is refused with.
+const SHARE_FAILS_CHECK: TLSError =
+    TLSError::IllegalParameter("a key share that fails the encapsulation key check");
+
+/// Whose the refusal `e` to decode an encapsulation key is: decoding takes the key's hash,
+/// which the FIPS 140-3 module under `bouncycastle-pqc`'s `fips` feature refuses once it is
+/// not operational, and that is this side's failure and not the peer's share.
+fn share_refused(e: &KEMError) -> TLSError {
+    match e {
+        KEMError::DecodingError(_) => SHARE_FAILS_CHECK,
+        _ => local("the key share could not be decoded"),
+    }
+}
+
+/// An ML-KEM encapsulation key's decoding with the error that [`share_refused`] reads, which
+/// [`PublicKey::from_bytes`]'s does not carry.
+trait DecodeShare<const PK_LEN: usize>: Sized {
+    fn decode_share(share: &[u8; PK_LEN]) -> Result<Self, KEMError>;
+}
+
+impl DecodeShare<MLKEM512_PK_LEN> for MLKEM512PublicKey {
+    fn decode_share(share: &[u8; MLKEM512_PK_LEN]) -> Result<Self, KEMError> {
+        Self::pk_decode(share)
+    }
+}
+
+impl DecodeShare<MLKEM768_PK_LEN> for MLKEM768PublicKey {
+    fn decode_share(share: &[u8; MLKEM768_PK_LEN]) -> Result<Self, KEMError> {
+        Self::pk_decode(share)
+    }
+}
+
+impl DecodeShare<MLKEM1024_PK_LEN> for MLKEM1024PublicKey {
+    fn decode_share(share: &[u8; MLKEM1024_PK_LEN]) -> Result<Self, KEMError> {
+        Self::pk_decode(share)
+    }
+}
+
 /// "For the server's share, the key_exchange value contains the ct output of the
 /// corresponding ML-KEM parameter set's Encaps algorithm": the ciphertext, made where it
 /// is sent from, and its secret, from the randomness of this one call.
@@ -717,13 +764,12 @@ fn mlkem_server_agree<K, const PK_LEN: usize, const CT_LEN: usize>(
     secret: &mut KeyMaterial<MLKEM_SS_LEN>,
 ) -> Result<(), TLSError>
 where
-    K: PublicKey<PK_LEN> + EncapsulatingKey<(), CT_LEN, MLKEM_SS_LEN>,
+    K: DecodeShare<PK_LEN> + EncapsulatingKey<(), CT_LEN, MLKEM_SS_LEN>,
 {
     // The key's decoding makes the encapsulation key check of FIPS 203 Section 7.2: the
     // length, and the modulus check.
-    let peer = K::from_bytes(client_share).map_err(|_| {
-        TLSError::IllegalParameter("a key share that fails the encapsulation key check")
-    })?;
+    let share = <&[u8; PK_LEN]>::try_from(client_share).map_err(|_| SHARE_FAILS_CHECK)?;
+    let peer = K::decode_share(share).map_err(|e| share_refused(&e))?;
     let ciphertext = <&mut [u8; CT_LEN]>::try_from(server_share)
         .map_err(|_| local("a share buffer of the wrong length"))?;
     peer.encaps_out(rng, (), ciphertext, secret)

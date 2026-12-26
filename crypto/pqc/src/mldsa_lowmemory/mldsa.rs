@@ -192,7 +192,7 @@ impl<P: MLDSAParams> MLDSATrait<P> for MLDSA<P> {
         pk.check_filled()?;
         sk.check_filled()?;
         // tr = H(pk) was computed when the key was built, so no derivation is needed here.
-        if bouncycastle_utils::ct::ct_eq_bytes(sk.tr(), &pk.compute_tr()) {
+        if bouncycastle_utils::ct::ct_eq_bytes(sk.tr(), pk.tr()) {
             Ok(())
         } else {
             Err(SignatureError::ConsistencyCheckFailed)

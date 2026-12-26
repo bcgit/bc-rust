@@ -113,9 +113,10 @@
 //!   a status or a description read, or a description built (`HKDFDescription::with_salt`);
 //!   a stream cipher's `keystream()`, `position()` and `remaining_blocks()`;
 //!   `Debug`; a key or a worker's state cloned, compared or given another type parameter;
-//! * a public value decoded or encoded, `ecdsa::der` included, and a private key decoded (the
-//!   Ed25519, Ed448, X25519, X448 and SM2 signing private keys excepted, which compute the
-//!   public key); `KeyMaterial`, hex and base64 in `bouncycastle-core` and `bouncycastle-utils`;
+//! * a public value decoded or encoded, `ecdsa::der` included (an ML-KEM, ML-DSA or FrodoKEM
+//!   public key's decoding excepted, which computes the hash the key holds), and a private key
+//!   decoded (the Ed25519, Ed448, X25519, X448 and SM2 signing private keys excepted, which
+//!   compute the public key); `KeyMaterial`, hex and base64 in `bouncycastle-core` and `bouncycastle-utils`;
 //! * a KDF engine made with no key (`new`, a description's `engine` and the builder steps
 //!   `with_counter` and `with_key_control_guard`; its every step that takes data asks),
 //!   scrypt's parameters, and a hazmat `Mode::key_state` that only stores its permutation;

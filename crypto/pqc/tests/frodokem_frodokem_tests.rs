@@ -32,7 +32,7 @@ fn fixed_rng() -> FixedSeedRNG<[u8; 4096]> {
         ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8
     }))
 }
-/// The identifier a private key shows, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
+/// The identifier a key of either kind shows, computed here: 𝑝𝑘ℎ = SHAKE256(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐) folded to
 /// 20 bytes, the XOR of its bytes `0..=i` XORed into byte `i mod 20`, as 40 lowercase hex digits.
 fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     use bouncycastle_core::traits::XOFOneShot;
@@ -44,15 +44,6 @@ fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     for (i, byte) in pkh.iter().enumerate() {
         running ^= byte;
         id[i % 20] ^= running;
-    }
-    id.iter().map(|b| format!("{b:02x}")).collect()
-}
-/// The identifier a public key shows, computed here: its encoding folded to 20 bytes, byte `i`
-/// XORed into byte `i mod 20`, as 40 lowercase hex digits.
-fn expected_public_id(pk_encoding: &[u8]) -> String {
-    let mut id = [0u8; 20];
-    for (i, byte) in pk_encoding.iter().enumerate() {
-        id[i % 20] ^= byte;
     }
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -359,8 +350,8 @@ where
     assert_eq!(FrodoKEMPrivateKey::<P>::zeroized().encode(), [0u8; SK_LEN]);
 }
 
-/// Each key type's `Debug` is its type, its parameter set and an identifier: the fold of 𝑝𝑘ℎ for
-/// the private key, and of the encoding for the public key.
+/// Each key type's `Debug` is its type, its parameter set and an identifier, the fold of 𝑝𝑘ℎ:
+/// the same for a private key and its public key, however the public key was made.
 fn debug<P, const KG_LEN: usize, const PK_LEN: usize>()
 where
     P: FrodoKEMParams + KeyGenRandomnessLen<KG_LEN> + PublicKeyLen<PK_LEN>,
@@ -370,12 +361,41 @@ where
     let sk_shown = format!("{sk:?}");
     let id = expected_id(&pk.encode(), P::SEC_LEN);
     assert_eq!(id.len(), 40);
-    let pk_id = expected_public_id(&pk.encode());
-    assert_ne!(pk_id, id);
-    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({pk_id})", P::ALG_NAME));
+    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({id})", P::ALG_NAME));
     assert_eq!(sk_shown, format!("FrodoKEMPrivateKey<{}>({id})", P::ALG_NAME));
     assert_eq!(format!("{pk}"), pk_shown);
     assert_eq!(format!("{sk}"), sk_shown);
+    // Copied, read from the private key, and decoded by value and into a key.
+    let mut decoded = FrodoKEMPublicKey::<P>::zeroized();
+    FrodoKEMPublicKey::<P>::from_bytes_out(&pk.encode(), &mut decoded).unwrap();
+    for (i, key) in [
+        pk.clone(),
+        sk.pk().unwrap().clone(),
+        sk.pub_key().unwrap(),
+        FrodoKEMPublicKey::<P>::from_bytes(&pk.encode()).unwrap(),
+        decoded,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(format!("{key:?}"), pk_shown, "{}: {i}", P::ALG_NAME);
+        assert!(*key == pk, "{}: {i}", P::ALG_NAME);
+    }
+    // Generated from an RNG: another key, with its own identifier.
+    let (generated, generated_sk) = FrodoKEMPrivateKey::<P>::generate(&mut fixed_rng()).unwrap();
+    assert_eq!(
+        format!("{generated:?}").strip_prefix("FrodoKEMPublicKey"),
+        format!("{generated_sk:?}").strip_prefix("FrodoKEMPrivateKey")
+    );
+    assert_ne!(format!("{generated:?}"), pk_shown);
+    // A decoding that is refused leaves the all-zero key, which shows none.
+    let mut refused = pk.clone();
+    assert!(FrodoKEMPublicKey::<P>::from_bytes_out(&pk.encode()[1..], &mut refused).is_err());
+    assert_eq!(format!("{refused:?}"), format!("FrodoKEMPublicKey<{}>(no key)", P::ALG_NAME));
+    assert_eq!(
+        format!("{:?}", FrodoKEMPublicKey::<P>::zeroized()),
+        format!("FrodoKEMPublicKey<{}>(no key)", P::ALG_NAME)
+    );
     assert_eq!(
         format!("{:?}", FrodoKEMPrivateKey::<P>::zeroized()),
         format!("FrodoKEMPrivateKey<{}>(no key)", P::ALG_NAME)

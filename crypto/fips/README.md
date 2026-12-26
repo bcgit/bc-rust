@@ -562,9 +562,13 @@ Reading the results:
   every encapsulator and decapsulator, encapsulation and decapsulation, with the HKDF pairing
   and `hazmat`; the standard form also the decoding of an expanded public key and the expanding
   of a public key into one, which run SampleNTT; the low-memory form also where a public key
-  (`pk()`) or a FIPS 203 encoding is derived from a seed key. A public key's own codec, a key's
-  copy, comparison and `Debug` (a fold of the encoding, which runs no hash), and a stored public
-  key read back are not gated. Every key generation, from an RNG or from a seed, passes the
+  (`pk()`) or a FIPS 203 encoding is derived from a seed key. Decoding a public key computes
+  the H(ek) the key then holds, so it passes the module-wide gate, after the SHA-3 self-test
+  where that has not run and not ML-KEM's, and is refused by `from_bytes` with a
+  `KeyDecodingError` and by `pk_decode` with `KEMError::SelfTestNotPassed(status)`. A public
+  key's encoding, a key's copy, comparison and `Debug` (a fold of that hash, the identifier
+  the private key shows; none is run), and a stored public key read back are not gated. Every
+  key generation, from an RNG or from a seed, passes the
   pair-wise consistency test of Additional Comment 1 before the pair is returned: an
   encapsulation to the new key with a fixed public `m`, decapsulated and compared; a failure
   enters the error state and zeroizes both keys. It runs under key generation's stack wipe,
@@ -618,11 +622,14 @@ Reading the results:
   with them), the deriving of a public key, every signer, verifier and message representative
   builder, every signature and verification, pure, pre-hash and over a 𝜇 from outside, and the
   drawing of 𝑟𝑛𝑑; the standard form also the expanding of a key and the signer over a key in a
-  device, the low-memory form also the encoding of FIPS 204, Algorithm 24. A public key's
-  codec, a key's copy, comparison and `Debug` (a fold of the encoding, which runs no hash), the
-  HashML-DSA views and `tr` read back are not gated; `compute_tr` and a `MuBuilder` in progress
-  are SHA-3's to stop. Decoding a private key is gated though it signs nothing: the standard
-  form's runs the NTT on the secret vectors, and the low-memory form's is a key generation.
+  device, the low-memory form also the encoding of FIPS 204, Algorithm 24. Decoding a public
+  key computes the `tr` the key then holds, so it passes the module-wide gate, after the SHA-3
+  self-test where that has not run and not ML-DSA's, and is refused with a `KeyDecodingError`.
+  A public key's encoding, a key's copy, comparison and `Debug` (a fold of that hash, the
+  identifier the private key shows; none is run), the HashML-DSA views and `tr` read back, from
+  either key, are not gated; `compute_tr` and a `MuBuilder` in progress are SHA-3's to stop.
+  Decoding a private key is gated though it signs nothing: the standard form's runs the NTT on
+  the secret vectors, and the low-memory form's is a key generation.
   Every key generation, from an RNG or from a seed, passes the pair-wise consistency test of
   Additional Comment 1 before the pair is returned: a deterministic signature of a fixed
   message by the new private key, verified by the new public key; a failure enters the error
@@ -642,9 +649,11 @@ Reading the results:
   `pub_key`, which regenerate the public key, and a private key's `encode`, `encode_out`,
   `seed` and `encode_full_sk`. An operation that runs under a stack wipe asks below it; the
   one that asks above a wipe is `FrodoKEMPrivateKeyExpanded::from`, in `from` itself, before
-  the copy of the key that has the wipe. A
-  public key's codec, the standard key's `pk` and `pub_key`, which copy what it holds, and a
-  key's copy, comparison and `Debug` have no gate. It is not offered in approved mode.
+  the copy of the key that has the wipe. Decoding
+  a public key computes the 𝑝𝑘ℎ the key then holds, and asks the gate after the SHA-3
+  self-test where that has not run. A public key's encoding, the standard key's `pk` and
+  `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
+  that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
   module-wide gate**: Ed25519 and Ed448 (approved by FIPS 186-5, but with no CAST yet), X25519
   and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
@@ -834,8 +843,12 @@ Not in this crate yet, and needed before a validation:
   (`bouncycastle_digest::integrity::self_test`): while it runs, a new key, worker, hash or
   derivation waits for its result, and is refused if it fails; a key or worker made before it
   began keeps working through it, and stops with every other service if it fails.
-* The security policy's statement on decoding a public key, which passes no gate and runs in
-  every state of the module. For the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
+* The security policy's statement on decoding a public key. An ML-KEM, ML-DSA or FrodoKEM
+  public key holds the hash of its encoding (H(ek), `tr`, 𝑝𝑘ℎ), computed when it is decoded:
+  that is a use of SHA-3, so it passes the module-wide gate and is refused once the module is
+  not operational, and the hybrid and composite keys made of one with it. An SLH-DSA public
+  key holds no hash. Decoding any other public key passes no gate and runs in
+  every state of the module: for the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
   Ed448, X25519 and X448 public keys it parses the encoding and, where the key type has such a
   check, checks the range and that the point is on its curve: arithmetic on public values,
   with no CSP in or out, and not a service. Decoding a private key is not the same: the

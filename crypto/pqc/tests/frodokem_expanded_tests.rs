@@ -239,6 +239,7 @@ where
     let sk_id = format!("{plain_sk:?}").split_once('(').unwrap().1.to_string();
     assert_eq!(pk_id.len(), 41, "{name}: 20 bytes in hex and the bracket");
     assert_eq!(sk_id.len(), 41, "{name}: 20 bytes in hex and the bracket");
+    assert_eq!(pk_id, sk_id, "{name}: a public key shows its private key's identifier");
     let xpk = FrodoKEMPublicKeyExpanded::<P>::from(&plain_pk);
     let xsk = FrodoKEMPrivateKeyExpanded::<P>::from(&plain_sk);
     assert_eq!(format!("{xpk:?}"), format!("FrodoKEMPublicKeyExpanded<{name}>({pk_id}"));

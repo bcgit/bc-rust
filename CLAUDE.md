@@ -150,9 +150,9 @@ every test passes with them on. The crates without `fips`, as most users build t
 `-p <crate>` run, which leaves the features off. `crypto/fips-tests` (`bouncycastle-fips-tests`, `publish = false`)
 holds the tests that need both `bouncycastle-fips` and `bouncycastle-fips-build`: a dev-dependency of the second on
 the first would turn `fips` on in the digest the build script links. It also holds the tests of an
-X25519MLKEM768 and of a Composite ML-DSA key's `Debug`, public and private, and of Composite
-ML-DSA's errors, in the error state: `bouncycastle-hybrid` has no `fips` feature to dev-depend on
-itself with.
+X25519MLKEM768 and of a Composite ML-DSA key's `Debug`, public and private, of Composite
+ML-DSA's errors and of a TLS server's ML-KEM key share, in the error state: `bouncycastle-hybrid`
+and `tls` have no `fips` feature to dev-depend on themselves with.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
 tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under

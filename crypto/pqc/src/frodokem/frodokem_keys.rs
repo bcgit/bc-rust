@@ -16,7 +16,7 @@ use crate::key_id::fmt_private_key;
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyMaterialError};
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_utils::ct::{Condition, ct_eq_bytes, value_barrier};
-use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
+use bouncycastle_utils::secret::Secret;
 use core::fmt;
 use core::fmt::{Debug, Display, Formatter};
 
@@ -62,7 +62,8 @@ pub type eFrodoKEM1344AESPublicKey = FrodoKEMPublicKey<eFrodoKEM1344AESParams>;
 #[allow(non_camel_case_types)]
 pub type eFrodoKEM1344AESPrivateKey = FrodoKEMPrivateKey<eFrodoKEM1344AESParams>;
 
-/// A FrodoKEM public key, 𝑝𝑘 = 𝑠𝑒𝑒𝑑A ‖ 𝑏.
+/// A FrodoKEM public key, 𝑝𝑘 = 𝑠𝑒𝑒𝑑A ‖ 𝑏, with its hash 𝑝𝑘ℎ, which is computed once, where the
+/// key is decoded or generated, and is no part of the encoding.
 ///
 /// The parameter set fixes every length, so `P` is the only type parameter; the [`PublicKey`]
 /// impl is generic over the encoded length and bound through [`PublicKeyLen`], which lets the
@@ -84,6 +85,10 @@ impl<P: FrodoKEMParams> FrodoKEMPublicKey<P> {
     /// [`PublicKey::from_bytes`] returns it. Every byte string of `P::PK_LEN` bytes is a public
     /// key, so only the length is refused; `pk` is then left all zero.
     pub fn from_bytes_out(bytes: &[u8], pk: &mut Self) -> Result<(), KeyDecodingError> {
+        if let Err(refused) = service_gate::admit_public_key_decoding() {
+            pk.clear();
+            return Err(refused);
+        }
         if bytes.len() != P::PK_LEN {
             pk.clear();
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
@@ -95,11 +100,6 @@ impl<P: FrodoKEMParams> FrodoKEMPublicKey<P> {
     /// Back to the all-zero key.
     fn clear(&mut self) {
         self.inner.clear();
-    }
-
-    /// 𝑝𝑘ℎ = SHAKE(𝑠𝑒𝑒𝑑A ‖ 𝑏, 𝑙𝑒𝑛𝑠𝑒𝑐) (Section 8.1, step 9; Section 8.2, step 2).
-    pub(in crate::frodokem) fn compute_hash(&self) -> P::Sec {
-        self.inner.compute_hash()
     }
 
     /// 𝑠𝑒𝑒𝑑A ‖ 𝑏 into `out`, which is `P::PK_LEN` long.
@@ -134,6 +134,7 @@ impl<P: FrodoKEMParams + PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        service_gate::admit_public_key_decoding()?;
         if bytes.len() != PK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
@@ -151,9 +152,8 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPublicKey<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPublicKey<P> {}
 
-/// The key's type, its parameter set and an identifier: a 20-byte XOR fold of its encoding
-/// ([`bouncycastle_core::key_id::public_key_id`]). No hash is run for it, so it is not the
-/// identifier the matching private key shows, which is folded from 𝑝𝑘ℎ.
+/// The key's type, its parameter set and the identifier its private key shows: a 20-byte XOR
+/// fold of the 𝑝𝑘ℎ the key holds, or `no key` for the all-zero key. No hash is run for it.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.inner.fmt_debug(f, "FrodoKEMPublicKey")
@@ -167,17 +167,15 @@ impl<P: FrodoKEMParams> Display for FrodoKEMPublicKey<P> {
 }
 
 /// A FrodoKEM private key, 𝑠𝑘 = 𝑠 ‖ 𝑠𝑒𝑒𝑑A ‖ 𝑏 ‖ S^T ‖ 𝑝𝑘ℎ: the public key, the matrix S as its
-/// transpose with signed 16-bit coefficients, the hash of the public key, and 𝑠, the value the
-/// shared secret is derived from when a ciphertext is rejected.
+/// transpose with signed 16-bit coefficients, the hash of the public key, which the public key
+/// holds, and 𝑠, the value the shared secret is derived from when a ciphertext is rejected.
 pub struct FrodoKEMPrivateKey<P: FrodoKEMParams> {
     /// 𝑠, returned through the shared secret derivation in place of 𝑘′ on rejection.
     pub(in crate::frodokem) s: Secret<P::Sec>,
-    /// 𝑠𝑒𝑒𝑑A ‖ 𝑏.
+    /// 𝑠𝑒𝑒𝑑A ‖ 𝑏, and 𝑝𝑘ℎ = SHAKE(𝑠𝑒𝑒𝑑A ‖ 𝑏, 𝑙𝑒𝑛𝑠𝑒𝑐).
     pub(in crate::frodokem) pk: FrodoKEMPublicKey<P>,
     /// S^T, 𝑛̅ rows of 𝑛.
     pub(in crate::frodokem) S_T: Secret<P::SmallMatrix>,
-    /// 𝑝𝑘ℎ = SHAKE(𝑠𝑒𝑒𝑑A ‖ 𝑏, 𝑙𝑒𝑛𝑠𝑒𝑐).
-    pub(in crate::frodokem) pkh: P::Sec,
 }
 
 impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
@@ -194,12 +192,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
     /// private key, which anyone can compute. Do not store or send the key of a generation or a
     /// decoding that failed.
     pub fn zeroized() -> Self {
-        Self {
-            s: Secret::new(),
-            pk: FrodoKEMPublicKey::zeroized(),
-            S_T: Secret::new(),
-            pkh: P::Sec::ZEROED,
-        }
+        Self { s: Secret::new(), pk: FrodoKEMPublicKey::zeroized(), S_T: Secret::new() }
     }
 
     /// The public key this private key holds; refused with
@@ -212,9 +205,10 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
 
     /// Whether the key holds a key. 𝑝𝑘ℎ says so: it is a SHAKE256 output, all zero only in the
     /// state [`zeroized`](Self::zeroized) makes and the `_out` constructors leave on an error.
-    /// Every constructor writes 𝑝𝑘ℎ last, so a key partly written is never taken as filled.
+    /// Key generation writes 𝑝𝑘ℎ last; decoding and copying write it with the public key, and
+    /// nothing they do after that can fail, so a key partly written is never taken as filled.
     fn is_filled(&self) -> bool {
-        self.pkh.as_ref().iter().any(|&b| b != 0)
+        self.pk.inner.pkh.as_ref().iter().any(|&b| b != 0)
     }
 
     /// [`KeyMaterialError::ActingOnZeroizedKey`] unless the key has been generated or decoded.
@@ -227,7 +221,6 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
         self.s.zeroize();
         self.pk.clear();
         self.S_T.zeroize();
-        self.pkh = P::Sec::ZEROED;
     }
 
     /// Decodes `bytes`, the encoding of Section 8.1 step 10, into `sk`, which the caller holds,
@@ -259,7 +252,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
         let (S_T, pkh) = rest.split_at(const { 2 * P::n * NBAR });
 
         sk.pk.decode_into(pk);
-        if !ct_eq_bytes(pkh, sk.pk.compute_hash().as_ref()) {
+        if !ct_eq_bytes(pkh, sk.pk.inner.pkh.as_ref()) {
             sk.clear();
             return Err(KeyDecodingError(
                 "Corrupted private key: the stored public key hash is not the hash of the public key",
@@ -269,7 +262,6 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
         for (coeff, bytes) in sk.S_T.as_mut().iter_mut().zip(S_T.as_chunks::<2>().0) {
             *coeff = i16::from_le_bytes(*bytes);
         }
-        sk.pkh.as_mut().copy_from_slice(pkh);
         Ok(())
     }
 
@@ -285,7 +277,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
         for (bytes, &coeff) in S_T.chunks_exact_mut(2).zip(self.S_T.as_ref()) {
             bytes.copy_from_slice(&coeff.to_le_bytes());
         }
-        pkh.copy_from_slice(self.pkh.as_ref());
+        pkh.copy_from_slice(self.pk.inner.pkh.as_ref());
     }
 }
 
@@ -294,7 +286,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
     /// point's frame, which wipes it.
     #[inline(never)]
     fn clone_body(&self) -> Self {
-        Self { s: self.s.clone(), pk: self.pk.clone(), S_T: self.S_T.clone(), pkh: self.pkh }
+        Self { s: self.s.clone(), pk: self.pk.clone(), S_T: self.S_T.clone() }
     }
 
     /// [`PrivateKey::encode_out`]'s body, never inlined for the same reason.
@@ -335,7 +327,7 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKey<P> {
         let mut equal = Condition::<u32>::is_zero(diff).to_bool();
         equal &= ct_eq_bytes(self.s.as_ref(), other.s.as_ref());
         equal &= self.pk == other.pk;
-        equal &= ct_eq_bytes(self.pkh.as_ref(), other.pkh.as_ref());
+        equal &= ct_eq_bytes(self.pk.inner.pkh.as_ref(), other.pk.inner.pkh.as_ref());
         equal
     }
 }
@@ -397,7 +389,11 @@ impl<P: FrodoKEMParams> Eq for FrodoKEMPrivateKey<P> {}
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        fmt_private_key(f, format_args!("FrodoKEMPrivateKey<{}>", P::ALG_NAME), self.pkh.as_ref())
+        fmt_private_key(
+            f,
+            format_args!("FrodoKEMPrivateKey<{}>", P::ALG_NAME),
+            self.pk.inner.pkh.as_ref(),
+        )
     }
 }
 
@@ -448,7 +444,7 @@ mod tests {
         other_seed_a.pk.inner.seed_A[0] ^= 1;
         assert!(other_seed_a != sk);
         let mut other_pkh = sk.clone();
-        other_pkh.pkh.as_mut()[0] ^= 1;
+        other_pkh.pk.inner.pkh.as_mut()[0] ^= 1;
         assert!(other_pkh != sk);
         assert!(sk.clone() == sk);
     }

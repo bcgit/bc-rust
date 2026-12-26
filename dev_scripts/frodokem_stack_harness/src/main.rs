@@ -1978,6 +1978,13 @@ fn controls(scan: &mut Scan) {
                 .into(),
         );
     }
+    for (what, held) in public::controls() {
+        if held {
+            println!("ok   control, the comparison's rule, {what}");
+        } else {
+            scan.fail(format!("control, the comparison's rule, {what}: it did not"));
+        }
+    }
 }
 
 /// With the `fips` feature: every self-test the operations here reach, run before anything is

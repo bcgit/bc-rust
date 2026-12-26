@@ -43,8 +43,8 @@ fn a_failure_stops_new_and_existing_frodokem_for_good() {
     assert_private_key_encoding_refused(&keys);
     // The workers made before the failure give nothing more.
     assert_workers_stopped(&made, &keys.ct, SelfTestStatus::Failed);
-    // Keys are still copied, compared and printed, and a public key encoded and decoded: none
-    // runs FrodoKEM.
+    // Keys are still copied, compared and printed, and a public key encoded: none runs
+    // FrodoKEM or a hash.
     assert_ungated_services_run(&keys);
     assert_eq!(
         format!(

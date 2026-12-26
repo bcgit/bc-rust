@@ -31,8 +31,8 @@ fn a_failure_stops_new_and_existing_mldsa_for_good() {
     assert_every_service_refused(&keys, SelfTestStatus::Failed);
     // A private key made before the failure is not written out.
     assert_private_key_encoding_refused(&keys.sk);
-    // The keys are still copied, compared and printed, and a public key decoded and encoded:
-    // none of it runs a hash or asks a gate.
+    // The keys are still copied, compared and printed, and a public key encoded: none of it
+    // runs a hash or asks a gate.
     assert_ungated_services_run(&keys);
     assert_eq!(show(), shown);
     // The workers made before the failure take no data and produce nothing more.

@@ -231,7 +231,7 @@ fn pct_verifies<P, const SIG_LEN: usize>(pk: &MLDSAPublicKey<P>, sig: &[u8; SIG_
 where
     P: SignatureLen<SIG_LEN>,
 {
-    let Some(mu) = pct_mu(&pk.compute_tr()) else {
+    let Some(mu) = pct_mu(pk.tr()) else {
         return false;
     };
     pk.verify_mu_below_gate(&mu, sig).is_ok()
@@ -320,8 +320,7 @@ fn decoded_key_signs(kat: &Kat, sig: &mut [u8; SIG_LEN]) -> bool {
 #[inline(never)]
 fn decoded_key_verifies(kat: &Kat, sig: &mut [u8; SIG_LEN]) -> bool {
     let pk = MLDSAPublicKey::<P44>::pk_decode(&kat.pk);
-    let tr = pk.compute_tr();
-    verifies_and_rejects(kat, &tr, sig, |mu, sig| pk.verify_mu_below_gate(mu, sig).is_ok())
+    verifies_and_rejects(kat, pk.tr(), sig, |mu, sig| pk.verify_mu_below_gate(mu, sig).is_ok())
 }
 
 /// Algorithms 7 and 8 again with the expanded keys, over the pair key generation makes of
@@ -348,8 +347,9 @@ fn expanded_key_signs(kat: &Kat, sk: &MLDSAPrivateKey<P44>, sig: &mut [u8; SIG_L
 #[inline(never)]
 fn expanded_key_verifies(kat: &Kat, pk: &MLDSAPublicKey<P44>, sig: &mut [u8; SIG_LEN]) -> bool {
     let expanded = MLDSAPublicKeyExpanded::expand_below_gate(pk);
-    let tr = pk.compute_tr();
-    verifies_and_rejects(kat, &tr, sig, |mu, sig| expanded.verify_mu_below_gate(mu, sig).is_ok())
+    verifies_and_rejects(kat, expanded.tr(), sig, |mu, sig| {
+        expanded.verify_mu_below_gate(mu, sig).is_ok()
+    })
 }
 
 /// FIPS 204, Algorithm 7 (ML-DSA.Sign_internal), deterministic: `sk` signs `kat.m_prime`, with

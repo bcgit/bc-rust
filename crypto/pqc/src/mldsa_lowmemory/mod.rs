@@ -67,12 +67,14 @@
 //!
 //! | Key Object | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-DSA-44  | 1312 (1312)     | 1312 (4128)       | 32 (2560)       | 240 (12472)       |
-//! | ML-DSA-65  | 1952 (1952)     | 1952 (6176)       | 32 (4032)       | 240 (17592)       |
-//! | ML-DSA-87  | 2592 (2592)     | 2592 (8224)       | 32 (4896)       | 240 (23736)       |
+//! | ML-DSA-44  | 1312 (1312)     | 1376 (4192)       | 32 (2560)       | 240 (12472)       |
+//! | ML-DSA-65  | 1952 (1952)     | 2016 (6240)       | 32 (4032)       | 240 (17592)       |
+//! | ML-DSA-87  | 2592 (2592)     | 2656 (8288)       | 32 (4896)       | 240 (23736)       |
 //!
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //! Values in parentheses are the usual sizes in our un-optimized implementation in the [`pqc::mldsa`](crate::mldsa) module.
+//! The public key holds its encoding and `tr`, the 64-byte hash of it, which is computed once,
+//! where the key is decoded, or copied from the private key it is derived from.
 //!
 //!
 //! ## Algorithm Peak Memory Usage
@@ -80,21 +82,21 @@
 //!
 //! | Algorithm                 | Peak stack memory usage (kB) | Throughput (ops/s)  |
 //! |---------------------------|-----------------------------|---------------------|
-//! | MLDSA44_lowmemory/KeyGen  | 10.6 (38.5)                 | 11,200     (12,800) |
-//! | MLDSA65_lowmemory/KeyGen  | 12.5 (60.4)                 | 5,900      (7,800)  |
-//! | MLDSA87_lowmemory/KeyGen  | 13.8 (95.9)                 | 3,600      (4,700)  |
+//! | MLDSA44_lowmemory/KeyGen  | 10.9 (38.6)                 | 11,200     (12,800) |
+//! | MLDSA65_lowmemory/KeyGen  | 12.8 (60.5)                 | 5,900      (7,800)  |
+//! | MLDSA87_lowmemory/KeyGen  | 14.2 (96.0)                 | 3,600      (4,700)  |
 //! | MLDSA44_lowmemory/KeyGen, `keygen_out` | 9.2 (21.7)     |                     |
 //! | MLDSA65_lowmemory/KeyGen, `keygen_out` | 9.9 (36.7)     |                     |
 //! | MLDSA87_lowmemory/KeyGen, `keygen_out` | 9.9 (63.9)     |                     |
 //! | MLDSA44_lowmemory/Sign    | 19.4 (62.2)                 | 1,100      (4,500)  |
 //! | MLDSA65_lowmemory/Sign    | 22.7 (94.7)                 | 650        (3,200)  |
 //! | MLDSA87_lowmemory/Sign    | 26.7 (142.5)                | 370        (2,000)  |
-//! | MLDSA44_lowmemory/Verify  | 12.0 (49.6)                 | 11,300     (15,400) |
-//! | MLDSA65_lowmemory/Verify  | 12.0 (77.9)                 | 6,900      (8,500)  |
-//! | MLDSA87_lowmemory/Verify  | 12.0 (119.9)                | 3,400      (5,200)  |
+//! | MLDSA44_lowmemory/Verify  | 12.0 (48.9)                 | 11,300     (15,400) |
+//! | MLDSA65_lowmemory/Verify  | 12.0 (76.6)                 | 6,900      (8,500)  |
+//! | MLDSA87_lowmemory/Verify  | 12.0 (117.9)                | 3,400      (5,200)  |
 //!
 //! Values in parentheses are the comparison values from the un-optimized implementation in the [`pqc::mldsa`](crate::mldsa) module.
-//! The memory figures were measured on 2026-12-20 with `mem_usage_benches/src/bench_mldsa_mem_usage.rs`
+//! The memory figures were measured on 2026-12-26 with `mem_usage_benches/src/bench_mldsa_mem_usage.rs`
 //! under valgrind massif (release build for x86-64 with rustc 1.97 nightly; the method is in
 //! `mem_usage_benches/src/measure.rs`), and are what the operation uses below its caller: the keys
 //! and the signature the caller holds are not in them. The throughput figures come from the two modules'
@@ -429,7 +431,7 @@
 //! // The public key is computed so that the signature can be verified by anyone; the private
 //! // key is the seed plus the public key hash `tr`, which binds the public key at signing time.
 //! let (pk, sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
-//! let tr: [u8; 64] = pk.compute_tr();
+//! let tr: [u8; 64] = *pk.tr();
 //!
 //! // Assume this was computed somewhere else, then
 //! // the party that computed it would have had to know pk
@@ -519,7 +521,10 @@
 //!   204 encoding from the seed, return no `Result`, and panic instead. A signer's or verifier's
 //!   `do_update` does not wait for the self-test, which the making of it has passed, and panics in
 //!   the error state.
-//! * A public key's encoding and decoding, a key's copy, comparison and `Debug`, and `tr` are not
+//! * Decoding a public key computes its `tr`, so `from_bytes` passes the module-wide gate,
+//!   after the SHA-3 self-test if that has not run, and not this self-test, and returns a
+//!   `KeyDecodingError` that says so.
+//! * A public key's encoding, a key's copy, comparison and `Debug`, and `tr` are not
 //!   gated; `compute_tr` and a [`MuBuilder`] made from a `tr` are SHA-3's services, which panic in
 //!   the error state. A private key's `encode`, `encode_out` and `seed`, which give out the seed,
 //!   do not wait for the self-test, but a plaintext private key is data output: they panic in the

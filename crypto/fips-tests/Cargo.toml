@@ -23,3 +23,5 @@ bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-hybrid = { workspace = true, features = ["std"] }
 # tests/hybrid_private_key_debug_tests.rs generates its key from a DRBG the operating system seeds.
 bouncycastle-rng = { workspace = true, features = ["std"] }
+# tests/tls_key_share_error_state_tests.rs: bouncycastle-tls has no `fips` feature either.
+bouncycastle-tls = { workspace = true, features = ["std"] }

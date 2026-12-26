@@ -93,6 +93,7 @@ macro_rules! keygen_out_tests {
                     Err(SignatureError::KeyGenError(_))
                 ));
                 assert_eq!(pk.encode(), zero_pk);
+                assert!(format!("{pk:?}").ends_with("(no key)"), "the hash it held is gone");
                 assert_eq!(sk.encode(), zero_sk);
                 assert!(sk.seed().is_none());
                 assert_eq!(sk.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
@@ -106,6 +107,7 @@ macro_rules! keygen_out_tests {
                     SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)
                 );
                 assert_eq!(pk.encode(), zero_pk);
+                assert!(format!("{pk:?}").ends_with("(no key)"), "the hash it held is gone");
                 assert_eq!(sk.encode(), zero_sk);
                 assert!(sk.seed().is_none());
             }
@@ -236,6 +238,10 @@ macro_rules! keygen_out_tests {
                 assert_eq!(exp.verify(b"msg", b"", &sig).unwrap_err(), ZEROIZED);
                 assert_eq!(pk.verify_mu(&mu, &sig).unwrap_err(), ZEROIZED);
                 assert_eq!(exp.verify_mu(&mu, &sig).unwrap_err(), ZEROIZED);
+                assert_eq!(pk.compute_mu(b"msg", b"").unwrap_err(), ZEROIZED);
+                assert_eq!(exp.compute_mu(b"msg", b"").unwrap_err(), ZEROIZED);
+                assert_eq!(pk.create_mu_builder(b"").err(), Some(ZEROIZED));
+                assert_eq!(exp.create_mu_builder(b"").err(), Some(ZEROIZED));
                 assert_eq!(pk.as_prehash::<SHA512>().create_verifier(b"").err(), Some(ZEROIZED));
                 assert_eq!(exp.as_prehash::<SHA512>().create_verifier(b"").err(), Some(ZEROIZED));
                 assert_eq!(

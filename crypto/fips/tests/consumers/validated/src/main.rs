@@ -21,8 +21,8 @@ use std::process::ExitCode;
 
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{
-    KDFError, KEMError, KeyAgreementError, MACError, RNGError, SignatureError, SuspendableError,
-    SymmetricCipherError,
+    KDFError, KEMError, KeyAgreementError, KeyDecodingError, MACError, RNGError, SignatureError,
+    SuspendableError, SymmetricCipherError,
 };
 use bouncycastle_core::fips::error_state;
 use bouncycastle_core::kdf_params::RawSharedSecret;
@@ -57,10 +57,12 @@ use bouncycastle_pqc::mldsa_lowmemory::{
     MLDSA44 as LowMemoryMLDSA44, MLDSA44PublicKey as LowMemoryMLDSA44PublicKey,
     MLDSA44SeedPrivateKey, MLDSAPrivateKeyTrait as _,
 };
-use bouncycastle_pqc::mlkem::{MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM512PublicKeyExpanded};
+use bouncycastle_pqc::mlkem::{
+    MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM512PublicKeyExpanded, MLKEMPublicKeyTrait as _,
+};
 use bouncycastle_pqc::mlkem_lowmemory::{
     MLKEM512PublicKey as LowMemoryMLKEM512PublicKey, MLKEM512SeedPrivateKey,
-    MLKEMPrivateKeyTrait as _,
+    MLKEMPrivateKeyTrait as _, MLKEMPublicKeyTrait as _,
 };
 use bouncycastle_pqc::slhdsa::hazmat::InternalSigningKey;
 use bouncycastle_pqc::slhdsa::{
@@ -110,6 +112,15 @@ fn cipher<K>(key: Result<K, SymmetricCipherError>) -> Result<(), SelfTestStatus>
     match key {
         Ok(_) => Ok(()),
         Err(SymmetricCipherError::SelfTestNotPassed(status)) => Err(status),
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+/// A decoded ML-KEM public key, or the status in the refusal to decode it.
+fn kem_key<K>(key: Result<K, KEMError>) -> Result<K, SelfTestStatus> {
+    match key {
+        Ok(key) => Ok(key),
+        Err(KEMError::SelfTestNotPassed(status)) => Err(status),
         Err(e) => panic!("{e:?}"),
     }
 }
@@ -195,9 +206,10 @@ const RETURNING: &[Service] = &[
             other => panic!("{other:?}"),
         }
     }),
-    // An encapsulation to the key the all-zero encoding decodes to, in each implementation.
+    // An encapsulation to the key the all-zero encoding decodes to, in each implementation. The
+    // decoding is the first to refuse.
     ("ML-KEM", || {
-        let key = MLKEM512PublicKey::from_bytes(&[0u8; 800]).expect("a public key");
+        let key = kem_key(MLKEM512PublicKey::pk_decode(&[0u8; 800]))?;
         match EncapsulatingKey::<(), 768, 32>::create_encapsulator(&key, ()) {
             Ok(_) => Ok(()),
             Err(KEMError::SelfTestNotPassed(status)) => Err(status),
@@ -205,35 +217,11 @@ const RETURNING: &[Service] = &[
         }
     }),
     ("ML-KEM (low-memory)", || {
-        let key = LowMemoryMLKEM512PublicKey::from_bytes(&[0u8; 800]).expect("a public key");
+        let key = kem_key(LowMemoryMLKEM512PublicKey::pk_decode(&[0u8; 800]))?;
         match EncapsulatingKey::<(), 768, 32>::create_encapsulator(&key, ()) {
             Ok(_) => Ok(()),
             Err(KEMError::SelfTestNotPassed(status)) => Err(status),
             Err(e) => panic!("{e:?}"),
-        }
-    }),
-    // A verification of what is not a signature, in each implementation.
-    ("ML-DSA", || {
-        let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key");
-        let sig = [0u8; MLDSA44_SIG_LEN];
-        match OneShotVerifyingKey::<MLDSA44, MLDSA44_SIG_LEN>::verify(&key, b"abc", &[], &sig) {
-            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
-            Err(_) => Ok(()),
-            Ok(()) => panic!("verified"),
-        }
-    }),
-    ("ML-DSA (low-memory)", || {
-        let key = LowMemoryMLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key");
-        let sig = [0u8; MLDSA44_SIG_LEN];
-        match OneShotVerifyingKey::<LowMemoryMLDSA44, MLDSA44_SIG_LEN>::verify(
-            &key,
-            b"abc",
-            &[],
-            &sig,
-        ) {
-            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
-            Err(_) => Ok(()),
-            Ok(()) => panic!("verified"),
         }
     }),
     ("module HMAC", || match module_hmac() {
@@ -266,23 +254,15 @@ const PANICKING: &[Service] = &[
         let key = SLHDSA_SHA2_128fPrivateKey::from_bytes(&[0x11; 64]).expect("a private key");
         Ok(drop(key.encode()))
     }),
-    // A public key expanded, a private key that was never filled written out, and a seed
-    // decoded into a key, none of which returns a `Result`.
-    ("ML-KEM", || {
-        let key = MLKEM512PublicKey::from_bytes(&[0u8; 800]).expect("a public key");
-        Ok(drop(MLKEM512PublicKeyExpanded::from(&key)))
-    }),
+    // A private key that was never filled written out, and a seed decoded into a key, neither
+    // of which returns a `Result`.
     ("ML-KEM", || Ok(drop(PrivateKey::<1632>::encode(&MLKEM512PrivateKey::zeroized())))),
     ("ML-KEM (low-memory)", || Ok(drop(MLKEM512SeedPrivateKey::sk_decode(&[0x11; 64])))),
     ("ML-KEM (low-memory)", || {
         Ok(drop(PrivateKey::<64>::encode(&MLKEM512SeedPrivateKey::zeroized())))
     }),
-    // A public key expanded, and private keys that were never filled written out, the
-    // low-memory one in the encoding of FIPS 204 as well as its own.
-    ("ML-DSA", || {
-        let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key");
-        Ok(drop(MLDSA44PublicKeyExpanded::from(&key)))
-    }),
+    // Private keys that were never filled written out, the low-memory one in the encoding of
+    // FIPS 204 as well as its own.
     ("ML-DSA", || Ok(drop(PrivateKey::<2560>::encode(&MLDSA44PrivateKey::zeroized())))),
     ("ML-DSA (low-memory)", || {
         Ok(drop(MLDSA44SeedPrivateKey::zeroized().encode_full_sk::<2560>()))
@@ -297,7 +277,62 @@ const PANICKING: &[Service] = &[
     }),
 ];
 
-/// Every service is refused: with `status`, or by a panic that holds `message`.
+type Decoding = (&'static str, fn() -> Result<(), KeyDecodingError>);
+
+/// What starts from a public key decoded from a slice, whose error carries no status: the
+/// decoding refuses, and nothing that follows it can when it did not.
+const DECODING: &[Decoding] = &[
+    // A public key decoded and expanded.
+    ("ML-KEM", || {
+        let key = MLKEM512PublicKey::from_bytes(&[0u8; 800])?;
+        Ok(drop(MLKEM512PublicKeyExpanded::from(&key)))
+    }),
+    ("ML-KEM (low-memory)", || LowMemoryMLKEM512PublicKey::from_bytes(&[0u8; 800]).map(drop)),
+    ("ML-DSA", || {
+        let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312])?;
+        Ok(drop(MLDSA44PublicKeyExpanded::from(&key)))
+    }),
+    // A verification of what is not a signature, in each implementation.
+    ("ML-DSA", || {
+        let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312])?;
+        let sig = [0u8; MLDSA44_SIG_LEN];
+        match OneShotVerifyingKey::<MLDSA44, MLDSA44_SIG_LEN>::verify(&key, b"abc", &[], &sig) {
+            Err(SignatureError::SelfTestNotPassed(status)) => panic!("refused: {status:?}"),
+            Err(_) => Ok(()),
+            Ok(()) => panic!("verified"),
+        }
+    }),
+    ("ML-DSA (low-memory)", || {
+        let key = LowMemoryMLDSA44PublicKey::from_bytes(&[0x11; 1312])?;
+        let sig = [0u8; MLDSA44_SIG_LEN];
+        match OneShotVerifyingKey::<LowMemoryMLDSA44, MLDSA44_SIG_LEN>::verify(
+            &key,
+            b"abc",
+            &[],
+            &sig,
+        ) {
+            Err(SignatureError::SelfTestNotPassed(status)) => panic!("refused: {status:?}"),
+            Err(_) => Ok(()),
+            Ok(()) => panic!("verified"),
+        }
+    }),
+];
+
+/// Whether `call` was refused by the decoding of its public key, with the refusal of `name`.
+/// The message is one text for every status, so `NotRun` and `Failed` are not told apart here.
+fn decoding_refused(name: &str, call: fn() -> Result<(), KeyDecodingError>) -> bool {
+    match catch_unwind(call) {
+        Ok(Ok(())) => false,
+        Ok(Err(KeyDecodingError(m))) => {
+            assert!(m.starts_with(&format!("{name} cannot be used")), "{name}: {m}");
+            true
+        }
+        Err(_) => panic!("{name}: panicked"),
+    }
+}
+
+/// Every service is refused: with `status`, by a panic that holds `message`, or by the decoding
+/// of the public key it starts from.
 fn all_refuse(status: SelfTestStatus, message: &str) {
     for (name, call) in RETURNING {
         assert_eq!(answer(*call), Answer::Refused(status), "{name}");
@@ -311,11 +346,17 @@ fn all_refuse(status: SelfTestStatus, message: &str) {
             other => panic!("{name}: {other:?}"),
         }
     }
+    for (name, call) in DECODING {
+        assert!(decoding_refused(name, *call), "{name}");
+    }
 }
 
 fn all_provide() {
     for (name, call) in RETURNING.iter().chain(PANICKING) {
         assert_eq!(answer(*call), Answer::Provided, "{name}");
+    }
+    for (name, call) in DECODING {
+        assert!(!decoding_refused(name, *call), "{name}");
     }
 }
 
@@ -433,6 +474,9 @@ fn threads() {
                         matches!(answer, Answer::Provided | Answer::Refused(NotRun)),
                         "{name}: {answer:?}"
                     );
+                }
+                for (name, call) in DECODING {
+                    decoding_refused(name, *call);
                 }
             });
         }

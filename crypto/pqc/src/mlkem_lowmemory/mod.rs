@@ -64,12 +64,14 @@
 //!
 //! | Key Object | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-KEM-512  | 800 (800)      | 800 (1056)        | 64 (1632)       | 160 (2178) |
-//! | ML-KEM-768  | 1184 (1184)    | 1184 (1568)       | 64 (2400)       | 160 (3202) |
-//! | ML-KEM-1024 | 1568 (1568)    | 1568 (2080)       | 64 (3168)       | 160 (4226) |
+//! | ML-KEM-512  | 800 (800)      | 832 (1088)        | 64 (1632)       | 160 (2178) |
+//! | ML-KEM-768  | 1184 (1184)    | 1216 (1600)       | 64 (2400)       | 160 (3202) |
+//! | ML-KEM-1024 | 1568 (1568)    | 1600 (2112)       | 64 (3168)       | 160 (4226) |
 //!
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //! Values in parentheses are the sizes in the un-optimized implementation in the [`pqc::mlkem`](crate::mlkem) module.
+//! The public key holds its encoding and H(ek), the hash of it, which is computed once, where
+//! the key is decoded, or copied from the private key it is derived from.
 //! The private key is the 64-byte seed on disk and, in memory, the seed with 𝜌, 𝜎 and H(ek) alongside.
 //! [`MLKEMSeedPrivateKeyExpanded`] adds the packed 𝐭̂ (384𝑘 bytes: 928 / 1312 / 1696 in
 //! memory) and in exchange decapsulates without the key generation a seed key runs each time; its
@@ -89,26 +91,26 @@
 //! less that of one with nothing run, as `mem_usage_benches/src/measure.rs` describes.
 //! Deriving a private key from its seed reaches deeper than decapsulating with it does.
 //! A wipe's frame is its full size on every target, whatever the operation used there: among these
-//! rows from 4.3 kB (encapsulation into the caller's buffers) to 12.9 kB (ML-KEM-1024
+//! rows from 4.5 kB (encapsulation into the caller's buffers) to 12.9 kB (ML-KEM-1024
 //! decapsulation), and 0.4 kB of margin. Where frames are smaller than x86-64's, the wipe can be the peak.
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 8.8 (13.8)             | 39.8 (40.3)       |
-//! | MLKEM768_lowmemory/KeyGen  | 9.5 (20.4)             | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 10.3 (27.1)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 8.8 (7.8)   |                   |
-//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 10.3 (11.4) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 11.9 (15.0) |                   |
-//! | MLKEM512_lowmemory/Encaps  | 9.2 (15.2)             | 35.8 (48.8)       |
-//! | MLKEM768_lowmemory/Encaps  | 10.3 (22.0)            | 21.1 (28.8)       |
-//! | MLKEM1024_lowmemory/Encaps | 12.0 (29.1)            | 14.4 (19.7)       |
+//! | MLKEM512_lowmemory/KeyGen  | 9.0 (13.8)             | 39.8 (40.3)       |
+//! | MLKEM768_lowmemory/KeyGen  | 9.8 (20.5)             | 24.5 (31.2)       |
+//! | MLKEM1024_lowmemory/KeyGen | 10.5 (27.1)            | 13.9 (15.7)       |
+//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 9.1 (8.0)   |                   |
+//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 10.6 (11.6) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 12.1 (15.1) |                   |
+//! | MLKEM512_lowmemory/Encaps  | 9.0 (15.2)             | 35.8 (48.8)       |
+//! | MLKEM768_lowmemory/Encaps  | 10.4 (22.0)            | 21.1 (28.8)       |
+//! | MLKEM1024_lowmemory/Encaps | 12.1 (29.1)            | 14.4 (19.7)       |
 //! | MLKEM512_lowmemory/Decaps  | 11.7 (13.1)            | 19.2 (37.4)       |
 //! | MLKEM768_lowmemory/Decaps  | 12.5 (18.7)            | 10.8 (28.6)       |
 //! | MLKEM1024_lowmemory/Decaps | 13.2 (24.3)            | 7.1 (20.4)        |
-//! | MLKEM512_lowmemory/KdfEncaps  | 11.0 (15.7)         |                   |
-//! | MLKEM768_lowmemory/KdfEncaps  | 12.2 (21.5)         |                   |
-//! | MLKEM1024_lowmemory/KdfEncaps | 14.2 (28.5)         |                   |
+//! | MLKEM512_lowmemory/KdfEncaps  | 10.6 (15.7)         |                   |
+//! | MLKEM768_lowmemory/KdfEncaps  | 13.1 (21.5)         |                   |
+//! | MLKEM1024_lowmemory/KdfEncaps | 15.1 (28.5)         |                   |
 //! | MLKEM512_lowmemory/KdfDecaps  | 12.7 (14.0)         |                   |
 //! | MLKEM768_lowmemory/KdfDecaps  | 12.8 (20.3)         |                   |
 //! | MLKEM1024_lowmemory/KdfDecaps | 13.6 (26.0)         |                   |
@@ -117,7 +119,7 @@
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.
 //!
 //! Values in parentheses are the comparison values from the un-optimized implementation in the [`pqc::mlkem`](crate::mlkem) module.
-//! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-12-25,
+//! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-12-26,
 //! in a release build for x86-64 with rustc 1.97 nightly, `main` calling that bench alone;
 //! throughput figures come from the modules' criterion benches on 2026-11-24, on a developer desktop
 //! shared with other work, where a figure moves by up to 15% between runs.
@@ -126,7 +128,7 @@
 //! wipe being the smaller; a caller that then moves the keys pays for each copy.
 //! A KeyGen row counts the slot of the pair it returns, and a `generate_out` row does not count
 //! the key it writes into: 160 bytes here against 2,178 in the standard form at ML-KEM-512, which
-//! is why `generate_out` reads 8.8 against 7.8 there (8,960 bytes against 10,018 with the key).
+//! is why `generate_out` reads 9.1 against 8.0 there (9,216 bytes against 10,146 with the key).
 //! Actual values vary with build configuration and target architecture.
 //!
 //! # Usage Examples
@@ -321,8 +323,11 @@
 //! * `sk_decode`, `encode_full_sk`, `encode_full_sk_out` and
 //!   `MLKEMSeedPrivateKeyExpanded::from`, which derive a key or its FIPS 203 encoding from the
 //!   seed, return no `Result`, and panic instead.
-//! * A public key's encoding and decoding, an expanded key's `pk`, and a key's copy, comparison
-//!   and `Debug` are not gated. A private key's `encode`, `encode_out` and `seed`, which give
+//! * Decoding a public key computes its hash, so it passes the module-wide gate, after the
+//!   SHA-3 self-test if that has not run, and not this self-test: `from_bytes` returns a
+//!   `KeyDecodingError` that says so, and `pk_decode` `KEMError::SelfTestNotPassed`.
+//! * A public key's encoding, an expanded key's `pk`, and a key's copy, comparison and `Debug`
+//!   are not gated. A private key's `encode`, `encode_out` and `seed`, which give
 //!   out the seed, do not wait for the self-test, but a plaintext private key is data output:
 //!   they panic in the error state and, in a program built with
 //!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
@@ -342,9 +347,9 @@
 //! `self_test()`, or `bouncycastle-fips`'s `power_on_self_tests()`, once from a context with
 //! the room. The pair-wise consistency test is a decapsulation under key generation, which
 //! makes it four to five times as long (0.12, 0.20 and 0.32 ms where it was 0.03, 0.05 and
-//! 0.08) and, with the stack it wipes, about twice as deep: 17.2, 20.2 and 23.3 kB for
-//! `generate_out`, where it was 8.7, 10.2 and 11.8, and 16.3, 18.6 and 20.9 kB for the
-//! by-value `generate`, where it was 7.7, 8.1 and 8.5 (each from the call down, the returned
+//! 0.08) and, with the stack it wipes, about twice as deep: 17.3, 20.4 and 23.4 kB for
+//! `generate_out`, where it was 9.0, 10.5 and 12.0, and 16.3, 18.6 and 20.9 kB for the
+//! by-value `generate`, where it was 7.9, 8.3 and 8.7 (each from the call down, the returned
 //! pair's slot not counted).
 //!
 //! # 🚨 Security Considerations 🚨

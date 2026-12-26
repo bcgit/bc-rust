@@ -53,8 +53,8 @@
 //! |-------------------------------------------------|-----------:|
 //! | X25519                                          |    44.0 kB |
 //! | curveSM2 (RFC 8998's profile)                   |    45.6 kB |
-//! | X25519MLKEM768, X25519 (the default)            |    54.2 kB |
-//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    54.5 kB |
+//! | X25519MLKEM768, X25519 (the default)            |    54.4 kB |
+//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    54.6 kB |
 //!
 //! With an ML-KEM or X25519MLKEM768 share the peak is in the generation of the deepest of
 //! them: ML-KEM-1024's in the last row, the hybrid's in the one above.

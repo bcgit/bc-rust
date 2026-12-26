@@ -64,6 +64,8 @@ pub mod mlkem;
 pub mod mlkem_common;
 pub mod mlkem_lowmemory;
 pub mod prelude;
+#[cfg(feature = "fips")]
+mod public_key_gate;
 pub mod slhdsa;
 
 pub use key_format::PreferredKeyFormat;

@@ -226,7 +226,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         sk.s.as_mut().copy_from_slice(s);
 
         // 9. 𝑝𝑘ℎ ← SHAKE(𝑠𝑒𝑒𝑑A‖𝑏, 𝑙𝑒𝑛𝑠𝑒𝑐)
-        sk.pkh = sk.pk.compute_hash();
+        sk.pk.inner.pkh = sk.pk.inner.compute_hash();
     }
 
     /// Steps 4 to 13 of encapsulation (Section 8.2), which decapsulation repeats as its steps 6 to
@@ -321,8 +321,8 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         let (u, salt) = randomness.split_at(P::SEC_LEN);
         debug_assert_eq!(salt.len(), P::SALT_LEN);
 
-        // 2. 𝑝𝑘ℎ ← SHAKE(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐)
-        let pkh = pk.compute_hash();
+        // 2. 𝑝𝑘ℎ ← SHAKE(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐): the one the key holds, taken when it was made.
+        let pkh = pk.inner.hash_for_encaps();
 
         // 3. 𝑠𝑒𝑒𝑑𝑆𝐸‖𝑘 ← SHAKE(𝑝𝑘ℎ‖𝑢‖𝑠𝑎𝑙𝑡, 𝑙𝑒𝑛𝑆𝐸 + 𝑙𝑒𝑛𝑠𝑒𝑐)
         let mut seed_SE = Secret::<P::SeedSE>::new();
@@ -409,7 +409,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         let mut k_prime = Secret::<P::Sec>::new();
         {
             let mut shake = SHAKE::new();
-            shake.do_update(sk.pkh.as_ref());
+            shake.do_update(sk.pk.inner.pkh.as_ref());
             shake.do_update(u_prime.as_ref());
             shake.do_update(salt);
             let mut squeezer = shake.finish_squeezer(&finish_token());
@@ -504,10 +504,10 @@ pub(in crate::frodokem) const CLONE_WIPE_WORDS: usize = 512;
 /// Decoding a private key by value: 43,136 and 57,856 bytes.
 pub(in crate::frodokem) const DECODE_PAIR_WIPE_ROWS: usize = 20;
 pub(in crate::frodokem) const DECODE_PAIR_WIPE_WORDS: usize = 512;
-/// Key generation by value, from an RNG or a seed and through the key pair traits: 125,312 and
-/// 169,472 bytes.
+/// Key generation by value, from an RNG or a seed and through the key pair traits: 126,336 and
+/// 170,496 bytes, the words sized to leave 1,024 bytes over the requirement.
 pub(in crate::frodokem) const KEYGEN_PAIR_WIPE_ROWS: usize = 60;
-pub(in crate::frodokem) const KEYGEN_PAIR_WIPE_WORDS: usize = 1024;
+pub(in crate::frodokem) const KEYGEN_PAIR_WIPE_WORDS: usize = 1152;
 /// Key generation checked against an encoding: 125,312 and 169,472 bytes. Its least size is key
 /// generation by value's ([`KEYGEN_PAIR_WIPE_ROWS`]): the key is generated straight into the pair
 /// returned (`pair_in_place`), so it adds nothing to the frames below, and the key decoded from the
@@ -999,11 +999,11 @@ impl<P: FrodoKEMParams> FrodoKEMTrait<P> for FrodoKEM<P> {
         sk: &FrodoKEMPrivateKey<P>,
     ) -> Result<(), KEMError> {
         service_gate::admit()?;
-        // A private key that was never filled is refused, not compared. The private key holds
-        // the hash of its public key, so `pk` is the only one hashed. The empty message is
-        // `pqc::mlkem`'s in the same place.
+        // A private key that was never filled is refused, not compared. Each key holds the hash
+        // of its public key, so nothing is hashed. The empty message is `pqc::mlkem`'s in the
+        // same place.
         sk.check_filled()?;
-        if pk.compute_hash().as_ref() == sk.pkh.as_ref() {
+        if pk.inner.pkh.as_ref() == sk.pk.inner.pkh.as_ref() {
             Ok(())
         } else {
             Err(KEMError::ConsistencyCheckFailed(""))

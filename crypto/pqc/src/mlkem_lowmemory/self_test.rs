@@ -48,8 +48,8 @@ use crate::mlkem_common::self_test_kat::{CT_LEN, DK_LEN, EK_LEN, Kat};
 use crate::mlkem_lowmemory::low_memory_helpers::unpack_t_hat_row;
 use crate::mlkem_lowmemory::mlkem::{MLKEM, MLKEM_SEED_LEN, MLKEM_SS_LEN};
 use crate::mlkem_lowmemory::mlkem_keys::{
-    MLKEMPrivateKeyInternalTrait, MLKEMPrivateKeyTrait, MLKEMPublicKey,
-    MLKEMPublicKeyInternalTrait, MLKEMSeedPrivateKey, MLKEMSeedPrivateKeyExpanded,
+    MLKEMPrivateKeyInternalTrait, MLKEMPrivateKeyTrait, MLKEMPublicKey, MLKEMSeedPrivateKey,
+    MLKEMSeedPrivateKeyExpanded,
 };
 use crate::mlkem_lowmemory::params::{CiphertextLen, MLKEM512Params, MLKEMParams, PrivateKeyLen};
 
@@ -300,7 +300,7 @@ fn encodes_to_the_answer(
 #[inline(never)]
 fn keygen_in_place_matches(kat: &Kat, seed: &KeyMaterial<MLKEM_SEED_LEN>) -> bool {
     let mut sk = MLKEMSeedPrivateKey::<MLKEM512Params>::zeroized();
-    let mut pk = MLKEMPublicKey::<MLKEM512Params>::new([0u8; S_HAT_END], [0u8; 32]);
+    let mut pk = MLKEMPublicKey::<MLKEM512Params>::zeroized();
     sk.fill_with_pk_out(seed, &mut pk).is_ok() && encodes_to_the_answer(kat, &sk, &pk)
 }
 
@@ -357,7 +357,7 @@ fn seed_key_filled(
     sk: &mut MLKEMSeedPrivateKey<MLKEM512Params>,
     seed: &KeyMaterial<MLKEM_SEED_LEN>,
 ) -> bool {
-    let mut pk = MLKEMPublicKey::<MLKEM512Params>::new([0u8; S_HAT_END], [0u8; 32]);
+    let mut pk = MLKEMPublicKey::<MLKEM512Params>::zeroized();
     sk.fill_with_pk_out(seed, &mut pk).is_ok()
 }
 
@@ -776,6 +776,7 @@ mod tests {
         assert_eq!(accept_generated(&mut pk, &mut sk), Err(self_test_gate::PCT_FAILED));
         assert!(sk == Key::zeroized(), "the refused private key is zeroized");
         assert_eq!(PublicKey::<EK_LEN>::encode(&pk), [0u8; EK_LEN], "and the public key");
+        assert!(std::format!("{pk:?}").ends_with("(no key)"), "with the hash it held");
         assert_eq!(error_state(), Some(SelfTestedAlgorithm::MLKEMLowMemory));
         assert_eq!(self_test_status(), SelfTestStatus::Failed);
         assert_eq!(

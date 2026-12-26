@@ -96,15 +96,26 @@ where
     P: PublicKeyLen<PK_LEN> + PrivateKeyLen<SK_LEN>,
 {
     let n = P::n;
-    let (pk, _sk) = keypair::<P>();
+    let (pk, sk) = keypair::<P>();
     let pk_bytes = pk.encode();
-    let hex_of = |bytes: &[u8]| format!("{bytes:02x?}");
 
+    // The identifier is the one the private key shows, folded from PK.root, and nothing of
+    // PK.seed or PK.root is printed in full.
     let pk_debug = format!("{pk:?}");
-    assert!(pk_debug.contains(P::ALG_NAME), "{pk_debug}");
-    assert!(pk_debug.contains(&hex_of(&pk_bytes[..n])), "PK.seed: {pk_debug}");
-    assert!(pk_debug.contains(&hex_of(&pk_bytes[n..])), "PK.root: {pk_debug}");
+    let id = pk_debug
+        .strip_prefix(&format!("SLHDSAPublicKey<{}>(", P::ALG_NAME))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("{pk_debug}"));
+    assert_eq!(id.len(), 40, "{pk_debug}");
+    assert_eq!(format!("{sk:?}"), format!("SLHDSAPrivateKey<{}>({id})", P::ALG_NAME));
+    let hex_of = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    assert!(!pk_debug.contains(&hex_of(&pk_bytes[..n])), "PK.seed: {pk_debug}");
+    assert!(!pk_debug.contains(&hex_of(&pk_bytes[n..])), "PK.root: {pk_debug}");
     assert_eq!(format!("{pk}"), pk_debug);
+    assert_eq!(
+        format!("{:?}", SLHDSAPublicKey::<P>::zeroized()),
+        format!("SLHDSAPublicKey<{}>(no key)", P::ALG_NAME)
+    );
     // The private key's Debug is pinned in `private_key_debug_tests.rs`, and held by the
     // framework's key suite to showing nothing of the private key.
 }

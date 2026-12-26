@@ -199,8 +199,6 @@ impl<P: FrodoKEMParams> FrodoKEMPrivateKeyExpanded<P> {
         copy.s.as_mut().copy_from_slice(sk.s.as_ref());
         copy.pk.inner.copy_from(&sk.pk.inner);
         copy.S_T.as_mut().copy_from_slice(sk.S_T.as_ref());
-        // 𝑝𝑘ℎ marks the key filled, so it is written last.
-        copy.pkh = sk.pkh;
         copy
     }
 
@@ -279,7 +277,7 @@ impl<P: FrodoKEMParams> Debug for FrodoKEMPrivateKeyExpanded<P> {
         fmt_private_key(
             f,
             format_args!("FrodoKEMPrivateKeyExpanded<{}>", P::ALG_NAME),
-            self.sk.pkh.as_ref(),
+            self.sk.pk.inner.pkh.as_ref(),
         )
     }
 }

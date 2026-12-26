@@ -66,7 +66,9 @@ pub type eFrodoKEM1344AESPublicKey = FrodoKEMPublicKey<eFrodoKEM1344AESParams>;
 pub type eFrodoKEM1344AESSeedPrivateKey = FrodoKEMSeedPrivateKey<eFrodoKEM1344AESParams>;
 
 /// A FrodoKEM public key, 𝑝𝑘 = 𝑠𝑒𝑒𝑑A ‖ 𝑏: the same encoding, and the same bytes for the same
-/// key pair, as `pqc::frodokem`'s public key, of which it is this module's form.
+/// key pair, as `pqc::frodokem`'s public key, of which it is this module's form. It holds its
+/// hash 𝑝𝑘ℎ, which is computed once, where the key is decoded, or taken from the key
+/// generation pass that made it, and is no part of the encoding.
 pub struct FrodoKEMPublicKey<P: FrodoKEMParams> {
     /// 𝑠𝑒𝑒𝑑A ‖ 𝑏, with the encoding, hash and `Debug` the standard module's public key shares.
     pub(in crate::frodokem_lowmemory) inner: PublicKeyInner<P>,
@@ -84,6 +86,10 @@ impl<P: FrodoKEMParams> FrodoKEMPublicKey<P> {
     /// [`PublicKey::from_bytes`] returns it. Every byte string of `P::PK_LEN` bytes is a public
     /// key, so only the length is refused; `pk` is then left all zero.
     pub fn from_bytes_out(bytes: &[u8], pk: &mut Self) -> Result<(), KeyDecodingError> {
+        if let Err(refused) = service_gate::admit_public_key_decoding() {
+            pk.inner.clear();
+            return Err(refused);
+        }
         if bytes.len() != P::PK_LEN {
             pk.inner.clear();
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
@@ -114,6 +120,7 @@ impl<P: FrodoKEMParams + PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        service_gate::admit_public_key_decoding()?;
         if bytes.len() != PK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
@@ -131,10 +138,9 @@ impl<P: FrodoKEMParams> PartialEq for FrodoKEMPublicKey<P> {
 
 impl<P: FrodoKEMParams> Eq for FrodoKEMPublicKey<P> {}
 
-/// The key's type, its parameter set and an identifier: a 20-byte XOR fold of its encoding
-/// ([`bouncycastle_core::key_id::public_key_id`]), as `pqc::frodokem`'s public key shows. No hash
-/// is run for it, so it is not the identifier the matching private key shows, which is folded
-/// from 𝑝𝑘ℎ.
+/// The key's type, its parameter set and the identifier its private key shows, as
+/// `pqc::frodokem`'s public key does: a 20-byte XOR fold of the 𝑝𝑘ℎ the key holds, or `no key`
+/// for the all-zero key. No hash is run for it.
 impl<P: FrodoKEMParams> Debug for FrodoKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.inner.fmt_debug(f, "FrodoKEMPublicKey")

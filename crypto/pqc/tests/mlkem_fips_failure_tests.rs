@@ -25,7 +25,7 @@ fn a_failure_stops_new_and_existing_mlkem_for_good() {
     // Workers made while the module admits them.
     let made = workers(&keys);
     let (epk, esk) = expanded(&keys);
-    let shown = format!("{:?} {}", keys.sk, keys.sk);
+    let shown = format!("{:?} {} {:?}", keys.sk, keys.sk, keys.pk());
 
     enter_error_state(SelfTestedAlgorithm::TDES);
 
@@ -43,7 +43,8 @@ fn a_failure_stops_new_and_existing_mlkem_for_good() {
     assert_private_key_encoding_refused(&keys.sk);
     // The workers made before the failure give nothing more.
     assert_workers_stopped(&made, &keys.ct, SelfTestStatus::Failed);
-    // Keys are still copied, compared and printed, and a public key encoded: none runs ML-KEM.
+    // Keys are still copied, compared and printed, and a public key encoded: none runs ML-KEM
+    // or a hash, a public key showing the identifier it held before the failure.
     assert_ungated_services_run(&keys);
-    assert_eq!(format!("{:?} {}", keys.sk, keys.sk), shown);
+    assert_eq!(format!("{:?} {} {:?}", keys.sk, keys.sk, keys.pk()), shown);
 }

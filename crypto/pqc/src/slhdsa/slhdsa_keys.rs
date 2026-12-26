@@ -21,6 +21,8 @@ use core::fmt::{self, Debug, Display, Formatter};
 /// An SLH-DSA public key: PK.seed ∥ PK.root (FIPS 205, Figure 16), each 𝑛 bytes.
 ///
 /// Decoding checks only the length, which is the public-key validation Section 3.1 requires.
+/// `Debug` and `Display` show the parameter set and the identifier the private key shows, the
+/// fold of PK.root.
 pub struct SLHDSAPublicKey<P: SLHDSAParams> {
     /// PK.seed, the public seed.
     pub(in crate::slhdsa) PK_seed: P::Seed,
@@ -151,18 +153,15 @@ impl<P: SLHDSAParams> PartialEq for SLHDSAPrivateKey<P> {
 }
 impl<P: SLHDSAParams> Eq for SLHDSAPrivateKey<P> {}
 
+/// The key's type, its parameter set and the identifier its private key shows: an XOR fold to 20
+/// bytes of PK.root, or `no key` for a key whose PK.root is all zero.
 impl<P: SLHDSAParams> Debug for SLHDSAPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "SLHDSAPublicKey {{ alg: {}, PK.seed: {:02x?}, PK.root: {:02x?} }}",
-            P::ALG_NAME,
-            self.PK_seed.as_ref(),
-            self.PK_root.as_ref()
-        )
+        fmt_private_key(f, format_args!("SLHDSAPublicKey<{}>", P::ALG_NAME), self.PK_root.as_ref())
     }
 }
 
+/// The same as `Debug`.
 impl<P: SLHDSAParams> Display for SLHDSAPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         Debug::fmt(self, f)

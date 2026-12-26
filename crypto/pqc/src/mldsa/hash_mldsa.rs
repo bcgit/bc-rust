@@ -355,7 +355,7 @@ fn verify_ph<
         .try_into()
         .map_err(|_| SignatureError::LengthError("Signature value is not the correct length."))?;
     // Algorithm 5, line 1, Algorithm 4, line 23, and Algorithm 7, line 6
-    let mu = compute_mu_ph(&pk.compute_tr(), ctx, H::OID_DER, ph)?;
+    let mu = compute_mu_ph(pk.tr(), ctx, H::OID_DER, ph)?;
     pk.verify_mu(&mu, sig)
 }
 

@@ -515,7 +515,7 @@ mod tests {
         *s_hat = *other.s_hat();
         let mut z = Secret::<[u8; 32]>::new();
         z.copy_from_slice(&**sk.z());
-        Key::new(s_hat, sk.ek().clone(), *sk.pk_hash(), z, None)
+        Key::new(s_hat, sk.ek().clone(), z, None)
     }
 
     // The test's comparison accepts the key key generation makes and refuses one whose 𝐬̂ is

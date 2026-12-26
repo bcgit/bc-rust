@@ -132,8 +132,10 @@
 //!
 //! # Memory Usage
 //!
-//! The encodings of Tables A.5 and A.6, in bytes, the same for the SHAKE and AES sets; the key
-//! objects hold the same number of bytes:
+//! The encodings of Tables A.5 and A.6, in bytes, the same for the SHAKE and AES sets. A private
+//! key object holds the same number of bytes, and a public key object 𝑙𝑒𝑛𝑠𝑒𝑐 more (24 or 32):
+//! 𝑝𝑘ℎ, the hash of its encoding, computed once, where the key is decoded or generated.
+//! Encapsulation reads it, and `Debug` shows the identifier the private key shows, a fold of it:
 //!
 //! | Parameter set | Public key | Private key | Ciphertext |
 //! |---------------|-----------:|------------:|-----------:|
@@ -158,7 +160,7 @@
 //! | [`FrodoKEMPrivateKey::from_bytes_out`] | 3,288 | 3,288 |
 //! | Encapsulation | 39,768 | 52,296 |
 //! | Decapsulation | 39,672 | 52,184 |
-//! | [`KeyPairGenerator::generate`](bouncycastle_core::traits::KeyPairGenerator::generate), by value | 172,664 | 234,520 |
+//! | [`KeyPairGenerator::generate`](bouncycastle_core::traits::KeyPairGenerator::generate), by value | 173,688 | 235,544 |
 //! | [`keygen_from_seed_and_encoded`](FrodoKEMTrait::keygen_from_seed_and_encoded), by value | 172,536 | 234,376 |
 //!
 //! # The `fips` feature
@@ -172,13 +174,14 @@
 //! * Key generation, [`FrodoKEMTrait::keypair_consistency_check`] and
 //!   [`FrodoKEMTrait::keygen_from_seed_and_encoded`], the making of an encapsulator or
 //!   decapsulator, encapsulation and decapsulation, [`hazmat`]'s included, return
-//!   `KEMError::SelfTestNotPassed`; the decoding of a private key or of an expanded public key,
-//!   whose error has no such variant, returns a `KeyDecodingError` that says so.
+//!   `KEMError::SelfTestNotPassed`; the decoding of a key, private or public or expanded,
+//!   whose error has no such variant, returns a `KeyDecodingError` that says so. A public key's
+//!   decoding computes its hash, and asks after the SHA-3 self-test if that has not run.
 //! * Expanding a key (`FrodoKEMPublicKeyExpanded::from`, `FrodoKEMPrivateKeyExpanded::from`) and
 //!   a private key's `encode` and `encode_out` return no `Result`, and panic instead;
 //!   `encode_out` leaves its buffer zeroized.
-//! * A public key's encoding and decoding, [`FrodoKEMPrivateKey::pk`] and `pub_key`, and a
-//!   key's copy, comparison and `Debug` are not gated.
+//! * A public key's encoding, [`FrodoKEMPrivateKey::pk`] and `pub_key`, and a key's copy,
+//!   comparison and `Debug` are not gated.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -190,7 +193,8 @@
 //! A private key made by [`FrodoKEMPrivateKey::zeroized`] and not yet filled holds the all-zero
 //! key: its public key and decapsulation are refused, but its encoding, the all-zero string, is
 //! not. A public key has no such check: every string of the encoding's length is one, so
-//! [`FrodoKEMPublicKey::zeroized`], or `PK_LEN` zero bytes decoded, encapsulates. The one
+//! [`FrodoKEMPublicKey::zeroized`], or `PK_LEN` zero bytes decoded, encapsulates, the two
+//! alike, though the first holds no hash of itself and shows `no key`. The one
 //! [hazmat](bouncycastle_core::hazmat) item is [`hazmat::EncapsWithRandomness`], which takes
 //! 𝑢 ‖ 𝑠𝑎𝑙𝑡 from the caller, so the ciphertext is only as strong as that randomness.
 //! A seed given to `from_seed` must be as random as an RNG's draw.

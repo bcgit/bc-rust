@@ -958,6 +958,14 @@ fn main() {
         scan.leaked("control, a copy of a key left in a frame", &vec![named("key", &k)]);
         scan.pair_differs(i, "control, copies of two keys left in a frame");
     }
+    for (what, held) in public::controls() {
+        if held {
+            println!("ok   control, the comparison's rule, {what}");
+        } else {
+            println!("FAIL control, the comparison's rule, {what}");
+            scan.failures += 1;
+        }
+    }
     // A u32 over the low half of an address that a register held, and a byte zero-extended:
     // the comparison must catch both, the address being of a live heap block, as a pointer this
     // program left in a register would be.

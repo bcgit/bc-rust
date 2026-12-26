@@ -44,8 +44,9 @@ where
     let sk = key_pair::<P, KG_LEN>();
     let pk = sk.pk().unwrap().clone();
 
-    // The key objects hold their encodings' lengths and no more.
-    assert_eq!(size_of::<FrodoKEMPublicKey<P>>(), PK_LEN, "{name}: pk in memory");
+    // The private key holds its encoding's length and no more; the public key its encoding
+    // and 𝑝𝑘ℎ, which the private key's encoding ends with.
+    assert_eq!(size_of::<FrodoKEMPublicKey<P>>(), PK_LEN + P::SS_LEN, "{name}: pk in memory");
     assert_eq!(size_of::<FrodoKEMPrivateKey<P>>(), SK_LEN, "{name}: sk in memory");
 
     // Round trips, through both encoders.

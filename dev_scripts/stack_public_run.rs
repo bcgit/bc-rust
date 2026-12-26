@@ -9,9 +9,18 @@
 /// at a given place in the image with odds of 2^-64, but for a last piece that carries on where
 /// the one before it ended in the image or is that piece's own last bytes again (a value staged
 /// twice, the second copy a byte or more below the first, which leaves the first's end showing:
-/// CCM's tag on x86-64, rustc 1.88 and nightly, in a `Result` and then bare), and for a whole run
+/// CCM's tag on x86-64, rustc 1.88 and nightly, in a `Result` and then bare) or whose place in the
+/// image carries on into the bytes above the run, the same in both runs, to four bytes in all
+/// (the first byte of the next public value, whose second the two runs share: a copy of 𝐭̂ above
+/// an ML-KEM public key's H(ek), on x86-64 with rustc 1.100), and for a whole run
 /// shorter than that whose place in the image carries on into the bytes beside it, the same in
 /// both runs (where the two images happen to agree), to four bytes in all.
+///
+/// The bytes above the run that carry such a last piece on are not all zero. The odds of 2^-64
+/// are those of images of uniform bytes: where the two images share a run of one value, a
+/// secret byte below the same run on the stack matches with the odds of that one byte in both
+/// runs, 2^-16 a place, and zeros are the run a stack and an image most often share. A run of
+/// another value that both hold is still taken, with those odds ([`controls`]).
 ///
 /// `ends` is where in the image a value ends that the operation generates, for a whole run
 /// shorter than four bytes that is, alone or with the bytes beside it, that value's last two or
@@ -51,6 +60,15 @@ pub fn public_run(
             continue;
         }
         let rest = end - p;
+        // How many bytes above `end` match the image above `at..at + rest`, in both runs.
+        let above = |at: usize| {
+            (0..(before.len() - end).min(public.len() - at - rest))
+                .take_while(|k| {
+                    public_before[at + rest + k] == before[end + k]
+                        && public[at + rest + k] == after[end + k]
+                })
+                .count()
+        };
         // How many bytes beside `i..end` match the image beside `at..at + rest`, in both runs.
         let beside = |at: usize| {
             let below = (1..=i.min(at))
@@ -58,13 +76,7 @@ pub fn public_run(
                     public_before[at - k] == before[i - k] && public[at - k] == after[i - k]
                 })
                 .count();
-            let above = (0..(before.len() - end).min(public.len() - at - rest))
-                .take_while(|k| {
-                    public_before[at + rest + k] == before[end + k]
-                        && public[at + rest + k] == after[end + k]
-                })
-                .count();
-            below + above
+            below + above(at)
         };
         // Whether the `len` bytes of the image before `value_end` are the stack's from `from`, in
         // both runs.
@@ -90,8 +102,55 @@ pub fn public_run(
             Some(at) => {
                 (at < public.len() && matching(p, at) == rest)
                     || (at >= rest && matching(p, at - rest) == rest)
+                    || ((end..before.len()).take(4 - rest).any(|k| before[k] != 0)
+                        && (0..public.len().saturating_sub(rest - 1))
+                            .any(|at| matching(p, at) == rest && rest + above(at) >= 4))
             }
         };
     }
     true
+}
+
+/// The controls of [`public_run`]'s allowance for a last piece that the image carries on above
+/// the run, for each harness to print with its own: what each is, and whether the rule made of
+/// it what it must. Each is eight bytes of a public image and one byte more, in two runs.
+pub fn controls() -> [(&'static str, bool); 3] {
+    // Eight bytes of each run's own, then three times a byte of each run's own with three bytes
+    // after it: each run's own, the same in both runs, and zeros.
+    let images: [[u8; 20]; 2] = [
+        [
+            3, 20, 37, 54, 71, 88, 105, 122, 139, 0xa1, 0xa2, 0xa3, 207, 0x21, 0x42, 0x63, 0x5a, 0,
+            0, 0,
+        ],
+        [
+            9, 32, 55, 78, 101, 124, 147, 170, 193, 0xb1, 0xb2, 0xb3, 29, 0x21, 0x42, 0x63, 0xc3,
+            0, 0, 0,
+        ],
+    ];
+    // Whether the nine bytes that differ are put down to the images: the first eight of each,
+    // the byte at `byte` of each, and above them `above` in both runs.
+    let allowed = |byte: usize, above: [u8; 7]| {
+        let stacks = images.map(|image| {
+            let mut stack = [0u8; 16];
+            stack[..8].copy_from_slice(&image[..8]);
+            stack[8] = image[byte];
+            stack[9..].copy_from_slice(&above);
+            stack
+        });
+        public_run(&stacks[0], &stacks[1], 0, 9, &images[0], &images[1], &[])
+    };
+    [
+        (
+            "the first byte of a public value after public bytes, its next three above it: allowed",
+            allowed(12, [0x21, 0x42, 0x63, 0xee, 0xee, 0xee, 0xee]),
+        ),
+        (
+            "one byte after public bytes, nothing of the image above it: not allowed",
+            !allowed(12, [0x99, 0x98, 0x97, 0xee, 0xee, 0xee, 0xee]),
+        ),
+        (
+            "one byte after public bytes, the image's zeros above it: not allowed",
+            !allowed(16, [0; 7]),
+        ),
+    ]
 }

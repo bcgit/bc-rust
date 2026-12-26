@@ -99,10 +99,10 @@ pub(in crate::frodokem_lowmemory) const DECODE_WIPE_WORDS: usize = 512;
 /// Decoding a private key by value: 19,712 and 25,600 bytes.
 pub(in crate::frodokem_lowmemory) const DECODE_PAIR_WIPE_ROWS: usize = 8;
 pub(in crate::frodokem_lowmemory) const DECODE_PAIR_WIPE_WORDS: usize = 512;
-/// The public key, by value, through a key generation pass that reads S^T (`pk`, `pub_key`): 37,280
-/// and 49,792 bytes.
+/// The public key, by value, through a key generation pass that reads S^T (`pk`, `pub_key`): 38,560
+/// and 51,072 bytes, the words sized to leave 1,024 bytes over the requirement.
 pub(in crate::frodokem_lowmemory) const PK_WIPE_ROWS: usize = 17;
-pub(in crate::frodokem_lowmemory) const PK_WIPE_WORDS: usize = 512;
+pub(in crate::frodokem_lowmemory) const PK_WIPE_WORDS: usize = 672;
 /// The full private-key encoding into a buffer (`encode_full_sk_out`): 17,760 and 22,912 bytes.
 pub(in crate::frodokem_lowmemory) const FULL_ENCODE_WIPE_ROWS: usize = 7;
 pub(in crate::frodokem_lowmemory) const FULL_ENCODE_WIPE_WORDS: usize = 512;
@@ -226,8 +226,8 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         // 1. 𝑢 and 𝑠𝑎𝑙𝑡, as supplied.
         let (u, salt) = randomness.split_at(P::SEC_LEN);
 
-        // 2. 𝑝𝑘ℎ ← SHAKE(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐)
-        let pkh = pk.inner.compute_hash();
+        // 2. 𝑝𝑘ℎ ← SHAKE(𝑝𝑘, 𝑙𝑒𝑛𝑠𝑒𝑐): the one the key holds, taken when it was made.
+        let pkh = pk.inner.hash_for_encaps();
 
         // 3. 𝑠𝑒𝑒𝑑𝑆𝐸‖𝑘 ← SHAKE(𝑝𝑘ℎ‖𝑢‖𝑠𝑎𝑙𝑡, 𝑙𝑒𝑛𝑆𝐸 + 𝑙𝑒𝑛𝑠𝑒𝑐)
         let mut seed_SE = Secret::<P::SeedSE>::new();
@@ -687,6 +687,7 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
                 let pkh =
                     Self::keygen_pass(seed, &mut pk.inner.seed_A, Some(pk.inner.b.as_mut()), None);
                 sk.seed_A = pk.inner.seed_A;
+                pk.inner.pkh = pkh;
                 pkh
             }
             None => Self::keygen_pass(seed, &mut sk.seed_A, None, None),
@@ -845,7 +846,7 @@ impl<P: FrodoKEMParams> FrodoKEMTrait<P> for FrodoKEM<P> {
         // A private key that was never filled is refused, not compared. The empty message is
         // `pqc::frodokem`'s and `pqc::mlkem`'s in the same place.
         sk.check_filled()?;
-        if pk.inner.compute_hash().as_ref() == sk.pkh.as_ref() {
+        if pk.inner.pkh.as_ref() == sk.pkh.as_ref() {
             Ok(())
         } else {
             Err(KEMError::ConsistencyCheckFailed(""))
@@ -1039,7 +1040,8 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
     /// The public key of `seed`, through one key generation pass.
     pub(in crate::frodokem_lowmemory) fn derive_pk(seed: &[u8]) -> FrodoKEMPublicKey<P> {
         let mut pk = FrodoKEMPublicKey::<P>::zeroized();
-        Self::keygen_pass(seed, &mut pk.inner.seed_A, Some(pk.inner.b.as_mut()), None);
+        pk.inner.pkh =
+            Self::keygen_pass(seed, &mut pk.inner.seed_A, Some(pk.inner.b.as_mut()), None);
         pk
     }
 

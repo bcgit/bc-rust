@@ -39,6 +39,18 @@ pub(crate) fn admit_decoding() -> Result<(), KeyDecodingError> {
     Ok(())
 }
 
+/// The gate of the decoding of a public key, which hashes it: [`admit_decoding`]'s, asked
+/// after the SHA-3 self-test where that has not run, so that a failure of it is this refusal.
+///
+/// # Errors
+/// With the `fips` feature, [`KeyDecodingError`] with [`NOT_OPERATIONAL`] if the gate refuses.
+#[inline(always)]
+pub(crate) fn admit_public_key_decoding() -> Result<(), KeyDecodingError> {
+    #[cfg(feature = "fips")]
+    crate::public_key_gate::admit().map_err(|_| KeyDecodingError(NOT_OPERATIONAL))?;
+    Ok(())
+}
+
 /// What [`admit_decoding`] refuses with.
 #[cfg(feature = "fips")]
 pub(crate) const NOT_OPERATIONAL: &str = "FrodoKEM cannot be used: the FIPS 140-3 module is in \

@@ -232,7 +232,7 @@ fn pct_verifies<P, const SIG_LEN: usize>(pk: &MLDSAPublicKey<P>, sig: &[u8; SIG_
 where
     P: SignatureLen<SIG_LEN>,
 {
-    let Some(mu) = pct_mu(&pk.compute_tr()) else {
+    let Some(mu) = pct_mu(pk.tr()) else {
         return false;
     };
     pk.verify_mu_below_gate(&mu, sig).is_ok()
@@ -318,7 +318,7 @@ fn signs_to_the_answer(kat: &Kat, sk: &Key, sig: &mut [u8; SIG_LEN]) -> bool {
 #[inline(never)]
 fn decoded_key_verifies(kat: &Kat, sig: &mut [u8; SIG_LEN]) -> bool {
     let pk = MLDSAPublicKey::<P44>::pk_decode(&kat.pk);
-    let mu = kat_mu(&pk.compute_tr(), &kat.m_prime);
+    let mu = kat_mu(pk.tr(), &kat.m_prime);
     let accepted = pk.verify_mu_below_gate(&mu, sig).is_ok();
     // A bit of 𝑐̃: the signature decodes as before, so what refuses it is the comparison of
     // step 13.

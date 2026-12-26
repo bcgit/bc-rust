@@ -1460,6 +1460,14 @@ fn main() {
         scan.leaked("control, a copy of a key left in a frame", &vec![("key".into(), d)]);
     }
     scan.differs("control, copies of two keys left in a frame");
+    for (what, held) in public::controls() {
+        if held {
+            println!("ok   control, the comparison's rule, {what}");
+        } else {
+            println!("FAIL control, the comparison's rule, {what}");
+            scan.failures += 1;
+        }
+    }
     // And of the search of an object's memory: a key it holds once is no finding, and one it
     // does not hold, or holds twice, is.
     let d = bytes_of("control 0", 32);

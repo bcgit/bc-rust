@@ -20,10 +20,15 @@ use std::sync::Barrier;
 fn mldsa_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
     // What computes nothing runs nothing: the all-zero keys and their copies, comparisons and
-    // views, a public key's decoding and encoding, and what the keys print.
+    // views, a public key's encoding, and what the keys print.
     assert_ungated_services_run(&keys_made_without_a_gate());
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(sha3::self_test_status(), SelfTestStatus::NotRun);
+    // Decoding a public key takes its hash, which runs the SHA-3 self-test and not ML-DSA's.
+    let decoded = Pk::from_bytes(&[0x11u8; PK_LEN]).unwrap();
+    assert!(!format!("{decoded:?}").contains("(no key)"));
+    assert_eq!(self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(sha3::self_test_status(), SelfTestStatus::Passed);
 
     // First use, from several threads at once: one runs the self-test (the KAT calls the
     // functions below the gate, so the run does not wait on itself), the others wait for it, and

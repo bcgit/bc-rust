@@ -1,6 +1,7 @@
 //! `Debug` of a Composite ML-DSA public key prints in the FIPS 140-3 error state what it printed
-//! before it: it shows the ML-DSA key's XOR-folded identifier and the Ed25519 key, and runs no
-//! hash. Its own test binary, as the error state is process-global and permanent.
+//! before it: it shows the Ed25519 key and the ML-DSA key's identifier, a fold of the `tr` it
+//! has held since it was decoded, and runs no hash. Decoding one takes that hash, and is
+//! refused there. Its own test binary, as the error state is process-global and permanent.
 
 use bouncycastle_core::fips::{SelfTestedAlgorithm, enter_error_state, error_state};
 use bouncycastle_core::traits::PublicKey;
@@ -31,4 +32,11 @@ fn a_composite_mldsa_public_key_prints_in_the_error_state() {
     assert_eq!(error_state(), Some(SelfTestedAlgorithm::TDES));
 
     assert_eq!(format!("{pk:?}"), shown);
+    let refused =
+        <CompositeMLDSAPublicKey<MLDSA44_Ed25519_SHA512> as PublicKey<PK_LEN>>::from_bytes(
+            &encoding,
+        )
+        .err()
+        .unwrap();
+    assert!(refused.0.starts_with("ML-DSA cannot be used: "), "{refused:?}");
 }

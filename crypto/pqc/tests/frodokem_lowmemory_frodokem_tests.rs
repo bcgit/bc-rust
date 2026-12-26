@@ -48,15 +48,6 @@ fn expected_id(pk_encoding: &[u8], sec_len: usize) -> String {
     }
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
-/// The identifier a public key shows, computed here: its encoding folded to 20 bytes, byte `i`
-/// XORed into byte `i mod 20`, as 40 lowercase hex digits.
-fn expected_public_id(pk_encoding: &[u8]) -> String {
-    let mut id = [0u8; 20];
-    for (i, byte) in pk_encoding.iter().enumerate() {
-        id[i % 20] ^= byte;
-    }
-    id.iter().map(|b| format!("{b:02x}")).collect()
-}
 const ZEROIZED: KEMError = KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
 
 fn rng() -> FixedSeedRNG<[u8; 256]> {
@@ -229,7 +220,7 @@ where
 }
 
 /// The seed key shows the identifier the standard key of the pair shows, the fold of 𝑝𝑘ℎ, and
-/// the public key the fold of its encoding.
+/// so does the public key, however it was made.
 fn debug<P, const KG_LEN: usize, const PK_LEN: usize>()
 where
     P: FrodoKEMParams + KeyGenRandomnessLen<KG_LEN> + PublicKeyLen<PK_LEN>,
@@ -240,9 +231,38 @@ where
     let pk_shown = format!("{pk:?}");
     let id = expected_id(&pk.encode(), P::SEC_LEN);
     assert_eq!(id.len(), 40);
-    let pk_id = expected_public_id(&pk.encode());
-    assert_ne!(pk_id, id);
-    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({pk_id})", P::ALG_NAME));
+    assert_eq!(pk_shown, format!("FrodoKEMPublicKey<{}>({id})", P::ALG_NAME));
+    // Copied, derived from the seed key, and decoded by value and into a key.
+    let mut decoded = FrodoKEMPublicKey::<P>::zeroized();
+    FrodoKEMPublicKey::<P>::from_bytes_out(&pk.encode(), &mut decoded).unwrap();
+    for (i, key) in [
+        pk.clone(),
+        sk.pk().unwrap(),
+        sk.pub_key().unwrap(),
+        FrodoKEMPublicKey::<P>::from_bytes(&pk.encode()).unwrap(),
+        decoded,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(format!("{key:?}"), pk_shown, "{}: {i}", P::ALG_NAME);
+        assert!(*key == pk, "{}: {i}", P::ALG_NAME);
+    }
+    // Generated from an RNG: another key, with its own identifier.
+    let (generated, generated_sk) = FrodoKEMSeedPrivateKey::<P>::generate(&mut rng()).unwrap();
+    assert_eq!(
+        format!("{generated:?}").strip_prefix("FrodoKEMPublicKey"),
+        format!("{generated_sk:?}").strip_prefix("FrodoKEMSeedPrivateKey")
+    );
+    assert_ne!(format!("{generated:?}"), pk_shown);
+    // A decoding that is refused leaves the all-zero key, which shows none.
+    let mut refused = pk.clone();
+    assert!(FrodoKEMPublicKey::<P>::from_bytes_out(&pk.encode()[1..], &mut refused).is_err());
+    assert_eq!(format!("{refused:?}"), format!("FrodoKEMPublicKey<{}>(no key)", P::ALG_NAME));
+    assert_eq!(
+        format!("{:?}", FrodoKEMPublicKey::<P>::zeroized()),
+        format!("FrodoKEMPublicKey<{}>(no key)", P::ALG_NAME)
+    );
     // Display is the same text, for the public key as for the private key.
     assert_eq!(format!("{pk}"), pk_shown);
     assert_eq!(format!("{sk:?}"), format!("FrodoKEMSeedPrivateKey<{}>({id})", P::ALG_NAME));

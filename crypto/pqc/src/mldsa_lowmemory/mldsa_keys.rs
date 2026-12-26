@@ -1,4 +1,4 @@
-use crate::key_id::{fmt_private_key, fmt_public_key_encoding};
+use crate::key_id::fmt_private_key;
 use crate::mldsa_common::aux_functions::{
     bit_pack_eta, bit_pack_t0, power_2_round, rej_bounded_poly_out, simple_bit_pack_t1,
     simple_bit_unpack_t1,
@@ -19,7 +19,7 @@ use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureErr
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, RNG, XOF, XOFSqueezer};
+use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, RNG, XOF, XOFOneShot, XOFSqueezer};
 use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
 use core::fmt;
 use core::fmt::{Debug, Display, Formatter};
@@ -56,16 +56,22 @@ pub type MLDSA87SeedPrivateKey = MLDSASeedPrivateKey<MLDSA87Params>;
 ///     let _ = pk.verify_ph(&[0u8; 64], b"", sig);
 /// }
 /// ```
+///
+/// The key holds `tr`, the hash of its encoding, which a message representative is made from
+/// (FIPS 204 Algorithm 8, line 6) and `Debug` shows a fold of. Decoding computes it, once; a
+/// key derived from a private key takes the one that key holds.
 pub struct MLDSAPublicKey<P: MLDSAParams> {
     pub(in crate::mldsa_lowmemory) rho: [u8; 32],
     pub(in crate::mldsa_lowmemory) t1_packed: P::T1Packed,
+    /// H(𝑝𝑘, 64) of this 𝜌 and 𝐭1, or all zero in the all-zero key.
+    pub(in crate::mldsa_lowmemory) tr: [u8; 64],
 }
 
 // Written out rather than derived: `#[derive(Clone)]` would demand `P: Clone`, and `P` is a
 // marker for the parameter set that is never stored, only used to name the field types.
 impl<P: MLDSAParams> Clone for MLDSAPublicKey<P> {
     fn clone(&self) -> Self {
-        Self { rho: self.rho, t1_packed: self.t1_packed }
+        Self { rho: self.rho, t1_packed: self.t1_packed, tr: self.tr }
     }
 }
 
@@ -77,7 +83,13 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// 1. `tr` is required for some external-prehashing schemes such as the so-called "external mu" signing mode.
     /// 2. `tr` is the canonical fingerprint of an ML-DSA public key, so would be an appropriate value
     ///    to use, for example, to build a public key lookup or deny-listing table.
+    ///
+    /// It hashes the encoding again; [`tr`](Self::tr) reads the one the key holds.
     fn compute_tr(&self) -> [u8; 64];
+
+    /// The public key hash `tr` the key holds, computed when the key was decoded or its
+    /// private key was made; all zero in the all-zero key.
+    fn tr(&self) -> &[u8; 64];
 
     /// The message representative mu = H(tr || M') of `msg` under `ctx` (FIPS 204, Algorithm 7
     /// line 6): the public half of the external-mu interface, see
@@ -92,7 +104,7 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
     fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
-        MuBuilder::from_tr(&self.compute_tr(), ctx)
+        MuBuilder::from_tr(self.tr(), ctx)
     }
 
     /// FIPS 204 Algorithm 8 with line 7 removed: verifies `sig` over an externally computed
@@ -128,7 +140,11 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     /// The test is on 𝜌, so a decoded key whose 𝜌 is all zero is refused in the same way; no
     /// generated key has one.
     pub fn zeroized() -> Self {
-        Self { rho: [0u8; 32], t1_packed: <P::T1Packed as ZeroizablePrimitive>::ZEROED }
+        Self {
+            rho: [0u8; 32],
+            t1_packed: <P::T1Packed as ZeroizablePrimitive>::ZEROED,
+            tr: [0u8; 64],
+        }
     }
 
     /// [`KeyMaterialError::ActingOnZeroizedKey`] unless the key holds a key. 𝜌 says so: it is 32
@@ -146,6 +162,7 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
         self.rho = [0u8; 32];
         // Cleared where it lies: assigning the zero value builds it in a temporary first.
         self.t1_packed.as_mut().fill(0);
+        self.tr = [0u8; 64];
     }
 
     /// Algorithm 23 pkDecode(𝑝𝑘)
@@ -158,7 +175,11 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
     {
         let mut t1_packed = <P::T1Packed as ZeroizablePrimitive>::ZEROED;
         t1_packed.as_mut().copy_from_slice(&pk[32..]);
-        Self { rho: pk[..32].try_into().unwrap(), t1_packed }
+        // tr = H(pk, 64) over `pk` itself, the encoding. No gate is asked: with the `fips`
+        // feature the caller has.
+        let mut tr = [0u8; 64];
+        H::xof_out(pk, &mut tr);
+        Self { rho: pk[..32].try_into().unwrap(), t1_packed, tr }
     }
 }
 
@@ -168,7 +189,7 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
         #[cfg(feature = "fips")]
         crate::mldsa_lowmemory::self_test::require_passed()?;
         self.check_filled()?;
-        MuBuilder::from_tr(&self.compute_tr(), ctx)
+        MuBuilder::from_tr(self.tr(), ctx)
     }
 
     fn compute_tr(&self) -> [u8; 64] {
@@ -180,6 +201,10 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
         h.into_squeezer().do_output_out(&mut tr);
 
         tr
+    }
+
+    fn tr(&self) -> &[u8; 64] {
+        &self.tr
     }
 
     fn verify_mu<const SIG_LEN: usize>(
@@ -257,6 +282,9 @@ impl<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK_LEN> for MLDSAPu
         if bytes.len() != PK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
+        #[cfg(feature = "fips")]
+        crate::public_key_gate::admit()
+            .map_err(|_| KeyDecodingError(crate::mldsa_lowmemory::self_test::NOT_OPERATIONAL))?;
         let sized_bytes: [u8; PK_LEN] = bytes[..PK_LEN].try_into().unwrap();
         Ok(Self::pk_decode(&sized_bytes))
     }
@@ -265,21 +293,18 @@ impl<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK_LEN> for MLDSAPu
 impl<P: MLDSAParams> Eq for MLDSAPublicKey<P> {}
 
 impl<P: MLDSAParams> PartialEq for MLDSAPublicKey<P> {
+    /// Over the encoding; `tr` follows from it and is not compared.
     fn eq(&self, other: &Self) -> bool {
         bouncycastle_utils::ct::ct_eq_bytes(&self.rho, &other.rho)
             & bouncycastle_utils::ct::ct_eq_bytes(self.t1_packed.as_ref(), other.t1_packed.as_ref())
     }
 }
 
-/// The key's type and a 20-byte XOR fold of its encoding. It runs no hash, so it is not
-/// [`compute_tr`](MLDSAPublicKeyTrait::compute_tr), nor the identifier the private key shows,
-/// which is folded from `tr`.
+/// The key's type, its parameter set and the identifier its private key shows: a 20-byte XOR
+/// fold of the `tr` the key holds, or `no key` for the all-zero key. No hash is run for it.
 impl<P: MLDSAParams> fmt::Debug for MLDSAPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        fmt_public_key_encoding(f, format_args!("MLDSAPublicKey<{}>", P::ALG_NAME), |fold| {
-            fold(&self.rho);
-            fold(self.t1_packed.as_ref());
-        })
+        fmt_private_key(f, format_args!("MLDSAPublicKey<{}>", P::ALG_NAME), &self.tr)
     }
 }
 
@@ -607,7 +632,8 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
 
         pk.rho = self.rho;
         self.derive_t1_packed_into(&mut pk.t1_packed);
-        self.tr = pk.compute_tr();
+        pk.tr = pk.compute_tr();
+        self.tr = pk.tr;
         Ok(())
     }
 
@@ -697,8 +723,9 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
             K,
             tr: [0u8; 64],
         };
-        let pk = sk.derive_pk_below_gate();
-        sk.tr = pk.compute_tr();
+        let mut pk = sk.derive_pk_below_gate();
+        pk.tr = pk.compute_tr();
+        sk.tr = pk.tr;
         Ok((sk, pk))
     }
 
@@ -707,7 +734,7 @@ impl<P: MLDSAParams> MLDSASeedPrivateKey<P> {
     fn derive_pk_below_gate(&self) -> MLDSAPublicKey<P> {
         let mut t1_packed = <P::T1Packed as ZeroizablePrimitive>::ZEROED;
         self.derive_t1_packed_into(&mut t1_packed);
-        MLDSAPublicKey { rho: self.rho, t1_packed }
+        MLDSAPublicKey { rho: self.rho, t1_packed, tr: self.tr }
     }
 
     fn compute_rhos_and_K(

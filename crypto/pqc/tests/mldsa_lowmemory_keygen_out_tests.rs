@@ -85,6 +85,7 @@ macro_rules! keygen_out_tests {
                     Err(SignatureError::KeyGenError(_))
                 ));
                 assert_eq!(pk, $pk::zeroized());
+                assert!(format!("{pk:?}").ends_with("(no key)"), "the hash it held is gone");
                 assert_eq!(sk.encode(), [0u8; 32]);
                 assert!(sk.seed().is_none());
                 assert_eq!(sk.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
@@ -98,6 +99,7 @@ macro_rules! keygen_out_tests {
                     SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)
                 );
                 assert_eq!(pk, $pk::zeroized());
+                assert!(format!("{pk:?}").ends_with("(no key)"), "the hash it held is gone");
                 assert!(sk.seed().is_none());
 
                 // The draw itself failing.
@@ -107,6 +109,7 @@ macro_rules! keygen_out_tests {
                     Err(SignatureError::RNGError(_))
                 ));
                 assert_eq!(pk, $pk::zeroized());
+                assert!(format!("{pk:?}").ends_with("(no key)"), "the hash it held is gone");
                 assert!(sk.seed().is_none());
             }
 

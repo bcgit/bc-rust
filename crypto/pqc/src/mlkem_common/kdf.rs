@@ -209,9 +209,9 @@ impl<const SS_LEN: usize> MLKEMKDFPairing<HKDFDescription<'_, SHA512>, SS_LEN> f
 /// 1,037, 1,421 and 1,901 on arm64, measured as `mlkem`'s wipe sizes are.
 const ENCAPS_PAIR_WIPE_CTS: usize = 3;
 const ENCAPS_PAIR_WIPE_WORDS: usize = 0;
-/// The same for a decapsulation by value, in 64-bit words: 320 bytes, over a depth of 173 on x86-64
+/// The same for a decapsulation by value, in 64-bit words: 448 bytes, over a depth of 173 on x86-64
 /// and 221 on arm64.
-const DECAPS_PAIR_WIPE_WORDS: usize = 40;
+const DECAPS_PAIR_WIPE_WORDS: usize = 56;
 
 /// The plain ML-KEM encapsulation of a public key, which is where the two ML-KEM modules
 /// differ: each implements it for its key types, and [`MLKEMKDFEncapsulator`] derives from the 𝐾

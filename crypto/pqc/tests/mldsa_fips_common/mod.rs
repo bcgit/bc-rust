@@ -249,8 +249,11 @@ pub fn assert_every_service_refused(keys: &Keys, status: SelfTestStatus) {
         assert_eq!(out, [0u8; SIG_LEN], "signing {i}");
     }
 
-    // A private key is not decoded, nor a public key derived from one.
+    // A private key is not decoded, nor a public key derived from one; and a public key is
+    // not decoded: its hash is not taken.
     let e = <Sk as PrivateKey<SK_LEN>>::from_bytes(&[0x11u8; SK_LEN]).err().unwrap();
+    assert!(e.0.starts_with(REFUSED), "{e:?}");
+    let e = Pk::from_bytes(&[0x11u8; PK_LEN]).err().unwrap();
     assert!(e.0.starts_with(REFUSED), "{e:?}");
     let message = panic_message(|| sk.derive_pk());
     assert!(message.starts_with(REFUSED), "{message}");
@@ -270,16 +273,31 @@ pub fn assert_private_key_encoding_refused(sk: &Sk) {
     assert!(message.starts_with(REFUSED), "{message}");
 }
 
-/// What needs no gate still answers: a public key decodes and encodes, and keys are copied,
-/// compared, viewed for HashML-DSA and printed. (A public key's hash is SHA-3's to refuse.)
+/// What needs no gate still answers: a public key encodes, and keys are copied, compared,
+/// viewed for HashML-DSA and printed, a public key with the identifier it had when it was
+/// made. (Decoding a public key takes its hash, and `compute_tr` is SHA-3's to refuse.)
 pub fn assert_ungated_services_run(keys: &Keys) {
-    let encoded: [u8; PK_LEN] = keys.pk.encode();
-    assert!(Pk::from_bytes(&encoded).unwrap() == keys.pk);
+    let _: [u8; PK_LEN] = keys.pk.encode();
     assert!(keys.pk.clone() == keys.pk && keys.sk.clone() == keys.sk);
     assert!(!format!("{:?} {}", keys.sk, keys.sk).is_empty());
-    assert!(!format!("{:?} {}", keys.pk, keys.pk).is_empty());
-    let _ = (Pk::zeroized(), Sk::zeroized(), keys.sk.tr());
+    assert_eq!(format!("{:?}", keys.pk.clone()), format!("{:?}", keys.pk));
+    assert_eq!(format!("{}", keys.pk), format!("{:?}", keys.pk));
+    let _ = (Pk::zeroized(), Sk::zeroized(), keys.sk.tr(), keys.pk.tr());
     let _ = (keys.sk.as_prehash::<H>(), keys.pk.as_prehash::<H>());
+}
+
+/// A public key decodes, to a key that is equal, holds the private key's `tr` and shows its
+/// identifier.
+pub fn assert_public_key_decodes(keys: &Keys) {
+    let Keys { pk, sk, .. } = keys;
+    let encoded: [u8; PK_LEN] = pk.encode();
+    let decoded = Pk::from_bytes(&encoded).unwrap();
+    assert!(decoded == *pk);
+    assert_eq!(decoded.tr(), sk.tr());
+    assert_eq!(pk.tr(), sk.tr());
+    assert_eq!(format!("{decoded:?}"), format!("{pk:?}"));
+    let id = |shown: String| shown[shown.find('(').unwrap()..].to_string();
+    assert_eq!(id(format!("{pk:?}")), id(format!("{sk:?}")));
 }
 
 /// Every service runs: keys are generated and decoded, each way of signing gives a signature
@@ -290,6 +308,7 @@ pub fn assert_every_service_admitted() {
     for (name, result) in services(&keys, &mut rng) {
         assert_eq!(result, Ok(()), "{name}");
     }
+    assert_public_key_decodes(&keys);
     let Keys { pk, sk, mu, ph, .. } = &keys;
     let encoded: [u8; SK_LEN] = sk.encode();
     assert!(<Sk as PrivateKey<SK_LEN>>::from_bytes(&encoded).unwrap() == *sk);

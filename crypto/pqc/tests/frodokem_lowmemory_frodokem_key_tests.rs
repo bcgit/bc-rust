@@ -31,8 +31,9 @@ where
             FrodoKEMSeedPrivateKey::<P>::generate(&mut fixed_rng())
         });
 
-    // Sizes in memory: the public key is its encoding; the seed key is its seed, 𝑠𝑒𝑒𝑑A and 𝑝𝑘ℎ.
-    assert_eq!(size_of::<FrodoKEMPublicKey<P>>(), PK_LEN, "{name}: pk in memory");
+    // Sizes in memory: the public key is its encoding and 𝑝𝑘ℎ; the seed key is its seed, 𝑠𝑒𝑒𝑑A
+    // and 𝑝𝑘ℎ.
+    assert_eq!(size_of::<FrodoKEMPublicKey<P>>(), PK_LEN + P::SS_LEN, "{name}: pk in memory");
     assert_eq!(size_of::<FrodoKEMSeedPrivateKey<P>>(), sk_in_memory, "{name}: sk in memory");
     assert_eq!(sk_in_memory, KG_LEN + 16 + P::SS_LEN, "{name}: seed + seedA + pkh");
 

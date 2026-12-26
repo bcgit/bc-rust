@@ -463,6 +463,14 @@ fn main() {
         scan.leaked("control, a copy of dB left in a frame", &vec![key_values(d)[1].clone()]);
     }
     scan.differs("control, copies of two keys left in a frame");
+    for (what, held) in public::controls() {
+        if held {
+            println!("ok   control, the comparison's rule, {what}");
+        } else {
+            println!("FAIL control, the comparison's rule, {what}");
+            scan.failures += 1;
+        }
+    }
 
     // The handling of the private key: loaded, generated, encoded, copied, and its public key
     // derived. A public key is the one thing these leave that differs with the key: as its

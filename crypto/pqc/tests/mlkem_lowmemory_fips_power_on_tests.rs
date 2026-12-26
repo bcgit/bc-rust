@@ -15,18 +15,22 @@ use bouncycastle_pqc::mlkem_lowmemory::{
 };
 use mlkem_lowmemory_fips_common::{
     Ct, assert_every_service_admitted, assert_ungated_services_run, keys, keys_made_without_a_gate,
-    rng, seed, workers,
+    keys_made_without_mlkem, rng, seed, workers,
 };
 use std::sync::Barrier;
 
 #[test]
 fn mlkem_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
-    // What computes no ML-KEM runs nothing: a public key's codecs, copies, comparisons and a
-    // private key's printing.
+    // What computes nothing runs nothing: a private key's copies, comparisons and printing.
     assert_ungated_services_run(&keys_made_without_a_gate());
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(bouncycastle_digest::sha3::self_test_status(), SelfTestStatus::NotRun);
+    // Decoding a public key takes its hash, which runs the SHA-3 self-test and not ML-KEM's;
+    // its encoding, copies, comparisons and printing then run nothing more.
+    assert_ungated_services_run(&keys_made_without_mlkem());
+    assert_eq!(self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(bouncycastle_digest::sha3::self_test_status(), SelfTestStatus::Passed);
 
     // First use, from several threads at once: one runs the self-test (the KAT calls the
     // functions below the gate, so the run does not wait on itself), the others wait for it, and
@@ -45,7 +49,7 @@ fn mlkem_on_first_use_and_through_re_runs() {
         });
         s.spawn(|| {
             start.wait();
-            let pk = keys_made_without_a_gate().pk;
+            let pk = keys_made_without_mlkem().pk.unwrap();
             assert!(pk.create_encapsulator(()).is_ok());
             assert_eq!(self_test_status(), SelfTestStatus::Passed);
         });
@@ -78,7 +82,7 @@ fn mlkem_on_first_use_and_through_re_runs() {
         }
         s.spawn(|| {
             for _ in 0..3 {
-                let (ct, ss): (Ct, _) = keys.pk.encaps(&mut rng(), ()).unwrap();
+                let (ct, ss): (Ct, _) = keys.pk().encaps(&mut rng(), ()).unwrap();
                 assert!(keys.sk.decaps(&ct, ()).unwrap() == ss);
             }
         });

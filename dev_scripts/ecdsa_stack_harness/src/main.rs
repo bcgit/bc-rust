@@ -571,6 +571,14 @@ fn main() {
         &[32],
     );
 
+    for (what, held) in public::controls() {
+        if held {
+            println!("ok   control, the comparison's rule, {what}");
+        } else {
+            println!("FAIL control, the comparison's rule, {what}");
+            scan.failures += 1;
+        }
+    }
     ecdsa::<P256, SHA256, 32, 65, 64>(&mut scan, "P-256");
     ecdsa::<P384, SHA384, 48, 97, 96>(&mut scan, "P-384");
     ecdsa::<P521, SHA512, 66, 133, 132>(&mut scan, "P-521");

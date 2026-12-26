@@ -134,14 +134,14 @@ pub fn keys() -> Keys {
 }
 
 /// Keys that took no gate to make: private keys that were never filled, which every service
-/// refuses at the gate before it looks at the key, and the public key the all-zero encoding
-/// decodes to.
+/// refuses at the gate before it looks at the key, and the all-zero public keys: decoding one
+/// hashes it, which asks the module-wide gate.
 pub fn keys_made_without_a_gate() -> Keys {
     Keys {
-        pk: FrodoKEM976SHAKEPublicKey::from_bytes(&[0u8; PK_LEN]).unwrap(),
+        pk: FrodoKEM976SHAKEPublicKey::zeroized(),
         sk: FrodoKEM976SHAKEPrivateKey::zeroized(),
         encoded: Box::new([0u8; SK_LEN]),
-        low_pk: low::FrodoKEM976SHAKEPublicKey::from_bytes(&[0u8; PK_LEN]).unwrap(),
+        low_pk: low::FrodoKEM976SHAKEPublicKey::zeroized(),
         low_sk: FrodoKEM976SHAKESeedPrivateKey::zeroized(),
         ct: Box::new([0u8; CT_LEN]),
     }
@@ -272,6 +272,18 @@ pub fn assert_every_service_refused(keys: &Keys, status: SelfTestStatus) {
         assert!(e.err().unwrap().0.starts_with(REFUSED));
         assert!(decoded == FrodoKEM976SHAKEPrivateKey::zeroized());
     }
+    // A public key is not decoded: its hash is not taken, and a key that was to be written is
+    // left all zero. One of the wrong length is refused by the module likewise.
+    let pk_bytes = [0x11u8; PK_LEN];
+    for bytes in [&pk_bytes[..], &pk_bytes[1..]] {
+        let e = FrodoKEM976SHAKEPublicKey::from_bytes(bytes).err().unwrap();
+        assert!(e.0.starts_with(REFUSED), "{e:?}");
+        let mut decoded = keys.pk.clone();
+        let e = FrodoKEM976SHAKEPublicKey::from_bytes_out(bytes, &mut decoded);
+        assert!(e.err().unwrap().0.starts_with(REFUSED));
+        assert!(decoded == FrodoKEM976SHAKEPublicKey::zeroized());
+        assert!(format!("{decoded:?}").ends_with("(no key)"));
+    }
 
     // The low-memory form.
     let mut generated = keys.low_sk.clone();
@@ -299,6 +311,15 @@ pub fn assert_every_service_refused(keys: &Keys, status: SelfTestStatus) {
         let e = FrodoKEM976SHAKESeedPrivateKey::from_bytes_out(bytes, &mut decoded);
         assert!(e.err().unwrap().0.starts_with(REFUSED));
         assert!(decoded == FrodoKEM976SHAKESeedPrivateKey::zeroized());
+    }
+    for bytes in [&pk_bytes[..], &pk_bytes[1..]] {
+        let e = low::FrodoKEM976SHAKEPublicKey::from_bytes(bytes).err().unwrap();
+        assert!(e.0.starts_with(REFUSED), "{e:?}");
+        let mut decoded = keys.low_pk.clone();
+        let e = low::FrodoKEM976SHAKEPublicKey::from_bytes_out(bytes, &mut decoded);
+        assert!(e.err().unwrap().0.starts_with(REFUSED));
+        assert!(decoded == low::FrodoKEM976SHAKEPublicKey::zeroized());
+        assert!(format!("{decoded:?}").ends_with("(no key)"));
     }
     assert_eq!(counted.draws, 0, "a refused service draws nothing");
 }
@@ -419,16 +440,15 @@ pub fn assert_private_key_encoding_admitted(keys: &Keys) {
     assert_eq!(seed_out, PrivateKey::<SEED_LEN>::encode(low_sk));
 }
 
-/// What needs no gate still answers, in both forms: a public key decodes and encodes, a
-/// standard private key hands out the public key it holds, and keys are made all zero, copied,
-/// compared and printed.
+/// What needs no gate still answers, in both forms: a public key encodes, a standard private
+/// key hands out the public key it holds, and keys are made all zero, copied, compared and
+/// printed, a public key with the identifier it had when it was made. (Decoding a public key
+/// takes its hash.)
 pub fn assert_ungated_services_run(keys: &Keys) {
     let Keys { pk, sk, low_pk, low_sk, .. } = keys;
     let encoded: [u8; PK_LEN] = pk.encode();
-    assert!(FrodoKEM976SHAKEPublicKey::from_bytes(&encoded).unwrap() == *pk);
-    let mut decoded = FrodoKEM976SHAKEPublicKey::zeroized();
-    FrodoKEM976SHAKEPublicKey::from_bytes_out(&encoded, &mut decoded).unwrap();
-    assert!(decoded == pk.clone());
+    assert!(pk.clone() == *pk);
+    assert_eq!(format!("{:?}", pk.clone()), format!("{pk:?}"));
     let mut out = [0u8; PK_LEN];
     assert_eq!(pk.encode_out(&mut out), PK_LEN);
     assert_eq!(out, encoded);
@@ -440,14 +460,36 @@ pub fn assert_ungated_services_run(keys: &Keys) {
     assert!(!format!("{sk:?} {sk} {pk:?} {pk}").is_empty());
 
     let low_encoded: [u8; PK_LEN] = low_pk.encode();
-    assert!(low::FrodoKEM976SHAKEPublicKey::from_bytes(&low_encoded).unwrap() == *low_pk);
-    let mut decoded = low::FrodoKEM976SHAKEPublicKey::zeroized();
-    low::FrodoKEM976SHAKEPublicKey::from_bytes_out(&low_encoded, &mut decoded).unwrap();
-    assert!(decoded == low_pk.clone());
+    assert!(low_pk.clone() == *low_pk);
+    assert_eq!(format!("{:?}", low_pk.clone()), format!("{low_pk:?}"));
     assert_eq!(low_pk.encode_out(&mut out), PK_LEN);
     assert_eq!(out, low_encoded);
     assert!(low_sk.clone() == *low_sk);
     assert!(!format!("{low_sk:?} {low_sk} {low_pk:?} {low_pk}").is_empty());
+}
+
+/// A public key decodes in both forms, by value and into a key the caller holds, to a key that
+/// is equal and shows the identifier of the private key.
+pub fn assert_public_key_decodes(keys: &Keys) {
+    let Keys { pk, sk, low_pk, low_sk, .. } = keys;
+    let id = |shown: String| shown[shown.find('(').unwrap()..].to_string();
+    let encoded: [u8; PK_LEN] = pk.encode();
+    let mut decoded = FrodoKEM976SHAKEPublicKey::zeroized();
+    FrodoKEM976SHAKEPublicKey::from_bytes_out(&encoded, &mut decoded).unwrap();
+    for decoded in [decoded, FrodoKEM976SHAKEPublicKey::from_bytes(&encoded).unwrap()] {
+        assert!(decoded == *pk);
+        assert_eq!(format!("{decoded:?}"), format!("{pk:?}"));
+    }
+    assert_eq!(id(format!("{pk:?}")), id(format!("{sk:?}")));
+
+    let mut decoded = low::FrodoKEM976SHAKEPublicKey::zeroized();
+    low::FrodoKEM976SHAKEPublicKey::from_bytes_out(&encoded, &mut decoded).unwrap();
+    for decoded in [decoded, low::FrodoKEM976SHAKEPublicKey::from_bytes(&encoded).unwrap()] {
+        assert!(decoded == *low_pk);
+        assert_eq!(format!("{decoded:?}"), format!("{low_pk:?}"));
+    }
+    assert_eq!(id(format!("{low_pk:?}")), id(format!("{low_sk:?}")));
+    assert_eq!(id(format!("{low_pk:?}")), id(format!("{pk:?}")));
 }
 
 /// Every service runs, in both forms: keys are generated, decoded and expanded, each way of
@@ -461,6 +503,7 @@ pub fn assert_every_service_admitted() {
         assert_eq!(result, Ok(()), "{name}");
     }
     assert_eq!(counted.draws, 10, "one draw for each key generation and encapsulation");
+    assert_public_key_decodes(&keys);
     let Keys { pk, sk, encoded, low_pk, low_sk, .. } = &keys;
     assert!(FrodoKEM976SHAKEPrivateKey::from_bytes(&encoded[..]).unwrap() == *sk);
     let seed = seed();

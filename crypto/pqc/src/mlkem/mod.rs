@@ -295,34 +295,37 @@
 //!
 //! | Key Object | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-KEM-512  | 800            | 1056              | 1632            | 2178 |
-//! | ML-KEM-768  | 1184           | 1568              | 2400            | 3202 |
-//! | ML-KEM-1024 | 1568           | 2080              | 3168            | 4226 |
+//! | ML-KEM-512  | 800            | 1088              | 1632            | 2178 |
+//! | ML-KEM-768  | 1184           | 1600              | 2400            | 3202 |
+//! | ML-KEM-1024 | 1568           | 2112              | 3168            | 4226 |
 //!
 //! The following table lists the size of the on-disk bytes encoding and the in-memory struct size of the
 //! expanded key objects that pre-expand the public matrix A for faster repeated encaps() and decaps() operations:
 //!
 //! | Key Object           | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |----------------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-KEM-512_expanded  | 800            | 3104              | 1632            | 4226 |
-//! | ML-KEM-768_expanded  | 1184           | 6176              | 2400            | 7810 |
-//! | ML-KEM-1024_expanded | 1568           | 10272             | 3168            | 12418 |
+//! | ML-KEM-512_expanded  | 800            | 3136              | 1632            | 4226 |
+//! | ML-KEM-768_expanded  | 1184           | 6208              | 2400            | 7810 |
+//! | ML-KEM-1024_expanded | 1568           | 10304             | 3168            | 12418 |
 //!
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
+//! A public key holds H(ek), the 32-byte hash of its encoding, computed once, where the key is
+//! decoded or generated: encapsulation reads it, and `Debug` shows the identifier the private
+//! key shows, a fold of it.
 //!
 //! Peak stack usage of each operation, measured with `mem_usage_benches/bench_mlkem_mem_usage` under
-//! valgrind massif on 2026-12-25, in a release build for x86-64 with rustc 1.97 nightly, `main`
+//! valgrind massif on 2026-12-26, in a release build for x86-64 with rustc 1.97 nightly, `main`
 //! calling that bench alone (one call, on a key the caller already holds, the encoded inputs being
 //! statics; the method is in `mem_usage_benches/src/measure.rs`):
 //!
 //! | Operation | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 //! |-----------|------------|------------|-------------|
-//! | KeyGen    | 13,792 | 20,448 | 27,104 |
-//! | KeyGen, `generate_out` | 7,840 | 11,424 | 15,008 |
+//! | KeyGen    | 13,824 | 20,480 | 27,136 |
+//! | KeyGen, `generate_out` | 7,968 | 11,552 | 15,136 |
 //! | Encaps    | 15,216 | 22,000 | 29,104 |
 //! | Decaps    | 13,056 | 18,688 | 24,320 |
-//! | Encaps, expanded key | 13,904 | 20,688 | 30,320 |
-//! | Decaps, expanded key | 18,720 | 28,960 | 40,224 |
+//! | Encaps, expanded key | 13,936 | 20,752 | 30,416 |
+//! | Decaps, expanded key | 18,848 | 29,088 | 40,352 |
 //! | Encaps, HKDF | 15,712 | 21,504 | 28,544 |
 //! | Decaps, HKDF | 14,048 | 20,336 | 25,968 |
 //!
@@ -363,8 +366,11 @@
 //!   called meanwhile wait for that run.
 //! * Expanding a key (`MLKEMPublicKeyExpanded::from`, `MLKEMPrivateKeyExpanded::from`) returns
 //!   no `Result`, and panics instead.
-//! * A public key's encoding and decoding, `pub_key` and `pk`, and a key's copy, comparison and
-//!   `Debug` are not gated. A private key's `encode`, `encode_out` and `seed` do not wait for
+//! * Decoding a public key computes its hash, so it passes the module-wide gate, after the
+//!   SHA-3 self-test if that has not run, and not this self-test: `from_bytes` returns a
+//!   `KeyDecodingError` that says so, and `pk_decode` `KEMError::SelfTestNotPassed`.
+//! * A public key's encoding, `pub_key` and `pk`, and a key's copy, comparison and `Debug`
+//!   are not gated. A private key's `encode`, `encode_out` and `seed` do not wait for
 //!   the self-test, but a plaintext private key is data output: they panic in the error state
 //!   and, in a program built with `--cfg bouncycastle_fips_integrity`, unless the software
 //!   integrity test has passed.
@@ -385,7 +391,7 @@
 //! `self_test()`, or `bouncycastle-fips`'s `power_on_self_tests()`, once from a context with
 //! the room. The pair-wise consistency test makes key generation about three times as long
 //! (0.08, 0.12 and 0.18 ms where it was 0.02, 0.04 and 0.06) and, with the stack it wipes,
-//! twice as deep: 15.6, 22.3 and 28.9 kB for `generate_out`, where it was 7.8, 11.3 and 14.9,
+//! twice as deep: 15.6, 22.3 and 28.9 kB for `generate_out`, where it was 7.9, 11.5 and 15.0,
 //! and 17.6, 26.3 and 35.0 kB for the by-value `generate`, where it was 10.5, 15.6 and 20.7
 //! (each from the call down, the returned pair's slot not counted).
 //!

@@ -201,30 +201,30 @@ pub struct X25519MLKEM768PrivateKey {
 /// fails nothing until something is left under its wipe.
 ///
 /// Here the frames are 9,856 bytes on arm64 and 9,792 on x86-64, and both private keys lie at
-/// most 6,560 and 6,480 bytes below where the wipe starts (`dev_scripts/check_mlkem_stack.sh
+/// most 6,560 and 6,544 bytes below where the wipe starts (`dev_scripts/check_mlkem_stack.sh
 /// measure`).
 const GENERATE_PAIR_WIPE_WORDS: usize = 1540;
 /// The same for a key pair generated into the caller's key: 4,280 bytes, over frames of 3,392
 /// bytes on x86-64 and 3,408 on arm64, the latter with the crates' `fips` features.
 const GENERATE_WIPE_WORDS: usize = 535;
-/// The same for an encapsulation into the caller's buffers: 704 bytes, over frames of 528 bytes on
+/// The same for an encapsulation into the caller's buffers: 832 bytes, over frames of 528 bytes on
 /// arm64 and 560 on x86-64 (rustc 1.88.0, with the crates' `fips` features), which hold both
 /// halves of the shared secret, their concatenation and the ephemeral X25519 key, each zeroized
-/// when it is dropped. Under rustc 1.88.0 on arm64 a byte
-/// of the X25519 share, which is public, lies 460 bytes below: 575 with a quarter.
-const ENCAPS_WIPE_WORDS: usize = 88;
+/// when it is dropped. A byte of the X25519 share, which is public, lies at most 520 bytes below
+/// on x86-64 and on arm64, under rustc 1.88.0: 650 with a quarter.
+const ENCAPS_WIPE_WORDS: usize = 104;
 /// The same for a decapsulation into the caller's buffer: 560 bytes, over frames of 448 bytes on
 /// arm64 and 384 on x86-64.
 const DECAPS_WIPE_WORDS: usize = 70;
-/// The same for a copy of a private key: 4,224 bytes, over both keys at most 3,306 and 3,362 bytes
-/// below.
-const CLONE_WIPE_WORDS: usize = 528;
-/// The same for an encapsulation by value: 3,720 bytes, over frames of 2,976 bytes on arm64 and
-/// 2,944 on x86-64. That is more than a quarter over what the check finds there, 3,616 bytes: the
-/// shared secret and both its halves lie at most 2,493 bytes below on x86-64 and 1,405 on arm64,
-/// and under rustc 1.88.0 on arm64 a byte of the X25519 share, which the check cannot tell from a
-/// secret, 2,892.
-const ENCAPS_PAIR_WIPE_WORDS: usize = 465;
+/// The same for a copy of a private key: 4,288 bytes, over both keys at most 3,306 bytes below on
+/// x86-64 and 3,362 on arm64.
+const CLONE_WIPE_WORDS: usize = 536;
+/// The same for an encapsulation by value: 3,776 bytes, over frames of 2,976 bytes on arm64 and
+/// 2,944 on x86-64. That is more than a quarter over what the check finds there: the shared
+/// secret and both its halves lie at most 2,493 bytes below on x86-64 and 1,437 on arm64, and a
+/// byte of the X25519 share, which the check cannot tell from a secret, 2,952 on x86-64 and,
+/// under rustc 1.88.0, 2,968 on arm64.
+const ENCAPS_PAIR_WIPE_WORDS: usize = 472;
 /// The same for a decapsulation by value: 760 bytes, over frames of 608 bytes on arm64 and 528 on
 /// x86-64. The shared secret lies at most 205 bytes below on arm64 and 157 on x86-64.
 const DECAPS_PAIR_WIPE_WORDS: usize = 95;

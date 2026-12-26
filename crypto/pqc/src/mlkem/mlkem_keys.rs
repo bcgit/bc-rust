@@ -1,5 +1,5 @@
 use crate::PreferredKeyFormat;
-use crate::key_id::{fmt_private_key, fmt_public_key_encoding};
+use crate::key_id::fmt_private_key;
 use crate::mlkem::aux_functions::expandA;
 use crate::mlkem::matrix::MatrixTrait;
 use crate::mlkem::matrix::VectorTrait;
@@ -13,7 +13,7 @@ use bouncycastle_core::errors::KeyMaterialError;
 use bouncycastle_core::errors::{KEMError, KeyDecodingError};
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey};
+use bouncycastle_core::traits::{Hash, HashOneShot, PrivateKey, PublicKey};
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
@@ -63,9 +63,15 @@ pub type MLKEM1024PrivateKeyExpanded = MLKEMPrivateKeyExpanded<MLKEM1024Params>;
 /// not be used as one, so its impl is generic over the length and bound through the per-length
 /// trait (`P: PublicKeyLen<PK_LEN>`), which has one impl per parameter set and so lets the length
 /// be inferred from `P`.
+///
+/// The key holds H(ek), the hash of its encoding, which encapsulation takes (FIPS 203 Algorithm
+/// 17, line 1) and `Debug` shows a fold of. Decoding computes it, once; key generation computes
+/// it for the private key, whose public key is a copy.
 pub struct MLKEMPublicKey<P: MLKEMParams> {
     t_hat: P::VecK,
     rho: [u8; 32],
+    /// H(ek) of this 𝐭̂ and 𝜌, or all zero in the all-zero key.
+    pk_hash: [u8; 32],
 }
 
 impl<P: MLKEMParams> MLKEMPublicKey<P> {
@@ -95,13 +101,17 @@ impl<P: MLKEMParams> MLKEMPublicKey<P> {
     // A constant, so that a private key is zeroed where it is built: a value built field by
     // field by a function is a temporary of the private key's constructor first, a vector
     // more of stack under key generation by value.
-    pub(in crate::mlkem) const ZEROIZED: Self =
-        Self { t_hat: <P::VecK as ZeroizablePrimitive>::ZEROED, rho: [0u8; 32] };
+    pub(in crate::mlkem) const ZEROIZED: Self = Self {
+        t_hat: <P::VecK as ZeroizablePrimitive>::ZEROED,
+        rho: [0u8; 32],
+        pk_hash: [0u8; 32],
+    };
 
     /// Back to the all-zero key.
     pub(in crate::mlkem) fn clear(&mut self) {
         self.t_hat = P::VecK::new();
         self.rho = [0u8; 32];
+        self.pk_hash = [0u8; 32];
     }
 }
 
@@ -109,7 +119,7 @@ impl<P: MLKEMParams> MLKEMPublicKey<P> {
 // marker for the parameter set that is never stored, only used to name the field types.
 impl<P: MLKEMParams> Clone for MLKEMPublicKey<P> {
     fn clone(&self) -> Self {
-        Self { t_hat: self.t_hat, rho: self.rho }
+        Self { t_hat: self.t_hat, rho: self.rho, pk_hash: self.pk_hash }
     }
 }
 
@@ -117,13 +127,18 @@ impl<P: MLKEMParams> Clone for MLKEMPublicKey<P> {
 pub trait MLKEMPublicKeyTrait<P: MLKEMParams>: Sized {
     /// Decodes an encapsulation key, FIPS 203 Algorithm 14 (K-PKE.Encrypt) lines 2-3:
     /// 𝐭̂ ← ByteDecode12(ekPKE\[0 ∶ 384𝑘]), 𝜌 ← ekPKE\[384𝑘 ∶ 384𝑘 + 32], with the Section 7.2
-    /// modulus check on 𝐭̂.
+    /// modulus check on 𝐭̂, and computes the H(ek) the key holds.
     /// Input: encapsulation key ek ∈ 𝔹^(384𝑘+32).
     /// Output: 𝐭̂ ∈ (ℤ𝑞^256)^𝑘, 𝜌 ∈ 𝔹^32, or an error if a coefficient is not in \[0, 𝑞 − 1].
+    ///
+    /// # Errors
+    /// With the `fips` feature, [`KEMError::SelfTestNotPassed`] in the FIPS 140-3 error state,
+    /// the hash being a service of the module.
     fn pk_decode<const PK_LEN: usize>(pk: &[u8; PK_LEN]) -> Result<Self, KEMError>
     where
         P: PublicKeyLen<PK_LEN>;
-    /// H(ek), SHA3-256 of the public key's encoding (FIPS 203 Algorithm 16, step 3). A hash
+    /// H(ek), SHA3-256 of the public key's encoding (FIPS 203 Algorithm 16, step 3), computed
+    /// again: the key holds it, and neither encapsulation nor `Debug` calls this. A hash
     /// service: with the `fips` feature it panics in the FIPS 140-3 error state, as SHA-3 does,
     /// where the key's `Debug` and its encoding still answer.
     fn compute_hash(&self) -> [u8; 32];
@@ -144,6 +159,9 @@ pub(in crate::mlkem) trait MLKEMPublicKeyInternalTrait<P: MLKEMParams>:
 
     /// Get a ref to 𝜌, the seed of 𝐀̂
     fn rho(&self) -> &[u8; 32];
+
+    /// H(ek), as the key holds it.
+    fn pk_hash(&self) -> &[u8; 32];
 
     /// The expanded 𝐀̂, if this key holds one; `None` and the caller expands it from 𝜌.
     fn A_hat_cached(&self) -> Option<&P::MatrixA>;
@@ -170,7 +188,9 @@ impl<P: MLKEMParams> MLKEMPublicKey<P> {
     }
 
     /// The inverse of [`Self::encode_into`], with the Section 7.2 modulus check; see
-    /// [`MLKEMPublicKeyTrait::pk_decode`].
+    /// [`MLKEMPublicKeyTrait::pk_decode`]. H(ek) is taken over `pk` itself, which is the
+    /// encoding of the key it decodes to once every coefficient is known to be reduced. It
+    /// asks no gate: with the `fips` feature the caller has.
     pub(in crate::mlkem) fn decode_from(pk: &[u8]) -> Result<Self, KeyDecodingError> {
         if pk.len() != P::PK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
@@ -204,8 +224,18 @@ impl<P: MLKEMParams> MLKEMPublicKey<P> {
         };
         let rho = last_chunk.try_into().unwrap();
 
-        Ok(Self { t_hat, rho })
+        Ok(Self { t_hat, rho, pk_hash: hash_of_encoding(pk) })
     }
+}
+
+/// H(ek) of the encoding `ek`. Never inlined: the hasher would otherwise lie in the frame of
+/// its caller, and a private key's decoding does its work in that frame and below it.
+#[inline(never)]
+fn hash_of_encoding(ek: &[u8]) -> [u8; 32] {
+    let mut pk_hash = [0u8; 32];
+    let bytes_written = H::hash_out(ek, &mut pk_hash);
+    debug_assert_eq!(bytes_written, 32);
+    pk_hash
 }
 
 impl<P: MLKEMParams> MLKEMPublicKeyTrait<P> for MLKEMPublicKey<P> {
@@ -213,11 +243,15 @@ impl<P: MLKEMParams> MLKEMPublicKeyTrait<P> for MLKEMPublicKey<P> {
     where
         P: PublicKeyLen<PK_LEN>,
     {
+        #[cfg(feature = "fips")]
+        crate::public_key_gate::admit().map_err(KEMError::SelfTestNotPassed)?;
         Ok(Self::decode_from(pk)?)
     }
 
     /// H(ek) over the encoding, fed to the hash a polynomial at a time so that no buffer of the
-    /// encoded length is needed.
+    /// encoded length is needed. Never inlined: the hasher would otherwise lie in the frame of
+    /// key generation's `fill`, above everything K-PKE.KeyGen leaves.
+    #[inline(never)]
     fn compute_hash(&self) -> [u8; 32] {
         let mut h = H::default();
         for t_i in self.t_hat.elems() {
@@ -248,6 +282,10 @@ impl<P: MLKEMParams> MLKEMPublicKeyInternalTrait<P> for MLKEMPublicKey<P> {
         &self.t_hat
     }
 
+    fn pk_hash(&self) -> &[u8; 32] {
+        &self.pk_hash
+    }
+
     fn A_hat_cached(&self) -> Option<&P::MatrixA> {
         None
     }
@@ -276,6 +314,9 @@ impl<P: MLKEMParams + PublicKeyLen<PK_LEN>, const PK_LEN: usize> PublicKey<PK_LE
         if bytes.len() != PK_LEN {
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
+        #[cfg(feature = "fips")]
+        crate::public_key_gate::admit()
+            .map_err(|_| KeyDecodingError(crate::mlkem::self_test::NOT_OPERATIONAL))?;
         Self::decode_from(bytes)
     }
 }
@@ -284,6 +325,7 @@ impl<P: MLKEMParams> Eq for MLKEMPublicKey<P> {}
 
 impl<P: MLKEMParams> PartialEq for MLKEMPublicKey<P> {
     /// Coefficient by coefficient over the encoding, without a buffer of the encoded length.
+    /// H(ek) follows from the encoding and is not compared.
     fn eq(&self, other: &Self) -> bool {
         let mut equal = ct_eq_bytes(&self.rho, &other.rho);
         for (a, b) in self.t_hat.elems().iter().zip(other.t_hat.elems()) {
@@ -297,17 +339,12 @@ impl<P: MLKEMParams> PartialEq for MLKEMPublicKey<P> {
 impl<P: MLKEMParams> MLKEMPublicKey<P> {
     /// The `Debug` of a public key type named `type_name` that holds this key.
     fn fmt_debug(&self, f: &mut Formatter<'_>, type_name: &str) -> fmt::Result {
-        fmt_public_key_encoding(f, format_args!("{type_name}<{}>", P::ALG_NAME), |fold| {
-            for t in self.t_hat.elems() {
-                fold(&byte_encode::<12, POLY_BYTES>(t));
-            }
-            fold(&self.rho);
-        })
+        fmt_private_key(f, format_args!("{type_name}<{}>", P::ALG_NAME), &self.pk_hash)
     }
 }
 
-/// The key's type, its parameter set and an identifier: a 20-byte XOR fold of its encoding
-/// ([`bouncycastle_core::key_id::public_key_id`]). No hash is run for it.
+/// The key's type, its parameter set and the identifier its private key shows: a 20-byte XOR
+/// fold of the H(ek) the key holds, or `no key` for the all-zero key. No hash is run for it.
 impl<P: MLKEMParams> Debug for MLKEMPublicKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.fmt_debug(f, "MLKEMPublicKey")
@@ -359,6 +396,10 @@ impl<P: MLKEMParams> MLKEMPublicKeyInternalTrait<P> for MLKEMPublicKeyExpanded<P
 
     fn t_hat(&self) -> &P::VecK {
         self.ek.t_hat()
+    }
+
+    fn pk_hash(&self) -> &[u8; 32] {
+        self.ek.pk_hash()
     }
 
     fn A_hat_cached(&self) -> Option<&P::MatrixA> {
@@ -452,8 +493,8 @@ impl<P: MLKEMParams> MLKEMPublicKeyExpanded<P> {
 // Dev note: This will automatically inherit the [`Secret`] protections because [`Polynomial`] wraps the underlying data with [`Secret`].
 pub struct MLKEMPrivateKey<P: MLKEMParams> {
     s_hat: Secret<P::VecK>,
+    // ek holds H(ek) too.
     ek: MLKEMPublicKey<P>,
-    pk_hash: [u8; 32],
     z: Secret<[u8; 32]>,
     seed_d: Option<Secret<[u8; 32]>>,
     // What the key prefers while it holds a seed; see `preferred_format`.
@@ -481,7 +522,6 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         Self {
             s_hat: Secret::new(),
             ek: MLKEMPublicKey::ZEROIZED,
-            pk_hash: [0u8; 32],
             z: Secret::new(),
             seed_d: None,
             preferred_format: PreferredKeyFormat::Both,
@@ -492,14 +532,13 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
     /// all zero in the state [`zeroized`](Self::zeroized) makes and the `_out` generators leave
     /// on an error.
     fn is_filled(&self) -> bool {
-        self.pk_hash != [0u8; 32]
+        self.ek.pk_hash != [0u8; 32]
     }
 
     /// Back to the all-zero key, the secret fields wiped.
     pub(in crate::mlkem) fn clear(&mut self) {
         self.s_hat.zeroize();
         self.ek.clear();
-        self.pk_hash = [0u8; 32];
         self.z.zeroize();
         self.seed_d = None;
         self.preferred_format = PreferredKeyFormat::Both;
@@ -517,7 +556,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         MLKEM::<P>::pke_keygen_out(d, &mut self.ek, &mut self.s_hat);
 
         // 3: dk ← (dkPKE‖ek‖H(ek)‖𝑧) ▷ KEM decaps key includes PKE decryption key
-        self.pk_hash = self.ek.compute_hash();
+        self.ek.pk_hash = self.ek.compute_hash();
         self.z.copy_from_slice(z);
         self.seed_d.insert(Secret::new()).copy_from_slice(d);
         self.preferred_format = PreferredKeyFormat::Both;
@@ -614,7 +653,6 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         Self {
             s_hat: self.s_hat.clone(),
             ek: self.ek.clone(),
-            pk_hash: self.pk_hash,
             z: self.z.clone(),
             seed_d: self.seed_d.clone(),
             preferred_format: format,
@@ -652,7 +690,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         pos += P::PK_LEN;
 
         /* H(ek) */
-        out[pos..pos + 32].copy_from_slice(&self.pk_hash);
+        out[pos..pos + 32].copy_from_slice(&self.ek.pk_hash);
         pos += 32;
 
         /* z */
@@ -704,7 +742,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         // This satisfies the "Decapsulation input check #3) in FIPS 203 section 7.3.
         // It is done here on key load rather than as part of the decapsulation for performance
         // because if multiple decapsulations are being performed, this check needs to be done only once.
-        if h_pk != ek.compute_hash() {
+        if h_pk != ek.pk_hash {
             return Err(KEMError::ConsistencyCheckFailed(
                 "Corrupted private key: computed hash of ek != h_ek stored in private key",
             ));
@@ -714,7 +752,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         let mut z = Secret::<[u8; 32]>::new();
         z.copy_from_slice(sk[pos..pos + 32].try_into().unwrap());
 
-        Ok(Self::new(s_hat, ek, h_pk, z, None))
+        Ok(Self::new(s_hat, ek, z, None))
     }
 }
 
@@ -749,7 +787,6 @@ pub(in crate::mlkem) trait MLKEMPrivateKeyInternalTrait<P: MLKEMParams>:
     fn new(
         s_hat: Secret<P::VecK>,
         ek: MLKEMPublicKey<P>,
-        h: [u8; 32],
         z: Secret<[u8; 32]>,
         seed_d: Option<Secret<[u8; 32]>>,
     ) -> Self;
@@ -802,7 +839,7 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMPrivateKey<P> {
     }
 
     fn pk_hash(&self) -> &[u8; 32] {
-        &self.pk_hash
+        &self.ek.pk_hash
     }
 
     fn sk_decode<const SK_LEN: usize>(sk: &[u8; SK_LEN]) -> Result<Self, KEMError>
@@ -830,7 +867,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
             equal &= ct_eq_bytes(&*a_encoded, &*b_encoded);
         }
         equal &= self.ek == other.ek;
-        equal &= ct_eq_bytes(&self.pk_hash, &other.pk_hash);
+        equal &= ct_eq_bytes(&self.ek.pk_hash, &other.ek.pk_hash);
         equal &= ct_eq_bytes(&*self.z, &*other.z);
         equal
     }
@@ -849,11 +886,10 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMPrivateKey<P> {
     fn new(
         s_hat: Secret<P::VecK>,
         ek: MLKEMPublicKey<P>,
-        pk_hash: [u8; 32],
         z: Secret<[u8; 32]>,
         seed_d: Option<Secret<[u8; 32]>>,
     ) -> Self {
-        Self { s_hat, ek, pk_hash, z, seed_d, preferred_format: PreferredKeyFormat::Both }
+        Self { s_hat, ek, z, seed_d, preferred_format: PreferredKeyFormat::Both }
     }
 
     fn s_hat(&self) -> &P::VecK {
@@ -932,7 +968,7 @@ impl<P: MLKEMParams> PartialEq for MLKEMPrivateKey<P> {
 /// `no key` for a key never filled; nothing of the private key.
 impl<P: MLKEMParams> fmt::Debug for MLKEMPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        fmt_private_key(f, format_args!("MLKEMPrivateKey<{}>", P::ALG_NAME), &self.pk_hash)
+        fmt_private_key(f, format_args!("MLKEMPrivateKey<{}>", P::ALG_NAME), &self.ek.pk_hash)
     }
 }
 
@@ -1032,7 +1068,7 @@ impl<P: MLKEMParams> Debug for MLKEMPrivateKeyExpanded<P> {
         fmt_private_key(
             f,
             format_args!("MLKEMPrivateKeyExpanded<{}>", P::ALG_NAME),
-            &self.dk.pk_hash,
+            &self.dk.ek.pk_hash,
         )
     }
 }
@@ -1089,11 +1125,10 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMPrivateKeyExpanded
     fn new(
         s_hat: Secret<P::VecK>,
         ek: MLKEMPublicKey<P>,
-        h: [u8; 32],
         z: Secret<[u8; 32]>,
         seed_d: Option<Secret<[u8; 32]>>,
     ) -> Self {
-        Self::expand(&MLKEMPrivateKey::new(s_hat, ek, h, z, seed_d))
+        Self::expand(&MLKEMPrivateKey::new(s_hat, ek, z, seed_d))
     }
 
     fn s_hat(&self) -> &P::VecK {
