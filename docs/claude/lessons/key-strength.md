@@ -51,5 +51,5 @@ the rule forbids. What replaced it, as mechanics:
   holding a real key wants HKDF or KBKDF.
 - **Still open:** `pkix`'s operator traits pass content-encryption keys as bytes, so a key's
   strength is lost at that boundary and the key object claims its length; HKDF's expand types the
-  PRK it is handed as bytes at its length, for an HMAC key that does not leave the call; and the CLI
-  raises an all-zero seed to 256 bits for asymmetric key generation, which has no weak form.
+  PRK it is handed as bytes at its length, for an HMAC key that does not leave the call.
+- **Asymmetric key generation has no weak form**, so the CLIs refuse an all-zero seed.

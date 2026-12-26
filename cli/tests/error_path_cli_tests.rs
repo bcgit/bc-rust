@@ -148,6 +148,46 @@ fn an_oversized_secret_is_refused() {
     );
 }
 
+/// An all-zero seed is refused by `keygen-from-seed`, raw and in hex, and as the private key of
+/// `pk-from-sk`, `sign` and `decaps`; a seed that is not all zero is taken.
+#[test]
+fn an_all_zero_seed_is_refused() {
+    const REFUSED: &str = "Error: the seed is all zero, which is refused: a seed must be \
+                           unpredictable at the parameter set's strength.\n";
+    for (cmd, len) in [("mlkem768", 64), ("mldsa65", 32), ("frodokem976-shake", 88)] {
+        let zero = vec![0u8; len];
+        assert_eq!(failure(&[cmd, "keygen-from-seed"], &zero), REFUSED, "{cmd}");
+        let file = temp_file("zero-seed", &zero);
+        assert_eq!(failure(&[cmd, "pk-from-sk", "--skfile", &file], b""), REFUSED, "{cmd}");
+        let mut nearly = zero;
+        nearly[len - 1] = 1;
+        run_ok(&[cmd, "keygen-from-seed"], &nearly);
+    }
+    let seed = temp_file("zero-seed-sign", &[0u8; 32]);
+    assert_eq!(failure(&["mldsa65", "sign", "--skfile", &seed], b"message"), REFUSED);
+    let seed = temp_file("zero-seed-decaps", &[0u8; 64]);
+    assert_eq!(failure(&["mlkem768", "decaps", "--skfile", &seed], &[0u8; 1088]), REFUSED);
+    let hex = "00".repeat(64);
+    assert_eq!(failure(&["--hex-input", "mlkem768", "keygen-from-seed"], hex.as_bytes()), REFUSED);
+}
+
+/// A seed's own last bytes are not taken for a line ending: one that ends in a carriage return,
+/// followed by a newline, gives the key of the seed alone, as does one that ends in `\r\n`.
+#[test]
+fn a_seed_ending_in_a_line_ending_is_not_shortened() {
+    for (cmd, len) in [("mlkem768", 64), ("mldsa65", 32), ("frodokem976-shake", 88)] {
+        let mut seed = pseudo_random(len, 7);
+        seed[len - 1] = b'\r';
+        let key = run_ok(&[cmd, "keygen-from-seed"], &seed);
+        let with_newline = [&seed[..], b"\n"].concat();
+        assert_eq!(run_ok(&[cmd, "keygen-from-seed"], &with_newline), key, "{cmd}: newline");
+        seed[len - 2..].copy_from_slice(b"\r\n");
+        let key = run_ok(&[cmd, "keygen-from-seed"], &seed);
+        let with_crlf = [&seed[..], b"\r\n"].concat();
+        assert_eq!(run_ok(&[cmd, "keygen-from-seed"], &with_crlf), key, "{cmd}: CRLF");
+    }
+}
+
 /// FrodoKEM reads its private key and seed through a buffer larger than other secrets may be
 /// (`read_large_secret_file_or_stdin`), and refuses what does not fit it, is not hex, or cannot be
 /// opened as the other commands do.

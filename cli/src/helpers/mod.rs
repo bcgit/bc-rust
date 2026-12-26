@@ -533,56 +533,47 @@ pub(crate) fn write_bytes_or_hex_to_file(
 
 /// Why a seed was refused.
 pub(crate) enum SeedError {
-    /// Its length, which is the only thing checked, and the one refusal a caller with another
-    /// reading of the bytes (a private key that may also be a seed) passes over.
+    /// Its length: the one refusal a caller with another reading of the bytes (a private key
+    /// that may also be a seed) passes over.
     Length { got: usize },
-    /// The seed could not be held or tagged as key material.
+    /// It is all zero, or could not be held as key material.
     Other(CliError),
 }
 
 /// A `SEED_LEN`-byte seed from its bytes, which the caller has already read (raw, or decoded
-/// from hex under `--hex-input`). One trailing newline is tolerated, since a seed file written
-/// with `echo` has one.
+/// from hex under `--hex-input`). One trailing line ending is tolerated, since a seed file
+/// written with `echo` has one.
 ///
 /// A seed is required to be unpredictable at the parameter set's strength; the CLI cannot know
-/// whether it is, so an all-zero seed is accepted with a warning, which is what test vectors
-/// need. The approved-mode CLI refuses one: it has no strength to give the key, and no approved
-/// key generation produced it.
+/// whether it is. An all-zero seed is the one it can tell is not, and it is refused: there is
+/// no strength to give the key, and the library has no key generation that takes a weak seed.
 pub(crate) fn parse_seed<const SEED_LEN: usize>(
     bytes: &[u8],
 ) -> Result<KeyMaterial<SEED_LEN>, SeedError> {
-    let bytes = if bytes.len() == SEED_LEN + 1 { strip_trailing_newline(bytes) } else { bytes };
+    // A line ending is stripped only when that leaves exactly the seed, so a seed whose last
+    // bytes really are one is not shortened, nor a final carriage return taken with the newline
+    // after it.
+    let bytes = [&b"\r\n"[..], b"\n"]
+        .iter()
+        .filter_map(|ending| bytes.strip_suffix(*ending))
+        .find(|stripped| stripped.len() == SEED_LEN)
+        .unwrap_or(bytes);
     if bytes.len() != SEED_LEN {
         return Err(SeedError::Length { got: bytes.len() });
     }
     let seed = KeyMaterial::<SEED_LEN>::from_bytes_as_type(bytes, KeyType::Seed).map_err(|e| {
         SeedError::Other(CliError::Error(format!("couldn't hold the seed as key material: {e:?}")))
     })?;
-    if seed.key_type() != KeyType::Zeroized && seed.security_strength() >= SecurityStrength::_256bit
-    {
-        return Ok(seed);
+    if seed.key_type() != KeyType::Seed || seed.security_strength() < SecurityStrength::_256bit {
+        #[cfg(bc_approved_only)]
+        const WHY: &str = "the seed is all zero, which approved mode refuses: a seed must be one \
+                           that the key generation of a validated module produced.";
+        #[cfg(not(bc_approved_only))]
+        const WHY: &str = "the seed is all zero, which is refused: a seed must be unpredictable \
+                           at the parameter set's strength.";
+        return Err(SeedError::Other(CliError::Error(WHY.to_string())));
     }
-    #[cfg(bc_approved_only)]
-    {
-        Err(SeedError::Other(CliError::Error(
-            "the seed is all zero, which approved mode refuses: a seed must be one that the key \
-             generation of a validated module produced."
-                .to_string(),
-        )))
-    }
-    #[cfg(not(bc_approved_only))]
-    {
-        let mut seed = seed;
-        eprintln!(
-            "Warning: low entropy seed provided. We'll still process it, but it may be insecure."
-        );
-        do_hazardous_operations(&mut seed, |seed| {
-            seed.set_key_type(KeyType::Seed)?;
-            seed.set_security_strength(SecurityStrength::_256bit)
-        })
-        .map_err(|e| SeedError::Other(CliError::Error(format!("couldn't tag the seed: {e:?}"))))?;
-        Ok(seed)
-    }
+    Ok(seed)
 }
 
 /// The report for a refused seed.

@@ -132,8 +132,8 @@ pub(crate) fn load_key_typed<const KEY_LEN: usize>(
         .map_err(|e| CliError::Error(format!("couldn't load the key: {e:?}")))?;
 
     if key.key_type() != key_type {
-        // Same stance as `helpers::parse_seed`: warn, then do what was asked. A CLI is used for
-        // test vectors and scripting, where an all-zero key is a legitimate thing to want.
+        // Warn, then do what was asked: a CLI is used for test vectors and scripting, where an
+        // all-zero key is a legitimate thing to want.
         eprintln!(
             "Warning: all-zero (or otherwise zeroized) key provided. Proceeding, but this is not secure."
         );

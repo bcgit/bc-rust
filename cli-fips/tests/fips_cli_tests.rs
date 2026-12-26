@@ -649,7 +649,7 @@ fn slhdsa_gives_the_acvp_answers() {
 
 /// An all-zero seed is refused wherever a seed is taken, with nothing written: by
 /// `keygen-from-seed`, raw and in hex, and as the private key of each ML-KEM and ML-DSA action
-/// that reads one. The full CLI warns and goes on. A seed that is not all zero is taken.
+/// that reads one. A seed that is not all zero is taken.
 #[test]
 fn an_all_zero_seed_is_refused() {
     const WHAT: &str = "the seed is all zero, which approved mode refuses";
