@@ -5,8 +5,8 @@
 //! over it. With the second `cfg` alone nothing builds.
 //!
 //! `#[ignore]`d, because a validated build needs `expected_module_hmac.hex` to hold the module
-//! HMAC of this checkout, and until a version is frozen any change to a module crate makes it
-//! stale. CI writes the value of its checkout into its copy of that file and then runs
+//! HMAC of this checkout, and until a version is frozen the checked-in file holds 128 zeros.
+//! CI writes the value of its checkout into its copy of that file and then runs
 //!
 //! ```text
 //! cargo test -p bouncycastle-fips --test validated_build_tests -- --ignored

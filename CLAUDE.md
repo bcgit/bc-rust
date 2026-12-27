@@ -467,8 +467,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `integrity_unwritten_slot_tests` and the program that its
   `#[ignore]`d `validated_build_tests` build, install and run, after writing the module HMAC of the checkout,
   which `dev_scripts/fips_module_hmac.py --write-expected` computes and prints, over the job's copy of
-  `crypto/digest/expected_module_hmac.hex`: until a version is frozen, CI does not hold the checked-in value to
-  the sources. The same step first checks that the build fails with a wrong value in that file, and with the
+  `crypto/digest/expected_module_hmac.hex`: until a version is frozen, the checked-in file holds 128 zeros, a
+  placeholder, and a change to a module crate does not touch it. To run the validated build locally, write the
+  value of the checkout over it the same way and do not commit it. The same step first checks that the build fails with a wrong value in that file, and with the
   `cfg` given where the build script does not see it (`cargo rustc -- --cfg`). bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
   since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
   --all-features` on the `rust-version` of the root `Cargo.toml`, and again with `--cfg bouncycastle_fips_integrity`,

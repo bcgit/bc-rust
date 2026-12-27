@@ -342,9 +342,10 @@ where
 /// holds the build (`bouncycastle-fips`'s build script reads the same file) and the module
 /// integrity check to.
 ///
-/// No version of the module is validated yet. Until one is, the file holds the module HMAC of
-/// the boundary crates as last updated; any change to a boundary crate makes a validated build
-/// fail until it is updated. The failing build prints the new value.
+/// No version of the module is validated yet. Until one is frozen, the file holds 128 zeros,
+/// which is no module's HMAC, so a validated build of a checkout fails until the value of its
+/// sources is written there (`dev_scripts/fips_module_hmac.py --write-expected`). The failing
+/// build prints that value.
 ///
 /// The file is outside `src/` and in no row of the module table, since the value depends on
 /// every row. The source pin lets this one line read it in (`UNHASHED_MODULE_INCLUDE` in

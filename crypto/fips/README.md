@@ -302,9 +302,9 @@ source pin (the module table and module HMAC).
   `frodokem_integrity_fips_gate_tests`), the
   `*corrupt_kat_tests` with each value of
   `--cfg bouncycastle_fips_corrupt_kat`, and a build with `--cfg bouncycastle_fips_integrity` and
-  `--cfg bouncycastle_fips_validated`. Until a version is frozen, CI does not hold the
-  checked-in `expected_module_hmac.hex` to the sources: that step computes the module HMAC of its
-  checkout with `dev_scripts/fips_module_hmac.py`, prints it, writes it over its own copy of
+  `--cfg bouncycastle_fips_validated`. Until a version is frozen, the
+  checked-in `expected_module_hmac.hex` holds 128 zeros and not a module HMAC: that step
+  computes the module HMAC of its checkout with `dev_scripts/fips_module_hmac.py`, prints it, writes it over its own copy of
   that file (`--write-expected`), and then runs `validated_build_tests -- --ignored`, which
   builds a program with both `cfg`s (`tests/consumers/validated`), installs its value, and runs
   it: first use without a start-up call, each start-up call, several threads, an empty slot, a
@@ -812,10 +812,11 @@ Not in this crate yet, and needed before a validation:
   refuse a program in which `find_test_marker` finds none, as the tests' installer does. (The
   build cannot refuse the combination: the build script's copy of `bouncycastle-digest` is
   built without `fips` and sees the cfg whenever `RUSTFLAGS` reaches host builds.)
-* The published module HMAC of a released version: `expected_module_hmac.hex` holds the value of
-  the sources as it was last updated, which every change to a module crate makes stale (CI
-  computes the current one for its validated build), and is meaningful only once a version is
-  frozen for validation. Whether the HMAC of the published `.crate` files
+* The published module HMAC of a released version: `expected_module_hmac.hex` holds 128 zeros,
+  a placeholder that no sources give, and gets its value once, when a version is frozen for
+  validation. Until then a validated build is made by writing the value of the checkout over
+  the file, uncommitted, as CI does for its own
+  (`dev_scripts/fips_module_hmac.py --write-expected`; its header has the lock to give it). Whether the HMAC of the published `.crate` files
   (which cargo rewrites `Cargo.toml` in) should replace that of the checkout is open.
 * CASTs for every other approved algorithm the module will offer; RSA
   signatures and RSA-OAEP, with theirs; EdDSA
