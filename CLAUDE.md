@@ -115,6 +115,12 @@ Clippy is kept at zero warnings, and CI denies them. Things to know about it her
   is what `doc_lazy_continuation` is reporting when the text was never a list: rewrap so that the
   operator is not first on its line. A link such a fault had broken becomes a link again, so run
   `cargo doc --workspace --no-deps` afterwards.
+- **A doc link to an item behind a feature is a warning in every build without the feature**, and
+  the workspace build, where every feature is on, does not show it. In docs that are compiled
+  without the feature, name such an item as code (`` `name` ``, not ``[`name`]``) and say which
+  feature has it. After adding a feature, a gated item or a link to one, check as the docs job
+  does: `RUSTDOCFLAGS="-D warnings" cargo doc -p <crate> --no-deps`, again with
+  `--no-default-features`, with `--features alloc` added, and with the feature alone.
 
 Stack-memory benches are separate binaries under `mem_usage_benches/src/`, each declared as a
 `[[bin]]` in that crate's `Cargo.toml`:
@@ -261,6 +267,9 @@ from that:
   OS-seeded DRBG their tests draw from), and it uses nothing that is gated in either.
 - New code gets no `Vec` where a const-sized array would do; what allocates goes behind `alloc` and imports from
   `alloc::`, not `std::`.
+- A new library crate goes in two lists that are kept alike: the `--no-default-features` checks of
+  `rust-build.yml` and the docs builds of `rust-docs.yml`, in `.github` and `.gitea` both. A crate in
+  neither has its docs and its `no_std` build checked by nothing.
 
 ## Project-specific conventions
 
