@@ -26,6 +26,7 @@ fn g() -> P521JacobianPoint {
 }
 
 /// `(G.x, G.y + 1)`, which is not on the curve.
+#[cfg(debug_assertions)]
 fn off_curve() -> P521JacobianPoint {
     P521JacobianPoint::from_affine(
         P521FieldElement::from_limbs(G_X_LIMBS),

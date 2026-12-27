@@ -26,6 +26,7 @@ fn g() -> Bp256r1JacobianPoint {
 }
 
 /// `(G.x, G.y + 1)`, which is not on the curve.
+#[cfg(debug_assertions)]
 fn off_curve() -> Bp256r1JacobianPoint {
     Bp256r1JacobianPoint::from_affine(
         Bp256r1FieldElement::from_limbs(G_X_LIMBS),
