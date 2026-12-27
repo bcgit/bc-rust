@@ -797,7 +797,13 @@ mod tests {
         // A reader that claims more than the buffer holds.
         assert!(!verify::<KatSHA512>(&segments, slot, bytes, |b| Some(b.len() + 1), &value));
 
-        // A file that ends inside a read-only segment, even with the value of what was read.
+        // A file that ends inside a read-only segment, even with the value of what was read:
+        // a byte short of the last one's end. The stand-in slot here is at the start of the
+        // first segment, since in a program with one read-only segment the last is the first,
+        // and the shortened file must hold the slot whole to have a value.
+        let slot = segments.as_slice()[0].offset;
+        let value = value_over_file(&file, slot);
+        assert!(verify::<KatSHA512>(&segments, slot, bytes, reader(&file, PIECE_LEN), &value));
         let last = segments.as_slice().last().unwrap();
         let short = &file[..usize::try_from(last.offset + last.filesz).unwrap() - 1];
         let short_value = value_over_file(short, slot);

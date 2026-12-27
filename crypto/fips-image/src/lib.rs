@@ -162,7 +162,7 @@ pub const TEST_MARKER: [u8; 16] = *b"BC-RUST FIPS IT\x01";
 /// The HMAC key: a public string, the one the module's source HMACs are keyed with too.
 pub const KEY: &[u8; 41] = b"Legion of the Bouncy Castle FIPS Rust API";
 
-/// The most read-only `PT_LOAD` segments a file may have. Linkers emit two to four.
+/// The most read-only `PT_LOAD` segments a file may have. Linkers emit one to four.
 pub const MAX_SEGMENTS: usize = 16;
 
 /// Why an image could not be read or hashed.

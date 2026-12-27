@@ -288,8 +288,11 @@ mod tests {
         let file = std::fs::read("/proc/self/exe").unwrap();
         let image = ProgramImage::of_this_program().expect("the program's headers parse");
         assert_eq!(image.segments(), &read_only_segments(&file).unwrap());
-        // More than the header segment: the code is covered.
-        assert!(image.segments().as_slice().len() >= 2);
+        // The code is covered: a function of this program lies in one of the segments, which
+        // is the header's own where the linker gives the program one read-only segment.
+        let function: fn() -> Option<ProgramImage> = ProgramImage::of_this_program;
+        let code = (function as usize).wrapping_sub(image.bias);
+        assert!(image.segments().file_offset_of(code as u64).is_some());
         for s in image.segments().as_slice() {
             assert!(image.bytes(s).unwrap() == file_bytes(&file, s).unwrap(), "{s:?}");
         }
