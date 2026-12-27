@@ -197,7 +197,10 @@ filled. The identifier is an XOR fold to 20 bytes: of the public key's encoding,
 ML-KEM, ML-DSA and FrodoKEM of the public-key hash the key holds and for SLH-DSA of PK.root, each of those four taken
 as its running XOR, since the private encoding holds the hash and a plain fold would show a run of it. A key of a crate in the
 FIPS 140-3 module boundary (`ec`, Ed25519, Ed448 and SM2 with the rest, and `pqc`) takes the fold and runs no hash, so
-that with the `fips` feature it can be printed in every state of the module: a hash is gated, and a `Debug` that panicked in the error state would abort a process that is unwinding. It is for telling keys apart in a log, never for authenticating one. A
+that with the `fips` feature it can be printed in every state of the module: a hash is gated, and a `Debug` that panicked in the error state would abort a process that is unwinding. A key made of two component keys
+(`hybrid`'s) shows the XOR of the identifiers the two show. A public key of `pqc` implements `Debug` in the same form
+and shows the identifier its private key shows, from the hash it holds (for SLH-DSA, from PK.root), so that it too
+runs no hash and can be printed in every state of the module. It is for telling keys apart in a log, never for authenticating one. A
 private key type that implements `Display` forwards it to `Debug`. A private key type never derives `Debug`, and the
 frameworks' key suites fail one whose `Debug` is not of that form, or shows eight consecutive bytes of the private
 encoding or the fold of it.
