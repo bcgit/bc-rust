@@ -11,7 +11,7 @@
 //! without the `cfg` (hence the target directory above, which keeps the two builds apart):
 //! built with it, this program would need its own value written first. Run it again after
 //! anything that changes the file, such as `strip`. `cargo bc-fips install`
-//! (bc-fips-tools-rust) is to do the same; see "Deferred" in this crate's README.
+//! (bc-fips-tools-rust) does the same, and writes the same bytes.
 //!
 //! It refuses a file that was not built with the test, which has a slot at most and nothing
 //! that reads it, and leaves a file it refuses untouched.

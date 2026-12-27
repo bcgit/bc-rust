@@ -683,8 +683,10 @@ Reading the results:
   read through `/proc/self/exe`, excluding the 64-byte value in the slot (the slot's 16-byte
   magic is hashed),
   compared with the value the installer writes into the slot
-  (`cargo run -p bouncycastle-fips --example install_integrity_hmac -- <program>`, built
-  without the `cfg`; ISO/IEC 19790 7.10.2.2
+  (bc-fips-tools-rust's `cargo bc-fips install <program>`, or this crate's example, `cargo
+  run -p bouncycastle-fips --example install_integrity_hmac -- <program>`; both refuse a
+  program without the test's marker, `bouncycastle_fips_image::TEST_MARKER`, and
+  `cargo bc-fips build` does not set the `cfg`, which whoever builds gives; ISO/IEC 19790 7.10.2.2
   [10.17] and 7.4.3.4 [04.31], both quoted in the crate docs). It covers every byte of the program's file, not only the module's code, since
   inlining and LTO put module code inside the application's: the read-only segments, the
   segments the loader writes to (`.data`, `.got`, `.init_array`, `.dynamic`, and everything
@@ -798,20 +800,6 @@ Not in this crate yet, and needed before a validation:
   an Android app's library). It would read the object's own file, found by `dl_iterate_phdr` or
   in `/proc/self/maps`, in place of `/proc/self/exe`, at the cost of more `unsafe` code in
   `bouncycastle-fips-image`. Today the test fails in one.
-* `cargo bc-fips` (bc-fips-tools-rust) computing the value in the second format, over the
-  whole file (`bouncycastle-fips-image`, "The format"): it has its own copy of the first, which
-  hashed the read-only segments only, and finds no slot in a program built from this tree,
-  whose slot magic ends in 2. Until it is changed, this crate's example
-  `install_integrity_hmac` installs such a program (the CLI tests include it by path, in
-  `cli/tests/common/fips_install.rs`).
-* `cargo bc-fips` setting `--cfg bouncycastle_fips_integrity` for
-  `cargo bc-fips build`, and `install` checking that a program was built with the test. A
-  slot does not show that: `bouncycastle-fips-image` compiles the slot in under the cfg on its
-  own, and the test is `bouncycastle-digest`'s, only with its `fips` feature. So the test's
-  module holds a second marker, `bouncycastle_fips_image::TEST_MARKER`, and `install` is to
-  refuse a program in which `find_test_marker` finds none, as the tests' installer does. (The
-  build cannot refuse the combination: the build script's copy of `bouncycastle-digest` is
-  built without `fips` and sees the cfg whenever `RUSTFLAGS` reaches host builds.)
 * The published module HMAC of a released version: `expected_module_hmac.hex` holds 128 zeros,
   a placeholder that no sources give, and gets its value once, when a version is frozen for
   validation. Until then a validated build is made by writing the value of the checkout over

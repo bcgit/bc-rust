@@ -200,9 +200,10 @@
 //! A program built with `--cfg bouncycastle_fips_integrity` (in `RUSTFLAGS`) also runs the
 //! pre-operational software integrity test, `bouncycastle_digest::integrity`: HMAC-SHA-512 over
 //! the program's own file, against a value a post-link step writes into a slot in the finished
-//! binary: `cargo run -p bouncycastle-fips --example install_integrity_hmac -- <program>`, from
-//! a checkout of this repository (bc-fips-tools-rust's `cargo bc-fips install` does not write
-//! this format yet). It covers every
+//! binary: bc-fips-tools-rust's `cargo bc-fips install <program>`, or `cargo run -p
+//! bouncycastle-fips --example install_integrity_hmac -- <program>` from a checkout of this
+//! repository. Both refuse a program built without the test, and `cargo bc-fips build` does
+//! not set the `cfg`: whoever builds the program gives it. It covers every
 //! byte of the file but the value itself, not only the module's code, because cross-crate inlining and
 //! LTO put module code inside the application's functions: the code, the constants, the
 //! segments the loader writes to (`.data`, `.got`, `.init_array`, and everything under RELRO

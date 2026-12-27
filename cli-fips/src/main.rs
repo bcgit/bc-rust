@@ -17,9 +17,10 @@
 //! arguments, and nothing else runs if they fail: `--help`, `--version` and usage errors need
 //! them to pass too. Built with `--cfg bouncycastle_fips_integrity`, they are the software
 //! integrity test, behind the SHA-512 and HMAC CASTs, and the binary refuses to run until its
-//! binary HMAC has been written into it, with `cargo run -p bouncycastle-fips --example
-//! install_integrity_hmac -- <program>` in a bc-rust checkout (`cargo bc-fips install <program>`
-//! does not write this format yet). Every other CAST runs at the first use of its algorithm (`fips_cmd`). Built without that `cfg`
+//! binary HMAC has been written into it, with `cargo bc-fips install <program>`
+//! (bc-fips-tools-rust) or with `cargo run -p bouncycastle-fips --example install_integrity_hmac
+//! -- <program>` in a bc-rust checkout. Every other CAST runs at the first use of its algorithm
+//! (`fips_cmd`). Built without that `cfg`
 //! it has no software integrity test and is not the validated binary, and says so in one line
 //! on stderr at every start ([`NO_INTEGRITY_NOTICE`]); stdout carries the command's output alone.
 
@@ -129,9 +130,9 @@ fn main() {
 /// validated one without asking `fips-info`.
 const NO_INTEGRITY_NOTICE: &str = "bc-rust-fips: NOT THE VALIDATED BINARY: built without the FIPS \
      140-3 software integrity test (no `--cfg bouncycastle_fips_integrity`), for testing only; \
-     build it with that cfg and write its value with `cargo run -p bouncycastle-fips --example \
-     install_integrity_hmac -- <program>` in a bc-rust checkout (`cargo bc-fips install \
-     <program>` does not write this format yet)";
+     build it with that cfg and write its value with `cargo bc-fips install <program>` \
+     (bc-fips-tools-rust), or with `cargo run -p bouncycastle-fips --example \
+     install_integrity_hmac -- <program>` in a bc-rust checkout";
 
 fn run() -> Result<(), error::CliError> {
     // Asked of the module, not of this crate's own cfg: whether the test is among those the

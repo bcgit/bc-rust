@@ -51,9 +51,9 @@ fn run_program(program: &Path, args: &[&str], stdin_bytes: &[u8]) -> Output {
 /// integrity test, as the one under test is.
 const NO_INTEGRITY_NOTICE: &str = "bc-rust-fips: NOT THE VALIDATED BINARY: built without the FIPS \
      140-3 software integrity test (no `--cfg bouncycastle_fips_integrity`), for testing only; \
-     build it with that cfg and write its value with `cargo run -p bouncycastle-fips --example \
-     install_integrity_hmac -- <program>` in a bc-rust checkout (`cargo bc-fips install \
-     <program>` does not write this format yet)\n";
+     build it with that cfg and write its value with `cargo bc-fips install <program>` \
+     (bc-fips-tools-rust), or with `cargo run -p bouncycastle-fips --example \
+     install_integrity_hmac -- <program>` in a bc-rust checkout\n";
 
 /// What `out` has on stderr after the notice, which must be its first line.
 fn stderr_after_notice(out: &Output) -> String {

@@ -110,7 +110,9 @@
 //!   with the `cfg` that has this crate and not that feature (it names this crate itself, and no
 //!   `bouncycastle-fips`) has a slot that nothing reads, whatever is written into it. Such a
 //!   program has no [`TEST_MARKER`]: [`find_test_marker`] tells the two apart, and an installer
-//!   must refuse a program it fails on.
+//!   must refuse a program it fails on. The build cannot refuse the combination: a build
+//!   script's copy of `bouncycastle-digest` is built without `fips`, and sees the `cfg`
+//!   whenever `RUSTFLAGS` reaches host builds.
 //! * **This crate has `unsafe` code**: `ProgramImage` reads the program's own headers and
 //!   segments where the loader mapped them, and the slot and a test marker with volatile reads. It is compiled
 //!   only with `--cfg bouncycastle_fips_integrity` (and in this crate's own unit tests, which are

@@ -171,9 +171,10 @@ pub fn start_up_help() -> Option<&'static str> {
 /// value in its slot is not the binary HMAC of its file, or none was written.
 pub const FAILURE_HELP: &str = "the FIPS 140-3 software integrity test failed: the program's \
     file does not match the value written into it, or none was written. If it has \
-    just been built or stripped, write the value with `cargo run -p bouncycastle-fips \
-    --example install_integrity_hmac -- <program>` in a bc-rust checkout (`cargo bc-fips \
-    install <program>` does not write this format yet); otherwise the file has changed since the value was written, and \
+    just been built or stripped, write the value with `cargo bc-fips install <program>` \
+    (bc-fips-tools-rust), or with `cargo run -p bouncycastle-fips --example \
+    install_integrity_hmac -- <program>` in a bc-rust checkout; otherwise the file has changed \
+    since the value was written, and \
     should be replaced, not installed again. The test passes only in an executable: a shared \
     object that holds the module cannot pass it";
 

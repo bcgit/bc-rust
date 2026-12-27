@@ -112,9 +112,10 @@ error; `fips-info` then still writes its lines that need no service of the modul
 `Failed` and no module HMAC, before the same exit status. Every other CAST runs at the first use of its algorithm, so a command runs the CASTs of
 the algorithms it uses and no other; one that fails stops the command there with exit status 3.
 `fips-self-test` runs them all. There is no failure hook. The binary needs
-`--cfg bouncycastle_fips_integrity`, and its value written by `bouncycastle-fips`'s example
-`install_integrity_hmac`, to run the software integrity test (`cargo bc-fips build` is to do
-both, and does not yet); without it the binary is for testing, and says so at every
+`--cfg bouncycastle_fips_integrity`, set by whoever builds it, and its value written by
+`cargo bc-fips install` (bc-fips-tools-rust) or by `bouncycastle-fips`'s example
+`install_integrity_hmac`, to run the software integrity test; without it the binary is for
+testing, and says so at every
 start, whatever the command: one line on stderr before anything else, beginning
 `bc-rust-fips: NOT THE VALIDATED BINARY`, with stdout left to the command's output. Its
 `fips-info` prints `toolchain.cfg.bouncycastle_fips_integrity off` and its `fips-self-test`
