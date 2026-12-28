@@ -8,6 +8,11 @@ publish = false
 workspace = true
 
 [features]
+# `asm`, on by default, forwards to `bouncycastle`'s: AES and GCM's GHASH on the AArch64 Crypto
+# Extensions or x86-64's AES-NI and PCLMULQDQ where the target and the CPU have them. Off, the
+# portable code only.
+default = ["asm"]
+asm = ["bouncycastle/asm", "bouncycastle-tls/asm", "bouncycastle-fips?/asm"]
 # FIPS 140-3 self-tests: every invocation runs the pre-operational ones first (the software
 # integrity test, where the binary has it), before it parses its arguments (so `--help`,
 # `--version` and usage errors need them to pass too), and each CAST at the first use of its

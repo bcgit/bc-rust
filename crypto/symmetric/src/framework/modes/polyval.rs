@@ -13,7 +13,7 @@
 //! are the halves of the 16-byte string read big-endian, so the reversed string is loaded by
 //! reading the two halves little-endian and swapping them, and stored the same way.
 
-use crate::modes::gcm::ghash::{Block, mul};
+use crate::modes::gcm::ghash::{Block, mul_portable as mul};
 use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::secret::Secret;
 
@@ -97,7 +97,7 @@ mod tests {
     //! with the multiplier under test.
 
     use super::*;
-    use crate::modes::gcm::ghash::Ghash;
+    use crate::modes::gcm::ghash::{Ghash, GhashPowers};
     use alloc::vec;
     use alloc::vec::Vec;
     use bouncycastle_core::hazmat::finish_token;
@@ -470,13 +470,15 @@ mod tests {
         let (last, head) = blocks.split_last().expect("at least one block");
         let mut subkey: Secret<[u8; 16]> = Secret::new();
         *subkey = *h;
-        let mut g = Ghash::new(&subkey);
+        let powers = GhashPowers::new(h);
+        let mut g = Ghash::new(&subkey, &powers);
         for block in head {
             g.update(block);
         }
         let mut out: Secret<[u8; 16]> = Secret::new();
-        g.finish(
+        g.finish_tail(
             &finish_token(),
+            &[],
             u64::from_be_bytes(last[..8].try_into().unwrap()),
             u64::from_be_bytes(last[8..].try_into().unwrap()),
             &mut out,

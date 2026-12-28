@@ -10,6 +10,8 @@
 //! `#![deny(clippy::exit)]` in `main.rs` keeps the commands from calling `exit`: `main` does,
 //! and clap for a usage error, before any secret is read.
 
+use bouncycastle::core::errors::SymmetricCipherError;
+
 /// Why a command stopped, and what `main` reports for it.
 pub(crate) enum CliError {
     /// `Error: <message>` on stderr, and exit status -1 (255 on Unix).
@@ -36,6 +38,16 @@ impl CliError {
         match self {
             CliError::Error(message) => {
                 eprintln!("Error: {message}");
+                // A command that needed AES in a process whose `BC_AES_ENGINE` named no engine
+                // was given `EngineUnavailable`, which says nothing of the variable; a command
+                // that failed otherwise in such a process gets no note.
+                let unavailable = SymmetricCipherError::EngineUnavailable;
+                if (message.contains(&format!("{unavailable:?}"))
+                    || message.contains(&unavailable.to_string()))
+                    && let Some(refusal) = bouncycastle::symmetric::aes::engine_refusal()
+                {
+                    eprintln!("Note: {refusal}");
+                }
                 -1
             }
             CliError::Verbatim(text) => {

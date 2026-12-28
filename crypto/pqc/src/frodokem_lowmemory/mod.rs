@@ -110,6 +110,12 @@
 //! [`encode_full_sk`](FrodoKEMSeedPrivateKey::encode_full_sk), runs a whole key generation pass,
 //! one pass over A; a caller that needs the public key more than once keeps it.
 //!
+//! # Panics
+//!
+//! As in [`pqc::frodokem`](crate::frodokem#panics): on the `-AES` parameter sets key
+//! generation, encapsulation, decapsulation and a seed key's
+//! [`pk`](FrodoKEMSeedPrivateKey::pk) and `pub_key` panic in a process that cannot use AES.
+//!
 //! # The `fips` feature
 //!
 //! As in [`pqc::frodokem`](crate::frodokem#the-fips-feature): no self-test, and the same

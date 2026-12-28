@@ -24,9 +24,14 @@
 //! Sec 6.5: "In both CTR encryption and CTR decryption, the forward cipher functions can be
 //! performed in parallel". Counter blocks depend on nothing but the nonce and the index, so unlike
 //! CBC and CFB there is no feed-forward between blocks at all.
-//! As such, both directions walk the block-aligned part of the data in fours through
-//! [`BlockPermutation::encrypt_4blocks`], then in pairs through [`BlockPermutation::encrypt_2blocks`].
+//! As such, both directions walk the block-aligned part of the data in sixteens through
+//! [`BlockPermutation::encrypt_16blocks`], then eights through
+//! [`BlockPermutation::encrypt_8blocks`], then fours through
+//! [`BlockPermutation::encrypt_4blocks`], then pairs through [`BlockPermutation::encrypt_2blocks`].
 //! Only a leftover single block, and the keystream block for a short tail at the end, go one block at a time.
+//! AES on the CPU's instructions takes neither: `CTRKeyStream` hands its whole blocks to the
+//! counter kernels in the `asm` module, which make the counter blocks in registers and XOR the
+//! keystream into the data, so no keystream is stored.
 //!
 //! Like the rest of CFB and CTR, only the **forward** cipher function is ever used, in both
 //! directions, so a permutation that implements only `encrypt_block` works here.
@@ -298,14 +303,14 @@ pub type CTRWorker<'k, P, Dir, const BLOCK_LEN: usize, const INIT_DATA_LEN: usiz
 /// `*next` and advancing it past them, where `Tj = counter_block(j)`.
 ///
 /// Shared by [`CTRKeyStream`] and CCM's keystream (SP 800-38C Sec 6.1 steps 5-7), which differ
-/// only in how a counter block is formatted. Walks the blocks in fours through
-/// [`BlockPermutation::encrypt_4blocks`], then pairs, then a single block: the counter blocks
-/// depend only on `j`, not on the data or on each other's cipher output, so the forward ciphers in
-/// a batch are independent. This is the parallelism SP 800-38A Sec 6.5 describes, and it applies
-/// to both directions.
+/// only in how a counter block is formatted. Walks the blocks in sixteens through
+/// [`BlockPermutation::encrypt_16blocks`], then eights, fours, pairs and a single block: the
+/// counter blocks depend only on `j`, not on the data or on each other's cipher output, so the
+/// forward ciphers in a batch are independent. This is the parallelism SP 800-38A Sec 6.5
+/// describes, and it applies to both directions.
 ///
-/// The keystream scratch is one [`Secret`] per width and per call rather than per batch, so every
-/// block of `Oj` is zeroized when this returns.
+/// The keystream scratch is one [`Secret`] of sixteen blocks per call, whose first `N` blocks
+/// each batch uses, so every block of `Oj` is zeroized when this returns.
 pub(in crate::framework::modes) fn apply_counter_blocks<P, const BLOCK_LEN: usize>(
     perm: &P,
     next: &mut u64,
@@ -314,37 +319,47 @@ pub(in crate::framework::modes) fn apply_counter_blocks<P, const BLOCK_LEN: usiz
 ) where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
-    let (fours, rest) = blocks.as_chunks_mut::<4>();
-    let mut ks4: Secret<[[u8; BLOCK_LEN]; 4]> = Secret::new();
+    let mut ks: Secret<[[u8; BLOCK_LEN]; 16]> = Secret::new();
+    let (sixteens, rest) = blocks.as_chunks_mut::<16>();
+    for sixteen in sixteens.iter_mut() {
+        apply_batch(perm, next, &counter_block, sixteen, &mut ks, P::encrypt_16blocks);
+    }
+    let (eights, rest) = rest.as_chunks_mut::<8>();
+    for eight in eights.iter_mut() {
+        apply_batch(perm, next, &counter_block, eight, &mut ks, P::encrypt_8blocks);
+    }
+    let (fours, rest) = rest.as_chunks_mut::<4>();
     for four in fours.iter_mut() {
-        apply_batch(perm, next, &counter_block, four, &mut ks4, P::encrypt_4blocks);
+        apply_batch(perm, next, &counter_block, four, &mut ks, P::encrypt_4blocks);
     }
     let (pairs, single) = rest.as_chunks_mut::<2>();
-    let mut ks2: Secret<[[u8; BLOCK_LEN]; 2]> = Secret::new();
     for pair in pairs.iter_mut() {
-        apply_batch(perm, next, &counter_block, pair, &mut ks2, P::encrypt_2blocks);
+        apply_batch(perm, next, &counter_block, pair, &mut ks, P::encrypt_2blocks);
     }
-    let mut ks1: Secret<[[u8; BLOCK_LEN]; 1]> = Secret::new();
     for block in single.iter_mut() {
-        apply_batch(perm, next, &counter_block, core::array::from_mut(block), &mut ks1, |p, b| {
+        apply_batch(perm, next, &counter_block, core::array::from_mut(block), &mut ks, |p, b| {
             p.encrypt_block(&mut b[0])
         });
     }
 }
 
-/// One batch of [`apply_counter_blocks`]: builds `N` counter blocks into `keystream`, encrypts
-/// them with one `batch` call, and XORs the result into `blocks`.
+/// One batch of [`apply_counter_blocks`]: builds `N` counter blocks into the first `N` blocks of
+/// `scratch`, encrypts them with one `batch` call, and XORs the result into `blocks`.
 #[inline]
 fn apply_batch<P, const BLOCK_LEN: usize, const N: usize>(
     perm: &P,
     next: &mut u64,
     counter_block: &impl Fn(u64) -> [u8; BLOCK_LEN],
     blocks: &mut [[u8; BLOCK_LEN]; N],
-    keystream: &mut [[u8; BLOCK_LEN]; N],
+    scratch: &mut [[u8; BLOCK_LEN]; 16],
     batch: impl Fn(&P, &mut [[u8; BLOCK_LEN]; N]),
 ) where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
+    // `N` is 16, 8, 4, 2 or 1, so the scratch has its first `N` blocks.
+    let Some(keystream) = scratch.first_chunk_mut::<N>() else {
+        unreachable!("a batch is at most sixteen blocks")
+    };
     for slot in keystream.iter_mut() {
         *slot = counter_block(*next);
         *next += 1;

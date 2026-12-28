@@ -144,6 +144,7 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test sha2_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --lib every_check_fails_on_the_corrupted_answers_at_every_tier
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hash_drbg_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
@@ -159,6 +160,33 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mldsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mldsa_lowmemory"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mldsa_lowmemory_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mldsa_lowmemory"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+
+      # The AES engine cap. `BC_AES_ENGINE` gives a process its cap, so each run is of AES on
+      # that engine: the portable one, which is otherwise not run on a CPU with the
+      # instructions, and the narrowest hardware tier. `bouncycastle_asm_trace` makes
+      # bouncycastle-symmetric count the x86-64 kernel calls of its `asm` module by tier, for
+      # the test of what the AES self-test runs at each and what an ordinary key then runs,
+      # which is empty without it;
+      # it is run on each tier the runner's CPU has (a cap above the CPU's is the CPU's). That
+      # cfg is a test's, and bouncycastle-symmetric must not build with it in a validated build.
+      # The step is an x86-64 runner's: on another architecture the `x86-` caps are refused and
+      # the trace test holds no test, which `test_nonempty.sh` fails.
+      - name: Test AES under each engine cap
+        if: runner.arch == 'X64'
+        run: |
+          BC_AES_ENGINE=portable cargo test -p bouncycastle-symmetric
+          BC_AES_ENGINE=portable cargo test -p bouncycastle-symmetric --features fips
+          BC_AES_ENGINE=x86-aesni cargo test -p bouncycastle-symmetric --features fips
+          RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_self_test_kernels_tests
+          RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_ghash_gate_tests
+          BC_AES_ENGINE=x86-aesni RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_self_test_kernels_tests
+          BC_AES_ENGINE=x86-vaes RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_self_test_kernels_tests
+          BC_AES_ENGINE=portable RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_self_test_kernels_tests
+          trace_log="$(mktemp)"
+          if RUSTFLAGS='--cfg bouncycastle_asm_trace --cfg bouncycastle_fips_integrity --cfg bouncycastle_fips_validated' cargo check -p bouncycastle-symmetric 2> "$trace_log"; then
+            echo "bouncycastle-symmetric built with its trace in a validated build"; exit 1
+          fi
+          grep -q 'cannot be given with `--cfg bouncycastle_fips_validated`' "$trace_log" || { cat "$trace_log"; exit 1; }
 
       # With `bouncycastle_fips_validated`, the build fails unless the module HMAC of the boundary
       # crates equals the value in crypto/digest/expected_module_hmac.hex. No version of

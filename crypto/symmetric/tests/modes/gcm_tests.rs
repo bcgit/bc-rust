@@ -202,6 +202,52 @@ fn update_out_len_is_exact_across_irregular_chunking() {
     assert_eq!(_last.len(), 0);
 }
 
+/// A streaming step clears and writes the first `do_*_out_len` bytes of its buffer and leaves
+/// the rest alone, so that a caller passing the rest of a large buffer to every call pays for the
+/// step and not for the buffer; a buffer too short for the step is cleared whole.
+#[test]
+fn a_streaming_step_leaves_what_lies_past_its_own_bytes() {
+    const STALE: u8 = 0xA5;
+    let key = gcm_key::<16>();
+    let message = [0x5Au8; 40];
+
+    let (nonce, mut enc) = key.create_encryptor(&mut FixedSeedRNG::new([0x31u8; 12])).unwrap();
+    let mut ct = [STALE; 40 + 24];
+    let mut at = 0;
+    for piece in message.chunks(13) {
+        let n = enc.do_encrypt_out(piece, &mut ct[at..]).unwrap();
+        assert_eq!(n, piece.len());
+        at += n;
+        assert!(ct[at..].iter().all(|&b| b == STALE), "past the step's bytes after {at}");
+    }
+    let mut short = [STALE; 12];
+    assert_eq!(
+        enc.do_encrypt_out(&message[..13], &mut short),
+        Err(SymmetricCipherError::OutputBufferTooSmall(13))
+    );
+    assert_eq!(short, [0u8; 12], "a buffer too short for the step is cleared");
+
+    // The decryptor holds 16 bytes back, so its first step of 13 releases nothing and clears
+    // nothing, and each later step releases what its `do_decrypt_out_len` says.
+    let mut dec = key.create_decryptor(&nonce);
+    let mut pt = [STALE; 40 + 24];
+    let mut at = 0;
+    for piece in ct[..40].chunks(13) {
+        let expect = dec.do_decrypt_out_len(piece.len());
+        let n = dec.do_decrypt_out(piece, &mut pt[at..]).unwrap();
+        assert_eq!(n, expect);
+        at += n;
+        assert!(pt[at..].iter().all(|&b| b == STALE), "past the step's bytes after {at}");
+    }
+    assert_eq!(pt[..at], message[..at]);
+    let mut short = [STALE; 12];
+    assert_eq!(
+        dec.do_decrypt_out(&[0u8; 13], &mut short),
+        Err(SymmetricCipherError::OutputBufferTooSmall(13))
+    );
+    assert_eq!(short, [0u8; 12], "a buffer too short for the step is cleared");
+}
+
 /// A forged tag leaves the one-shot's output buffer zeroized, while the streaming path (by its
 /// nature) has already released plaintext before the forgery is detected. Pinning the difference.
 #[test]

@@ -177,9 +177,10 @@
 
 use crate::Direction;
 use crate::aes::AES_BLOCK_LEN;
-use crate::aes::AESParams;
 use crate::aes::bitslice::Block;
+use crate::aes::hazmat::engine::Engine;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal, AESInternal};
+use crate::aes::{AES128Params, AES192Params, AES256Params, AESParams};
 use crate::modes::hazmat::ecb::ECBWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::{Decrypting, Encrypting};
@@ -259,26 +260,28 @@ fn assert_operational() {
     bouncycastle_core::fips::assert_operational(bouncycastle_core::fips::SelfTestedAlgorithm::AES);
 }
 
-impl KeyExpansion<16> for AES128Internal {
+impl<E: Engine<AES128Params>> KeyExpansion<16> for AESInternal<AES128Params, E> {
     fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
         // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed; the gate runs it on
         // first use. Every key of every mode is built through here, and a raw-byte
         // schedule passes the same gate (`AES128Internal::new_from_raw_key`); the self-test's own
         // keys do not (`self_test::KatAES128`), so that run does not come back through the gate.
+        // The gate also refuses an engine `E` the process does not run, which that self-test
+        // has not run.
         #[cfg(feature = "fips")]
-        crate::aes::self_test::require_passed()?;
-        AES128Internal::new(key)
+        crate::aes::self_test::require_passed::<AES128Params, E>()?;
+        AESInternal::<AES128Params, E>::new(key)
     }
 
     fn new_allow_weak(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
         // The same gate as `new`.
         #[cfg(feature = "fips")]
-        crate::aes::self_test::require_passed()?;
-        AES128Internal::keyed(key, true)
+        crate::aes::self_test::require_passed::<AES128Params, E>()?;
+        AESInternal::<AES128Params, E>::keyed(key, true)
     }
 }
 
-impl BlockPermutation<AES_BLOCK_LEN> for AES128Internal {
+impl<E: Engine<AES128Params>> BlockPermutation<AES_BLOCK_LEN> for AESInternal<AES128Params, E> {
     fn encrypt_block(&self, block: &mut Block) {
         assert_operational();
         Self::encrypt_block(self, block)
@@ -303,30 +306,46 @@ impl BlockPermutation<AES_BLOCK_LEN> for AES128Internal {
         assert_operational();
         Self::decrypt_4blocks(self, blocks)
     }
+    fn encrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        assert_operational();
+        Self::encrypt_8blocks(self, blocks)
+    }
+    fn decrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        assert_operational();
+        Self::decrypt_8blocks(self, blocks)
+    }
+    fn encrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        assert_operational();
+        Self::encrypt_16blocks(self, blocks)
+    }
+    fn decrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        assert_operational();
+        Self::decrypt_16blocks(self, blocks)
+    }
     fn assert_operational(&self) {
         assert_operational();
     }
 }
 
-impl KeyExpansion<24> for AES192Internal {
+impl<E: Engine<AES192Params>> KeyExpansion<24> for AESInternal<AES192Params, E> {
     fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
         // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed; the gate runs it on
         // first use. Every key of every mode is built through here; the self-test's own keys are
         // not (`self_test::KatAES128`), so that run does not come back through the gate.
         #[cfg(feature = "fips")]
-        crate::aes::self_test::require_passed()?;
-        AES192Internal::new(key)
+        crate::aes::self_test::require_passed::<AES192Params, E>()?;
+        AESInternal::<AES192Params, E>::new(key)
     }
 
     fn new_allow_weak(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
         // The same gate as `new`.
         #[cfg(feature = "fips")]
-        crate::aes::self_test::require_passed()?;
-        AES192Internal::keyed(key, true)
+        crate::aes::self_test::require_passed::<AES192Params, E>()?;
+        AESInternal::<AES192Params, E>::keyed(key, true)
     }
 }
 
-impl BlockPermutation<AES_BLOCK_LEN> for AES192Internal {
+impl<E: Engine<AES192Params>> BlockPermutation<AES_BLOCK_LEN> for AESInternal<AES192Params, E> {
     fn encrypt_block(&self, block: &mut Block) {
         assert_operational();
         Self::encrypt_block(self, block)
@@ -351,30 +370,46 @@ impl BlockPermutation<AES_BLOCK_LEN> for AES192Internal {
         assert_operational();
         Self::decrypt_4blocks(self, blocks)
     }
+    fn encrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        assert_operational();
+        Self::encrypt_8blocks(self, blocks)
+    }
+    fn decrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        assert_operational();
+        Self::decrypt_8blocks(self, blocks)
+    }
+    fn encrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        assert_operational();
+        Self::encrypt_16blocks(self, blocks)
+    }
+    fn decrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        assert_operational();
+        Self::decrypt_16blocks(self, blocks)
+    }
     fn assert_operational(&self) {
         assert_operational();
     }
 }
 
-impl KeyExpansion<32> for AES256Internal {
+impl<E: Engine<AES256Params>> KeyExpansion<32> for AESInternal<AES256Params, E> {
     fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
         // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed; the gate runs it on
         // first use. Every key of every mode is built through here; the self-test's own keys are
         // not (`self_test::KatAES128`), so that run does not come back through the gate.
         #[cfg(feature = "fips")]
-        crate::aes::self_test::require_passed()?;
-        AES256Internal::new(key)
+        crate::aes::self_test::require_passed::<AES256Params, E>()?;
+        AESInternal::<AES256Params, E>::new(key)
     }
 
     fn new_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
         // The same gate as `new`.
         #[cfg(feature = "fips")]
-        crate::aes::self_test::require_passed()?;
-        AES256Internal::keyed(key, true)
+        crate::aes::self_test::require_passed::<AES256Params, E>()?;
+        AESInternal::<AES256Params, E>::keyed(key, true)
     }
 }
 
-impl BlockPermutation<AES_BLOCK_LEN> for AES256Internal {
+impl<E: Engine<AES256Params>> BlockPermutation<AES_BLOCK_LEN> for AESInternal<AES256Params, E> {
     fn encrypt_block(&self, block: &mut Block) {
         assert_operational();
         Self::encrypt_block(self, block)
@@ -399,12 +434,28 @@ impl BlockPermutation<AES_BLOCK_LEN> for AES256Internal {
         assert_operational();
         Self::decrypt_4blocks(self, blocks)
     }
+    fn encrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        assert_operational();
+        Self::encrypt_8blocks(self, blocks)
+    }
+    fn decrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        assert_operational();
+        Self::decrypt_8blocks(self, blocks)
+    }
+    fn encrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        assert_operational();
+        Self::encrypt_16blocks(self, blocks)
+    }
+    fn decrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        assert_operational();
+        Self::decrypt_16blocks(self, blocks)
+    }
     fn assert_operational(&self) {
         assert_operational();
     }
 }
 
-impl<P: AESParams> core::fmt::Debug for AESInternal<P> {
+impl<P: AESParams, E: Engine<P>> core::fmt::Debug for AESInternal<P, E> {
     /// Prints the algorithm name only. The key schedule is secret and is never formatted.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(P::ALG_NAME)

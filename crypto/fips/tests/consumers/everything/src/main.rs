@@ -158,10 +158,7 @@ fn service(n: usize) -> bool {
             .is_ok(),
         // A key schedule on its own: the AES gate alone, where a key of a mode passes the
         // module-wide gate first.
-        _ => {
-            let _ = AES128Internal::new_from_raw_key(&[0x42; 16]);
-            true
-        }
+        _ => AES128Internal::new_from_raw_key(&[0x42; 16]).is_ok(),
     })
     .unwrap_or(false)
 }

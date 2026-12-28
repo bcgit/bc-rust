@@ -173,6 +173,42 @@ where
     /// `Cj = Pj XOR CIPH_K(Tj)` (or `Pj = Cj XOR CIPH_K(Tj)`, the same operation) for the next
     /// `blocks.len()` counter blocks; see `apply_counter_blocks`.
     fn apply_blocks(&mut self, blocks: &mut [[u8; BLOCK_LEN]]) {
+        // AES on the CPU's instructions: the kernel makes the counter blocks in registers and
+        // XORs the keystream into the data, so no keystream is stored. The counter blocks are
+        // `Tj = N | [j]m` as below: `N | [0]m` with `j` added into its trailing bytes, which the
+        // block limit keeps from carrying into `N`.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        if let (16, Some(round_keys)) =
+            (BLOCK_LEN, self.perm.gcm_round_keys(&crate::modes::gcm::KernelToken::new()))
+        {
+            let iv_block = Self::counter_block(&self.nonce, 0);
+            let (wide, rest) = blocks.as_flattened_mut().as_chunks_mut::<16>();
+            if let (Some(iv), true) = (iv_block.first_chunk::<16>(), rest.is_empty()) {
+                round_keys.ctr_xor(iv, self.next_counter, wide);
+                // `blocks.len()` blocks were within the limit the caller checked, so this is
+                // below `BLOCK_LIMIT`.
+                self.next_counter += wide.len() as u64;
+                return;
+            }
+        }
         let nonce = &self.nonce;
         apply_counter_blocks(
             self.perm,

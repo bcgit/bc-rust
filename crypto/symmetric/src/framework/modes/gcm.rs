@@ -213,7 +213,7 @@ use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use core::marker::PhantomData;
-use ghash::Ghash;
+use ghash::{Ghash, GhashPowers};
 
 /// The nonce (IV) length this type uses: 96 bits, SP 800-38D Sec 5.2.1.1's recommended length.
 pub const GCM_NONCE_LEN: usize = 12;
@@ -237,6 +237,393 @@ const WIPED_STACK_WORDS: usize = 220;
 /// The same for one call of a worker: 144 words clear every cipher (128 leave 43 bytes under
 /// ARIA) on x86-64 and, by the same 76 bytes, at most 154 on arm64.
 const WORKER_WIPED_STACK_WORDS: usize = 200;
+
+/// What [`ModeNames::gcm_round_keys`] is called with. Its type has no path outside the crate, so
+/// that method can be neither called nor given a body of its own there: a permutation of
+/// another crate's keeps the provided `None`, and its GCM and CTR the portable steps.
+///
+/// ```compile_fail,E0603
+/// use bouncycastle_symmetric::modes::{ModeNames, gcm};
+///
+/// struct Foreign;
+/// impl ModeNames for Foreign {
+///     const CBC_ALG_NAME: &'static str = "";
+///     const CCM_ALG_NAME: &'static str = "";
+///     const CFB_ALG_NAME: &'static str = "";
+///     const CFB8_ALG_NAME: &'static str = "";
+///     const CMAC_ALG_NAME: &'static str = "";
+///     const CTR_ALG_NAME: &'static str = "";
+///     const ECB_ALG_NAME: &'static str = "";
+///     const GCM_ALG_NAME: &'static str = "";
+///     const GMAC_ALG_NAME: &'static str = "";
+///     const OFB_ALG_NAME: &'static str = "";
+///     fn gcm_round_keys(&self, _: &gcm::KernelToken) -> Option<gcm::GCMRoundKeys<'_>> {
+///         None
+///     }
+/// }
+/// ```
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+mod kernel_token {
+    /// See [`KernelToken`](super::KernelToken).
+    pub struct KernelToken(());
+
+    impl KernelToken {
+        pub(crate) const fn new() -> Self {
+            Self(())
+        }
+    }
+}
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+pub(crate) use kernel_token::KernelToken;
+
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+/// The round keys of an AES engine on the CPU's AES instructions, with the engine's CPU proof, as
+/// [`ModeNames::gcm_round_keys`] hands them to [`GCMWorker`] for the fused bulk loops and to CTR's
+/// keystream. Opaque: it is made only by the AES engine, and its one use is to pick the kernel for
+/// the key size.
+pub struct GCMRoundKeys<'a>(
+    RoundKeysRef<'a>,
+    crate::asm::Aes,
+    #[allow(dead_code, reason = "zero bytes in place of padding, never read")] [u8; ROUND_KEYS_PAD],
+);
+
+/// Zero bytes where [`GCMRoundKeys`]' layout would otherwise have padding after the CPU proof:
+/// seven on x86-64, where the proof is one byte, none on AArch64, where it is zero-sized.
+/// Padding is not written when a value is made, so a copy of the proof would carry whatever the
+/// compiler's load brought with it from beside the proof in the engine, the round keys.
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+const ROUND_KEYS_PAD: usize = {
+    let align = align_of::<RoundKeysRef<'static>>();
+    (align - size_of::<crate::asm::Aes>() % align) % align
+};
+
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+const _: () = assert!(
+    size_of::<GCMRoundKeys<'static>>()
+        == size_of::<RoundKeysRef<'static>>() + size_of::<crate::asm::Aes>() + ROUND_KEYS_PAD,
+    "GCMRoundKeys has padding"
+);
+
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+#[derive(Clone, Copy)]
+enum RoundKeysRef<'a> {
+    Aes128(&'a [[u8; 16]; 11]),
+    Aes192(&'a [[u8; 16]; 13]),
+    Aes256(&'a [[u8; 16]; 15]),
+}
+
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+impl<'a> GCMRoundKeys<'a> {
+    /// AES-128's `w`.
+    pub(crate) fn aes128(w: &'a [[u8; 16]; 11], cx: crate::asm::Aes) -> Self {
+        Self(RoundKeysRef::Aes128(w), cx, [0; ROUND_KEYS_PAD])
+    }
+
+    /// AES-192's `w`.
+    pub(crate) fn aes192(w: &'a [[u8; 16]; 13], cx: crate::asm::Aes) -> Self {
+        Self(RoundKeysRef::Aes192(w), cx, [0; ROUND_KEYS_PAD])
+    }
+
+    /// AES-256's `w`.
+    pub(crate) fn aes256(w: &'a [[u8; 16]; 15], cx: crate::asm::Aes) -> Self {
+        Self(RoundKeysRef::Aes256(w), cx, [0; ROUND_KEYS_PAD])
+    }
+
+    /// CTR's keystream for the counter blocks `iv + first`, `iv + first + 1`, ... XORed into
+    /// `blocks` in place, through the CPU proof the engine holds; see `crate::asm::Aes`'s
+    /// `ctr_xor`. The caller keeps `first + blocks.len()` inside its counter field.
+    pub(in crate::framework::modes) fn ctr_xor(
+        self,
+        iv: &[u8; 16],
+        first: u64,
+        blocks: &mut [[u8; 16]],
+    ) {
+        match self.0 {
+            RoundKeysRef::Aes128(w) => self.1.ctr_xor(w, iv, first, blocks),
+            RoundKeysRef::Aes192(w) => self.1.ctr_xor(w, iv, first, blocks),
+            RoundKeysRef::Aes256(w) => self.1.ctr_xor(w, iv, first, blocks),
+        }
+    }
+
+    /// The eight-block fused kernel for this key size, in the direction `encrypting` says, in
+    /// the hand-interleaved form when `interleaved` (see [`Ghash::fused`] for which caller takes
+    /// which).
+    // The kernel's arguments, plus the proof, the direction and the form.
+    #[allow(clippy::too_many_arguments)]
+    fn run8(
+        self,
+        cx: crate::asm::Aes,
+        encrypting: bool,
+        interleaved: bool,
+        nonce: &[u8; 12],
+        first: u32,
+        h: &[[crate::asm::Power; 4]; 2],
+        y: &mut [u64; 2],
+        groups: &mut [[[u8; 16]; 8]],
+    ) {
+        match self.0 {
+            RoundKeysRef::Aes128(w) => {
+                run8_with(cx, w, encrypting, interleaved, nonce, first, h, y, groups)
+            }
+            RoundKeysRef::Aes192(w) => {
+                run8_with(cx, w, encrypting, interleaved, nonce, first, h, y, groups)
+            }
+            RoundKeysRef::Aes256(w) => {
+                run8_with(cx, w, encrypting, interleaved, nonce, first, h, y, groups)
+            }
+        }
+    }
+
+    /// `B` blocks through the forward cipher, for the single-shot path's last counter blocks and
+    /// `CIPH_K(J0)`.
+    fn encrypt_blocks<const B: usize>(self, cx: crate::asm::Aes, blocks: &mut [[u8; 16]; B]) {
+        match self.0 {
+            RoundKeysRef::Aes128(w) => cx.encrypt_blocks(w, blocks),
+            RoundKeysRef::Aes192(w) => cx.encrypt_blocks(w, blocks),
+            RoundKeysRef::Aes256(w) => cx.encrypt_blocks(w, blocks),
+        }
+    }
+
+    /// The four-block fused kernel for this key size, in the direction `encrypting` says.
+    // The kernel's arguments, plus the proof and the direction.
+    #[allow(clippy::too_many_arguments)]
+    fn run4(
+        self,
+        cx: crate::asm::Aes,
+        encrypting: bool,
+        nonce: &[u8; 12],
+        first: u32,
+        h: &[crate::asm::Power; 4],
+        y: &mut [u64; 2],
+        groups: &mut [[[u8; 16]; 4]],
+    ) {
+        match (self.0, encrypting) {
+            (RoundKeysRef::Aes128(w), true) => cx.gcm_encrypt4(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes192(w), true) => cx.gcm_encrypt4(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes256(w), true) => cx.gcm_encrypt4(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes128(w), false) => cx.gcm_decrypt4(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes192(w), false) => cx.gcm_decrypt4(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes256(w), false) => cx.gcm_decrypt4(w, nonce, first, h, y, groups),
+        }
+    }
+
+    /// The one- to three-block fused kernel for this key size, in the direction `encrypting` says.
+    // The kernel's arguments, plus the proof and the direction.
+    #[allow(clippy::too_many_arguments)]
+    fn run_tail<const B: usize>(
+        self,
+        cx: crate::asm::Aes,
+        encrypting: bool,
+        nonce: &[u8; 12],
+        first: u32,
+        h: &[crate::asm::Power; 4],
+        y: &mut [u64; 2],
+        blocks: &mut [[u8; 16]; B],
+    ) {
+        match (self.0, encrypting) {
+            (RoundKeysRef::Aes128(w), true) => cx.gcm_encrypt_tail(w, nonce, first, h, y, blocks),
+            (RoundKeysRef::Aes192(w), true) => cx.gcm_encrypt_tail(w, nonce, first, h, y, blocks),
+            (RoundKeysRef::Aes256(w), true) => cx.gcm_encrypt_tail(w, nonce, first, h, y, blocks),
+            (RoundKeysRef::Aes128(w), false) => cx.gcm_decrypt_tail(w, nonce, first, h, y, blocks),
+            (RoundKeysRef::Aes192(w), false) => cx.gcm_decrypt_tail(w, nonce, first, h, y, blocks),
+            (RoundKeysRef::Aes256(w), false) => cx.gcm_decrypt_tail(w, nonce, first, h, y, blocks),
+        }
+    }
+
+    /// The sixteen-block fused kernel for this key size, in the direction `encrypting` says: on
+    /// x86-64 only, where the key keeps `H` to `H^16`.
+    // The kernel's arguments, plus the proof and the direction.
+    #[cfg(target_arch = "x86_64")]
+    #[allow(clippy::too_many_arguments)]
+    fn run16(
+        self,
+        cx: crate::asm::Aes,
+        encrypting: bool,
+        nonce: &[u8; 12],
+        first: u32,
+        h: &[[crate::asm::Power; 4]; 4],
+        y: &mut [u64; 2],
+        groups: &mut [[[u8; 16]; 16]],
+    ) {
+        match (self.0, encrypting) {
+            (RoundKeysRef::Aes128(w), true) => cx.gcm_encrypt16(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes192(w), true) => cx.gcm_encrypt16(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes256(w), true) => cx.gcm_encrypt16(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes128(w), false) => cx.gcm_decrypt16(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes192(w), false) => cx.gcm_decrypt16(w, nonce, first, h, y, groups),
+            (RoundKeysRef::Aes256(w), false) => cx.gcm_decrypt16(w, nonce, first, h, y, groups),
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+/// [`GCMRoundKeys::run8`] for one key size's schedule `w`.
+// The kernel's arguments, plus the proof, the direction and the form.
+#[allow(clippy::too_many_arguments)]
+fn run8_with<const N: usize>(
+    cx: crate::asm::Aes,
+    w: &[[u8; 16]; N],
+    encrypting: bool,
+    interleaved: bool,
+    nonce: &[u8; 12],
+    first: u32,
+    h: &[[crate::asm::Power; 4]; 2],
+    y: &mut [u64; 2],
+    groups: &mut [[[u8; 16]; 8]],
+) {
+    match (encrypting, interleaved) {
+        (true, false) => cx.gcm_encrypt8(w, nonce, first, h, y, groups),
+        (true, true) => cx.gcm_encrypt8_interleaved(w, nonce, first, h, y, groups),
+        (false, false) => cx.gcm_decrypt8(w, nonce, first, h, y, groups),
+        (false, true) => cx.gcm_decrypt8_interleaved(w, nonce, first, h, y, groups),
+    }
+}
 
 /// The GCM mode type: the `M` of a mode-bound key such as `AES128Key<GCM>`. `GCM` is GCM with
 /// the full 128-bit tag; `GCM<12>` and so on select a shorter tag, within the `12..=16` byte range
@@ -341,6 +728,35 @@ where
         #[cfg(feature = "fips")]
         crate::service_gate::admit_mode()?;
         in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            if let Some(round_keys) = state.perm.gcm_round_keys(&KernelToken::new())
+                && let Some(cx) = state.powers.aes()
+            {
+                GCMWorker::<P, Encrypting, TAG_LEN>::check_shape();
+                let mut full: Secret<[u8; 16]> = Secret::new();
+                whole_message(state, round_keys, cx, nonce, aad, buf, true, &mut full)?;
+                let mut tag = [0u8; TAG_LEN];
+                tag.copy_from_slice(&full[..TAG_LEN]);
+                return Ok((buf.len(), tag));
+            }
             let mut enc = GCMWorker::<P, Encrypting, TAG_LEN>::setup_from_state(state, *nonce);
             enc.absorb_aad_unwiped(aad)?;
             enc.encrypt_inplace(buf)?;
@@ -365,6 +781,38 @@ where
         #[cfg(feature = "fips")]
         crate::service_gate::admit_mode()?;
         let result = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            // Either route compares the tag in constant time.
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            if let Some(round_keys) = state.perm.gcm_round_keys(&KernelToken::new())
+                && let Some(cx) = state.powers.aes()
+            {
+                GCMWorker::<P, Decrypting, TAG_LEN>::check_shape();
+                let mut full: Secret<[u8; 16]> = Secret::new();
+                whole_message(state, round_keys, cx, nonce, aad, buf, false, &mut full)?;
+                return if ct_eq_bytes(&full[..TAG_LEN], tag) {
+                    Ok(())
+                } else {
+                    Err(SymmetricCipherError::AEADTagCheckFailed)
+                };
+            }
             let mut dec = GCMWorker::<P, Decrypting, TAG_LEN>::setup_from_state(state, *nonce);
             dec.absorb_aad_unwiped(aad)?;
             dec.decrypt_inplace(buf)?;
@@ -379,28 +827,162 @@ where
     }
 }
 
-/// What a GCM key keeps per key: the keyed permutation and the hash subkey `H = CIPH_K(0^128)`
-/// (SP 800-38D Algorithm 4 step 1), derived once here rather than once per message. It is the
-/// `KeyState` of [`GCM`] over any permutation, built and consumed through the mode impls; a
-/// key object reaches it only to resume a suspended worker.
+/// GCM over a whole message in place (Algorithms 4 and 5), for the single-shot calls when the
+/// permutation is AES on the CPU's instructions: the AAD through GHASH's four-block fold, the
+/// whole groups of eight and four blocks through [`Ghash::fused`], then the rest -- fewer than
+/// four blocks, the last of them perhaps partial -- with `CIPH_K(J0)` in one AES call of four
+/// or eight blocks, then the length block. `encrypting` says which side of the XOR is
+/// ciphertext, the side GHASH takes. Writes `S ⊕ CIPH_K(J0)`, the untruncated tag, to `out`.
+///
+/// # Errors
+/// The worker's limits, checked before anything is processed: AAD longer than Sec 5.2.1.1's
+/// `2^64 - 1` bits is [`SymmetricCipherError::StateError`], data longer than its `2^39 - 256`
+/// bits [`SymmetricCipherError::DataLimitExceeded`].
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+// The message and its parts, plus the key's round keys, the proof and the direction.
+#[allow(clippy::too_many_arguments)]
+fn whole_message<P, const KEY_LEN: usize>(
+    state: &GCMKeyState<P>,
+    round_keys: GCMRoundKeys<'_>,
+    cx: crate::asm::Aes,
+    nonce: &[u8; GCM_NONCE_LEN],
+    aad: &[u8],
+    buf: &mut [u8],
+    encrypting: bool,
+    out: &mut Secret<[u8; 16]>,
+) -> Result<(), SymmetricCipherError>
+where
+    P: ElectronicCodeBook<KEY_LEN, 16>,
+{
+    if aad.len() as u64 > MAX_AAD_LEN {
+        return Err(SymmetricCipherError::StateError(
+            "GCM: additional authenticated data longer than SP 800-38D Sec 5.2.1.1's 2^64 - 1 bits",
+        ));
+    }
+    if buf.len() as u64 > MAX_DATA_LEN {
+        return Err(SymmetricCipherError::DataLimitExceeded);
+    }
+    // The kernels make no block call of the permutation's, so its check is made here.
+    state.perm.assert_operational();
+
+    let mut ghash = Ghash::new(&state.h, &state.powers);
+    ghash.update(aad);
+    ghash.pad_to_block();
+
+    // Step 3 / step 4: GCTR from inc32(J0), whose counter field is 2.
+    let (aad_bits, data_bits) = (aad.len() as u64 * 8, buf.len() as u64 * 8);
+    let (blocks, _) = buf.as_chunks_mut::<16>();
+    let done = ghash.fused(round_keys, nonce, 2, blocks, encrypting, false);
+    let rest = &mut buf[done * 16..];
+
+    // `CIPH_K(J0)` first, then the counter blocks of the rest: at most four after the groups.
+    // `done` is below 2^32 by the length check, and the counter is `inc32`'s, modulo 2^32.
+    let mut ks: Secret<[[u8; 16]; 8]> = Secret::new();
+    let first = (done as u32).wrapping_add(2);
+    for (i, block) in ks.iter_mut().enumerate() {
+        block[..GCM_NONCE_LEN].copy_from_slice(nonce);
+        let counter = if i == 0 { 1 } else { first.wrapping_add(i as u32 - 1) };
+        block[GCM_NONCE_LEN..].copy_from_slice(&counter.to_be_bytes());
+    }
+    if rest.len() <= 3 * 16 {
+        let four = ks.first_chunk_mut::<4>().expect("eight blocks hold four");
+        round_keys.encrypt_blocks(cx, four);
+    } else {
+        round_keys.encrypt_blocks(cx, &mut ks);
+    }
+    // Steps 5 and 6: the rest of the ciphertext, the `0^u` padding and the length block in one
+    // fold (Algorithm 2 over at most five blocks), then the mask. Decryption hashes the ciphertext
+    // before the XOR, so that fold does not wait on the keystream.
+    if !encrypting {
+        ghash.finish_tail(&finish_token(), rest, aad_bits, data_bits, out);
+    }
+    for (b, k) in rest.iter_mut().zip(ks[1..].as_flattened()) {
+        *b ^= k;
+    }
+    if encrypting {
+        ghash.finish_tail(&finish_token(), rest, aad_bits, data_bits, out);
+    }
+    for (o, m) in out.iter_mut().zip(ks[0].iter()) {
+        *o ^= m;
+    }
+    Ok(())
+}
+
+/// What a GCM key keeps per key: the keyed permutation, the hash subkey `H = CIPH_K(0^128)`
+/// (SP 800-38D Algorithm 4 step 1) and, where GHASH runs on the CPU's carry-less multiply, its
+/// powers to `H^8`, all derived once here rather than once per message. It is the `KeyState` of
+/// [`GCM`] over any permutation, built and consumed through the mode impls; a key object reaches
+/// it only to resume a suspended worker.
 pub struct GCMKeyState<P> {
     perm: P,
     h: Secret<[u8; 16]>,
+    /// `H`'s powers and the CPU proof for the hardware path, derived from `h` (no field of its own
+    /// on a build without that path).
+    powers: GhashPowers,
 }
+
+const _: () = {
+    let () = GCMKeyState::<crate::aes::hazmat::AES128Internal>::NO_PADDING;
+    let () = GCMKeyState::<crate::aes::hazmat::AES192Internal>::NO_PADDING;
+    let () = GCMKeyState::<crate::aes::hazmat::AES256Internal>::NO_PADDING;
+    let () = GCMKeyState::<crate::aria::hazmat::ARIA128Internal>::NO_PADDING;
+    let () = GCMKeyState::<crate::aria::hazmat::ARIA192Internal>::NO_PADDING;
+    let () = GCMKeyState::<crate::aria::hazmat::ARIA256Internal>::NO_PADDING;
+    let () = GCMKeyState::<crate::sm4::hazmat::SM4Internal>::NO_PADDING;
+};
+
+// Camellia's schedule has an alignment of eight, so its GCM state does too and is left out
+// above; it has no padding of its own.
+const _: () = {
+    use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
+    assert!(
+        size_of::<GCMKeyState<Camellia128Internal>>()
+            == size_of::<Camellia128Internal>()
+                + size_of::<Secret<[u8; 16]>>()
+                + size_of::<GhashPowers>()
+            && size_of::<GCMKeyState<Camellia192Internal>>()
+                == size_of::<Camellia192Internal>()
+                    + size_of::<Secret<[u8; 16]>>()
+                    + size_of::<GhashPowers>()
+            && size_of::<GCMKeyState<Camellia256Internal>>()
+                == size_of::<Camellia256Internal>()
+                    + size_of::<Secret<[u8; 16]>>()
+                    + size_of::<GhashPowers>(),
+        "GCMKeyState has padding"
+    );
+};
 
 impl<P: Clone> Clone for GCMKeyState<P> {
     // Never inlined, so that the copy is written where it is returned to: a clone inlined into
-    // a key's builds the two fields in a frame of that function's before moving them, and
-    // nothing wipes the frame.
+    // a key's builds the fields in a frame of that function's before moving them, and nothing
+    // wipes the frame.
     #[inline(never)]
     fn clone(&self) -> Self {
-        Self { perm: self.perm.clone(), h: self.h.clone() }
+        Self { perm: self.perm.clone(), h: self.h.clone(), powers: self.powers.clone() }
     }
 }
 
-// Both fields are compared, joined with `&` rather than `&&` so that the time taken does not say
-// which of them differed. `P`'s equality is expected to be constant-time, as a keyed permutation's
-// must be; `H`'s is `Secret`'s.
+// The permutation and `H` are compared (the powers are derived from `H`), joined with `&` rather
+// than `&&` so that the time taken does not say which of them differed. `P`'s equality is expected
+// to be constant-time, as a keyed permutation's must be; `H`'s is `Secret`'s.
 impl<P: PartialEq> PartialEq for GCMKeyState<P> {
     fn eq(&self, other: &Self) -> bool {
         (self.perm == other.perm) & (self.h == other.h)
@@ -410,6 +992,19 @@ impl<P: PartialEq> PartialEq for GCMKeyState<P> {
 impl<P: Eq> Eq for GCMKeyState<P> {}
 
 impl<P> GCMKeyState<P> {
+    /// The permutation, `H` and the powers, with nothing between or after them, and an
+    /// alignment of at most four, which divides the eight bytes the strength `BlockCipherKey`
+    /// keeps beside the state is filled out to; evaluated below for each permutation the
+    /// hardware GHASH serves whose own alignment is at most four.
+    // rustc 1.88 does not count a use from a `const _` item.
+    #[allow(dead_code)]
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == size_of::<P>() + size_of::<Secret<[u8; 16]>>() + size_of::<GhashPowers>()
+            && align_of::<Self>() <= 4,
+        "GCMKeyState has padding"
+    );
+
     /// The permutation's `BlockPermutation::assert_operational`, for [`GCM`]'s and
     /// [`GMAC`](super::GMAC)'s mode impls, which make a worker over this state.
     #[inline]
@@ -420,16 +1015,61 @@ impl<P> GCMKeyState<P> {
         self.perm.assert_operational();
     }
 
-    /// Derives `H` from `perm`.
+    /// Derives `H` from `perm`. GHASH runs on the CPU proof of `perm`'s engine where it has
+    /// one, so that a key's AES and its GHASH are on the same tier, and on the crate's own
+    /// otherwise.
     pub(in crate::framework::modes) fn new(perm: P) -> Self
     where
-        P: BlockPermutation<16>,
+        P: BlockPermutation<16> + ModeNames,
     {
         // Encrypted in place inside a `Secret` so that `H` is never held in an unzeroized stack
         // array (Sec 5.3; Appendix A on what `H` gives an attacker).
         let mut h: Secret<[u8; 16]> = Secret::new();
         perm.encrypt_block(&mut h);
-        Self { perm, h }
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        let powers = match perm.gcm_round_keys(&KernelToken::new()) {
+            Some(keys) => GhashPowers::with_proof(&h, Some(keys.1)),
+            None => GhashPowers::new(&h),
+        };
+        #[cfg(not(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        )))]
+        let powers = GhashPowers::new(&h);
+        Self { perm, h, powers }
     }
 }
 
@@ -468,6 +1108,29 @@ where
     tail: Secret<[u8; TAG_LEN]>,
     /// How many bytes of `tail` are meaningful, `0..=TAG_LEN`.
     tail_len: usize,
+    /// The permutation's round keys for the fused bulk loops, where it is AES on the Crypto
+    /// Extensions ([`ModeNames::gcm_round_keys`]); `None` keeps every block on the separate CTR
+    /// and GHASH steps.
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    round_keys: Option<GCMRoundKeys<'k>>,
     _dir: PhantomData<Dir>,
 }
 
@@ -502,7 +1165,7 @@ where
     /// first of the key stream, or the tag's.
     fn setup_from_state(state: &'k GCMKeyState<P>, nonce: [u8; GCM_NONCE_LEN]) -> Self {
         Self::check_shape();
-        let GCMKeyState { perm, h } = state;
+        let GCMKeyState { perm, h, powers } = state;
 
         // Step 3's inc32(J0): J0 = IV || 0^31 || 1 (step 2, the len(IV) = 96 branch, the only
         // one this type implements), so inc32(J0) has counter field 2.
@@ -510,12 +1173,32 @@ where
 
         Self {
             ctr,
-            ghash: Ghash::new(h),
+            ghash: Ghash::new(h, powers),
             aad_len: 0,
             data_len: 0,
             phase: Phase::Aad,
             tail: Secret::new(),
             tail_len: 0,
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            round_keys: perm.gcm_round_keys(&KernelToken::new()),
             _dir: PhantomData,
         }
     }
@@ -571,7 +1254,7 @@ where
 
     /// Whether `len` more data bytes can be taken: within Sec 5.2.1.1's plaintext limit and the
     /// keystream left under this nonce. Both directions ask before they copy anything into an
-    /// output buffer, so a refused call leaves the buffer zeroed rather than holding the
+    /// output buffer, so a refused call leaves the step's bytes zeroed rather than holding the
     /// caller's plaintext, and before they absorb anything, so it leaves the state untouched.
     fn accepts_data(&self, len: usize) -> Result<(), SymmetricCipherError> {
         self.data_len_after(len)?;
@@ -603,6 +1286,108 @@ where
         Ok(())
     }
 
+    /// How many leading bytes of a call of `len` bytes to take the ordinary way so that the rest
+    /// starts on a block boundary: the bytes that complete the partial block an earlier call left,
+    /// when the fused kernels can take at least one four-block group after them. Zero otherwise.
+    /// The keystream and GHASH are both `data_len` bytes into the data, so one boundary serves both.
+    fn unaligned_head(&self, len: usize) -> usize {
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        if self.round_keys.is_some() {
+            let head = (16 - (self.data_len % 16) as usize) % 16;
+            if len >= head + 16 {
+                return head;
+            }
+        }
+        let _ = len;
+        0
+    }
+
+    /// The leading whole blocks of `data` through [`Ghash::fused`], which runs GCTR and GHASH on
+    /// them in one pass, when the permutation has handed over its round keys and both the
+    /// keystream and GHASH are at a block boundary. Returns how many bytes it did, a multiple of
+    /// 64, and zero when it did nothing; the caller takes the rest through the ordinary path. The
+    /// caller has checked the whole of `data` against the limits.
+    fn fused_data(
+        &mut self,
+        data: &mut [u8],
+        encrypting: bool,
+    ) -> Result<usize, SymmetricCipherError> {
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        if let Some(round_keys) = self.round_keys
+            && data.len() >= 16
+            && let Some(next) = self.ctr.next_whole_block()
+            && let Ok(first) = u32::try_from(next)
+        {
+            // The AAD-to-data transition first, so GHASH is at a block boundary too.
+            self.begin_data_if_needed();
+            let nonce = *self.ctr.keystream().nonce();
+            // The kernels make no block call of the permutation's, so its check is made here.
+            self.ctr.keystream().assert_operational();
+            let (blocks, _) = data.as_chunks_mut::<16>();
+            // Below four blocks there is no group, and the remainder goes to the tail kernel.
+            let mut done = if blocks.len() >= 4 {
+                self.ghash.fused(round_keys, &nonce, first, blocks, encrypting, true)
+            } else {
+                0
+            };
+            // The one to three whole blocks after the groups, through the small fused kernel. The
+            // groups' block count is below 2^32 (`first` fits, and the data limit is far below).
+            if let Some(rest) = blocks.get_mut(done..)
+                && let Ok(done32) = u32::try_from(done)
+            {
+                done += self.ghash.fused_tail(
+                    round_keys,
+                    &nonce,
+                    first.wrapping_add(done32),
+                    rest,
+                    encrypting,
+                );
+            }
+            self.ctr.skip_blocks(done as u64)?;
+            let bytes = done * 16;
+            self.data_len = self.data_len_after(bytes)?;
+            return Ok(bytes);
+        }
+        let _ = (data, encrypting);
+        Ok(0)
+    }
+
     /// Algorithm 4 steps 4-6 / Algorithm 5 steps 5-7: pads GHASH to the block boundary (the `0^u`
     /// of step 5), appends `[len(A)]_64 || [len(C)]_64`, and masks the result with `CIPH_K(J0)`.
     /// Writes the full 16-byte block to `out`; callers truncate to `TAG_LEN`. `out` is a `Secret`
@@ -615,10 +1400,11 @@ where
         // A permutation that has stopped (a FIPS module in its error state) is asked here, so
         // neither direction releases a tag or a verdict.
         self.assert_operational();
-        self.ghash.pad_to_block();
+        // `finish` pads whatever is pending (the `0^u`, or the `0^v` when no data came) and folds
+        // it with the length block.
         let aad_bits = self.aad_len * 8;
         let data_bits = self.data_len * 8;
-        self.ghash.finish(token, aad_bits, data_bits, out);
+        self.ghash.finish_tail(token, &[], aad_bits, data_bits, out);
         // Step 6: GCTR_K(J0, S) is S (+) CIPH_K(J0), S being exactly one block (Algorithm 3 with
         // a single, complete input block), with J0 = IV || 0^31 || 1 of step 2.
         let mut mask: Secret<[u8; 16]> = Secret::new();
@@ -677,8 +1463,20 @@ where
     /// counter would be exhausted. Nothing is consumed in that case.
     fn encrypt_inplace(&mut self, data: &mut [u8]) -> Result<(), SymmetricCipherError> {
         self.accepts_data(data.len())?;
-        self.ctr.do_encrypt_inplace(data)?;
-        self.absorb_data(data)
+        let (head, data) = data.split_at_mut(self.unaligned_head(data.len()));
+        if !head.is_empty() {
+            self.ctr.do_encrypt_inplace(head)?;
+            self.absorb_data(head)?;
+        }
+        let done = self.fused_data(data, true)?;
+        let rest = &mut data[done..];
+        // After the fused kernels, which asked the permutation, an empty rest needs no call. With
+        // nothing fused the call is made even when empty, so an empty call still asks it.
+        if done == 0 || !rest.is_empty() {
+            self.ctr.do_encrypt_inplace(rest)?;
+            self.absorb_data(rest)?;
+        }
+        Ok(())
     }
 
     /// Algorithm 4 steps 4-6: finishes the message and returns the detached authentication tag,
@@ -715,16 +1513,21 @@ where
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
         self.assert_operational();
-        ciphertext.fill(0);
+        // The step's own bytes are cleared, the first `do_encrypt_out_len`, and no more: a
+        // caller may pass the rest of a large buffer to every call.
         if ciphertext.len() < plaintext.len() {
+            ciphertext.fill(0);
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
         }
+        let out = &mut ciphertext[..plaintext.len()];
+        out.fill(0);
         self.accepts_data(plaintext.len())?;
-        ciphertext[..plaintext.len()].copy_from_slice(plaintext);
-        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
-            self.encrypt_inplace(&mut ciphertext[..plaintext.len()])
-        })?;
-        Ok(plaintext.len())
+        out.copy_from_slice(plaintext);
+        let result = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| self.encrypt_inplace(out));
+        if result.is_err() {
+            out.fill(0);
+        }
+        result.map(|()| plaintext.len())
     }
 
     fn finish_encrypt(
@@ -788,8 +1591,18 @@ where
     /// As `encrypt_inplace`.
     fn decrypt_inplace(&mut self, data: &mut [u8]) -> Result<(), SymmetricCipherError> {
         self.accepts_data(data.len())?;
-        self.absorb_data(data)?;
-        self.ctr.do_decrypt_inplace(data)?;
+        let (head, data) = data.split_at_mut(self.unaligned_head(data.len()));
+        if !head.is_empty() {
+            self.absorb_data(head)?;
+            self.ctr.do_decrypt_inplace(head)?;
+        }
+        let done = self.fused_data(data, false)?;
+        let rest = &mut data[done..];
+        // As in `encrypt_inplace`.
+        if done == 0 || !rest.is_empty() {
+            self.absorb_data(rest)?;
+            self.ctr.do_decrypt_inplace(rest)?;
+        }
         Ok(())
     }
 
@@ -901,11 +1714,13 @@ where
         plaintext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
         self.assert_operational();
-        plaintext.fill(0);
+        // As `do_encrypt_out`: the first `do_decrypt_out_len` bytes are cleared and no more.
         let release = self.do_decrypt_out_len(ciphertext.len());
         if plaintext.len() < release {
+            plaintext.fill(0);
             return Err(SymmetricCipherError::OutputBufferTooSmall(release));
         }
+        plaintext[..release].fill(0);
         self.accepts_data(release)?;
         // Bytes of the old tail that are now known to be ciphertext, then bytes of the new input
         // that are also released this call.
@@ -917,7 +1732,7 @@ where
         if input_release > 0 {
             plaintext[tail_release..release].copy_from_slice(&ciphertext[..input_release]);
         }
-        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+        let result = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
             // Data has started even if every byte is still held back as a possible tag, so the
             // AAD phase ends here rather than at the first byte released: otherwise a
             // `do_update_aad` after a first call shorter than `TAG_LEN` would be accepted, and
@@ -930,17 +1745,21 @@ where
                 self.decrypt_inplace(&mut plaintext[..release])?;
             }
             Ok::<(), SymmetricCipherError>(())
-        })?;
+        });
+        if let Err(e) = result {
+            plaintext[..release].fill(0);
+            return Err(e);
+        }
 
         // The new tail is whatever of (old tail ++ ciphertext) survives past `release` bytes --
         // at most TAG_LEN bytes, by construction of `release` above.
-        let mut new_tail = [0u8; TAG_LEN];
+        // Built in place in the `Secret`: the kept bytes of the old tail move to its front and the
+        // kept input follows them.
         let old_tail_kept = self.tail_len - tail_release;
-        new_tail[..old_tail_kept].copy_from_slice(&self.tail[tail_release..self.tail_len]);
+        self.tail.copy_within(tail_release..self.tail_len, 0);
         let input_kept = ciphertext.len() - input_release;
-        new_tail[old_tail_kept..old_tail_kept + input_kept]
+        self.tail[old_tail_kept..old_tail_kept + input_kept]
             .copy_from_slice(&ciphertext[input_release..]);
-        *self.tail = new_tail;
         self.tail_len = old_tail_kept + input_kept;
 
         Ok(release)
@@ -1031,9 +1850,53 @@ pub(super) mod ghash {
     //! the `x[0], x[1]` pair carrying the bottom bit of `x[0]` into the top bit of `x[1]`, and `R`
     //! (`11100001 || 0^120`, Sec 6.3) is the block whose first byte is `0xE1` and the rest zero, i.e.
     //! `[0xE1 << 56, 0]` in this representation.
+    //!
+    //! # The hardware path
+    //!
+    //! With the `asm` feature (on by default), on little-endian AArch64 where the CPU has
+    //! `FEAT_AES`, `FEAT_PMULL` and NEON, and on x86-64 where it has AES-NI, `PCLMULQDQ` and
+    //! SSE4.1 -- always, on a build that declares them; as found at run time, on one that does
+    //! not -- every multiply is the `asm` module's `PMULL` or `PCLMULQDQ` kernel and
+    //! [`Ghash::update`] folds whole blocks four at a time through its four-product kernel, which
+    //! sums four products under one reduction. That is
+    //! Sec 6.4's "In effect, the GHASH function calculates `X1•H^m ⊕ X2•H^(m-1) ⊕ ... ⊕ Xm•H`"
+    //! taken four terms at a time: `Y = (Y ⊕ X1)•H^4 ⊕ X2•H^3 ⊕ X3•H^2 ⊕ X4•H`. `H` to `H^8`
+    //! are made once per key, in a [`GhashPowers`] the GCM or GMAC key state holds and every
+    //! [`Ghash`] of that key borrows: the four lowest for this fold, and all eight for
+    //! [`Ghash::fused`], through which GCM runs whole groups of blocks through the counter-mode AES
+    //! and GHASH in one pass when the permutation is AES on the CPU's instructions. Elsewhere, and
+    //! on a CPU without them, the portable multiplier runs; the tests pin the two against each
+    //! other and both against Algorithm 1.
+    //!
+    //! The CPU check is the crate's one, `crate::asm::Aes::detect()` within the engine cap
+    //! (`aes::set_engine_cap`) and, with `fips`, behind the AES self-test, which tests these
+    //! kernels, made once per key in [`GhashPowers::new`] and stored: every
+    //! multiply and every [`Ghash::update`] reads the stored proof. It costs a cached atomic load
+    //! or two per key.
 
     use bouncycastle_core::traits::FinishToken;
     use bouncycastle_utils::secret::Secret;
+
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    use crate::asm::{Aes, Power, power};
 
     /// A block of `GF(2^128)`, in the two-`u64` form described in the module docs.
     pub(in crate::framework::modes) type Block = [u64; 2];
@@ -1147,7 +2010,7 @@ pub(super) mod ghash {
     /// a bit-reversal trick (`rev(x)*rev(y) == rev((x*y) << 1)`) to reach the high 64 bits of each
     /// 64x64 product without a 128-bit multiply, followed by the standard two-step reduction by `R`.
     /// Variable names (`h0..h5`, `z0..z3`) match the Java source so the two can be diffed side by side.
-    pub(in crate::framework::modes) fn mul(x: &Block, y: &Block) -> Block {
+    pub(in crate::framework::modes) fn mul_portable(x: &Block, y: &Block) -> Block {
         let (x0, x1) = (x[0], x[1]);
         let (y0, y1) = (y[0], y[1]);
         let (x0r, x1r) = (x0.reverse_bits(), x1.reverse_bits());
@@ -1181,6 +2044,350 @@ pub(super) mod ghash {
         [z0, z1]
     }
 
+    /// `x . y` (Sec 6.3's `*` operator) as a worker on this CPU computes it, for the tests: on
+    /// `PMULL` or `PCLMULQDQ` where the CPU has it, else portable. A worker reads the proof
+    /// [`Ghash::new`] stored.
+    #[cfg(test)]
+    fn mul(x: &Block, y: &Block) -> Block {
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        if let Some(cx) = crate::aes::engine_cap::detect() {
+            return cx.ghash_mul(x, y);
+        }
+        mul_portable(x, y)
+    }
+
+    /// What the hardware path keeps per key beside `H`: the CPU proof, asked for once, and `H` to
+    /// `H^8` as `[[H^8, H^7, H^6, H^5], [H^4, H^3, H^2, H]]` (on x86-64 `H` to `H^16`, two rows
+    /// more ahead of those), highest power first, the order
+    /// [`Ghash::update`]'s four-block fold and the fused kernels pair them with consecutive blocks
+    /// (Sec 6.4's `X1•H^m ⊕ ... ⊕ Xm•H`). A GCM or GMAC key holds one, made when the key is, so a
+    /// message pays for none of it. Empty where the build has no hardware path; all zero and never
+    /// read where the CPU lacks the instructions.
+    /// Rows of four powers [`GhashPowers`] keeps: `H` to `H^16` on x86-64, whose AVX-512 kernels
+    /// take sixteen blocks to a group, and `H` to `H^8` on AArch64.
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    const POWER_ROWS: usize = if cfg!(target_arch = "x86_64") { 4 } else { 2 };
+
+    #[derive(Clone)]
+    pub(in crate::framework::modes) struct GhashPowers {
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        h: Secret<[[Power; 4]; POWER_ROWS]>,
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        aes: Option<Aes>,
+        // Zero bytes where the layout would otherwise have padding after `aes`; see `POWERS_PAD`.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        _pad: [u8; POWERS_PAD],
+    }
+
+    /// Zero bytes that bring [`GhashPowers`] to a multiple of eight after the CPU proof: seven,
+    /// `Option<Aes>` being one byte. The powers are byte rows, so the struct has an alignment of
+    /// one and adds none to the GCM key state around it, and the eight keeps that state free of
+    /// padding over a permutation of any alignment up to eight (Camellia's). Padding is not
+    /// written when a value is made, so it would hold whatever lay under it, and a copy of the key
+    /// would carry that along.
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    const POWERS_PAD: usize = (8 - size_of::<Option<Aes>>() % 8) % 8;
+
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    const _: () = assert!(
+        size_of::<GhashPowers>()
+            == size_of::<Secret<[[Power; 4]; POWER_ROWS]>>()
+                + size_of::<Option<Aes>>()
+                + POWERS_PAD
+            && align_of::<GhashPowers>() <= 4,
+        "GhashPowers has padding"
+    );
+
+    impl GhashPowers {
+        /// The CPU proof, `Some` where the hardware path runs.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        pub(in crate::framework::modes) fn aes(&self) -> Option<Aes> {
+            self.aes
+        }
+
+        /// `[[H^8, ..., H^5], [H^4, ..., H]]`, the last two rows, for the eight-block kernels.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        fn low8(&self) -> &[[Power; 4]; 2] {
+            let (pairs, _) = self.h.as_chunks::<2>();
+            match pairs.last() {
+                Some(low) => low,
+                // `POWER_ROWS` is 2 or 4, so there is at least one pair.
+                None => unreachable!("POWER_ROWS is at least 2"),
+            }
+        }
+
+        /// `[H^4, H^3, H^2, H]`, the last row, for the four-block fold and kernels.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        fn low4(&self) -> &[Power; 4] {
+            &self.low8()[1]
+        }
+
+        /// [`Self::new`] on the multiplier `aes` proves the CPU has, or the portable one for
+        /// `None`.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        pub(in crate::framework::modes) fn with_proof(h: &[u8; 16], aes: Option<Aes>) -> Self {
+            let mut p: Secret<[[Power; 4]; POWER_ROWS]> = Secret::new();
+            if let Some(cx) = aes {
+                let hb = block_from_bytes(h);
+                let n = 4 * POWER_ROWS;
+                p[POWER_ROWS - 1][3] = power(&hb);
+                let mut next = hb;
+                for i in (0..n - 1).rev() {
+                    // Position `i` of the flattened powers holds `H^(n-i)`.
+                    next = cx.ghash_mul(&next, &hb);
+                    p[i / 4][i % 4] = power(&next);
+                }
+            }
+            Self { h: p, aes, _pad: [0; POWERS_PAD] }
+        }
+
+        /// The powers of the hash subkey `h`: `H^(i+1) = H^i • H` (Sec 6.3).
+        pub(in crate::framework::modes) fn new(h: &[u8; 16]) -> Self {
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            let powers = Self::with_proof(h, crate::aes::engine_cap::detect_self_tested());
+            #[cfg(not(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            )))]
+            let powers = {
+                let _ = h;
+                Self {}
+            };
+            powers
+        }
+    }
+
     /// The `GHASH` accumulator (Algorithm 2, Sec 6.4).
     ///
     /// `Y_0 = 0^128` (step 2); each call to [`update`](Self::update) absorbs whole blocks via
@@ -1196,6 +2403,8 @@ pub(super) mod ghash {
     pub(in crate::framework::modes) struct Ghash<'k> {
         /// The hash subkey `H = CIPH_K(0^128)`, borrowed from the key.
         h: &'k Secret<[u8; 16]>,
+        /// The key's powers of `H` and CPU proof, made once per key (see [`GhashPowers`]).
+        powers: &'k GhashPowers,
         /// `Y_i` of Algorithm 2.
         y: Secret<Block>,
         /// Bytes of the current block not yet absorbed.
@@ -1212,20 +2421,41 @@ pub(super) mod ghash {
     }
 
     impl<'k> Ghash<'k> {
-        /// `Y_0 = 0^128` (Algorithm 2 step 2), keyed by the hash subkey `H`.
-        pub(in crate::framework::modes) fn new(h: &'k Secret<[u8; 16]>) -> Self {
-            Self { h, y: Secret::new(), pending: Secret::new(), pending_len: 0 }
+        /// `Y_0 = 0^128` (Algorithm 2 step 2), keyed by the hash subkey `H` and its powers, which
+        /// must be [`GhashPowers::new`] of the same `H`.
+        pub(in crate::framework::modes) fn new(
+            h: &'k Secret<[u8; 16]>,
+            powers: &'k GhashPowers,
+        ) -> Self {
+            Self { h, powers, y: Secret::new(), pending: Secret::new(), pending_len: 0 }
         }
 
-        /// `Y_i = (Y_{i-1} (+) X_i) . H` for one whole block `X_i`, updating `Y` in place.
-        ///
-        /// An associated function over the two fields rather than a `&mut self` method, so that
-        /// `pending` can be passed as `block` without first being copied out of its `Secret`.
-        fn absorb(y: &mut Secret<Block>, h: &Secret<Block>, block: &[u8; 16]) {
-            let xi = block_from_bytes(block);
-            y[0] ^= xi[0];
-            y[1] ^= xi[1];
-            **y = mul(y, h);
+        /// `x . y` on the CPU's multiply through the stored proof where there is one, else
+        /// portable.
+        fn mul(&self, x: &Block, y: &Block) -> Block {
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            if let Some(cx) = self.powers.aes {
+                return cx.ghash_mul(x, y);
+            }
+            mul_portable(x, y)
         }
 
         /// Whether an [`update`](Self::update) of `len` bytes would complete no block.
@@ -1244,7 +2474,6 @@ pub(super) mod ghash {
                 self.pending_len += data.len();
                 return;
             }
-            let h = subkey(self.h);
             if self.pending_len > 0 {
                 let need = 16 - self.pending_len;
                 let take = need.min(data.len());
@@ -1255,16 +2484,174 @@ pub(super) mod ghash {
                 if self.pending_len < 16 {
                     return;
                 }
-                Self::absorb(&mut self.y, &h, &self.pending);
+                let pending = core::slice::from_ref(&*self.pending);
+                Self::absorb_blocks_into(&mut self.y, self.h, self.powers, pending);
                 self.pending_len = 0;
             }
 
             let (blocks, rest) = data.as_chunks::<16>();
-            for block in blocks {
-                Self::absorb(&mut self.y, &h, block);
-            }
+            // Many at a time on the CPU's multiply:
+            // `Y = (Y (+) X_i) . H^n (+) ... (+) X_{i+n-1} . H`, Algorithm 2 step 3 applied `n`
+            // times with the multiplications gathered under one reduction (Sec 6.4, "In effect, the
+            // GHASH function calculates X1 . H^m (+) ..."): `n` is eight on AArch64, sixteen on
+            // x86-64's AVX-512 tier and four on its AES-NI one, and the last one to three blocks
+            // share one more reduction.
+            self.absorb_blocks(blocks);
             (*self.pending)[..rest.len()].copy_from_slice(rest);
             self.pending_len = rest.len();
+        }
+
+        /// Runs whole groups of `blocks` through the counter-mode AES of Algorithm 3 and the GHASH
+        /// fold of Algorithm 2 in one pass, on the fused kernels: eight-block groups, then one
+        /// four-block group if four or more blocks are left. The counter blocks are `nonce ||
+        /// [first + i]_32`. `encrypting` says which side of the XOR is ciphertext, the side GHASH
+        /// takes. Returns how many leading blocks were done: zero when a partial block is pending
+        /// or the CPU proof is absent. The caller does the rest the ordinary way.
+        ///
+        /// `interleaved` picks the eight-block kernel. The single-shot path (`whole_message`)
+        /// takes the compiler-scheduled one, the faster on short messages. The streaming worker,
+        /// whose callers have the long messages, takes the hand-interleaved one for every key size
+        /// and direction. Measured back to back on an Apple M4 Max (256 MiB in 64 KiB chunks, MB/s,
+        /// interleaved against scheduled): AES-128 encrypt 7698-7738 against 7323-7325 and decrypt
+        /// 8456-8464 against 7662-7696; AES-192 encrypt 7783-7824 against 7632-7658 and decrypt 8458-8507 against
+        /// 7818-7865; AES-256 encrypt 6964-6980 against 6953-7056, level, and decrypt 7803-7850
+        /// against 7272-7320. The four-block group always takes the compiler-scheduled kernel: it
+        /// runs at most once per call, so its form does not show in either.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        pub(in crate::framework::modes) fn fused(
+            &mut self,
+            round_keys: super::GCMRoundKeys<'_>,
+            nonce: &[u8; 12],
+            first: u32,
+            blocks: &mut [[u8; 16]],
+            encrypting: bool,
+            interleaved: bool,
+        ) -> usize {
+            let Some(cx) = self.powers.aes else { return 0 };
+            if self.pending_len != 0 {
+                return 0;
+            }
+            // GCM's counter is 32 bits (Sec 6.2's `inc32`), and Sec 5.2.1.1's length limit keeps a
+            // message well inside it. The groups' counters are offsets from `first` by the number
+            // of blocks before them, counted in `u32` from the checked total.
+            let Ok(total) = u32::try_from(blocks.len()) else { return 0 };
+            // x86-64 keeps `H` to `H^16` for the AVX-512 kernels' sixteen-block groups; the proof
+            // runs them on the four-block loop where the CPU has no AVX-512.
+            #[cfg(target_arch = "x86_64")]
+            let (blocks, before8, done16) = {
+                let (sixteens, rest) = blocks.as_chunks_mut::<16>();
+                if !sixteens.is_empty() {
+                    round_keys
+                        .run16(cx, encrypting, nonce, first, &self.powers.h, &mut self.y, sixteens);
+                }
+                (rest, total / 16 * 16, sixteens.len() * 16)
+            };
+            #[cfg(not(target_arch = "x86_64"))]
+            let (before8, done16) = (0, 0);
+            let (eights, rest) = blocks.as_chunks_mut::<8>();
+            // Fewer than eight blocks are left, so this is at most one group.
+            let (fours, _) = rest.as_chunks_mut::<4>();
+            // `total - before8` is the length of `blocks` now, so neither step can wrap.
+            let before4 = before8 + (total - before8) / 8 * 8;
+            if !eights.is_empty() {
+                round_keys.run8(
+                    cx,
+                    encrypting,
+                    interleaved,
+                    nonce,
+                    first.wrapping_add(before8),
+                    self.powers.low8(),
+                    &mut self.y,
+                    eights,
+                );
+            }
+            let done = done16 + eights.len() * 8 + fours.len() * 4;
+            if !fours.is_empty() {
+                let first4 = first.wrapping_add(before4);
+                round_keys.run4(
+                    cx,
+                    encrypting,
+                    nonce,
+                    first4,
+                    self.powers.low4(),
+                    &mut self.y,
+                    fours,
+                );
+            }
+            done
+        }
+
+        /// One to three whole `blocks` through the small fused kernel (GCTR and their GHASH fold
+        /// under one reduction), for a streaming call's remainder after [`fused`](Self::fused)'s
+        /// groups. The counter blocks are `nonce || [first + i]_32`. Returns how many blocks it
+        /// did: all of them, or zero when there are none or more than three, a partial block is
+        /// pending, or the CPU proof is absent.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        pub(in crate::framework::modes) fn fused_tail(
+            &mut self,
+            round_keys: super::GCMRoundKeys<'_>,
+            nonce: &[u8; 12],
+            first: u32,
+            blocks: &mut [[u8; 16]],
+            encrypting: bool,
+        ) -> usize {
+            let Some(cx) = self.powers.aes else { return 0 };
+            if self.pending_len != 0 {
+                return 0;
+            }
+            let h = self.powers.low4();
+            // In place: each arm borrows the blocks as an array, so no copy of the data is made.
+            match blocks.len() {
+                1 => blocks.first_chunk_mut::<1>().map_or(0, |one| {
+                    round_keys.run_tail(cx, encrypting, nonce, first, h, &mut self.y, one);
+                    1
+                }),
+                2 => blocks.first_chunk_mut::<2>().map_or(0, |two| {
+                    round_keys.run_tail(cx, encrypting, nonce, first, h, &mut self.y, two);
+                    2
+                }),
+                3 => blocks.first_chunk_mut::<3>().map_or(0, |three| {
+                    round_keys.run_tail(cx, encrypting, nonce, first, h, &mut self.y, three);
+                    3
+                }),
+                _ => 0,
+            }
         }
 
         /// The `0^v` / `0^u` zero-padding of Algorithm 4 step 5 / Algorithm 5 step 6: rounds the
@@ -1275,7 +2662,8 @@ pub(super) mod ghash {
                 return;
             }
             (*self.pending)[self.pending_len..].fill(0);
-            Self::absorb(&mut self.y, &subkey(self.h), &self.pending);
+            let pending = core::slice::from_ref(&*self.pending);
+            Self::absorb_blocks_into(&mut self.y, self.h, self.powers, pending);
             self.pending_len = 0;
         }
 
@@ -1288,7 +2676,7 @@ pub(super) mod ghash {
         /// `blocks`, which is a length and not secret; the products are constant time.
         pub(in crate::framework::modes) fn prepend(&mut self, front: &[u8], blocks: u64) {
             debug_assert_eq!(self.pending_len, 0, "caller must pad_to_block before prepend");
-            let mut hashed = Ghash::new(self.h);
+            let mut hashed = Ghash::new(self.h, self.powers);
             hashed.update(front);
             hashed.pad_to_block();
 
@@ -1299,12 +2687,12 @@ pub(super) mod ghash {
             let mut remaining = blocks;
             while remaining != 0 {
                 if remaining & 1 == 1 {
-                    *power = mul(&power, &square);
+                    *power = self.mul(&power, &square);
                 }
-                *square = mul(&square, &square);
+                *square = self.mul(&square, &square);
                 remaining >>= 1;
             }
-            *hashed.y = mul(&hashed.y, &power);
+            *hashed.y = self.mul(&hashed.y, &power);
             self.y[0] ^= hashed.y[0];
             self.y[1] ^= hashed.y[1];
         }
@@ -1312,29 +2700,96 @@ pub(super) mod ghash {
         /// Appends `[aad_bits]_64 || [data_bits]_64` (Algorithm 4 step 5's final block) and writes
         /// `Y_m`, i.e. `S`, to `out` -- a `Secret`, since `S` is the tag with its mask removed.
         ///
-        /// Takes `&mut self` rather than `self`, so that `GCMWorker` keeps the rest of its state around
-        /// the call. Nothing asserts a "was padded" flag: the caller is
-        /// expected to have called [`pad_to_block`](Self::pad_to_block) for both the AAD and the data
-        /// phase already (the `0^v` and `0^u` of step 5), so by the time `finish` runs there is nothing
-        /// pending except this one final length block, and no caller should call `update` or
+        /// Takes `&mut self` rather than `self`, so that `GCMWorker` keeps the rest of its state
+        /// around the call. Any pending partial block is padded with zeros (step 5's `0^u`, or the
+        /// `0^v` when no data followed the AAD) and folded together with the length block. If data
+        /// followed the AAD, the AAD must have been padded already
+        /// ([`pad_to_block`](Self::pad_to_block)). No caller should call `update` or
         /// `pad_to_block` again afterward.
-        pub(in crate::framework::modes) fn finish(
+        ///
+        /// With `tail`, the last bytes of the data not yet absorbed, hashed first: the
+        /// pending bytes, then `tail`, zero-padded to whole blocks (the `0^u` of Algorithm 4 step
+        /// 5), then the length block, all in one [`absorb_blocks`](Self::absorb_blocks) call, so
+        /// that on the CPU's multiply they are folded under as few reductions as the kernel's
+        /// groups allow (one, for up to four blocks) rather than one each. `tail` and the pending
+        /// bytes together are at most 80 bytes.
+        pub(in crate::framework::modes) fn finish_tail(
             &mut self,
             _token: &FinishToken,
+            tail: &[u8],
             aad_bits: u64,
             data_bits: u64,
             out: &mut Secret<[u8; 16]>,
         ) {
-            debug_assert_eq!(
-                self.pending_len, 0,
-                "caller must pad_to_block before finish: nothing but the length block may be pending"
-            );
+            let used = self.pending_len + tail.len();
+            debug_assert!(used <= 80, "at most five blocks before the length block");
             let mut len_block = [0u8; 16];
             len_block[..8].copy_from_slice(&aad_bits.to_be_bytes());
             len_block[8..].copy_from_slice(&data_bits.to_be_bytes());
-            Self::absorb(&mut self.y, &subkey(self.h), &len_block);
+            if used == 0 {
+                // Only the length block, which is public.
+                self.absorb_blocks(&[len_block]);
+            } else {
+                let mut blocks: Secret<[[u8; 16]; 6]> = Secret::new();
+                {
+                    let flat = blocks.as_flattened_mut();
+                    flat[..self.pending_len].copy_from_slice(&self.pending[..self.pending_len]);
+                    flat[self.pending_len..used].copy_from_slice(tail);
+                }
+                let n = used.div_ceil(16);
+                blocks[n] = len_block;
+                self.pending_len = 0;
+                self.absorb_blocks(&blocks[..=n]);
+            }
             out[..8].copy_from_slice(&self.y[0].to_be_bytes());
             out[8..].copy_from_slice(&self.y[1].to_be_bytes());
+        }
+
+        /// Absorbs whole blocks into `Y` (Algorithm 2 step 3, once per block): on the CPU's
+        /// multiply through the hash-only kernel, else one block at a time.
+        fn absorb_blocks(&mut self, blocks: &[[u8; 16]]) {
+            Self::absorb_blocks_into(&mut self.y, self.h, self.powers, blocks);
+        }
+
+        /// [`absorb_blocks`](Self::absorb_blocks) on the fields it uses, so that a caller can
+        /// pass blocks it holds in another field (the pending block).
+        fn absorb_blocks_into(
+            y: &mut Secret<Block>,
+            h: &Secret<[u8; 16]>,
+            powers: &GhashPowers,
+            blocks: &[[u8; 16]],
+        ) {
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            if let Some(cx) = powers.aes {
+                cx.ghash_blocks(&powers.h, y, blocks);
+                return;
+            }
+            let _ = powers;
+            let h = subkey(h);
+            for block in blocks {
+                let x = block_from_bytes(block);
+                y[0] ^= x[0];
+                y[1] ^= x[1];
+                **y = mul_portable(y, &h);
+            }
         }
     }
 
@@ -1399,6 +2854,39 @@ pub(super) mod ghash {
             }
         }
 
+        /// Where the CPU has `PMULL` or `PCLMULQDQ`, `mul` and the four-block path use it; the
+        /// kernel must agree with the portable multiplier it replaces, not only with the
+        /// bit-serial reference.
+        #[cfg(all(
+            feature = "asm",
+            any(
+                all(
+                    target_arch = "aarch64",
+                    target_endian = "little",
+                    target_feature = "neon",
+                    any(
+                        target_feature = "aes",
+                        target_os = "linux",
+                        target_os = "android",
+                        target_os = "macos",
+                        target_os = "ios",
+                        target_os = "windows"
+                    )
+                ),
+                all(target_arch = "x86_64", not(target_env = "sgx"))
+            )
+        ))]
+        #[test]
+        fn pmull_matches_the_portable_multiplier_on_ten_thousand_random_pairs() {
+            let Some(cx) = crate::aes::engine_cap::detect() else { return };
+            let mut rng = Lcg(0x94d0_49bb_1331_11eb);
+            for _ in 0..10_000 {
+                let x = rng.next_block();
+                let y = rng.next_block();
+                assert_eq!(cx.ghash_mul(&x, &y), mul_portable(&x, &y), "x={x:?} y={y:?}");
+            }
+        }
+
         #[test]
         fn mul_by_one_is_the_identity() {
             let mut rng = Lcg(0x9e37_79b9_7f4a_7c15);
@@ -1431,6 +2919,7 @@ pub(super) mod ghash {
         #[test]
         fn ghash_matches_folding_the_reference_multiplier_by_hand() {
             let h_bytes = [0x42u8; 16];
+            let powers = GhashPowers::new(&h_bytes);
             let h = block_from_bytes(&h_bytes);
             let mut subkey: Secret<[u8; 16]> = Secret::new();
             *subkey = h_bytes;
@@ -1446,7 +2935,7 @@ pub(super) mod ghash {
             }
 
             for n in 1..=3 {
-                let mut g = Ghash::new(&subkey);
+                let mut g = Ghash::new(&subkey, &powers);
                 for block in &blocks[..n] {
                     g.update(block);
                 }
@@ -1467,7 +2956,7 @@ pub(super) mod ghash {
                 expected = mul_reference(&expected, &h);
 
                 let mut s: Secret<[u8; 16]> = Secret::new();
-                g.finish(&finish_token(), 0, 0, &mut s);
+                g.finish_tail(&finish_token(), &[], 0, 0, &mut s);
                 assert_eq!(block_to_bytes(&expected), *s, "n={n}");
             }
             // Silence the unused full-message `y` computed above; it documents the general recurrence.
@@ -1479,6 +2968,7 @@ pub(super) mod ghash {
         #[test]
         fn prepend_is_absorbing_the_front_first() {
             let h_bytes: [u8; 16] = core::array::from_fn(|i| 0xa5 ^ (i as u8 * 17));
+            let powers = GhashPowers::new(&h_bytes);
             let mut h: Secret<[u8; 16]> = Secret::new();
             *h = h_bytes;
             let bytes: [u8; 700] = core::array::from_fn(|i| (i * 7 + i / 13) as u8);
@@ -1486,52 +2976,63 @@ pub(super) mod ghash {
             for front_len in [0usize, 1, 15, 16, 17, 31, 32, 48, 65] {
                 for rear_len in rears {
                     let (front, rear) = (&bytes[..front_len], &bytes[700 - rear_len..]);
-                    let mut in_order = Ghash::new(&h);
+                    let mut in_order = Ghash::new(&h, &powers);
                     in_order.update(front);
                     in_order.pad_to_block();
                     in_order.update(rear);
                     in_order.pad_to_block();
                     let mut expected: Secret<[u8; 16]> = Secret::new();
-                    in_order.finish(
+                    in_order.finish_tail(
                         &finish_token(),
+                        &[],
                         8 * front_len as u64,
                         8 * rear_len as u64,
                         &mut expected,
                     );
 
-                    let mut late = Ghash::new(&h);
+                    let mut late = Ghash::new(&h, &powers);
                     late.update(rear);
                     late.pad_to_block();
                     late.prepend(front, rear_len.div_ceil(16) as u64);
                     let mut s: Secret<[u8; 16]> = Secret::new();
-                    late.finish(&finish_token(), 8 * front_len as u64, 8 * rear_len as u64, &mut s);
+                    late.finish_tail(
+                        &finish_token(),
+                        &[],
+                        8 * front_len as u64,
+                        8 * rear_len as u64,
+                        &mut s,
+                    );
                     assert_eq!(*s, *expected, "front {front_len}, rear {rear_len}");
                 }
             }
         }
 
-        /// Chunking independence: absorbing a 100-byte message in one call must equal absorbing it in
-        /// two pieces, at every possible split point.
+        /// Chunking independence: absorbing a 300-byte message in one call must equal absorbing it in
+        /// two pieces, at every possible split point. Three hundred bytes is eighteen whole blocks
+        /// and a partial one, so the splits land on every phase of the hardware path's four-block
+        /// grouping as well as inside blocks. For `UNSAFE.md`'s whole-block-loop rule,
+        /// that puts every pending length `0..=15` and every remainder `0..=3` before `update`.
         #[test]
         fn update_is_chunking_independent() {
             let h_bytes = [0x7eu8; 16];
+            let powers = GhashPowers::new(&h_bytes);
             let mut h: Secret<[u8; 16]> = Secret::new();
             *h = h_bytes;
-            let data: [u8; 100] = core::array::from_fn(|i| i as u8);
+            let data: [u8; 300] = core::array::from_fn(|i| i as u8);
 
-            let mut whole = Ghash::new(&h);
+            let mut whole = Ghash::new(&h, &powers);
             whole.update(&data);
             whole.pad_to_block();
             let mut expected: Secret<[u8; 16]> = Secret::new();
-            whole.finish(&finish_token(), 0, data.len() as u64 * 8, &mut expected);
+            whole.finish_tail(&finish_token(), &[], 0, data.len() as u64 * 8, &mut expected);
 
             for split in 0..=data.len() {
-                let mut g = Ghash::new(&h);
+                let mut g = Ghash::new(&h, &powers);
                 g.update(&data[..split]);
                 g.update(&data[split..]);
                 g.pad_to_block();
                 let mut s: Secret<[u8; 16]> = Secret::new();
-                g.finish(&finish_token(), 0, data.len() as u64 * 8, &mut s);
+                g.finish_tail(&finish_token(), &[], 0, data.len() as u64 * 8, &mut s);
                 assert_eq!(*s, *expected, "split at {split}");
             }
         }

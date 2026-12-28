@@ -342,6 +342,13 @@ pub enum SymmetricCipherError {
     /// report only `Failed`.
     #[cfg(feature = "fips")]
     SelfTestNotPassed(crate::fips::SelfTestStatus),
+    /// The process was told to run the cipher on an implementation it cannot run, so it makes
+    /// no key of the cipher. The cipher's module says what configures it and how to ask why.
+    EngineUnavailable,
+    /// The key was asked for on an implementation of the cipher other than the one this process
+    /// runs, which is the only one the cipher's FIPS 140-3 self-test has run.
+    #[cfg(feature = "fips")]
+    EngineNotSelfTested,
 }
 
 /// Errors from a [`crate::traits::BlockCipherPadding`] scheme.
@@ -857,6 +864,15 @@ impl fmt::Display for SymmetricCipherError {
             Self::StateError(m) => write!(f, "invalid state: {m}"),
             #[cfg(feature = "fips")]
             Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
+            Self::EngineUnavailable => f.write_str(
+                "the cipher's implementation is unavailable: the process was configured for \
+                 one it cannot run",
+            ),
+            #[cfg(feature = "fips")]
+            Self::EngineNotSelfTested => f.write_str(
+                "the key names an implementation of the cipher that this process does not run \
+                 and its FIPS 140-3 self-test has not run",
+            ),
         }
     }
 }
@@ -874,9 +890,10 @@ impl Error for SymmetricCipherError {
             | Self::DataLimitExceeded
             | Self::DataNotBlockAligned
             | Self::InvalidInputLength(_)
+            | Self::EngineUnavailable
             | Self::StateError(_) => None,
             #[cfg(feature = "fips")]
-            Self::SelfTestNotPassed(_) => None,
+            Self::SelfTestNotPassed(_) | Self::EngineNotSelfTested => None,
         }
     }
 }

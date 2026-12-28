@@ -90,5 +90,31 @@ fn key_sizes_are_the_documented_ones() {
     use bouncycastle_symmetric::sm4::SM4Key;
     use core::mem::size_of;
     assert_eq!(size_of::<SM4Key<CTR>>(), 136);
-    assert_eq!(size_of::<SM4Key<GCM>>(), 152);
+    // `H` to `H^8` (`H^16` on x86-64) and the CPU proof, kept by a GCM key where GHASH runs on
+    // the CPU's multiply.
+    let powers = if cfg!(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    )) {
+        // `H` to `H^16` on x86-64, for its sixteen-block AVX-512 groups.
+        if cfg!(target_arch = "x86_64") { 264 } else { 136 }
+    } else {
+        0
+    };
+    assert_eq!(size_of::<SM4Key<GCM>>(), 152 + powers);
 }

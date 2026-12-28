@@ -5,7 +5,8 @@
 //! [`ProgramImage::bytes`], which read the program's own headers and segments where the loader
 //! mapped them, and [`slot_value`] and [`test_marker_is_at`], the volatile reads of the slot and
 //! of a test marker. (In the module boundary,
-//! `bouncycastle-utils` has `unsafe` code too, in its `ct` and `secret` modules.) Compiled only
+//! `bouncycastle-utils` has `unsafe` code too, in its `ct` and `secret` modules, and
+//! `bouncycastle-symmetric`, in its `asm` module's `intrinsics` and `cpu` modules.) Compiled only
 //! with that `cfg`, and in this crate's unit tests on Linux and Android, the targets that `cfg`
 //! allows. It is also the only part of the crate that uses `std`: [`ProgramFile`] opens and
 //! reads `/proc/self/exe`.

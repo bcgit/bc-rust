@@ -35,7 +35,8 @@ impl TestFrameworkElectronicCodeBook {
     ///   single-block semantics, and it is the reason the pair methods are worth having in the trait at all;
     /// * the pair methods round-trip each other;
     /// * `encrypt_4blocks` / `decrypt_4blocks` likewise agree with four single-block calls in
-    ///   order, and round-trip each other;
+    ///   order, and round-trip each other, and so do `encrypt_8blocks` / `decrypt_8blocks` with
+    ///   eight and `encrypt_16blocks` / `decrypt_16blocks` with sixteen;
     /// * a key of the wrong [`KeyType`] is rejected;
     /// * the security-strength policy matches [`Algorithm::MAX_SECURITY_STRENGTH`].
     ///
@@ -138,6 +139,65 @@ impl TestFrameworkElectronicCodeBook {
             perm.encrypt_4blocks(&mut buf);
             perm.decrypt_4blocks(&mut buf);
             assert_eq!(buf, *four, "decrypt_4blocks must invert encrypt_4blocks");
+        }
+
+        // The eight-block methods likewise, whether provided (two four-block calls) or
+        // overridden by an engine that runs eight at once.
+        let eights = blocks.as_chunks::<8>().0;
+        assert!(
+            !eights.is_empty(),
+            "DUMMY_SEED should hold at least eight blocks; test setup problem"
+        );
+        for eight in eights.iter() {
+            let mut singly = *eight;
+            for block in singly.iter_mut() {
+                perm.encrypt_block(block);
+            }
+            let mut batched = *eight;
+            perm.encrypt_8blocks(&mut batched);
+            assert_eq!(batched, singly, "encrypt_8blocks must match eight encrypt_block calls");
+
+            let mut singly = *eight;
+            for block in singly.iter_mut() {
+                perm.decrypt_block(block);
+            }
+            let mut batched = *eight;
+            perm.decrypt_8blocks(&mut batched);
+            assert_eq!(batched, singly, "decrypt_8blocks must match eight decrypt_block calls");
+
+            let mut buf = *eight;
+            perm.encrypt_8blocks(&mut buf);
+            perm.decrypt_8blocks(&mut buf);
+            assert_eq!(buf, *eight, "decrypt_8blocks must invert encrypt_8blocks");
+        }
+
+        // And the sixteen-block methods.
+        let sixteens = blocks.as_chunks::<16>().0;
+        assert!(
+            !sixteens.is_empty(),
+            "DUMMY_SEED should hold at least sixteen blocks; test setup problem"
+        );
+        for sixteen in sixteens.iter() {
+            let mut singly = *sixteen;
+            for block in singly.iter_mut() {
+                perm.encrypt_block(block);
+            }
+            let mut batched = *sixteen;
+            perm.encrypt_16blocks(&mut batched);
+            assert_eq!(batched, singly, "encrypt_16blocks must match sixteen encrypt_block calls");
+
+            let mut singly = *sixteen;
+            for block in singly.iter_mut() {
+                perm.decrypt_block(block);
+            }
+            let mut batched = *sixteen;
+            perm.decrypt_16blocks(&mut batched);
+            assert_eq!(batched, singly, "decrypt_16blocks must match sixteen decrypt_block calls");
+
+            let mut buf = *sixteen;
+            perm.encrypt_16blocks(&mut buf);
+            perm.decrypt_16blocks(&mut buf);
+            assert_eq!(buf, *sixteen, "decrypt_16blocks must invert encrypt_16blocks");
         }
 
         // A pair of *identical* blocks must give a pair of identical outputs. This catches an

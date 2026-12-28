@@ -136,11 +136,24 @@ mod fips {
         let printed = String::from_utf8(out.stdout).unwrap();
         let (pin, record) = printed.split_at(printed.find("toolchain.").unwrap());
 
-        // The library's own rendering of what this process embeds, the self-tests' statuses, and
-        // the program's line.
+        // The library's own rendering of what this process embeds, the self-tests' statuses, the
+        // AES engine of this machine under this environment, and the program's line.
         let info = bouncycastle_fips::module_info().expect("HMAC-SHA-512 passes its self-test");
         let statuses = super::statuses(&printed).join("\n");
-        assert_eq!(printed, format!("{info}{statuses}\nprogram.approved-mode off\n"));
+        let engine = bouncycastle_fips::aes_engine::engine_name();
+        let refusal = match bouncycastle_fips::aes_engine::engine_refusal() {
+            Some(refusal) => format!("aes.engine-refusal {refusal}\n"),
+            None => String::new(),
+        };
+        let tiers = bouncycastle_fips::aes_engine::HARDWARE_TIERS;
+        let built: String = tiers.iter().flat_map(|tier| [" ", tier]).collect();
+        assert_eq!(
+            printed,
+            format!(
+                "{info}{statuses}\naes.engine {engine}\n{refusal}aes.engine-built portable{built}\n\
+                 program.approved-mode off\n"
+            )
+        );
         assert!(record.contains("toolchain.rustc "), "{record}");
         // This `bc-rust` is built without any of the FIPS cfgs, and the record says so.
         assert!(record.contains("\ntoolchain.cfg.bouncycastle_fips_integrity off\n"), "{record}");
@@ -202,6 +215,46 @@ mod fips {
                 "self-test ML-DSA (low-memory): NotRun",
             ]
         );
+    }
+
+    /// Under a `BC_AES_ENGINE` that names no engine, each way AES is reached names the cause.
+    #[test]
+    fn a_bad_aes_engine_variable_is_named_wherever_aes_is_refused() {
+        let run = |args: &[&str]| {
+            std::process::Command::new(super::BC_RUST)
+                .args(args)
+                .env("BC_AES_ENGINE", "no-such-engine")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("failed to run bc-rust")
+        };
+        let key = "000102030405060708090a0b0c0d0e0f";
+        let out = run(&["aes128-gcm", "--direction", "encrypt", "--key", key]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(stderr.contains("BC_AES_ENGINE"), "{stderr}");
+
+        let out = run(&["fips-self-test"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{stderr}");
+        assert!(stderr.contains("the AES self-test produced a wrong answer: "), "{stderr}");
+        assert!(stderr.contains("BC_AES_ENGINE"), "{stderr}");
+
+        let out = run(&["fips-info"]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            stdout.contains("\naes.engine unavailable\naes.engine-refusal AES cannot"),
+            "{stdout}"
+        );
+        // Another algorithm is untouched, and its own failure is not put down to the variable.
+        let out = run(&["sha256"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let out = run(&["sm4-cbc", "--direction", "encrypt", "--key", "zz"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(stderr.starts_with("Error: "), "{stderr}");
+        assert!(!stderr.contains("BC_AES_ENGINE"), "{stderr}");
     }
 
     #[test]

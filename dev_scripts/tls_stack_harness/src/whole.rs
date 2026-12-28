@@ -357,7 +357,10 @@ where
         // would leave: its words of six different octets or more, so that a length or a
         // flag in it is not searched for.
         let held = K::from_key_material_allow_weak(&material).unwrap();
-        let words: Vec<u8> = memory_image(&held)
+        // The whole of it is held as well, which only marks, for the comparison of two runs, the
+        // words the filter leaves out.
+        let image = memory_image(&held);
+        let words: Vec<u8> = image
             .chunks_exact(8)
             .filter(|word| word.iter().collect::<HashSet<_>>().len() >= 6)
             .flatten()
@@ -384,7 +387,7 @@ where
         let direction = if from_client { &mut self.client } else { &mut self.server };
         direction.opener = Some(RecordOpener::new(held, &iv.try_into().unwrap()));
         direction.held = record_values.iter().map(|(_, value)| value.clone()).collect();
-        direction.held.extend([secret.clone(), key, words]);
+        direction.held.extend([secret.clone(), key, words, image]);
         direction.record_values = record_values;
         direction.secret = secret;
     }

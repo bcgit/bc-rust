@@ -143,12 +143,74 @@ fn generate_draws_a_mac_key() {
 /// The sizes the docs quote: a GMAC key is a GCM key, and a worker is a `GCMWorker`.
 #[test]
 fn sizes() {
+    use bouncycastle_symmetric::BlockCipherKey;
     use core::mem::size_of;
     // The mode's state and the key's strength, a byte padded to eight.
-    assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<GCMKeyState<AES128Internal>>() + 8);
+    type State = GCMKeyState<AES128Internal>;
+    assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<State>() + 8);
+    // The figures the docs quote are the bit-sliced engine's; the default engine is the `Hardware`
+    // one on an AArch64 or x86-64 build with the `asm` feature.
+    type K<P> = BlockCipherKey<P, GMAC>;
+    // `H` to `H^8` (`H^16` on x86-64) and the CPU proof, kept by a GCM or GMAC key where GHASH
+    // runs on the CPU's multiply.
+    let powers = if cfg!(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    )) {
+        // `H` to `H^16` on x86-64, for its sixteen-block AVX-512 groups.
+        if cfg!(target_arch = "x86_64") { 264 } else { 136 }
+    } else {
+        0
+    };
     assert_eq!(
-        [size_of::<AES128Key<GMAC>>(), size_of::<AES192Key<GMAC>>(), size_of::<AES256Key<GMAC>>()],
-        [200, 232, 264]
+        [
+            size_of::<
+                K<
+                    bouncycastle_symmetric::aes::hazmat::AESInternal<
+                        bouncycastle_symmetric::aes::AES128Params,
+                        bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                            bouncycastle_symmetric::aes::AES128Params,
+                        >,
+                    >,
+                >,
+            >(),
+            size_of::<
+                K<
+                    bouncycastle_symmetric::aes::hazmat::AESInternal<
+                        bouncycastle_symmetric::aes::AES192Params,
+                        bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                            bouncycastle_symmetric::aes::AES192Params,
+                        >,
+                    >,
+                >,
+            >(),
+            size_of::<
+                K<
+                    bouncycastle_symmetric::aes::hazmat::AESInternal<
+                        bouncycastle_symmetric::aes::AES256Params,
+                        bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                            bouncycastle_symmetric::aes::AES256Params,
+                        >,
+                    >,
+                >,
+            >(),
+        ],
+        [200 + powers, 232 + powers, 264 + powers]
     );
     assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<AES128Key<GCM>>());
     assert_eq!(size_of::<AES_GMAC_128<'_, Encrypting>>(), size_of::<AES_GCM_128<'_, Encrypting>>());

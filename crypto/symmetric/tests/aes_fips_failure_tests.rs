@@ -44,6 +44,11 @@ fn a_failure_stops_new_and_existing_keys_for_good() {
         AES128Key::<CTR>::from_key_material(&material::<16>(KeyType::SymmetricCipherKey)).unwrap();
     let (_, mut ctr_worker) = ctr_key.create_encryptor(&mut FixedSeedRNG::new(&[0; 12])).unwrap();
     assert_eq!(ctr_worker.do_encrypt_inplace(&mut [0u8; 5]), Ok(5));
+    // A CTR encryptor with no keystream left over, whose next call is whole blocks: on a CPU with
+    // the AES instructions those go to the hardware kernel through the key's round keys, which
+    // make no block call of the permutation's.
+    let (_, mut ctr_blocks) = ctr_key.create_encryptor(&mut FixedSeedRNG::new(&[1; 12])).unwrap();
+
     // An XTS key has no workers: the key encrypts and decrypts a data unit itself.
     let cipher = KeyType::SymmetricCipherKey;
     let xts_128 = XTS_AES_128_Key::from_key_material(&material::<32>(cipher)).unwrap();
@@ -75,6 +80,11 @@ fn a_failure_stops_new_and_existing_keys_for_good() {
     assert!(catch_unwind(AssertUnwindSafe(|| tag_worker.do_encrypt_final_detached())).is_err());
     assert!(
         catch_unwind(AssertUnwindSafe(|| ctr_worker.do_encrypt_inplace(&mut [0u8; 3]))).is_err()
+    );
+    // Whole blocks, which a hardware engine's CTR hands to a kernel with the round keys: the
+    // hook that gives them out makes the block calls' check.
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| ctr_blocks.do_encrypt_inplace(&mut [0u8; 64]))).is_err()
     );
     // The XTS keys stop as AES, before they touch the data unit.
     let stopped = |f: &mut dyn FnMut()| {

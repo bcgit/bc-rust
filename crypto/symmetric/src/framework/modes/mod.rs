@@ -324,6 +324,38 @@ pub trait ModeNames {
     const GMAC_ALG_NAME: &'static str;
     /// Reported by [`OFBWorker`], through its keystream.
     const OFB_ALG_NAME: &'static str;
+
+    /// The round keys of an AES engine running on the CPU's AES instructions, with its CPU proof,
+    /// which [`GCMWorker`] hands to the fused bulk loops in the `asm` module so that the
+    /// counter-mode AES and the GHASH fold run in one pass, and CTR's keystream to the kernels
+    /// that make the counter blocks in registers and XOR the keystream into the data. `None`, the
+    /// provided body, keeps GCM on its separate CTR and GHASH steps and CTR on its batched
+    /// counter blocks, which is what every other permutation does; the results are the same
+    /// either way. Only this crate can call it or give it another body: the token's type has
+    /// no path outside the crate.
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    #[doc(hidden)]
+    fn gcm_round_keys(&self, _: &gcm::KernelToken) -> Option<gcm::GCMRoundKeys<'_>> {
+        None
+    }
 }
 
 // Imports needed for docs

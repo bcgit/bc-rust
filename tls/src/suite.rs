@@ -528,25 +528,77 @@ where
 
 const NO_KEYS: TLSError = TLSError::KeySchedule("the keys of the step are not there");
 
+/// The size of a stack wipe that the AES-GCM keys' frames decide: `portable` where
+/// `bouncycastle-symmetric` is built without its hardware AES engine, and with it the size
+/// for the target's. It is that crate's build that says which
+/// ([`HARDWARE_ENGINE`](bouncycastle_symmetric::aes::HARDWARE_ENGINE)), not a feature of this
+/// one, so the sizes hold whatever else in the dependency graph turns its `asm` feature on.
+const fn by_engine(portable: usize, x86_64: usize, aarch64: usize) -> usize {
+    if !bouncycastle_symmetric::aes::HARDWARE_ENGINE {
+        portable
+    } else if cfg!(target_arch = "x86_64") {
+        x86_64
+    } else {
+        aarch64
+    }
+}
+
 /// What the stack wipe overwrites after the handshake keys are derived, in 64-bit words:
 /// 3072 bytes. The least that `dev_scripts/tls_stack_harness` passes with, the wipe's
 /// margin taken out, is 2432 bytes (x86-64 release builds by rustc 1.88, 1.100 and 1.97
 /// nightly).
-const START_HANDSHAKE_STACK_WORDS: usize = 384;
+///
+/// On x86-64 where `bouncycastle-symmetric` has its hardware AES engine, which gives the
+/// AES-GCM keys their GHASH powers and CPU proof and so makes the frames that install the
+/// record keys deeper: 5120 bytes, over a quarter more than the deepest of `set_read`'s and `set_write`'s
+/// frames and the `TrafficSecret` frame under it, which ends 4080 bytes below the wipe's
+/// frame for TLS_AES_256_GCM_SHA384 with the CPU asked at run time under rustc 1.100.1 (3776
+/// under 1.88; 3248 and 3088 with the CPU's AES declared), read from the assembly. The same
+/// holds for each step below, with its own figures.
+///
+/// On AArch64 with the hardware AES engine, by the same reading: 4160 bytes, over a
+/// quarter more than 3280, the deepest of the four builds read: rustc 1.88 on macOS, the CPU's AES
+/// declared (3232 under 1.100.1; 2864 and 2848 on arm64 Linux under 1.88 and 1.100.1, asked at run
+/// time).
+const START_HANDSHAKE_STACK_WORDS: usize = by_engine(384, 640, 520);
 
 /// The same after each of the other steps, each with the least the harness passes with,
 /// measured as that one was. The handshake keys from a device's secrets: 2816 bytes, the
 /// least 2240.
-const START_HANDSHAKE_UNDER_STACK_WORDS: usize = 352;
+///
+/// On x86-64 with the hardware AES engine: 4608 bytes, over a quarter more
+/// than 3664 (rustc 1.88; 3616 under 1.100.1; 3136 and 2624 declared).
+///
+/// On AArch64 with the hardware AES engine: 3968 bytes, over a quarter more
+/// than 3152, the deepest, rustc 1.88 on macOS (2720 under 1.100.1; 2720 and 2336 on arm64 Linux).
+const START_HANDSHAKE_UNDER_STACK_WORDS: usize = by_engine(352, 576, 496);
 
 /// The application keys as they are derived: 3072 bytes, the least 2368.
-const START_APPLICATION_STACK_WORDS: usize = 384;
+///
+/// On x86-64 with the hardware AES engine: 4864 bytes, over a quarter more than
+/// 3872 (rustc 1.100.1; 3712 under 1.88; 3184 and 2880 declared).
+///
+/// On AArch64 with the hardware AES engine: 4032 bytes, over a quarter more than
+/// 3200, the deepest, rustc 1.88 on macOS (3008 under 1.100.1; 2768 and 2624 on arm64 Linux).
+const START_APPLICATION_STACK_WORDS: usize = by_engine(384, 608, 504);
 
 /// The application keys from a device's secrets: 2816 bytes, the least 2176.
-const START_APPLICATION_UNDER_STACK_WORDS: usize = 352;
+///
+/// On x86-64 with the hardware AES engine: 4544 bytes, over a quarter
+/// more than 3632 (rustc 1.88; 3600 under 1.100.1; 3104 and 2608 declared).
+///
+/// On AArch64 with the hardware AES engine: 3904 bytes, over a quarter more
+/// than 3120, the deepest, rustc 1.88 on macOS (2736 under 1.100.1; 2688 and 2352 on arm64 Linux).
+const START_APPLICATION_UNDER_STACK_WORDS: usize = by_engine(352, 568, 488);
 
 /// The end of the handshake: 2816 bytes, the least 2176.
-const FINISH_HANDSHAKE_STACK_WORDS: usize = 352;
+///
+/// On x86-64 with the hardware AES engine: 4224 bytes, over a quarter more than
+/// 3376 (rustc 1.100.1; 3360 under 1.88; 2832 and 2384 declared).
+///
+/// On AArch64 with the hardware AES engine: 3584 bytes, over a quarter more than
+/// 2832, the deepest, rustc 1.88 on macOS (2496 under 1.100.1; 2416 and 2112 on arm64 Linux).
+const FINISH_HANDSHAKE_STACK_WORDS: usize = by_engine(352, 528, 448);
 
 /// A Finished, checked or written: 1856 bytes, the least 1472 (x86-64, rustc 1.100; 768
 /// under 1.88 and 1.97 nightly; arm64 is not measured). In the handshake the wipes that
@@ -557,7 +609,13 @@ const FINISHED_STACK_WORDS: usize = 232;
 const EXPORT_STACK_WORDS: usize = 64;
 
 /// A key update, of either direction: 2560 bytes, the least 1984.
-const UPDATE_STACK_WORDS: usize = 320;
+///
+/// On x86-64 with the hardware AES engine: 4224 bytes, over a quarter more than 3376
+/// (rustc 1.88; 3248 under 1.100.1; 2848 and 2256 declared).
+///
+/// On AArch64 with the hardware AES engine: 3584 bytes, over a quarter more than 2848, the
+/// deepest, rustc 1.88 on macOS (2336 under 1.100.1; 2432 and 1952 on arm64 Linux).
+const UPDATE_STACK_WORDS: usize = by_engine(320, 528, 448);
 
 impl<H, K, const KEY_LEN: usize, const HASH_LEN: usize> Protection
     for SuiteKeys<H, K, KEY_LEN, HASH_LEN>
@@ -786,7 +844,21 @@ pub(crate) enum Keys {
 /// 1440 bytes, over a quarter more than the frame the keys are put together in, which ends
 /// 1120 bytes below `new_in`'s under rustc 1.88, 1.100 and 1.97 nightly (x86-64, read
 /// from the assembly; arm64 is not measured). [`SuiteKeys::new`] has no frame.
-const NEW_KEYS_STACK_WORDS: usize = 180;
+///
+/// On x86-64 with the hardware AES engine, whose AES-GCM keys hold their GHASH powers (`H` to
+/// `H^16`) and CPU proof, which make `Option<Keys>` 1640 bytes (the CPU's AES declared) or
+/// 1648 (asked at run time): 4000 bytes, over a quarter more than the frame
+/// the keys are put together in, which ends 3184 bytes below `new_in`'s with the CPU asked
+/// at run time under rustc 1.100.1 (3168 under 1.88; 1648 under both with the CPU's AES
+/// declared), read from the assembly.
+///
+/// On AArch64 with the hardware AES engine, whose AES-GCM keys hold their GHASH powers (`H`
+/// to `H^8`), which make `Option<Keys>` 1376 bytes (the CPU's AES declared) or 1384 (asked
+/// at run time): 3328 bytes, over a quarter more than the frame the keys are put
+/// together in, which ends 2656 bytes below `new_in`'s with the CPU asked at run time under
+/// rustc 1.88 and 1.100.1 (1408 with the CPU's AES declared), read from the assembly
+/// (aarch64-apple-darwin).
+const NEW_KEYS_STACK_WORDS: usize = by_engine(180, 500, 416);
 
 // No padding in a suite's sealer or opener.
 const _: () = {

@@ -96,6 +96,53 @@ pub trait BlockPermutation<const BLOCK_LEN: usize>: Algorithm + Sized {
     /// See [`BlockPermutation::encrypt_4blocks`].
     fn decrypt_4blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 4]);
 
+    /// The forward cipher function on eight *independent* blocks, in place.
+    ///
+    /// Provided, unlike the pair and four-block forms, as two [`BlockPermutation::encrypt_4blocks`]
+    /// calls; a permutation that runs eight blocks together for less than that overrides it.
+    /// Must be indistinguishable from eight [`BlockPermutation::encrypt_block`] calls, including
+    /// the order of the eight results.
+    ///
+    /// Modes with parallel structure chunk their data into eights first, then fours, pairs and
+    /// single blocks; see CTR in `bouncycastle_symmetric::modes`.
+    fn encrypt_8blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 8]) {
+        let (halves, _) = blocks.as_chunks_mut::<4>();
+        for half in halves {
+            self.encrypt_4blocks(half);
+        }
+    }
+
+    /// The inverse cipher function on eight *independent* blocks, in place.
+    /// See [`BlockPermutation::encrypt_8blocks`].
+    fn decrypt_8blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 8]) {
+        let (halves, _) = blocks.as_chunks_mut::<4>();
+        for half in halves {
+            self.decrypt_4blocks(half);
+        }
+    }
+
+    /// The forward cipher function on sixteen *independent* blocks, in place.
+    ///
+    /// Provided as two [`BlockPermutation::encrypt_8blocks`] calls; a permutation that runs
+    /// sixteen blocks together for less than that overrides it. Must be indistinguishable from
+    /// sixteen [`BlockPermutation::encrypt_block`] calls, including the order of the results.
+    /// Modes with parallel structure take sixteens before eights.
+    fn encrypt_16blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 16]) {
+        let (halves, _) = blocks.as_chunks_mut::<8>();
+        for half in halves {
+            self.encrypt_8blocks(half);
+        }
+    }
+
+    /// The inverse cipher function on sixteen *independent* blocks, in place.
+    /// See [`BlockPermutation::encrypt_16blocks`].
+    fn decrypt_16blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 16]) {
+        let (halves, _) = blocks.as_chunks_mut::<8>();
+        for half in halves {
+            self.decrypt_8blocks(half);
+        }
+    }
+
     /// Panics if this permutation may no longer be used, as its block methods would. Without the
     /// `fips` cargo feature the provided body never panics; with it, the provided body panics
     /// while the FIPS 140-3 module is in its error state, naming [`Algorithm::ALG_NAME`].

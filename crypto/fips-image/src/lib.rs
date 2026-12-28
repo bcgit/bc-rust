@@ -116,9 +116,11 @@
 //! * **This crate has `unsafe` code**: `ProgramImage` reads the program's own headers and
 //!   segments where the loader mapped them, and the slot and a test marker with volatile reads. It is compiled
 //!   only with `--cfg bouncycastle_fips_integrity` (and in this crate's own unit tests, which are
-//!   built and run on Linux and Android only). One other crate in the module boundary has
+//!   built and run on Linux and Android only). Two other crates in the module boundary have
 //!   `unsafe` code: `bouncycastle-utils`, in its `ct` and `secret` modules (the constant-time
-//!   barriers and the zeroising writes). Every other crate of the module forbids it.
+//!   barriers and the zeroising writes), and `bouncycastle-symmetric`, in the `intrinsics` and
+//!   `cpu` modules of its private `asm` module (the AES and carry-less multiply instructions).
+//!   Every other module of those two, and every other crate of the module, forbids it.
 
 #![no_std]
 #![forbid(missing_docs)]

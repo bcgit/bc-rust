@@ -9,7 +9,12 @@ description = "no_std TLS 1.3 (RFC 9846) as a sans-io state machine"
 workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "asm"]
+# `asm`, on by default, is `bouncycastle-symmetric`'s: the record layer's AES-GCM on the CPU's
+# AES and carry-less multiply instructions where the target and the CPU have them. Off, the
+# portable code only, unless another crate of the build turns that feature on: the crate sizes
+# its stack wipes by what `bouncycastle-symmetric` is built with, not by this feature.
+asm = ["bouncycastle-symmetric/asm"]
 alloc = [
     "bouncycastle-core/alloc",
     "bouncycastle-digest/alloc",

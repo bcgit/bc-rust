@@ -144,14 +144,47 @@ fn generate_draws_a_mac_key() {
 /// The sizes the docs quote.
 #[test]
 fn sizes() {
+    use bouncycastle_symmetric::BlockCipherKey;
     use core::mem::size_of;
     // The mode's state and the key's strength, a byte padded to eight.
+    type State = CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>;
+    assert_eq!(size_of::<AES128Key<CMAC>>(), size_of::<State>() + 8);
+    // The figures the docs quote are the bit-sliced engine's; the default engine is the `Hardware`
+    // one on an AArch64 or x86-64 build with the `asm` feature.
+    type K<P> = BlockCipherKey<P, CMAC>;
     assert_eq!(
-        size_of::<AES128Key<CMAC>>(),
-        size_of::<CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>() + 8
-    );
-    assert_eq!(
-        [size_of::<AES128Key<CMAC>>(), size_of::<AES192Key<CMAC>>(), size_of::<AES256Key<CMAC>>()],
+        [
+            size_of::<
+                K<
+                    bouncycastle_symmetric::aes::hazmat::AESInternal<
+                        bouncycastle_symmetric::aes::AES128Params,
+                        bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                            bouncycastle_symmetric::aes::AES128Params,
+                        >,
+                    >,
+                >,
+            >(),
+            size_of::<
+                K<
+                    bouncycastle_symmetric::aes::hazmat::AESInternal<
+                        bouncycastle_symmetric::aes::AES192Params,
+                        bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                            bouncycastle_symmetric::aes::AES192Params,
+                        >,
+                    >,
+                >,
+            >(),
+            size_of::<
+                K<
+                    bouncycastle_symmetric::aes::hazmat::AESInternal<
+                        bouncycastle_symmetric::aes::AES256Params,
+                        bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                            bouncycastle_symmetric::aes::AES256Params,
+                        >,
+                    >,
+                >,
+            >(),
+        ],
         [216, 248, 280]
     );
     assert_eq!(

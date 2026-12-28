@@ -50,7 +50,11 @@ use crate::aes::AES128Key;
 /// # Memory Usage
 ///
 /// A key is the expanded schedule plus the 16-byte hash subkey, and its strength, the same as a
-/// GCM key: 200, 232 and 264 bytes for AES-128, -192 and -256. A worker is a `GCMWorker` of the same shape.
+/// GCM key: 200, 232 and 264 bytes for AES-128, -192 and -256. On an AArch64 or x86-64 build
+/// with the `asm` feature both also keep `H` to `H^8` for the hardware GHASH and the CPU proof,
+/// 136 bytes more (on x86-64 `H` to `H^16`, 264 bytes, whether or not the CPU has the AVX-512
+/// kernels that use the upper eight), over the schedule of the engine the build chooses, which
+/// the module docs size. A worker is a `GCMWorker` of the same shape.
 ///
 /// [`AES128Key<GMAC>`]: crate::aes::AES128Key
 /// [`NonceMACGenerationKey`]: bouncycastle_core::symmetric_key::NonceMACGenerationKey

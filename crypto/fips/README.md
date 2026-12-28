@@ -110,8 +110,10 @@ source pin (the module table and module HMAC).
    the SHA-1 gate, not the CAST, that waits for the integrity test. The ELF reader, which needs `unsafe` to read the
    program's own loaded segments, is a crate of its own below `bouncycastle-digest`,
    `bouncycastle-fips-image`, with `#![deny(unsafe_code)]` and the `unsafe` allowed item by item
-   in its `program` module. It is one of two boundary crates with `unsafe` code; the other is
-   `bouncycastle-utils`, in its `ct` and `secret` modules.
+   in its `program` module. It is one of three boundary crates with `unsafe` code; the others are
+   `bouncycastle-utils`, in its `ct` and `secret` modules, and `bouncycastle-symmetric`, in the
+   `intrinsics` and `cpu` modules of each back end of its private `asm` module
+   (crypto/symmetric/UNSAFE.md has its rules); every other module of those two forbids it.
 8. **The integrity test is switched on by `--cfg bouncycastle_fips_integrity`, not a feature.**
    A program built with it refuses every gated service, self-tested or not, until the
    post-link step (`examples/install_integrity_hmac.rs`) has written its value into the slot; a feature would be turned on by
@@ -121,10 +123,13 @@ source pin (the module table and module HMAC).
    without it: a validated module must verify its software before it offers a service (10.17),
    and the module HMAC is of the table of source HMACs, not of the code that runs.
 9. **The module boundary is the family crates, whole**: the
-   normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`,
-   `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
+   normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`,
+   `-fips-image`, `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
    (`getrandom` and what it needs), pinned with `=`, and this crate itself. `bouncycastle-pqc`
-   is in it for SLH-DSA, ML-KEM and ML-DSA (Scope). `bouncycastle-modexp` and
+   is in it for SLH-DSA, ML-KEM and ML-DSA (Scope). The AES and GHASH kernels on the CPU's
+   instructions are `bouncycastle-symmetric`'s private `asm` module, under its `asm` feature:
+   that crate's row hashes them in every build, and they are in the program when the feature is
+   on, which the toolchain record's `crate_features` show. `bouncycastle-modexp` and
    `-hybrid` are outside it: their own argument checks, key codecs and arithmetic are not
    services of the module, and whatever they hash, encipher or do with one of the module's keys
    goes through its gates. Each family crate's `links` key and
@@ -671,8 +676,31 @@ Reading the results:
   non-approved mode. The crate docs quote both.
 * **The rest of `bouncycastle-digest` is in the boundary as non-approved services behind the
   module-wide gate**, with no CAST (decision 5 lists them).
-* **AES**: AES-128-GCM encryption and decryption, and AES-128-CBC decryption for the inverse
-  cipher. Every AES key, in every mode and size, is gated.
+* **AES**: AES-128-GCM encryption and decryption, AES-128-CBC decryption for the inverse
+  cipher, AES-128-CTR, and the cipher on each number of blocks it takes in one call. Every AES
+  key, in every mode and size, is gated.
+* **AES, each implementation** (IG 10.3.A GeneralNote1, quoted in the crate docs: "each
+  implementation of this algorithm shall be self-tested separately"; IG 2.3.C is the one on
+  processor algorithm accelerators). The x86-64 engine's tiers (AES-NI, VAES, AVX-512) are taken as
+  separate implementations: the CAST runs its answers once on each tier from AES-NI up to the
+  one the process is on, since a wider tier calls the narrower kernels, under the one AES
+  status. A process runs one engine, chosen once and lowered by the engine cap (`aes_engine`
+  in the crate docs; `portable` is the configuration without acceleration); under a value of
+  `BC_AES_ENGINE` the build cannot honour no AES key is made and a run of the CAST fails. With
+  `fips`, a key on an engine named in its type (`AESInternal<P, Bitsliced<P>>`) is refused
+  (`EngineNotSelfTested`) unless that is the engine the process runs: no other has been
+  self-tested. The kernels (the `asm` module), the CPU proof they take, an engine's own
+  methods, its round keys' and the hook that hands GCM and CTR the round keys are all private
+  to `bouncycastle-symmetric`, so the compiler lets nothing outside that crate reach a kernel
+  but through a key from a gated constructor: on a CPU with the instructions the bit-sliced
+  AES is never run, and under the `portable` cap no kernel is. A GCM or GMAC key over another
+  cipher (SM4, or one from outside the module) has no AES gate of its own, and its GHASH is the
+  AES CAST's to test: it runs on the CPU's instructions only once that CAST has passed, which
+  the first such key runs, and on portable code where it has not or the engine was refused
+  (`aes_fips_ghash_gate_tests`).
+  `aes_fips_self_test_kernels_tests` (symmetric, with `--cfg bouncycastle_asm_trace`, which a
+  validated build refuses) counts the kernel calls of the CAST by tier; AArch64 has one tier
+  and no such count.
 * **Triple-DES: three-key TDEA only.** TDEA-CBC encryption and decryption, and TDEA-CMAC
   generation and verification. Every three-key key (`TDES3Key`, `BlockCipherKey<TDESInternal, _>`,
   CMAC, TKW) is gated. **Two-key TDEA (`TDES2Key`, `TDES2Internal`) is in the boundary as a
@@ -728,7 +756,12 @@ Reading the results:
   what a build script can see of them (`toolchain.opt-level`; `.profile`, which is `debug` or
   `release` by which of them the profile built inherits from, not its name; the three FIPS cfgs,
   `toolchain.target-features` and `toolchain.rustflags`, which is where a
-  `--cfg getrandom_backend` replacing the entropy source would show), but it is not hashed; the
+  `--cfg getrandom_backend` replacing the entropy source would show), but it is not hashed.
+  One cfg comes from the compiler alone: `bouncycastle-symmetric`'s build script sets
+  `bouncycastle_asm_wide` under rustc 1.89 or later (`toolchain.rustc`), and only then does an
+  x86-64 build with `asm` have the VAES and AVX-512 tiers of AES beside AES-NI's;
+  `aes_engine::HARDWARE_TIERS` is the list compiled in, and `fips-info` prints it as
+  `aes.engine-built`. The
   rest of the root manifest and of `.cargo/config.toml` shows nowhere. Hashing the packaged
   `.crate` form, in which Cargo resolves the inherited values, would bring the first group in
   (see Deferred).
@@ -749,7 +782,9 @@ through a gate.
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
   compiled-in known answer: `sha256`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem`,
   `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, and in
-  `bouncycastle-pqc` one per status.
+  `bouncycastle-pqc` one per status. For `aes` it is one bit in an answer of each check (the
+  GCM tag, a CBC plaintext, the CTR plaintext, a block of the cipher's output), and a unit test of that build shows every check
+  failing at every tier.
   The implementation is untouched, so the self-test fails on its own comparison. The value
   names the algorithm because one switch for all of them would fail SHA-256 first in every crate,
   and ECDSA's own mismatch would never be reached. A `cfg`, set by no feature, recorded as

@@ -429,11 +429,38 @@ fn sizes() {
     assert_eq!(XTS_TWEAK_LEN, 16);
     assert_eq!(XTS_MIN_DATA_UNIT_LEN, 16);
     assert_eq!(XTS_MAX_DATA_UNIT_LEN, 1 << 24);
-    // A key is its two schedules and its strength, a byte padded to their alignment.
+    // A key is its two schedules and its strength, a byte filled out to four with zeros, which
+    // is a whole number of an AES schedule's alignment whichever the engine.
     assert_eq!(size_of::<XTS_AES_128_Key>(), 2 * size_of::<AES128Internal>() + 4);
-    assert_eq!(size_of::<XTS_AES_128_Key>(), 356);
     assert_eq!(size_of::<XTS_AES_256_Key>(), 2 * size_of::<AES256Internal>() + 4);
-    assert_eq!(size_of::<XTS_AES_256_Key>(), 484);
+    // The figures the docs quote are the bit-sliced engine's; the default engine is the `Hardware`
+    // one on an AArch64 or x86-64 build with the `asm` feature.
+    assert_eq!(
+        size_of::<
+            bouncycastle_symmetric::modes::XTSKey<
+                bouncycastle_symmetric::aes::hazmat::AESInternal<
+                    bouncycastle_symmetric::aes::AES128Params,
+                    bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                        bouncycastle_symmetric::aes::AES128Params,
+                    >,
+                >,
+            >,
+        >(),
+        356
+    );
+    assert_eq!(
+        size_of::<
+            bouncycastle_symmetric::modes::XTSKey<
+                bouncycastle_symmetric::aes::hazmat::AESInternal<
+                    bouncycastle_symmetric::aes::AES256Params,
+                    bouncycastle_symmetric::aes::hazmat::engine::Bitsliced<
+                        bouncycastle_symmetric::aes::AES256Params,
+                    >,
+                >,
+            >,
+        >(),
+        484
+    );
 }
 
 // ---- the known answers -------------------------------------------------------------------------

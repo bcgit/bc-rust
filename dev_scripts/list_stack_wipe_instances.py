@@ -29,7 +29,14 @@ The list checked in is the union, on x86-64 Linux under rustc 1.100, of the prog
 and to regenerate it is to run the first form over those target directories and write its output
 to dev_scripts/stack_wipe_harness/src/instances.rs. The stack harnesses are in it because each
 holds wipes of the library that no program of the workspace does, and some a wipe of their own.
-No wipe's size is chosen by target, so an arm64 build holds the same instances.
+The wipes sized by target or by build are `tls`'s under the `asm` feature: its key-schedule
+steps (the `*_STACK_WORDS` of tls/src/suite.rs with an AArch64 arm) and the wipe under its
+record keys' slot, sized from the keys (`forget_words`), which are larger where the AES
+engine is asked for at run time than where the build declares the CPU's AES. An arm64 build
+and an x86-64 build that declares AES-NI hold sizes the builds above do not, so the list has
+those as well, added from that file's constants and the keys' sizes (263 and 262 words on
+x86-64, 222 and 220 on arm64), and a list written again from the builds above needs them put
+back.
 
 `--check` fails on an instance the programs under DIR hold that the list lacks, and counts the
 ones the list has that they do not: a build with fewer features holds fewer. It says nothing of

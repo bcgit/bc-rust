@@ -22,6 +22,7 @@ fn the_toolchain_record() {
     for (feature, on) in [
         ("alloc", cfg!(feature = "alloc")),
         ("approved-only", cfg!(feature = "approved-only")),
+        ("asm", cfg!(feature = "asm")),
         ("default", cfg!(feature = "default")),
         ("std", cfg!(feature = "std")),
     ] {

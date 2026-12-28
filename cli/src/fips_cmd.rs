@@ -135,8 +135,8 @@ pub fn fips_info_cmd() -> Result<(), CliError> {
 }
 
 /// The lines of `fips-info`. Without `module_hmac` it calls no service of the module: the
-/// table, the external crates and the toolchain record are constants of the build, and a
-/// status is read from its cell.
+/// table, the external crates and the toolchain record are constants of the build, a
+/// status is read from its cell, and the AES engine is what the CPU and the cap allow.
 fn print_info(module_hmac: Option<[u8; MODULE_HMAC_LEN]>) -> Result<(), CliError> {
     let info = ModuleInfo {
         table: module_table(),
@@ -161,6 +161,22 @@ fn print_info(module_hmac: Option<[u8; MODULE_HMAC_LEN]>) -> Result<(), CliError
             self_test_status(*algorithm)
         ))?;
     }
+    // What this process runs AES on, after `BC_AES_ENGINE`; naming it runs no service.
+    println_stdout(&format!("aes.engine {}", bouncycastle_fips::aes_engine::engine_name()))?;
+    if let Some(refusal) = bouncycastle_fips::aes_engine::engine_refusal() {
+        println_stdout(&format!("aes.engine-refusal {refusal}"))?;
+    }
+    // The hardware tiers compiled in, which the `asm` feature, the target and the compiler
+    // decide: a process runs one of them or the portable engine.
+    let built = bouncycastle_fips::aes_engine::HARDWARE_TIERS;
+    println_stdout(&format!(
+        "aes.engine-built {}",
+        if built.is_empty() {
+            "portable".to_string()
+        } else {
+            format!("portable {}", built.join(" "))
+        }
+    ))?;
     println_stdout(if cfg!(bc_approved_only) {
         "program.approved-mode on"
     } else {
@@ -168,8 +184,23 @@ fn print_info(module_hmac: Option<[u8; MODULE_HMAC_LEN]>) -> Result<(), CliError
     })
 }
 
-/// The error in words, naming the algorithm.
+/// The error in words, naming the algorithm, and for AES in a process whose `BC_AES_ENGINE`
+/// named no engine it can run, that cause.
 fn describe(e: SelfTestError) -> String {
+    let text = describe_error(e);
+    let aes = matches!(
+        e,
+        SelfTestError::KnownAnswerMismatch(SelfTestedAlgorithm::AES)
+            | SelfTestError::NotPassed(SelfTestedAlgorithm::AES, _)
+    );
+    match bouncycastle_fips::aes_engine::engine_refusal() {
+        Some(refusal) if aes => format!("{text}: {refusal}"),
+        _ => text,
+    }
+}
+
+/// The error in words, naming the algorithm.
+fn describe_error(e: SelfTestError) -> String {
     match e {
         SelfTestError::KnownAnswerMismatch(SelfTestedAlgorithm::SoftwareIntegrity) => {
             bouncycastle::digest::integrity::FAILURE_HELP.to_string()

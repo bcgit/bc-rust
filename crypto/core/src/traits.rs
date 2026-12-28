@@ -1815,9 +1815,9 @@ pub trait SymmetricCipherDecryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
     /// everything released plus the data part of [`do_decrypt_final`](Self::do_decrypt_final) is
     /// the plaintext.
     ///
-    /// The entire output buffer is zeroized before the plaintext is written, so any bytes past
-    /// `written` will be 0. In particular a call whose whole input is held back returns 0 and
-    /// leaves the whole buffer zeroed.
+    /// The first [`update_out_len`](Self::do_decrypt_out_len) bytes of the output buffer are
+    /// zeroized before the plaintext is written, or all of it where it is shorter than that, which
+    /// is an error. What lies past them is the caller's: do not rely on it being cleared, or on it being kept.
     ///
     /// # Errors
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `plaintext` is shorter than
@@ -1991,9 +1991,9 @@ pub trait SymmetricCipherEncryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
     /// exactly [`update_out_len`](Self::do_encrypt_out_len) of `plaintext.len()`. A sequence of calls
     /// is equivalent to one call over the concatenation.
     ///
-    /// The entire output buffer is zeroized before the ciphertext is written, so any bytes past
-    /// `written` will be 0. In particular a call that has to buffer all of its input -- a piece
-    /// that does not complete a block, say -- returns 0 and leaves the whole buffer zeroed.
+    /// The first [`update_out_len`](Self::do_encrypt_out_len) bytes of the output buffer are
+    /// zeroized before the ciphertext is written, or all of it where it is shorter than that, which
+    /// is an error. What lies past them is the caller's: do not rely on it being cleared, or on it being kept.
     ///
     /// # Errors
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `ciphertext` is shorter than

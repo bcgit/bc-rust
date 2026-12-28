@@ -10,6 +10,13 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# `asm`, on by default, is the module's: AES and GCM's GHASH on the AArch64 Crypto Extensions or
+# x86-64's AES-NI and PCLMULQDQ where the target and the CPU have them. Off, `bc-rust-fips` has
+# the portable code only.
+default = ["asm"]
+asm = ["bouncycastle-fips/asm", "bouncycastle/asm"]
+
 [dependencies]
 clap = { version = "4.5.51", features = ["derive"] }
 bouncycastle-fips = { workspace = true, features = ["std", "approved-only"] }

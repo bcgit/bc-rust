@@ -69,10 +69,8 @@
 //! assert_eq!(four, [[0u8; 16], [1u8; 16], [2u8; 16], [3u8; 16]]);
 //! ```
 
-use crate::aes::bitslice::{Block, BlockPlanes, PlaneWord, Planes};
-use crate::aes::round::{add_round_key, inv_mix_columns, inv_shift_rows, mix_columns, shift_rows};
-use crate::aes::sbox::{inv_sbox, sbox};
-use crate::aes::schedule::{expand, round_key};
+use crate::aes::bitslice::Block;
+use crate::aes::hazmat::engine::{DefaultEngine, Engine, EngineInternalTrait};
 use crate::aes::{AES128Params, AES192Params, AES256Params, AESParams};
 use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use crate::modes::hazmat::xts::XTSPermutation;
@@ -81,11 +79,13 @@ use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_utils::secret::Secret;
+use core::marker::PhantomData;
 
 // Imports needed for docs
 #[allow(unused_imports)]
 use bouncycastle_core::hazmat::ElectronicCodeBook;
+#[allow(unused_imports)]
+use bouncycastle_utils::secret::Secret;
 // End imports needed for docs
 
 /// The AES keyed permutation, parameterised by key length.
@@ -94,25 +94,35 @@ use bouncycastle_core::hazmat::ElectronicCodeBook;
 /// `P` is sealed to the three parameter sets of FIPS 197 Table 3, so no fourth instantiation
 /// exists.
 ///
-/// The only state is the key schedule, held in a [`Secret`] so that it is zeroized on drop and
-/// redacted from `Debug`. There is no direction flag and no initialisation state: both directions
-/// work from the same schedule (see the `inv_cipher` method), and a constructed value is always
-/// ready to use, so there is no `init()` or `reset()`.
-#[derive(Clone)]
-pub struct AESInternal<P: AESParams> {
-    schedule: Secret<P::Schedule>,
+/// The only state is the key schedule, held by the engine `E` in a [`Secret`] so that it is
+/// zeroized on drop and redacted from `Debug`. There is no direction flag and no initialisation
+/// state: a constructed value is always ready to use in either direction, so there is no
+/// `init()` or `reset()`.
+///
+/// `E` is the [`Engine`] that expands the key and runs the rounds. It defaults to
+/// [`DefaultEngine`], which is the right choice unless a test compares engines or a caller has a
+/// reason to pin one; see [`crate::aes::hazmat::engine`].
+pub struct AESInternal<P: AESParams, E: Engine<P> = DefaultEngine<P>> {
+    engine: E,
+    _params: PhantomData<P>,
 }
 
-// Written out rather than derived so that `P`, a marker type, need not be `PartialEq`. Round key
-// 0 is the key itself (FIPS 197 Sec 5.2), so two schedules are equal exactly when the keys are;
-// `Secret`'s equality inspects every byte, so the time taken does not say where they differ.
-impl<P: AESParams> PartialEq for AESInternal<P> {
-    fn eq(&self, other: &Self) -> bool {
-        self.schedule == other.schedule
+// Written out rather than derived: a derive would demand `P: Clone` of the parameter-set marker.
+impl<P: AESParams, E: Engine<P>> Clone for AESInternal<P, E> {
+    fn clone(&self) -> Self {
+        Self { engine: self.engine.clone(), _params: PhantomData }
     }
 }
 
-impl<P: AESParams> Eq for AESInternal<P> {}
+// Written out rather than derived so that `P`, a marker type, need not be `PartialEq`. Equality
+// is the engine's, which is over the expanded key and decided in constant time (see [`Engine`]).
+impl<P: AESParams, E: Engine<P>> PartialEq for AESInternal<P, E> {
+    fn eq(&self, other: &Self) -> bool {
+        self.engine == other.engine
+    }
+}
+
+impl<P: AESParams, E: Engine<P>> Eq for AESInternal<P, E> {}
 
 /// AES-128: 16-byte key, 10 rounds (FIPS 197 Table 3).
 #[allow(non_camel_case_types)]
@@ -124,7 +134,7 @@ pub type AES192Internal = AESInternal<AES192Params>;
 #[allow(non_camel_case_types)]
 pub type AES256Internal = AESInternal<AES256Params>;
 
-impl<P: AESParams> AESInternal<P> {
+impl<P: AESParams, E: Engine<P>> AESInternal<P, E> {
     /// Checks a key is fit to use before it is expanded.
     ///
     /// The key must be tagged [`KeyType::SymmetricCipherKey`], must be exactly `P::KEY_LEN` bytes
@@ -156,122 +166,94 @@ impl<P: AESParams> AESInternal<P> {
         Ok(())
     }
 
-    /// CIPHER() on every block in the state at once (FIPS 197 Sec 5.1, Algorithm 1).
-    ///
-    /// `T` is the plane width, and so the number of blocks: one, two or four. The body is the
-    /// same at every width; see [`crate::aes::bitslice`].
-    ///
-    /// Algorithm 1 line by line: line 3 is the initial ADDROUNDKEY() with `w[0..3]`; lines 4-9 are
-    /// the `Nr - 1` full rounds; lines 10-12 are the final round, which omits MIXCOLUMNS(); line
-    /// 13 returns the state.
-    fn cipher<T: PlaneWord>(&self, q: &mut Planes<T>) {
-        // line 3: state = state XOR w[0..3]
-        add_round_key(q, &round_key::<P, T>(&self.schedule, 0));
-
-        // lines 4-9: for round from 1 to Nr - 1
-        for round in 1..P::NR {
-            sbox(q); // line 5, SUBBYTES()
-            shift_rows(q); // line 6, SHIFTROWS()
-            mix_columns(q); // line 7, MIXCOLUMNS()
-            add_round_key(q, &round_key::<P, T>(&self.schedule, round)); // line 8
-        }
-
-        // lines 10-12: the final round has no MIXCOLUMNS()
-        sbox(q);
-        shift_rows(q);
-        add_round_key(q, &round_key::<P, T>(&self.schedule, P::NR));
-    }
-
-    /// INVCIPHER() on every block in the state at once (FIPS 197 Sec 5.3, Algorithm 3).
-    ///
-    /// This is the **straight** inverse cipher of Algorithm 3, not the equivalent inverse cipher
-    /// of Sec 5.3.5. That matters: Algorithm 3 applies INVMIXCOLUMNS() *after* ADDROUNDKEY(),
-    /// which lets it use the ordinary key schedule, whereas Sec 5.3.5 reorders the round to put
-    /// the two the other way round and needs a separate schedule with INVMIXCOLUMNS() applied to
-    /// each round key (Algorithm 5, KEYEXPANSIONEIC()).
-    ///
-    /// Following Algorithm 3 is therefore what allows one [`AESInternal`] value to encrypt *and* decrypt
-    /// from a single stored schedule, with no second copy and no transformation at construction
-    /// time -- which is the whole reason this module can offer both directions at 176-240 bytes of
-    /// state.
-    ///
-    /// Line by line: line 3 is ADDROUNDKEY() with the last round key; lines 4-9 are the
-    /// `Nr - 1` full inverse rounds; lines 10-12 are the final one, which omits INVMIXCOLUMNS();
-    /// line 13 returns the state.
-    fn inv_cipher<T: PlaneWord>(&self, q: &mut Planes<T>) {
-        // line 3: state = state XOR w[4*Nr .. 4*Nr+3]
-        add_round_key(q, &round_key::<P, T>(&self.schedule, P::NR));
-
-        // lines 4-9: for round from Nr - 1 down to 1
-        for round in (1..P::NR).rev() {
-            inv_shift_rows(q); // line 5, INVSHIFTROWS()
-            inv_sbox(q); // line 6, INVSUBBYTES()
-            add_round_key(q, &round_key::<P, T>(&self.schedule, round)); // line 7
-            inv_mix_columns(q); // line 8, INVMIXCOLUMNS()
-        }
-
-        // lines 10-12: the final inverse round has no INVMIXCOLUMNS()
-        inv_shift_rows(q);
-        inv_sbox(q);
-        add_round_key(q, &round_key::<P, T>(&self.schedule, 0));
-    }
-
-    /// Encrypts the blocks a `T`-wide state holds, in place: transpose in, [`Self::cipher`],
-    /// transpose out.
-    #[inline(always)]
-    fn encrypt<T: BlockPlanes>(&self, blocks: &mut T::Blocks) {
-        let mut q = T::pack(blocks);
-        self.cipher(&mut q);
-        T::unpack(&mut q, blocks);
-    }
-
-    /// Decrypts the blocks a `T`-wide state holds, in place: transpose in, [`Self::inv_cipher`],
-    /// transpose out.
-    #[inline(always)]
-    fn decrypt<T: BlockPlanes>(&self, blocks: &mut T::Blocks) {
-        let mut q = T::pack(blocks);
-        self.inv_cipher(&mut q);
-        T::unpack(&mut q, blocks);
-    }
-
-    /// Encrypts one block in place, on `u16` planes.
+    /// Encrypts one block in place.
     ///
     /// This is the right call when only one block is available -- CBC and CFB encryption, whose
-    /// blocks are serially dependent -- and it does no wasted work: the `u16` state holds
-    /// exactly one block. Where two or four independent blocks are available, which for a mode
-    /// of operation means CTR or the decryption direction of CBC and CFB, prefer
-    /// [`Self::encrypt_2blocks`] or [`Self::encrypt_4blocks`], which cost little more per call.
+    /// blocks are serially dependent. Where two or four independent blocks are available, which
+    /// for a mode of operation means CTR or the decryption direction of CBC and CFB, prefer
+    /// [`Self::encrypt_2blocks`] or [`Self::encrypt_4blocks`]: every [`Engine`] runs them for
+    /// little more than the cost of one block.
     ///
     /// Infallible: a constructed [`AESInternal`] is always usable and every input length is fixed.
     pub(in crate::aes) fn encrypt_block(&self, block: &mut Block) {
-        self.encrypt::<u16>(core::array::from_mut(block));
+        self.engine.encrypt_block(block);
     }
 
-    /// Decrypts one block in place, on `u16` planes. See [`Self::encrypt_block`].
+    /// Decrypts one block in place. See [`Self::encrypt_block`].
     pub(in crate::aes) fn decrypt_block(&self, block: &mut Block) {
-        self.decrypt::<u16>(core::array::from_mut(block));
+        self.engine.decrypt_block(block);
     }
 
-    /// Encrypts two independent blocks in place, on `u32` planes, for about the cost of one.
-    /// See [`Self::encrypt_block`] for when to use which.
+    /// Encrypts two independent blocks in place. See [`Self::encrypt_block`] for when to use
+    /// which.
     pub(in crate::aes) fn encrypt_2blocks(&self, blocks: &mut [Block; 2]) {
-        self.encrypt::<u32>(blocks);
+        self.engine.encrypt_2blocks(blocks);
     }
 
-    /// Decrypts two independent blocks in place, on `u32` planes. See [`Self::encrypt_block`].
+    /// Decrypts two independent blocks in place. See [`Self::encrypt_block`].
     pub(in crate::aes) fn decrypt_2blocks(&self, blocks: &mut [Block; 2]) {
-        self.decrypt::<u32>(blocks);
+        self.engine.decrypt_2blocks(blocks);
     }
 
-    /// Encrypts four independent blocks in place, on `u64` planes, for about the cost of one.
-    /// See [`Self::encrypt_block`] for when to use which.
+    /// Encrypts four independent blocks in place. See [`Self::encrypt_block`] for when to use
+    /// which.
     pub(in crate::aes) fn encrypt_4blocks(&self, blocks: &mut [Block; 4]) {
-        self.encrypt::<u64>(blocks);
+        self.engine.encrypt_4blocks(blocks);
     }
 
-    /// Decrypts four independent blocks in place, on `u64` planes. See [`Self::encrypt_block`].
+    /// Decrypts four independent blocks in place. See [`Self::encrypt_block`].
     pub(in crate::aes) fn decrypt_4blocks(&self, blocks: &mut [Block; 4]) {
-        self.decrypt::<u64>(blocks);
+        self.engine.decrypt_4blocks(blocks);
+    }
+
+    /// Encrypts eight independent blocks in place. See [`Self::encrypt_block`] for when to use
+    /// which.
+    pub(in crate::aes) fn encrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        self.engine.encrypt_8blocks(blocks);
+    }
+
+    /// Decrypts eight independent blocks in place. See [`Self::encrypt_block`].
+    pub(in crate::aes) fn decrypt_8blocks(&self, blocks: &mut [Block; 8]) {
+        self.engine.decrypt_8blocks(blocks);
+    }
+
+    /// Encrypts sixteen independent blocks in place. See [`Self::encrypt_block`] for when to use
+    /// which.
+    pub(in crate::aes) fn encrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        self.engine.encrypt_16blocks(blocks);
+    }
+
+    /// Decrypts sixteen independent blocks in place. See [`Self::encrypt_block`].
+    pub(in crate::aes) fn decrypt_16blocks(&self, blocks: &mut [Block; 16]) {
+        self.engine.decrypt_16blocks(blocks);
+    }
+
+    /// The engine's round keys for GCM's and CTR's hardware kernels, without the FIPS error-state
+    /// check the `ModeNames` impls make, as the block methods above are without the one the
+    /// `BlockPermutation` impls make: for the self-test's own keys.
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    pub(in crate::aes) fn gcm_round_keys_unchecked(
+        &self,
+    ) -> Option<crate::modes::gcm::GCMRoundKeys<'_>> {
+        self.engine.gcm_round_keys()
     }
 }
 
@@ -281,13 +263,15 @@ impl<P: AESParams> AESInternal<P> {
 // Each `new` differs only in the `KeyMaterial<N>` capacity it accepts, which is what makes a
 // wrong-length key a compile error at the call site rather than a runtime error.
 
-impl AES128Internal {
+impl<E: Engine<AES128Params>> AESInternal<AES128Params, E> {
     /// Expands a 16-byte key into an AES-128 schedule.
     ///
     /// # Errors
     /// * [`KeyMaterialError::InvalidKeyType`] if the key is not [`KeyType::SymmetricCipherKey`].
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 16 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
+    /// * [`SymmetricCipherError::EngineUnavailable`] in a process whose `BC_AES_ENGINE` named
+    ///   no engine the build can run (see [`set_engine_cap`](crate::aes::set_engine_cap)).
     pub(in crate::aes) fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
         Self::keyed(key, false)
     }
@@ -303,9 +287,37 @@ impl AES128Internal {
             .ref_to_bytes()
             .try_into()
             .map_err(|_| SymmetricCipherError::KeyMaterialError(KeyMaterialError::InvalidLength))?;
-        Ok(Self { schedule: expand::<AES128Params, 16>(bytes) })
+        Ok(Self { engine: E::expand(bytes)?, _params: PhantomData })
     }
 
+    /// [`new`](Self::new) on the `tier`th implementation of the engine, narrowest first, for
+    /// the AES self-test, which runs each of them.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), and `SymmetricCipherError::GenericError` if the engine has no
+    /// such tier in this process.
+    #[cfg(feature = "fips")]
+    pub(in crate::aes) fn new_at_tier(
+        key: &KeyMaterial<16>,
+        tier: usize,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, false)?;
+        // `validate` checked key_len() == 16, which is exactly what ref_to_bytes() spans.
+        let bytes: &[u8; 16] = key
+            .ref_to_bytes()
+            .try_into()
+            .map_err(|_| SymmetricCipherError::KeyMaterialError(KeyMaterialError::InvalidLength))?;
+        Ok(Self { engine: E::expand_at_tier(bytes, tier)?, _params: PhantomData })
+    }
+
+    /// How many implementations the engine has in this process; see `Engine::tiers`.
+    #[cfg(feature = "fips")]
+    pub(in crate::aes) fn tiers() -> usize {
+        E::tiers()
+    }
+}
+
+impl AES128Internal {
     /// Expands 16 raw bytes into an AES-128 schedule, with none of the checks
     /// [`KeyExpansion::new`](bouncycastle_core::hazmat::KeyExpansion::new) makes on a
     /// [`KeyMaterial`]: no key type, no security strength, and an all-zero key is accepted. The
@@ -319,24 +331,21 @@ impl AES128Internal {
     /// is generated with AES-128. A secret cipher key goes through `new`. The schedule is held in
     /// a [`Secret`] and wiped on drop either way, but the caller's `key` is not touched.
     ///
-    /// # Panics
-    /// With the `fips` feature, if the AES self-test has not passed: this passes the gate the
-    /// `KeyExpansion` constructors pass, which runs the self-test on first use, and has no error
-    /// to return for a refusal.
-    pub fn new_from_raw_key(key: &[u8; 16]) -> Self {
+    /// # Errors
+    /// * [`SymmetricCipherError::EngineUnavailable`] in a process whose `BC_AES_ENGINE` named
+    ///   no engine the build can run (see [`set_engine_cap`](crate::aes::set_engine_cap)).
+    /// * With the `fips` feature, `SymmetricCipherError::SelfTestNotPassed` if the AES
+    ///   self-test has not passed: this passes the gate the `KeyExpansion` constructors pass,
+    ///   which runs the self-test on first use.
+    pub fn new_from_raw_key(key: &[u8; 16]) -> Result<Self, SymmetricCipherError> {
         // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed.
         #[cfg(feature = "fips")]
-        if let Err(e) = crate::aes::self_test::require_passed() {
-            if let Some(help) = bouncycastle_digest::integrity::start_up_help() {
-                panic!("AES cannot be used: {help}");
-            }
-            panic!("AES cannot be used: {e:?}");
-        }
-        Self { schedule: expand::<AES128Params, 16>(key) }
+        crate::aes::self_test::require_passed::<AES128Params, DefaultEngine<AES128Params>>()?;
+        Ok(Self { engine: DefaultEngine::<AES128Params>::expand(key)?, _params: PhantomData })
     }
 }
 
-impl AES192Internal {
+impl<E: Engine<AES192Params>> AESInternal<AES192Params, E> {
     /// Expands a 24-byte key into an AES-192 schedule. See [`AES128Internal::new`] for the error cases.
     pub(in crate::aes) fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
         Self::keyed(key, false)
@@ -353,11 +362,11 @@ impl AES192Internal {
             .ref_to_bytes()
             .try_into()
             .map_err(|_| SymmetricCipherError::KeyMaterialError(KeyMaterialError::InvalidLength))?;
-        Ok(Self { schedule: expand::<AES192Params, 24>(bytes) })
+        Ok(Self { engine: E::expand(bytes)?, _params: PhantomData })
     }
 }
 
-impl AES256Internal {
+impl<E: Engine<AES256Params>> AESInternal<AES256Params, E> {
     /// Expands a 32-byte key into an AES-256 schedule. See [`AES128Internal::new`] for the error cases.
     pub(in crate::aes) fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
         Self::keyed(key, false)
@@ -374,21 +383,21 @@ impl AES256Internal {
             .ref_to_bytes()
             .try_into()
             .map_err(|_| SymmetricCipherError::KeyMaterialError(KeyMaterialError::InvalidLength))?;
-        Ok(Self { schedule: expand::<AES256Params, 32>(bytes) })
+        Ok(Self { engine: E::expand(bytes)?, _params: PhantomData })
     }
 }
 
-impl Algorithm for AES128Internal {
+impl<E: Engine<AES128Params>> Algorithm for AESInternal<AES128Params, E> {
     const ALG_NAME: &'static str = AES128Params::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
 }
 
-impl Algorithm for AES192Internal {
+impl<E: Engine<AES192Params>> Algorithm for AESInternal<AES192Params, E> {
     const ALG_NAME: &'static str = AES192Params::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_192bit;
 }
 
-impl Algorithm for AES256Internal {
+impl<E: Engine<AES256Params>> Algorithm for AESInternal<AES256Params, E> {
     const ALG_NAME: &'static str = AES256Params::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_256bit;
 }
@@ -410,7 +419,7 @@ impl XTSPermutation for AES256Internal {}
 // The `Algorithm` impls above name the permutation. Each mode over it is a different algorithm,
 // reported under the name of its public alias (`AES_CBC_128` and so on).
 
-impl ModeNames for AES128Internal {
+impl<E: Engine<AES128Params>> ModeNames for AESInternal<AES128Params, E> {
     const CBC_ALG_NAME: &'static str = "AES_CBC_128";
     const CCM_ALG_NAME: &'static str = "AES_CCM_128";
     const CFB_ALG_NAME: &'static str = "AES_CFB_128";
@@ -421,25 +430,56 @@ impl ModeNames for AES128Internal {
     const GCM_ALG_NAME: &'static str = "AES_GCM_128";
     const GMAC_ALG_NAME: &'static str = "AES_GMAC_128";
     const OFB_ALG_NAME: &'static str = "AES_OFB_128";
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    fn gcm_round_keys(
+        &self,
+        _: &crate::modes::gcm::KernelToken,
+    ) -> Option<crate::modes::gcm::GCMRoundKeys<'_>> {
+        // With the `fips` feature, the check every block call makes (`hazmat::ecb`): the kernels
+        // these round keys go to make no block call of the permutation's.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::AES,
+        );
+        self.gcm_round_keys_unchecked()
+    }
 }
 
-impl KWNames for AES128Internal {
+impl<E: Engine<AES128Params>> KWNames for AESInternal<AES128Params, E> {
     const KW_ALG_NAME: &'static str = "AES_KW_128";
     const KWP_ALG_NAME: &'static str = "AES_KWP_128";
 }
 
-impl KWInvNames for AES128Internal {
+impl<E: Engine<AES128Params>> KWInvNames for AESInternal<AES128Params, E> {
     const KW_INV_ALG_NAME: &'static str = "AES_KW_INV_128";
     const KWP_INV_ALG_NAME: &'static str = "AES_KWP_INV_128";
 }
 
-impl CBCCSNames for AES128Internal {
+impl<E: Engine<AES128Params>> CBCCSNames for AESInternal<AES128Params, E> {
     const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_128";
     const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_128";
     const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_128";
 }
 
-impl ModeNames for AES192Internal {
+impl<E: Engine<AES192Params>> ModeNames for AESInternal<AES192Params, E> {
     const CBC_ALG_NAME: &'static str = "AES_CBC_192";
     const CCM_ALG_NAME: &'static str = "AES_CCM_192";
     const CFB_ALG_NAME: &'static str = "AES_CFB_192";
@@ -450,25 +490,56 @@ impl ModeNames for AES192Internal {
     const GCM_ALG_NAME: &'static str = "AES_GCM_192";
     const GMAC_ALG_NAME: &'static str = "AES_GMAC_192";
     const OFB_ALG_NAME: &'static str = "AES_OFB_192";
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    fn gcm_round_keys(
+        &self,
+        _: &crate::modes::gcm::KernelToken,
+    ) -> Option<crate::modes::gcm::GCMRoundKeys<'_>> {
+        // With the `fips` feature, the check every block call makes (`hazmat::ecb`): the kernels
+        // these round keys go to make no block call of the permutation's.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::AES,
+        );
+        self.gcm_round_keys_unchecked()
+    }
 }
 
-impl KWNames for AES192Internal {
+impl<E: Engine<AES192Params>> KWNames for AESInternal<AES192Params, E> {
     const KW_ALG_NAME: &'static str = "AES_KW_192";
     const KWP_ALG_NAME: &'static str = "AES_KWP_192";
 }
 
-impl KWInvNames for AES192Internal {
+impl<E: Engine<AES192Params>> KWInvNames for AESInternal<AES192Params, E> {
     const KW_INV_ALG_NAME: &'static str = "AES_KW_INV_192";
     const KWP_INV_ALG_NAME: &'static str = "AES_KWP_INV_192";
 }
 
-impl CBCCSNames for AES192Internal {
+impl<E: Engine<AES192Params>> CBCCSNames for AESInternal<AES192Params, E> {
     const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_192";
     const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_192";
     const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_192";
 }
 
-impl ModeNames for AES256Internal {
+impl<E: Engine<AES256Params>> ModeNames for AESInternal<AES256Params, E> {
     const CBC_ALG_NAME: &'static str = "AES_CBC_256";
     const CCM_ALG_NAME: &'static str = "AES_CCM_256";
     const CFB_ALG_NAME: &'static str = "AES_CFB_256";
@@ -479,19 +550,50 @@ impl ModeNames for AES256Internal {
     const GCM_ALG_NAME: &'static str = "AES_GCM_256";
     const GMAC_ALG_NAME: &'static str = "AES_GMAC_256";
     const OFB_ALG_NAME: &'static str = "AES_OFB_256";
+    #[cfg(all(
+        feature = "asm",
+        any(
+            all(
+                target_arch = "aarch64",
+                target_endian = "little",
+                target_feature = "neon",
+                any(
+                    target_feature = "aes",
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "macos",
+                    target_os = "ios",
+                    target_os = "windows"
+                )
+            ),
+            all(target_arch = "x86_64", not(target_env = "sgx"))
+        )
+    ))]
+    fn gcm_round_keys(
+        &self,
+        _: &crate::modes::gcm::KernelToken,
+    ) -> Option<crate::modes::gcm::GCMRoundKeys<'_>> {
+        // With the `fips` feature, the check every block call makes (`hazmat::ecb`): the kernels
+        // these round keys go to make no block call of the permutation's.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::AES,
+        );
+        self.gcm_round_keys_unchecked()
+    }
 }
 
-impl KWNames for AES256Internal {
+impl<E: Engine<AES256Params>> KWNames for AESInternal<AES256Params, E> {
     const KW_ALG_NAME: &'static str = "AES_KW_256";
     const KWP_ALG_NAME: &'static str = "AES_KWP_256";
 }
 
-impl KWInvNames for AES256Internal {
+impl<E: Engine<AES256Params>> KWInvNames for AESInternal<AES256Params, E> {
     const KW_INV_ALG_NAME: &'static str = "AES_KW_INV_256";
     const KWP_INV_ALG_NAME: &'static str = "AES_KWP_INV_256";
 }
 
-impl CBCCSNames for AES256Internal {
+impl<E: Engine<AES256Params>> CBCCSNames for AESInternal<AES256Params, E> {
     const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_256";
     const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_256";
     const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_256";

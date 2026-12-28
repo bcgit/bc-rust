@@ -19,8 +19,12 @@ version = "0.1.5"
 # "Inducing a self-test failure"); the value-less form is declared so that
 # `bouncycastle_core::fips` can refuse it.
 # `bc_approved_only` is set by cli-fips/build.rs alone, on the `cli/src` modules it compiles in.
+# `bouncycastle_asm_trace` makes bouncycastle-symmetric's `asm` module count the calls of each
+# x86-64 kernel, for the test of what the AES self-test runs at each tier
+# (`aes_fips_self_test_kernels_tests`).
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(bouncycastle_rsa_ct_harness)',
+    'cfg(bouncycastle_asm_trace)',
     'cfg(bouncycastle_fips_integrity)',
     'cfg(bouncycastle_fips_validated)',
     'cfg(bouncycastle_fips_corrupt_kat, values(none(), "sha256", "aes", "hash_drbg", "ecdsa", "slhdsa", "mlkem", "mlkem_lowmemory", "mldsa", "mldsa_lowmemory"))',
@@ -93,7 +97,11 @@ workspace = true
 # operating system. With neither the crate is a `no_std` build that links no allocator, and
 # `bouncycastle::rng` is the DRBG seeded by the caller.
 [features]
-default = ["std"]
+default = ["std", "asm"]
+# `asm`, on by default, is `bouncycastle-symmetric`'s: AES and GCM's GHASH on the AArch64 Crypto
+# Extensions or x86-64's AES-NI and PCLMULQDQ where the target and the CPU have them. Off, the
+# portable code only.
+asm = ["bouncycastle-symmetric/asm"]
 std = [
     "alloc",
     "bouncycastle-core/std",

@@ -317,6 +317,20 @@ fn bench_ctr_aes128(c: &mut Criterion) {
         )
     });
 
+    // The same 16 KiB in one call, which reaches the widest batches (sixteen blocks, and on x86-64
+    // the VAES and AVX-512 counter kernels); the 128-byte calls above are the TLS-record-like case.
+    group.bench_function("16KiB encrypt -- whole buffer in one call", |b| {
+        b.iter_batched(
+            || flat.clone(),
+            |mut scratch| {
+                let (_, enc): (_, Aes128Ctr<Encrypting>) = key.create_encryptor(&mut rng).unwrap();
+                stream_encrypt_in_calls(enc, &mut scratch, DATA_LEN);
+                black_box(&scratch);
+            },
+            BatchSize::LargeInput,
+        )
+    });
+
     group.finish();
 }
 

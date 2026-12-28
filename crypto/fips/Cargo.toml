@@ -8,7 +8,11 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "asm"]
+# `asm`, on by default, is `bouncycastle-symmetric`'s: AES and GCM's GHASH on the AArch64 Crypto
+# Extensions or x86-64's AES-NI and PCLMULQDQ where the target and the CPU have them. Off, the
+# module has the portable code only, unless another crate of the build turns that feature on.
+asm = ["bouncycastle-symmetric/asm"]
 std = [
     "alloc",
     "bouncycastle-core/std",

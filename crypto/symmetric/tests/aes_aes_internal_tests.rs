@@ -7,10 +7,20 @@
 //! there is no round counter, direction flag or initialised marker alongside the schedule, which
 //! is what lets both directions run from one value. If the representation grows, the docs are
 //! wrong -- fix both.
+//!
+//! The figures are the bit-sliced engine's, which these checks name: the default engine is the
+//! `Hardware` one on an AArch64 or x86-64 build with the `asm` feature, whose size
+//! `aes_hardware_agreement_tests.rs` checks.
 
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
+use bouncycastle_symmetric::aes::hazmat::AESInternal;
+use bouncycastle_symmetric::aes::hazmat::engine::Bitsliced;
+use bouncycastle_symmetric::aes::{AES128Params, AES192Params, AES256Params};
+
+type AES128Internal = AESInternal<AES128Params, Bitsliced<AES128Params>>;
+type AES192Internal = AESInternal<AES192Params, Bitsliced<AES192Params>>;
+type AES256Internal = AESInternal<AES256Params, Bitsliced<AES256Params>>;
 
 /// One check per engine: the size is exactly the schedule, the name is the FIPS 197 name, and
 /// the strength is the key length (FIPS 197 Sec 6.1 ties the three key lengths to 128, 192 and

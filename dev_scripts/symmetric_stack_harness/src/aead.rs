@@ -937,8 +937,14 @@ fn aead<K: AeadKey<KL>, const KL: usize>(scan: &mut Scan, name: &str, trace_of: 
 
             // GCM's final with the AAD given after the ciphertext (CMS AuthEnvelopedData).
             if K::LATE_AAD {
-                let mut dec = k.dec(&nonce, aad.len(), len);
-                let written = dec.do_decrypt_out(ct, &mut sink[..len]).unwrap();
+                // The worker is moved into the call, so its bytes are in the stack searched,
+                // those no field of it writes included (its round keys are an `Option`, `None`
+                // on a portable engine). It is made over the paint, so that those hold what
+                // the library put there and not what a frame of this program's held.
+                let mut made = Slot::new();
+                scan.make(&mut made, || k.dec(&nonce, aad.len(), len));
+                let written = made.get_mut().do_decrypt_out(ct, &mut sink[..len]).unwrap();
+                let dec = made.take();
                 let (aad_late, tag_late, end) = (&aad[..], &*tag, &mut *last);
                 if let Some(more) =
                     scan.run(move || K::late_aad_final(dec, aad_late, tag_late, end))

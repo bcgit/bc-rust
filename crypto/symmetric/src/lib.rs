@@ -39,24 +39,41 @@
 //!
 //! `alloc` gates the one-shots that return a `Vec` (in [`ascon`]) or a `SecretVec` (in [`tss1`])
 //! and turns on `bouncycastle-core`'s and `bouncycastle-digest`'s `alloc`; without it the crate
-//! needs no allocator. `std`, on by default, implies `alloc` and gates nothing of its own.
+//! needs no allocator. `std`, on by default, implies `alloc` and gates one thing of its own: the
+//! `BC_AES_ENGINE` environment variable (see [`aes::set_engine_cap`]).
 
 #![no_std]
 // Docs link to the `Vec` and `SecretVec` one-shots, which a build without `alloc` does not have.
 #![cfg_attr(not(feature = "alloc"), allow(rustdoc::broken_intra_doc_links))]
-#![forbid(unsafe_code)]
+// Denied here, forbidden in every module but `asm`, and allowed in the files of `asm` that
+// UNSAFE.md lists, so that the compiler holds the rest of the crate to none.
+#![deny(unsafe_code)]
 #![forbid(missing_docs)]
 
 // The unit tests use it whatever the features.
 #[cfg(any(test, feature = "alloc"))]
 extern crate alloc;
 
+// For the environment variable that caps the AES engine.
+#[cfg(feature = "std")]
+extern crate std;
+
 // `tests/common/toy_block_cipher.rs` names `bouncycastle_symmetric::modes::ModeNames`, and is also
 // `include!`d by unit tests here, where that path would otherwise not resolve.
 #[cfg(test)]
 extern crate self as bouncycastle_symmetric;
 
+// The trace is a test's instrument: counters the `asm` module's kernels write on every call. A
+// validated module is the code that was validated, without it.
+#[cfg(all(bouncycastle_asm_trace, bouncycastle_fips_validated))]
+compile_error!(
+    "`--cfg bouncycastle_asm_trace` cannot be given with `--cfg bouncycastle_fips_validated`: \
+     the kernel-call trace is for tests, and a validated module is built without it"
+);
+
+#[forbid(unsafe_code)]
 mod framework;
+#[forbid(unsafe_code)]
 mod service_gate;
 pub use framework::{BlockCipherKey, modes, padding, stream};
 
@@ -65,15 +82,46 @@ pub use framework::{BlockCipherKey, modes, padding, stream};
 // modules use; the MAC modules take them from `core`, which does not depend on this crate.
 pub use bouncycastle_core::direction::{Decrypting, Direction, Encrypting};
 
+#[forbid(unsafe_code)]
 pub mod aes;
+#[forbid(unsafe_code)]
 pub mod aria;
+#[forbid(unsafe_code)]
 pub mod ascon;
+// The one module with `unsafe` code, in the files of it that allow it (UNSAFE.md).
+#[cfg(feature = "asm")]
+mod asm;
+#[forbid(unsafe_code)]
 pub mod camellia;
+#[forbid(unsafe_code)]
 pub mod chacha20;
+#[forbid(unsafe_code)]
 pub mod chacha20_poly1305_aead;
+#[forbid(unsafe_code)]
 pub mod kbkdf;
+#[forbid(unsafe_code)]
 pub mod poly1305;
+#[forbid(unsafe_code)]
 pub mod prelude;
+#[forbid(unsafe_code)]
 pub mod sm4;
+#[forbid(unsafe_code)]
 pub mod tdes;
+#[forbid(unsafe_code)]
 pub mod tss1;
+
+/// The counts of the `asm` module's x86-64 kernel calls, for
+/// `tests/aes_fips_self_test_kernels_tests.rs`. It exists only in a build with
+/// `--cfg bouncycastle_asm_trace`, which a build with `--cfg bouncycastle_fips_validated`
+/// refuses, and reads counters: it reaches no kernel and no CPU proof.
+#[cfg(all(
+    bouncycastle_asm_trace,
+    feature = "asm",
+    target_arch = "x86_64",
+    not(target_env = "sgx")
+))]
+#[doc(hidden)]
+#[forbid(unsafe_code)]
+pub mod asm_trace {
+    pub use crate::asm::x86_64::trace::{Kernel, Step, calls, lengths, steps};
+}

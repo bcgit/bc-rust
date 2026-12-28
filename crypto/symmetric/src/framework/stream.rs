@@ -422,6 +422,56 @@ where
     }
 }
 
+// What GCM's fused loops on the CPU's AES instructions need, which generate and consume keystream
+// blocks in a kernel of their own: where the next whole block is, and a way past the blocks the
+// kernel used, under the same end check a seek makes.
+#[cfg(all(
+    feature = "asm",
+    any(
+        all(
+            target_arch = "aarch64",
+            target_endian = "little",
+            target_feature = "neon",
+            any(
+                target_feature = "aes",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "windows"
+            )
+        ),
+        all(target_arch = "x86_64", not(target_env = "sgx"))
+    )
+))]
+impl<KS, Dir, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>
+    StreamCipher<KS, Dir, INIT_DATA_LEN, BLOCK_LEN>
+where
+    KS: KeyStream<INIT_DATA_LEN, BLOCK_LEN> + seekable::SeekableKeyStream,
+{
+    /// The index of the next keystream block, or `None` while part of a block is pending.
+    pub(in crate::framework) fn next_whole_block(&self) -> Option<u64> {
+        (self.used == BLOCK_LEN).then(|| self.keystream.next_block())
+    }
+
+    /// Moves past `blocks` whole keystream blocks that the caller generated and consumed itself,
+    /// from a block boundary ([`next_whole_block`](Self::next_whole_block) was `Some`).
+    ///
+    /// # Errors
+    /// [`SymmetricCipherError::DataLimitExceeded`] if fewer than `blocks` remain; nothing moves.
+    pub(in crate::framework) fn skip_blocks(
+        &mut self,
+        blocks: u64,
+    ) -> Result<(), SymmetricCipherError> {
+        if self.used != BLOCK_LEN || blocks > self.keystream.remaining_blocks() {
+            return Err(SymmetricCipherError::DataLimitExceeded);
+        }
+        let next = self.keystream.next_block();
+        self.keystream.set_next_block(next + blocks);
+        Ok(())
+    }
+}
+
 /// Raw ways into [`StreamCipher`] whose safe use is the caller's responsibility; see
 /// [`bouncycastle_core::hazmat`] for what the path means and the supported uses.
 pub mod hazmat {

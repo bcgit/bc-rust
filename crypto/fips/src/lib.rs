@@ -229,8 +229,8 @@
 //! program that links the module or how it was built, so it is the value a validated version
 //! publishes in its Security Policy; `dev_scripts/fips_module_hmac.py` recomputes it from a
 //! checkout. The boundary is this crate and the normal-dependency closure of the family crates
-//! it self-tests, each crate whole: `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`, `-rng`,
-//! `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...)
+//! it self-tests, each crate whole: `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`,
+//! `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...)
 //! are inside it, as non-approved services. A row covers the crate's `Cargo.toml`, `build.rs`
 //! and every `.rs` file under `src/`. One file compiled into the module is in no row:
 //! `expected_module_hmac.hex`, beside `bouncycastle-digest`'s `Cargo.toml`, which holds the
@@ -263,7 +263,7 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
 //! algorithm's compiled-in known answer wrong: `sha256` (the SHA-256 digest), `aes` (the
-//! AES-GCM tag), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `slhdsa`
+//! AES-GCM tag, and an answer of each other check of that self-test), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
 //! signature that implementation is to make). The
@@ -587,7 +587,12 @@
 //! | | SHAKE128 of a 3-byte message, 61 bytes out | 3 | ACVP-Server v1.1.0.43 `SHAKE-128-FIPS202`, `tgId = 1`, `tcId = 53` |
 //! | AES | AES-128-GCM authenticated encryption | 1.a, 1.c (forward), 1.d(i) | CAVP `gcmEncryptExtIV128.rsp`, `[Keylen = 128] [IVlen = 96] [PTlen = 128] [AADlen = 128] [Taglen = 128]`, `Count = 0` |
 //! | | AES-128-GCM authenticated decryption of the same CT and tag | 1.b | the same case |
+//! | | AES-128-GCM both ways on 51 bytes | 1.a, 1.b | the same file and group with `[PTlen = 408]`, `Count = 0` |
+//! | | AES-128-GCM both ways on 255, 256 and 513 bytes, and on 20 bytes under 511 of AAD | 1.a, 1.b | Wycheproof `aes_gcm_test.json`, `tcId = 21`, `22`, `26` and `36` |
 //! | | AES-128-CBC decryption, four blocks | 1.c (inverse) | SP 800-38A Appendix F.2.2, `CBC-AES128.Decrypt` |
+//! | | AES-128-CBC decryption, ten blocks and one | 1.c (inverse) | ACVP-AES-CBC vector set 4014528 (bc-test-data), `tgId = 28`, `tcId = 2118` and `2109` |
+//! | | AES-128-CTR, 31 blocks and five bytes | not required | ACVP-AES-CTR vector set 4014537 (bc-test-data), `tgId = 10`, `tcId = 64`, its first 501 bytes |
+//! | | the forward and the inverse cipher on 1, 2, 4, 8 and 16 blocks in one call | 1.c | the same CTR case: SP 800-38A Sec 6.5 makes each plaintext block XOR its ciphertext block the forward cipher of its counter block |
 //! | Triple-DES | three-key TDEA-CBC encryption, two blocks | 1.a; not required by Note1 | CAVP `TCBCMMT3.rsp`, `[ENCRYPT]`, `COUNT = 1` |
 //! | | three-key TDEA-CBC decryption, two blocks | 1.b, Note1 | CAVP `TCBCMMT3.rsp`, `[DECRYPT]`, `COUNT = 1` |
 //! | | three-key TDEA-CMAC generation, 36-byte message | 1.d(i) | ACVP `CMAC-TDES` `vsId = 4014545`, `tgId = 6`, `tcId = 41` |
@@ -617,6 +622,11 @@
 //! | | deterministic ML-DSA-44 signature generation (Algorithm 7), which takes every check of the rejection loop: the signature | 15, Note23, Note26 | the same row |
 //! | | ML-DSA-44 signature verification (Algorithm 8): that signature is accepted | 15, Note26 | the same row |
 //! | | ML-DSA-44 signature verification: the signature with one bit changed is rejected, and one whose 𝐳 is out of range | beyond 15 | the same row; the second is that signing's first candidate, which its check on 𝐳 rejected (`mldsa_common::self_test_kat`) |
+//!
+//! The AES rows run once on each implementation of AES the process has (IG 10.3.A GeneralNote1,
+//! quoted above for ML-KEM): each tier of the x86-64 instructions (AES-NI, VAES, AVX-512) from
+//! the first up to the one in use is taken as one, and any other engine as one. The engine is
+//! fixed once for the process ([`aes_engine`]), and an AES key is made on no other.
 //!
 //! AES-128 and three-key TDEA are the smallest key lengths ([10.29]); the HMAC key, 160 bits, is
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
@@ -689,6 +699,25 @@ pub use bouncycastle_core::fips::{SelfTestError, SelfTestStatus, SelfTestedAlgor
 #[cfg(feature = "approved-only")]
 pub mod approved;
 mod module_table;
+
+/// Which implementation of AES the process runs, and the cap on it: `bouncycastle-symmetric`'s
+/// `aes::set_engine_cap` and `aes::engine_name`, here for a program that depends on this crate
+/// alone. `set_engine_cap(EngineCap::Portable)`, or `BC_AES_ENGINE=portable` in the
+/// environment, is the configuration without processor acceleration; the AES self-test runs
+/// whichever implementations the cap leaves, and no AES key is made on another.
+/// `engine_refusal` says why a process whose `BC_AES_ENGINE` named no engine of the build
+/// makes no AES key.
+///
+/// The hardware engine is in a build with the `asm` cargo feature, on by default, on a target
+/// that has one: `HARDWARE_TIERS` lists what was compiled in. A build without it has the
+/// portable engine alone: a cap only lowers, so a cap of the target's architecture is accepted
+/// there and runs the portable engine, and `engine_name` says `portable`.
+pub mod aes_engine {
+    pub use bouncycastle_symmetric::aes::{
+        EngineCap, EngineCapError, HARDWARE_ENGINE, HARDWARE_TIERS, engine_name, engine_refusal,
+        set_engine_cap,
+    };
+}
 
 pub use module_table::{
     CHECKSUM_LEN, CrateFeatures, ExternalCrate, MODULE_HMAC_KEY, MODULE_HMAC_LEN, ModuleInfo,

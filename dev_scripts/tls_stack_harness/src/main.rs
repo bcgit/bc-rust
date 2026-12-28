@@ -352,7 +352,10 @@ impl Scan {
     }
 
     /// Which bytes of `image` are of one of `held`: of the whole of it, or of one of its
-    /// 64-bit words, which is how a key's state lies among its lengths and flags.
+    /// 64-bit words, which is how a key's state lies among its lengths and flags. A 32-bit
+    /// piece of one with three non-zero octets or more is marked as well, since a key laid out
+    /// at 4-byte alignment shares words with a tag or its strength, and a length or a flag
+    /// has fewer.
     fn held_bytes(image: &[u8], held: &[Vec<u8>]) -> Vec<bool> {
         let mut marked = vec![false; image.len()];
         let words: HashSet<&[u8]> = held
@@ -370,6 +373,16 @@ impl Scan {
                 if image[at..].starts_with(value) {
                     marked[at..at + value.len()].fill(true);
                 }
+            }
+        }
+        let pieces: HashSet<&[u8]> = held
+            .iter()
+            .flat_map(|value| value.chunks_exact(4))
+            .filter(|piece| piece.iter().filter(|b| **b != 0).count() >= 3)
+            .collect();
+        for at in 0..image.len().saturating_sub(3) {
+            if pieces.contains(&image[at..at + 4]) {
+                marked[at..at + 4].fill(true);
             }
         }
         marked

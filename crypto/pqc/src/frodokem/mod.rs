@@ -163,6 +163,15 @@
 //! | [`KeyPairGenerator::generate`](bouncycastle_core::traits::KeyPairGenerator::generate), by value | 173,688 | 235,544 |
 //! | [`keygen_from_seed_and_encoded`](FrodoKEMTrait::keygen_from_seed_and_encoded), by value | 172,536 | 234,376 |
 //!
+//! # Panics
+//!
+//! The `-AES` parameter sets generate A with AES-128, and 𝐺𝑒𝑛 has no error to return: key
+//! generation, encapsulation, decapsulation and the expanding of a key panic on those sets in a
+//! process that cannot use AES. That is one whose `BC_AES_ENGINE` environment variable names no
+//! AES engine the build can run (`bouncycastle_symmetric::aes::engine_refusal` has the reason,
+//! and the panic prints it) and, with the `fips` feature, one whose AES self-test has not
+//! passed. The `-SHAKE` sets use no AES.
+//!
 //! # The `fips` feature
 //!
 //! FrodoKEM is not an approved algorithm, and with the crate's off-by-default `fips` cargo

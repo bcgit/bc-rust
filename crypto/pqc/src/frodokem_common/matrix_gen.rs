@@ -112,9 +112,28 @@ impl<const N: usize> AES128MatrixGenerator<N> {
 impl<const N: usize> MatrixGenerator for AES128MatrixGenerator<N> {
     const N: usize = N;
 
+    /// # Panics
+    /// If the process cannot use AES: see the module docs of `frodokem`, "Panics".
     #[allow(non_snake_case)]
     fn new(seed_A: &[u8; SEED_A_LEN]) -> Self {
-        Self { aes: AES128Internal::new_from_raw_key(seed_A) }
+        match AES128Internal::new_from_raw_key(seed_A) {
+            Ok(aes) => Self { aes },
+            // AES is refused: with the `fips` feature its self-test has not passed, and in any
+            // build the process's `BC_AES_ENGINE` may name no engine it can run. 𝐺𝑒𝑛 has no
+            // error to return, and expanding a key returns no `Result`.
+            #[allow(clippy::panic)]
+            Err(e) => {
+                // A validated build's, before its start-up call.
+                #[cfg(feature = "fips")]
+                if let Some(help) = bouncycastle_digest::integrity::start_up_help() {
+                    panic!("AES cannot be used: {help}");
+                }
+                if let Some(refusal) = bouncycastle_symmetric::aes::engine_refusal() {
+                    panic!("{refusal}");
+                }
+                panic!("AES cannot be used: {e}");
+            }
+        }
     }
 
     fn row_out(&self, i: usize, row: &mut [u16]) {

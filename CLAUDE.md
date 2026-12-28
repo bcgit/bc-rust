@@ -196,6 +196,12 @@ crypto/<name>/
   benches/*.rs        # criterion benches (declared as [[bench]] with harness=false)
 ```
 
+`bouncycastle-utils`, `bouncycastle-fips-image` and `bouncycastle-symmetric` have `#![deny(unsafe_code)]` in place of the
+`forbid`, and `#[allow(unsafe_code)]` where they hold `unsafe`: `utils` on two modules, its others forbidding it;
+`fips-image` on items of `program.rs`; `symmetric` in its private `asm` module, the hardware AES kernels, in each back
+end's `intrinsics` and `cpu` modules and the `ffi` modules under `cpu/os`, with every module outside `asm` and `asm`'s
+other leaf modules forbidding it and the files that declare them under the deny alone (`crypto/symmetric/UNSAFE.md`).
+
 A family crate holds its primitives as modules, each with the layout it had as a crate:
 `bouncycastle-hybrid` (`crypto/hybrid`: `hpke`, and `mldsa_composite`, RFC 10073's composites,
 which reach into `bouncycastle-pqc`, `bouncycastle-ec` and `bouncycastle-modexp` for their
@@ -245,13 +251,15 @@ Every library crate is `#![no_std]` (the two test frameworks, the `pkix/derive` 
 one that has features with `default-features = false`, so a `--no-default-features` build of a library crate, or of the
 umbrella, has no `std` and no allocator. Each of `core`, `digest`, `symmetric`, `ec`, `pqc`, `modexp`, `hybrid`, `rng`
 and the umbrella has `default = ["std"]`, `std` implying `alloc`, and both forwarding to the crates below, except that
-`rng`'s forward to nothing (see the third point). `alloc` gates everything that needs a heap (the `Vec`-, `String`- and
+`rng`'s forward to nothing (see the third point). `symmetric`, `pkix`, `tls`, `bouncycastle-fips` and the umbrella also have `asm` in their defaults, the
+hardware AES engine, forwarded like `std` (`cli` and `cli-fips` turn it on); a crate that sizes anything by the engine
+reads `bouncycastle_symmetric::aes::HARDWARE_ENGINE`, not a feature of its own. `alloc` gates everything that needs a heap (the `Vec`-, `String`- and
 `SecretVec`-returning one-shots and the `_boxed` finals in `core`, scrypt's `derive_key_out` and the `Vec` one-shots in `digest` and
 `symmetric`, TSS1's `split` / `recombine` in `symmetric`, SM2's `encrypt` / `decrypt` in `ec`,
 HPKE's `seal` / `open` in `hybrid`,
 `SP800_90A_DRBG::generate` in `rng`). Nothing is gated on `std` alone except `bouncycastle-rng`'s
 constructors that seed from the operating system (`new_from_os`, `Default`) and its optional `getrandom`
-dependency, so without `std` a DRBG is seeded by the caller (`hazmat::NewUninitialized`, then `instantiate`) and there
+dependency, and `bouncycastle-symmetric`'s reading of the `BC_AES_ENGINE` environment variable, so without `std` a DRBG is seeded by the caller (`hazmat::NewUninitialized`, then `instantiate`) and there
 is no fallback seed. The umbrella, `cli`, `mem_usage_benches` and the two test frameworks turn `std` on. What follows
 from that:
 
@@ -471,7 +479,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
   'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg`, `ecdsa`,
   `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
-  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests`, and with both `--cfg
+  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `aes` also the unit test
+  that every check of the AES self-test fails on the corrupted answers at every tier), and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its
   `#[ignore]`d `validated_build_tests` build, install and run, after writing the module HMAC of the checkout,
@@ -479,7 +488,13 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `crypto/digest/expected_module_hmac.hex`: until a version is frozen, the checked-in file holds 128 zeros, a
   placeholder, and a change to a module crate does not touch it. To run the validated build locally, write the
   value of the checkout over it the same way and do not commit it. The same step first checks that the build fails with a wrong value in that file, and with the
-  `cfg` given where the build script does not see it (`cargo rustc -- --cfg`). bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
+  `cfg` given where the build script does not see it (`cargo rustc -- --cfg`). Before that step, `bouncycastle-symmetric`'s tests under the AES engine cap
+  (`BC_AES_ENGINE=portable` without and with `fips`, `x86-aesni` with it: a CPU with the
+  instructions otherwise never runs the portable AES under `fips`, where the comparisons with
+  `Bitsliced` are not built), and `aes_fips_self_test_kernels_tests` and `aes_fips_ghash_gate_tests` with `--cfg
+  bouncycastle_asm_trace`, which counts the x86-64 kernel calls of `bouncycastle-symmetric`'s `asm` module by tier, on the
+  process's own tier and under each cap below it, and a check that `bouncycastle-symmetric` does not
+  build with that `cfg` and `bouncycastle_fips_validated`. bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
   since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
   --all-features` on the `rust-version` of the root `Cargo.toml`, and again with `--cfg bouncycastle_fips_integrity`,
   then `cargo test -p bouncycastle-fips`, whose `two_consumers_tests` builds, installs and runs two programs with
@@ -603,9 +618,10 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `crypto/symmetric/src/chacha20/mod.rs`, `framework/key.rs` (every block cipher key and
   Triple-DES's: one size, the deepest cipher's and mode's) and `modes/xts.rs`; the Ascon-AEAD128
   key is made with no wipe, and its rows say whether it still leaves nothing
-  (`STACK_DETAIL=1` prints how far below the call each finding lies). The script builds and runs
+  (`STACK_DETAIL=1` prints how far below the call each finding lies). The script builds
   the harness twice, without and with its `fips` feature, the second with every self-test run
-  before the first row, so each wipe is checked in both builds.
+  before the first row, and runs each build on the CPU's AES engine and under
+  `BC_AES_ENGINE=portable`, so each wipe is checked in both builds and over both engines.
 - `mlkem-stack.yml`: `dev_scripts/check_mlkem_stack.sh`, the same shape and matrix over
   `dev_scripts/mlkem_stack_harness`, which runs, for the three parameter sets of `pqc::mlkem` and of
   `pqc::mlkem_lowmemory`, key generation, the decoding, encoding, copying, comparing and expanding

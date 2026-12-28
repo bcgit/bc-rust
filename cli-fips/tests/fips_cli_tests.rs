@@ -782,6 +782,13 @@ fn fips_info_records_an_approved_mode_program() {
     let features = printed.lines().find(|l| l.starts_with("toolchain.features")).unwrap();
     let features: Vec<&str> = features.split_whitespace().skip(1).collect();
     assert!(features.contains(&"approved-only"), "{features:?}");
+    // The module's `asm` feature, on by default here, and the hardware tiers it builds.
+    assert_eq!(features.contains(&"asm"), cfg!(feature = "asm"), "{features:?}");
+    let built = printed.lines().find(|l| l.starts_with("aes.engine-built ")).unwrap();
+    let tiers = bouncycastle_fips::aes_engine::HARDWARE_TIERS;
+    assert!(cfg!(feature = "asm") || tiers.is_empty());
+    let expected: String = tiers.iter().flat_map(|tier| [" ", tier]).collect();
+    assert_eq!(built, format!("aes.engine-built portable{expected}"));
     // Built without any of the FIPS cfgs, and the record says so.
     assert!(printed.contains("\ntoolchain.cfg.bouncycastle_fips_corrupt_kat off\n"), "{printed}");
     assert!(printed.contains("\ntoolchain.cfg.bouncycastle_fips_integrity off\n"), "{printed}");

@@ -306,6 +306,7 @@ fn symmetric_cipher_error() {
         ),
         wrapping(SymmetricCipherError::RNGError(rng()), rng()),
         carrying(SymmetricCipherError::StateError("p-state"), "p-state"),
+        carrying(SymmetricCipherError::EngineUnavailable, "configured for one it cannot run"),
     ];
     #[cfg(feature = "fips")]
     {
@@ -313,6 +314,7 @@ fn symmetric_cipher_error() {
         messages.extend([
             carrying(SymmetricCipherError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
             carrying(SymmetricCipherError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+            leaf(SymmetricCipherError::EngineNotSelfTested),
         ]);
     }
     distinct(&messages);

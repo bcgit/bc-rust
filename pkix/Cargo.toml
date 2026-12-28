@@ -9,10 +9,14 @@ description = "no_std, no-alloc ASN.1 BER/DER, X.509 certificates and CMS signed
 workspace = true
 
 [features]
-default = ["std", "aes", "ecdh", "ecdsa", "eddsa", "mac", "mldsa", "mldsa_composite", "mlkem", "pbe", "rsa", "slhdsa"]
+default = ["std", "aes", "asm", "ecdh", "ecdsa", "eddsa", "mac", "mldsa", "mldsa_composite", "mlkem", "pbe", "rsa", "slhdsa"]
 # The content encryptors and key wrappers over AES: CBC, CFB and CFB8 for CMS enveloped-data
 # and the AES key wrap for its recipients.
 aes = ["dep:bouncycastle-symmetric"]
+# `asm`, on by default, is `bouncycastle-symmetric`'s, where `aes` has turned that crate on: its
+# AES on the CPU's instructions where the target and the CPU have them. Off, the portable code
+# only.
+asm = ["bouncycastle-symmetric?/asm"]
 alloc = ["bouncycastle-core/alloc"]
 # The hashes: the signed-data stream reader and writer digest the content themselves, and the
 # evidence records of `ers` are hash trees. Every signature and KEM feature turns it on.

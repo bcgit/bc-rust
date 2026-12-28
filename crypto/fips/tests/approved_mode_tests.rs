@@ -65,8 +65,8 @@ fn full_and_approved_builds_embed_the_same_module_info_but_the_feature_line() {
     assert_eq!(
         differing,
         [(
-            "toolchain.features alloc default std",
-            "toolchain.features alloc approved-only default std"
+            "toolchain.features alloc asm default std",
+            "toolchain.features alloc approved-only asm default std"
         )]
     );
 }

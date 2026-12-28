@@ -843,8 +843,9 @@ impl TestFrameworkAEADCipher {
         // data back then releases nothing on some calls after earlier calls released data, which is
         // where a running total and a per-call count differ. Each call must report its own
         // `do_*_out_len`, and the per-call counts must add up to exactly the whole stream's
-        // length, which a running total would overshoot. The sentinel past the count must be
-        // zeroed by every call.
+        // length, which a running total would overshoot. The sentinel past a step's count is the
+        // caller's, which the step either leaves or clears and never writes data to; a final
+        // step clears it.
         const SENTINEL: u8 = 0xA5;
         const EXTRA: usize = 7;
         let assert_tail_zeroed = |buf: &[u8], n: usize, what: &str| {
@@ -858,6 +859,13 @@ impl TestFrameworkAEADCipher {
                 "{what}: the bytes past the {n} written must be zeroed"
             );
         };
+        let assert_tail_left_or_zeroed = |buf: &[u8], n: usize, what: &str| {
+            let tail = &buf[n..];
+            assert!(
+                tail.iter().all(|&b| b == SENTINEL) || tail.iter().all(|&b| b == 0),
+                "{what}: the bytes past the {n} written must be as they were, or zeroed"
+            );
+        };
         let cuts = |total: usize| [0, 1.min(total), (FINAL_LEN + 2).min(total), total];
         let c = cuts(len);
         let (nonce, mut enc) = key.create_encryptor(rng).unwrap();
@@ -868,7 +876,7 @@ impl TestFrameworkAEADCipher {
             let mut buf = vec![SENTINEL; expect + EXTRA];
             let n = enc.do_encrypt_out(piece, &mut buf).unwrap();
             assert_eq!(n, expect, "do_encrypt_out must report the bytes this call wrote");
-            assert_tail_zeroed(&buf, n, "do_encrypt_out");
+            assert_tail_left_or_zeroed(&buf, n, "do_encrypt_out");
             streamed.extend_from_slice(&buf[..n]);
         }
         let mut last = [SENTINEL; FINAL_LEN];
@@ -889,7 +897,7 @@ impl TestFrameworkAEADCipher {
             let mut buf = vec![SENTINEL; expect + EXTRA];
             let n = dec.do_decrypt_out(piece, &mut buf).unwrap();
             assert_eq!(n, expect, "do_decrypt_out must report the bytes this call wrote");
-            assert_tail_zeroed(&buf, n, "do_decrypt_out");
+            assert_tail_left_or_zeroed(&buf, n, "do_decrypt_out");
             rec.extend_from_slice(&buf[..n]);
         }
         let mut last = [SENTINEL; FINAL_LEN];

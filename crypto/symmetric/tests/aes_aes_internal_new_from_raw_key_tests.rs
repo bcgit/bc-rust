@@ -33,7 +33,7 @@ fn through_key_material(bytes: &[u8; 16]) -> AES128Internal {
 
 #[test]
 fn new_from_raw_key_encrypts_the_fips197_appendix_b_example() {
-    let aes = AES128Internal::new_from_raw_key(&KEY);
+    let aes = AES128Internal::new_from_raw_key(&KEY).unwrap();
     let mut block = INPUT;
     aes.encrypt_block(&mut block);
     assert_eq!(block, OUTPUT);
@@ -44,7 +44,7 @@ fn new_from_raw_key_encrypts_the_fips197_appendix_b_example() {
 #[test]
 fn new_from_raw_key_builds_the_schedule_new_builds() {
     for bytes in [KEY, [0u8; 16], [0xffu8; 16], core::array::from_fn(|i| i as u8)] {
-        let from_raw = AES128Internal::new_from_raw_key(&bytes);
+        let from_raw = AES128Internal::new_from_raw_key(&bytes).unwrap();
         let checked = through_key_material(&bytes);
         assert!(from_raw == checked, "{bytes:02x?}: schedules differ");
 
@@ -67,6 +67,8 @@ fn new_from_raw_key_accepts_what_new_refuses() {
     assert!(<AES128Internal as KeyExpansion<16>>::new(&zero).is_err());
     // The raw-byte constructor takes both, and they key the same permutation as the checked
     // route would have.
-    assert!(AES128Internal::new_from_raw_key(&KEY) == through_key_material(&KEY));
-    assert!(AES128Internal::new_from_raw_key(&[0u8; 16]) == through_key_material(&[0u8; 16]));
+    assert!(AES128Internal::new_from_raw_key(&KEY).unwrap() == through_key_material(&KEY));
+    assert!(
+        AES128Internal::new_from_raw_key(&[0u8; 16]).unwrap() == through_key_material(&[0u8; 16])
+    );
 }

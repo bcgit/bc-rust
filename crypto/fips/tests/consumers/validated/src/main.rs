@@ -171,6 +171,8 @@ const RETURNING: &[Service] = &[
         }
     }),
     ("AES", || cipher(AES128Key::<GCM>::from_key_material(&material(KeyType::SymmetricCipherKey)))),
+    // A key schedule on its own, from raw bytes.
+    ("AES", || cipher(AES128Internal::new_from_raw_key(&[0x42; 16]))),
     ("Triple-DES", || {
         cipher(TDES3Key::<CBC<PKCS7>>::from_key_material(&material(KeyType::SymmetricCipherKey)))
     }),
@@ -238,7 +240,6 @@ const PANICKING: &[Service] = &[
     ("SHA-3", || Ok(drop(SHA3_256::hash(b"abc")))),
     ("Ascon-Hash256", || Ok(drop(AsconHash256::hash(b"abc")))),
     ("Hash_DRBG", || Ok(drop(HashDRBG_SHA512::new_from_os()))),
-    ("AES", || Ok(drop(AES128Internal::new_from_raw_key(&[0x42; 16])))),
     // The DHKEM group's `pk`, which returns no `Result`.
     ("ECC CDH", || {
         let key = <ECCDH<P256> as DHKEMParams<65, 32, 32>>::private_key_from_bytes(&[0x11; 32])

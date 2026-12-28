@@ -389,15 +389,20 @@ fn check_data_unit_len(len: usize) -> Result<(), SymmetricCipherError> {
 
 /// How much stack making a key wipes below itself, in 64-bit words: the construction copies
 /// each half out as a key for the permutation, expands it and moves the two schedules into
-/// the key. The least that leaves nothing, by `dev_scripts/check_symmetric_stack.sh` with the
-/// wipe's margin taken out, was 268 words in the x86-64 release build on rustc 1.97-nightly, for
-/// an XTS-AES-256 key (261 on 1.88 and 243 on 1.100), and 270 on that nightly with the `fips`
-/// feature (269 leave two bytes). On arm64 Linux it was 247 on rustc 1.88 and 224 on 1.100,
-/// without `fips`. A least is of one binary, and moves with what else the harness holds; this
-/// is a quarter more than 270.
+/// the key. The deepest is an XTS-AES-256 key on the bit-sliced AES of a build that has the
+/// hardware engine as well (under the `portable` engine cap, or on a CPU without the
+/// instructions), which reaches the expansion through the detected engine's constructor. The
+/// least that leaves nothing there, by `dev_scripts/check_symmetric_stack.sh` under
+/// `BC_AES_ENGINE=portable` with the wipe's margin taken out, was 311 words in the x86-64
+/// release build on rustc 1.88 (310 leave two bytes), and with the `fips` feature 233 on 1.100
+/// and no more than 258 on 1.97-nightly. On arm64 Linux under rustc 1.88 it is 390 to 392:
+/// that figure was not measured but derived from the depths the harness printed for the bytes
+/// a wipe of 338 words left (the furthest 3199 bytes below the call, that wipe's frame ending
+/// at 3040). A least is of one binary, and moves with what else the harness holds; this is a
+/// quarter more than 392.
 ///
-/// The wipe's frame is of this size on every target: making a key takes 3.0 kB of stack.
-const KEY_WIPED_STACK_WORDS: usize = 338;
+/// The wipe's frame is of this size on every target: making a key takes 4.2 kB of stack.
+const KEY_WIPED_STACK_WORDS: usize = 490;
 
 // One impl per key length, because the XTS key's length, twice the permutation's, cannot be
 // written as an expression over the permutation's on stable Rust.

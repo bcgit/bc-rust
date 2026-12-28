@@ -42,6 +42,9 @@
 //!
 //! A [`client::ClientConnection`] is 19.0 kB, most of it the room for four key shares,
 //! each as large as ML-KEM-1024's private half, and a [`server::ServerConnection`] 2.6 kB.
+//! Where `bouncycastle-symmetric` is built with its hardware AES engine (its `asm` feature,
+//! which this crate's `asm`, on by default, turns on) they are 19.3 kB and 2.8 kB on AArch64
+//! and 19.6 kB and 3.1 kB on x86-64, the AES-GCM keys carrying their GHASH powers and CPU proof.
 //! The figures below are peak stack in a release build on x86-64 Linux (rustc
 //! 1.97.0-nightly), by `bench_tls_mem_usage` in `mem_usage_benches`, which has the
 //! method. Making a client connection generates the key shares in it and writes the

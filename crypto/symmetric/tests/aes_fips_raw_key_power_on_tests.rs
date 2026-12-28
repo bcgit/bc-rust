@@ -9,7 +9,7 @@ use bouncycastle_symmetric::aes::self_test_status;
 #[test]
 fn a_raw_key_on_first_use_runs_the_self_test() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
-    let _aes = AES128Internal::new_from_raw_key(&[0u8; 16]);
+    let _aes = AES128Internal::new_from_raw_key(&[0u8; 16]).expect("the self-test passes");
     assert_eq!(self_test_status(), SelfTestStatus::Passed);
     assert_eq!(error_state(), None);
 }

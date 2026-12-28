@@ -9,7 +9,7 @@ module-integrity issue deferred ("a rule for them, name, version and the registr
 
 The boundary's normal-dependency closure reaches outside the project through `bouncycastle-rng`,
 which depends on `getrandom`. In the lock of a program that uses the module, the closure of the
-eight boundary crates (`bouncycastle-fips` and the seven of its closure) over the lock's dependency
+nine boundary crates (`bouncycastle-fips` and the eight of its closure) over the lock's dependency
 lists holds four external crates:
 
 | Crate | Version | Why it is there |

@@ -19,8 +19,10 @@ use crate::traits::{
 };
 use bouncycastle_utils::secret::Secret;
 
-/// Bytes copied out per step. Four 16-byte blocks keeps a block-cipher mode on its wide path.
-const CHUNK: usize = 64;
+/// Bytes copied out per step: sixteen 16-byte blocks, so a block-cipher mode reaches its widest
+/// path (eight blocks, or sixteen on x86-64's wider AES kernels) once or twice per step and the
+/// per-call cost is spread over 256 bytes, for 256 bytes of stack.
+const CHUNK: usize = 256;
 
 /// Encrypts `plaintext` through `enc` after absorbing `aad` into `ciphertext`, tag inline, and
 /// returns the number of bytes written. `ciphertext` is zeroized first and must hold

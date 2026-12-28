@@ -96,6 +96,33 @@
 //! schedule with each round key transformed. One [`AES128Internal`](hazmat::AES128Internal) value therefore encrypts and decrypts
 //! from one stored schedule.
 //!
+//! ## Engines
+//!
+//! The round functions sit behind a sealed [`Engine`](hazmat::engine::Engine) trait, and
+//! [`AESInternal`](hazmat::AESInternal) takes the engine as a type parameter with a default, so
+//! the type, its trait impls and every mode built on it are written once.
+//! [`Bitsliced`](hazmat::engine::Bitsliced) is the engine described above. On little-endian
+//! AArch64 the `Hardware` engine runs CIPHER() on the `AESE`/`AESMC` instructions and the
+//! equivalent inverse cipher of FIPS 197 Sec 5.3.5 on `AESD`/`AESIMC`, and on x86-64 on AES-NI's
+//! `AESENC` and `AESDEC`, through the kernels in the crate's private `asm` module, which only
+//! a key from a gated constructor reaches (GCM over another cipher reaches its GHASH kernels,
+//! under the same cap and, with `fips`, once the AES self-test has passed). Which one
+//! [`DefaultEngine`](hazmat::engine::DefaultEngine) is depends on the build and on the `asm`
+//! feature, which is on by default: [`hazmat::engine`] has the rule. In short, a build that
+//! declares the instructions requires them, another build for a target with them asks the CPU
+//! once per key, and everything else, and every build without `asm`, uses `Bitsliced`. Naming
+//! the engine, as `AESInternal<AES128Params, Bitsliced<AES128Params>>`, pins one.
+//!
+//! The x86-64 `Hardware` engine has three tiers of kernels and runs the widest the CPU has:
+//! AES-NI; VAES with AVX2 for eight and sixteen blocks; AVX-512 with VPCLMULQDQ for GCM's bulk
+//! loops (the wide two only when built with Rust 1.89 or later). [`set_engine_cap`] lowers what
+//! the default engine may use, for the whole process and once, down to [`EngineCap::Portable`],
+//! which is `Bitsliced` on every CPU; with the `std` feature the environment variable
+//! `BC_AES_ENGINE` does the same for a process that makes no call (a value that names no
+//! engine of the build leaves the process without AES: [`engine_refusal`]). [`engine_name`]
+//! says what the process runs. The cap cannot go below what a build declares, and it does not
+//! reach an engine named in a type.
+//!
 //! # Memory Usage
 //!
 //! There are no lookup tables and no heap allocation. The only persistent state is the key
@@ -109,7 +136,12 @@
 //! | Key schedule, held between calls | 176 B | 208 B | 240 B |
 //! | Lookup tables | 0 B | 0 B | 0 B |
 //!
-//! Per-call stack usage is set by the plane width: 16, 32 or 64 bytes of bit-sliced state for
+//! The `Hardware` engine holds FIPS 197's `w` for CIPHER() as sixteen-byte round keys, so the
+//! same 176, 208 or 240 B between calls (180, 212 or 244 B on x86-64, with the tier in use); a
+//! decryption makes `dw` for EQINVCIPHER() from it on its own stack, for the call. `Detected` is
+//! the size of `Hardware` plus a 4-byte tag, whichever engine it chose.
+//!
+//! Per-call stack usage of the bit-sliced engine is set by the plane width: 16, 32 or 64 bytes of bit-sliced state for
 //! one, two or four blocks, the same again for the round key widened from its stored one-block
 //! form, plus the S-box circuit's spills. Only key expansion depends on the key length. Measured
 //! as the deepest frame chain below each entry point in the release build on x86-64 (return
@@ -143,7 +175,9 @@
 //!
 //! By construction there is no secret-dependent memory access and no secret-dependent branch,
 //! in the cipher (sbox) *or* in the key load (key schedule expansion)
-//! The only branches are the round loops, which count over the public `Nr`.
+//! The only branches are the round loops, which count over the public `Nr`. The `Hardware`
+//! engine's instructions work on registers, so the same holds there; whether their latency is
+//! data-independent is a property of the CPU, as the `asm` module's docs say.
 //!
 //! This guarantee is "by construction" at the source code level only since no guarantees can be made
 //! against the compiler optimizing the provided code into non-constant time assembly. For uses that
@@ -153,7 +187,7 @@
 //! Caveats worth stating plainly:
 //!
 //! * The Rust compiler makes no guarantee it will preserve this. The code is written so that the
-//!   natural code generation is straight-line, and `#![forbid(unsafe_code)]` rules out the usual
+//!   natural code generation is straight-line, and this module forbids `unsafe` code, which rules out the usual
 //!   ways of forcing the issue, but the property is not contractual. The one place LLVM is known
 //!   to rewrite the arithmetic, the widening of a round-key word into the 2- and 4-block lanes,
 //!   folds into an integer multiply of a secret; on x86-64 and aarch64 that multiply is
@@ -172,15 +206,19 @@
 //! With the crate's off-by-default `fips` cargo feature, AES carries its FIPS 140-3 power-on
 //! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
 //! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
-//! two NIST vectors it embeds (CAVP `gcmEncryptExtIV128.rsp` Count 0, and SP 800-38A Appendix
-//! F.2.2).
+//! vectors it embeds.
 //!
+//! * The self-test runs every implementation the process's engine has: on x86-64's instructions
+//!   its known answers once on each tier from AES-NI up to the one in use, elsewhere once.
+//! * A key is made only on the engine the process runs, which is the one that was tested: a key
+//!   on an engine named in its type, such as `AESInternal<AES128Params, Bitsliced<AES128Params>>`
+//!   on a CPU with the instructions, is refused with `SymmetricCipherError::EngineNotSelfTested`.
+//!   Under [`EngineCap::Portable`] that engine is `Bitsliced`, and such a key is made.
 //! * No AES key of any kind -- every mode, every key length, XTS, GCM-SIV and the raw permutation
 //!   under [`hazmat`] -- can be created until the self-test has passed. If it has not run, the
 //!   first key constructor called runs it (others called meanwhile wait for that run) and makes
 //!   the key only if it passes; otherwise the constructors return
-//!   `SymmetricCipherError::SelfTestNotPassed` with the status
-//!   (`hazmat::AES128Internal::new_from_raw_key`, which returns no error, panics).
+//!   `SymmetricCipherError::SelfTestNotPassed` with the status.
 //! * A failure of any self-test, AES's or another algorithm's, puts the module in the error state
 //!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: no key can be created,
 //!   and a key or worker that already exists panics on its next block operation, or before it
@@ -219,6 +257,7 @@ mod cfb;
 mod cfb8;
 mod cmac;
 mod ctr;
+pub(crate) mod engine_cap;
 mod gcm;
 mod gcm_siv;
 mod gmac;
@@ -269,6 +308,11 @@ pub trait AESParams: AESParamsInternalTrait {
     /// `[u32; 4 * (NR + 1)]` -- the bit-sliced schedule; its layout is
     /// described in `schedule.rs`. `NoPadding` lets keys compare their schedules in constant time.
     type Schedule: ZeroizablePrimitive + NoPadding + AsRef<[u32]> + AsMut<[u32]>;
+    /// `[u8; KEY_LEN]` -- the key as the engines expand it, its length carried by the type.
+    type Key: AsRef<[u8]>;
+    /// `[[u8; 16]; NR + 1]` -- the round keys as sixteen-byte blocks, the form the hardware
+    /// engines in [`hazmat::engine`] hold them in; see [`RoundKeys`](hazmat::engine::RoundKeys).
+    type RoundKeys: hazmat::engine::RoundKeys<Key = Self::Key>;
 }
 
 /// AES-128 parameters: 16-byte key, `Nk` = 4, `Nr` = 10 (FIPS 197 Table 3).
@@ -291,6 +335,8 @@ impl AESParams for AES128Params {
     const NR: usize = 10;
     const ALG_NAME: &'static str = "AES-128";
     type Schedule = [u32; 44]; // 4 * (10 + 1)
+    type Key = [u8; 16];
+    type RoundKeys = [[u8; 16]; 11]; // 10 + 1
 }
 
 impl AESParams for AES192Params {
@@ -299,6 +345,8 @@ impl AESParams for AES192Params {
     const NR: usize = 12;
     const ALG_NAME: &'static str = "AES-192";
     type Schedule = [u32; 52]; // 4 * (12 + 1)
+    type Key = [u8; 24];
+    type RoundKeys = [[u8; 16]; 13]; // 12 + 1
 }
 
 impl AESParams for AES256Params {
@@ -307,6 +355,8 @@ impl AESParams for AES256Params {
     const NR: usize = 14;
     const ALG_NAME: &'static str = "AES-256";
     type Schedule = [u32; 60]; // 4 * (14 + 1)
+    type Key = [u8; 32];
+    type RoundKeys = [[u8; 16]; 15]; // 14 + 1
 }
 
 pub use cbc::{AES_CBC_128, AES_CBC_192, AES_CBC_256};
@@ -320,6 +370,10 @@ pub use cfb::{AES_CFB_128, AES_CFB_192, AES_CFB_256};
 pub use cfb8::{AES_CFB8_128, AES_CFB8_192, AES_CFB8_256};
 pub use cmac::{AES_CMAC_128, AES_CMAC_192, AES_CMAC_256};
 pub use ctr::{AES_CTR_128, AES_CTR_192, AES_CTR_256};
+pub use engine_cap::{
+    EngineCap, EngineCapError, HARDWARE_ENGINE, HARDWARE_TIERS, engine_name, engine_refusal,
+    set_engine_cap,
+};
 pub use gcm::{AES_GCM_128, AES_GCM_192, AES_GCM_256};
 pub use gcm_siv::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key};
 pub use gmac::{AES_GMAC_128, AES_GMAC_192, AES_GMAC_256};

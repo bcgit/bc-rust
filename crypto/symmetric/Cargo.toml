@@ -14,9 +14,10 @@ workspace = true
 [features]
 # `alloc` gates the one-shots that return a `Vec` (Ascon-CXOF128's) or a `SecretVec` (TSS1's
 # `split` and `recombine`) and turns on `bouncycastle-core`'s and `bouncycastle-digest`'s; without
-# it the crate and what it depends on link no allocator. `std` implies `alloc` and gates nothing
-# of its own: it is a forward.
-default = ["std"]
+# it the crate and what it depends on link no allocator. `std` implies `alloc` and gates one thing
+# of its own, the `BC_AES_ENGINE` environment variable that caps the AES engine
+# (`aes::set_engine_cap`); the rest of it is a forward.
+default = ["std", "asm"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
 # `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of AES (`aes::self_test`), three-key
@@ -33,6 +34,10 @@ alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
 # integrity test every self-test here runs first in a program built with
 # `--cfg bouncycastle_fips_integrity`.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
+# On by default: the AES engine and GCM's GHASH use the CPU's instructions where the target and
+# the CPU have them, through the crate's private `asm` module. Off, the portable code only: the
+# module is not compiled.
+asm = []
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -205,6 +210,22 @@ required-features = ["fips"]
 # `--cfg 'bouncycastle_fips_corrupt_kat="aes"'`; empty without.
 [[test]]
 name = "aes_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
+# Which kernels of the `asm` module the AES self-test runs at each tier, in a build with
+# `--cfg bouncycastle_asm_trace` on x86-64; empty without.
+[[test]]
+name = "aes_fips_self_test_kernels_tests"
+required-features = ["fips"]
+
+# GHASH over another cipher than AES, on the CPU's instructions, runs the AES self-test first.
+[[test]]
+name = "aes_fips_ghash_gate_tests"
+required-features = ["fips"]
+
+# A key on an engine named in its type, where the process runs another.
+[[test]]
+name = "aes_fips_named_engine_tests"
 required-features = ["fips"]
 
 [[test]]

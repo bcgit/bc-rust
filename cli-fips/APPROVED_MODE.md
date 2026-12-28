@@ -111,7 +111,17 @@ SHA-512 and HMAC CASTs), and nothing else runs if they fail, not `--help`, `--ve
 error; `fips-info` then still writes its lines that need no service of the module, every status
 `Failed` and no module HMAC, before the same exit status. Every other CAST runs at the first use of its algorithm, so a command runs the CASTs of
 the algorithms it uses and no other; one that fails stops the command there with exit status 3.
-`fips-self-test` runs them all. There is no failure hook. The binary needs
+`fips-self-test` runs them all. There is no failure hook. `fips-info` prints, as
+`aes.engine`, what the process runs AES on (`portable`, `x86-aesni`, `x86-vaes`, `x86-avx512`
+or `arm64-aes`), and as `aes.engine-built` what the binary has: `portable`, then the hardware
+tiers compiled in, which the `asm` cargo feature (on by default), the target and the compiler
+decide. The environment variable `BC_AES_ENGINE` set to `portable`, `full` or a name of the
+binary's own architecture caps the engine for an invocation, `portable` being the module
+without processor acceleration; a cap only lowers, so one above what the binary or the CPU has
+runs what they have. Under any other value, a name of another architecture included, no
+command makes an AES key: one that uses AES stops with an error naming the
+variable, `fips-self-test` fails the AES CAST and says why, and `fips-info` prints
+`aes.engine unavailable` and the reason as `aes.engine-refusal`. The binary needs
 `--cfg bouncycastle_fips_integrity`, set by whoever builds it, and its value written by
 `cargo bc-fips install` (bc-fips-tools-rust) or by `bouncycastle-fips`'s example
 `install_integrity_hmac`, to run the software integrity test; without it the binary is for

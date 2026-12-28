@@ -89,12 +89,13 @@ const MAX_LEN: u64 = 1 << 36;
 
 /// How much stack an encryption or decryption overwrites when it returns, in 64-bit words: what
 /// it leaves below its frame is the derived keys, the second key schedule, POLYVAL's state and
-/// the key stream. The least that leaves nothing in the x86-64 release build, by
-/// `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out, is 185 words on
-/// rustc 1.88, 145 on 1.100 and 174 on 1.97-nightly, each set by AES-256, one word less leaving
-/// three bytes; this is a quarter more than 185. arm64 has not been measured, and an
-/// unoptimised build's frames are not covered.
-const WIPED_STACK_WORDS: usize = 232;
+/// the key stream. Measured least, 301 words, plus a quarter. The least is the x86-64 release
+/// build's under `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out, for
+/// rustc 1.88 with the `fips` feature under the portable AES engine cap, where AES-256 at 300
+/// leaves three bytes; the script's other builds (that compiler without `fips` and on the
+/// CPU's AES instructions, rustc 1.100 and nightly on either engine) leave nothing at less.
+/// arm64 has not been measured, and an unoptimised build's frames are not covered.
+const WIPED_STACK_WORDS: usize = 377;
 
 /// The AES-GCM-SIV mode type: the `M` of a mode-bound key such as
 /// `bouncycastle_symmetric::aes::AES256Key<GCM_SIV>`, which then carries [`AEADInPlaceEncryptionKey`] and

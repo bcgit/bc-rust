@@ -45,6 +45,10 @@
 # wipes must cover as well. The `fips` run makes every self-test pass first, so that none runs
 # inside a measured operation.
 #
+# Each build is run twice: on the AES engine the CPU gives it, and under the engine cap
+# `BC_AES_ENGINE=portable`, the module's configuration without processor acceleration, in which
+# AES and GHASH are the portable code and their frames other ones.
+#
 # Controls: nothing run must leave nothing and the same stack twice, a copy of a key left in a
 # frame must be found by the search and by the comparison, and a u32 left over an address or a
 # byte left zero-extended by the comparison, so that a check that finds nothing is noticed; the
@@ -71,14 +75,21 @@ cd "$(dirname "$0")/symmetric_stack_harness"
 # finding; a build that does not compile stops the script.
 rm -rf target
 status=0
+# The harness as it was last built: uncapped, then under the portable cap.
+run_harness() {
+    echo "-- the CPU's AES engine --"
+    env -u BC_AES_ENGINE target/release/symmetric_stack_harness || status=1
+    echo "-- BC_AES_ENGINE=portable --"
+    BC_AES_ENGINE=portable target/release/symmetric_stack_harness || status=1
+}
 echo "== without the fips feature =="
 cargo build --release --target-dir target
 # Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
 # list_stack_wipe_instances.py.
 python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
-target/release/symmetric_stack_harness || status=1
+run_harness
 echo "== with the fips feature =="
 cargo build --release --features fips --target-dir target
 python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
-target/release/symmetric_stack_harness || status=1
+run_harness
 exit "$status"
