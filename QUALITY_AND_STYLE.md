@@ -372,6 +372,13 @@ Any function that takes an output buffer via an `_out` function must zeroize the
 is left in the output buffer, even in the case of an error. The one exception is an infallible function whose output
 is a `[u8; N]` it overwrites in full: nothing stale can remain, so it does not clear first.
 
+A step that is called many times over one message (`do_encrypt_out`, `do_decrypt_out`, `do_update_out` and the like)
+clears the first `_out_len` bytes of the buffer, the most it can write, and no more: all of the buffer where it is
+shorter than that, which is the error. A caller may pass the rest of a large buffer to every call, and clearing all of
+it each time makes the message's cost quadratic in its length, with no error to say so (a 1 MiB message in 4096-byte
+steps ran 19 times slower). What lies past `_out_len` is the caller's, and this call says nothing about it. A one-shot
+and a final step clear the whole buffer, as above.
+
 A local that holds secret-derived data -- a key or scalar's limbs, a field element or point computed from one, a
 lookup's copy of a table entry -- is zeroized once, at the end of its lifetime, through its type's `zeroize` (built on
 `zeroize_in_place`, whose volatile write the compiler cannot elide), and on every return path, including the error
