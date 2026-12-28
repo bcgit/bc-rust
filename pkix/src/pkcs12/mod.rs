@@ -6,8 +6,8 @@
 //!
 //! | | Written | Read |
 //! | --- | --- | --- |
-//! | Encryption | PBES2: PBKDF2 under HMAC with SHA-2, AES-256 in CBC ([`PBES2Encryptor`]) | the same at any AES key length, and `pbeWithSHAAnd3-KeyTripleDES-CBC` |
-//! | MAC | PBMAC1 ([`PKCS12_PBMAC1`]), or HMAC with SHA-224, SHA-256, SHA-384 or SHA-512 keyed as RFC 7292 Appendix B has it ([`PKCS12_MAC`]) | the same, and the second with SHA-1 |
+//! | Encryption | PBES2 as [`PBES2Encryptor`] or [`PBES2ScryptEncryptor`] makes it: PBKDF2 under HMAC with SHA-2 or SHA3-512, or scrypt, and AES in CBC, or for a key in CCM or as the key wrap with padding | the same, and `pbeWithSHAAnd3-KeyTripleDES-CBC` |
+//! | MAC | PBMAC1 ([`PKCS12_PBMAC1`]), or HMAC with SHA-224, SHA-256, SHA-384, SHA-512 or SHA3-512 keyed as RFC 7292 Appendix B has it ([`PKCS12_MAC`]) | the same, and the second with SHA-1 |
 //!
 //! RC2, RC4 and two-key triple-DES are not served, nor the public-key modes
 //! (`authSafe` as signed-data, a `SafeContents` in enveloped-data). A file is read as BER,
@@ -147,6 +147,7 @@
 //!   [`PKCS12Password`] clears its own copies when dropped.
 //!
 //! [`PBES2Encryptor`]: crate::operator::pbe::PBES2Encryptor
+//! [`PBES2ScryptEncryptor`]: crate::operator::pbe::PBES2ScryptEncryptor
 
 mod create;
 mod error;

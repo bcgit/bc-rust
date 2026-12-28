@@ -1,34 +1,51 @@
-//! Encryption under a password: [`PBES2Encryptor`] and [`PBES2Decryptor`] are the
-//! [`PasswordEncryptor`] and [`PasswordDecryptor`] for PBES2 (RFC 8018 Section 6.2) with
-//! PBKDF2 under HMAC over SHA-2 and AES in CBC. A CMS password recipient (RFC 5652 Section
-//! 6.2.4) is given the content-encryption key by a [`PBKDF2_PWRI_KEKKeyWrapper`] or a
-//! [`PBKDF2_AESKeyWrapper`], and recovers it with a [`PBKDF2KeyUnwrapper`].
+//! Encryption under a password: [`PBES2Encryptor`], [`PBES2ScryptEncryptor`] and
+//! [`PBES2Decryptor`] are the [`PasswordEncryptor`]s and the [`PasswordDecryptor`] for PBES2
+//! (RFC 8018 Section 6.2). The key is PBKDF2's under HMAC over SHA-2 or SHA3-512, or
+//! scrypt's (RFC 7914); the cipher is AES in CBC, in CCM (RFC 5084) or as the key wrap with
+//! padding (RFC 5649). A CMS password recipient (RFC 5652 Section 6.2.4) is given the
+//! content-encryption key by a [`PBKDF2_PWRI_KEKKeyWrapper`] or a [`PBKDF2_AESKeyWrapper`],
+//! and recovers it with a [`PBKDF2KeyUnwrapper`].
 //!
 //! # 🚨 Security Considerations 🚨
 //!
 //! Encryption under a password is as strong as the password: anyone who holds the
-//! ciphertext can test guesses offline, at the cost the iteration count sets. Use a salt
-//! drawn afresh from an RNG and as high a count as the reader will bear.
+//! ciphertext can test guesses offline, at the cost the iteration count or scrypt's
+//! parameters set. Use a salt drawn afresh from an RNG and as much work as the reader will
+//! bear.
 //!
 //! CBC gives no integrity. A wrong password or an altered ciphertext is usually reported
 //! as a padding failure, but about one time in 256 it is not, and the output is then
 //! garbage that the caller must not take for the value; nor should a padding failure be
 //! reported to whoever supplied the ciphertext in a way they can measure. A structure that
-//! needs integrity carries its own (a PKCS #12 file's MAC).
+//! needs integrity carries its own (a PKCS #12 file's MAC), or is encrypted in CCM or under
+//! the key wrap with padding, which report a wrong password and an altered ciphertext alike
+//! as [`SymmetricCipherError::DecryptionFailed`]. Their integrity is the password's too:
+//! whoever can guess it can write a ciphertext that opens.
+//!
+//! CCM is written with a nonce of 12 octets and a tag of 8, which is what Bouncy Castle's
+//! BCFKS key store writes and so what its readers take; a forgery against 64 bits costs
+//! more than guessing a password does. It is read with that nonce length and a tag of 8,
+//! 12 (RFC 5084's default) or 16 octets: the other lengths RFC 5084 allows are refused
+//! rather than each compiled in for no known writer.
 //!
 //! The parameters a decryptor works from are the message's own, and so are an attacker's
-//! to choose: [`PBES2Decryptor`] refuses an iteration count above its limit, which bounds
-//! the work one message can ask for.
+//! to choose: [`PBES2Decryptor`] refuses an iteration count above its limit and scrypt
+//! parameters above its limits on work and memory, before anything is derived, which
+//! bounds what one message can ask for.
 
+use core::cell::Cell;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, BlockDecryptionKey, BlockEncryptionKey,
+    FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey,
+};
 use bouncycastle_core::traits::{BlockCipherEncryptor, RNG, RNGExt};
+use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
 use bouncycastle_digest::sha1::SHA1;
-use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::{Blocks, CBC};
 use bouncycastle_symmetric::tdes::TDES3Key;
@@ -42,13 +59,14 @@ use crate::operator::aes::{
     AESOutputEncryptor,
 };
 use crate::operator::mac::{
-    DEFAULT_MAX_ITERATIONS, ID_HMAC_WITH_SHA1, ID_PBKDF2, MACHash, MAX_MAC_LEN, PBKDF2_params,
-    PBKDF2AlgorithmIdentifier, PBKDF2Salt, SHA2, creation_iterations, identifier_in, pbkdf2_key,
-    with_null,
+    DEFAULT_MAX_ITERATIONS, ID_HMAC_WITH_SHA1, ID_PBKDF2, MACHash, MAX_MAC_LEN, MIN_ITERATIONS,
+    NamedHash, PBKDF2_params, PBKDF2AlgorithmIdentifier, PBKDF2Salt, creation_iterations,
+    identifier_in, pbkdf2_key, with_null,
 };
 use crate::operator::oid::{
-    DES_EDE3_CBC, ID_AES128_CBC, ID_AES128_WRAP, ID_AES192_CBC, ID_AES192_WRAP, ID_AES256_CBC,
-    ID_AES256_WRAP, ID_ALG_PWRI_KEK,
+    DES_EDE3_CBC, ID_AES128_CBC, ID_AES128_CCM, ID_AES128_WRAP, ID_AES128_WRAP_PAD, ID_AES192_CBC,
+    ID_AES192_CCM, ID_AES192_WRAP, ID_AES192_WRAP_PAD, ID_AES256_CBC, ID_AES256_CCM,
+    ID_AES256_WRAP, ID_AES256_WRAP_PAD, ID_ALG_PWRI_KEK,
 };
 use crate::operator::{
     InputDecryptor, InputDecryptorProvider, KeyUnwrapper, KeyWrapper, OutputEncryptor, Password,
@@ -65,18 +83,171 @@ pub const ID_PBES2: OID<'static> = oid!("1.2.840.113549.1.5.13");
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
 pub struct PBES2_params<'a> {
-    /// The key derivation function, `id-PBKDF2` with [`PBKDF2_params`].
-    pub key_derivation_func: PBKDF2AlgorithmIdentifier<'a>,
+    /// The key derivation function: `id-PBKDF2` with [`PBKDF2_params`], or [`ID_SCRYPT`] with
+    /// [`scrypt_params`].
+    pub key_derivation_func: AlgorithmIdentifier<'a>,
     /// "The underlying encryption scheme", with its parameters.
     pub encryption_scheme: AlgorithmIdentifier<'a>,
 }
 
+/// [`PBES2_params`] as an encryptor writes them with PBKDF2, whose parameters are in their
+/// own type.
+#[derive(Asn1)]
+struct PBES2WithPBKDF2<'a> {
+    key_derivation_func: PBKDF2AlgorithmIdentifier<'a>,
+    encryption_scheme: AlgorithmIdentifier<'a>,
+}
+
+/// [`PBES2_params`] as an encryptor writes them with scrypt.
+#[derive(Asn1)]
+struct PBES2WithScrypt<'a> {
+    key_derivation_func: ScryptAlgorithmIdentifier<'a>,
+    encryption_scheme: AlgorithmIdentifier<'a>,
+}
+
+/// An `AlgorithmIdentifier` whose parameters are [`scrypt_params`].
+#[derive(Asn1)]
+struct ScryptAlgorithmIdentifier<'a> {
+    algorithm: OID<'a>,
+    parameters: scrypt_params<'a>,
+}
+
+/// `id-scrypt ::= { 1 3 6 1 4 1 11591 4 11 }` (RFC 7914 Section 7), which "can be used where
+/// id-PBKDF2 is used, with scrypt-params corresponding to PBKDF2-params".
+pub const ID_SCRYPT: OID<'static> = oid!("1.3.6.1.4.1.11591.4.11");
+
+/// `scrypt-params ::= SEQUENCE { salt OCTET STRING, costParameter INTEGER (1..MAX), blockSize
+/// INTEGER (1..MAX), parallelizationParameter INTEGER (1..MAX), keyLength INTEGER (1..MAX)
+/// OPTIONAL }` (RFC 7914 Section 7).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub struct scrypt_params<'a> {
+    /// The salt.
+    pub salt: OctetString<'a>,
+    /// "The CPU/Memory cost parameter N".
+    #[asn1(constraint = "1..MAX")]
+    pub cost_parameter: u64,
+    /// "The block size parameter r".
+    #[asn1(constraint = "1..MAX")]
+    pub block_size: u32,
+    /// "The parallelization parameter", p.
+    #[asn1(constraint = "1..MAX")]
+    pub parallelization_parameter: u32,
+    /// "The length in octets of the derived key".
+    #[asn1(constraint = "1..MAX")]
+    pub key_length: Option<u32>,
+}
+
+/// `CCMParameters ::= SEQUENCE { aes-nonce OCTET STRING (SIZE(7..13)), aes-ICVlen
+/// AES-CCM-ICVlen DEFAULT 12 }`, with `AES-CCM-ICVlen ::= INTEGER (4 | 6 | 8 | 10 | 12 | 14 |
+/// 16)` (RFC 5084 Section 3.1).
+#[derive(Asn1)]
+struct CCMParameters<'a> {
+    aes_nonce: OctetString<'a>,
+    #[asn1(default = 12)]
+    aes_icv_len: u8,
+}
+
+/// The nonce length CCM is written with and read with, in octets.
+const CCM_NONCE_LEN: usize = 12;
+/// The tag length CCM is written with, in octets.
+const CCM_TAG_LEN: usize = 8;
+/// Room for [`CCMParameters`] with a nonce of [`CCM_NONCE_LEN`].
+const CCM_PARAMS_LEN: usize = 24;
+
+type CCMKey<const N: usize, const TAG_LEN: usize> =
+    <AESAlgorithm<N> as AESKeyLen<N>>::Ccm<CCM_NONCE_LEN, TAG_LEN>;
+type KWPKey<const N: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::WrapPad;
+
+/// The cipher of a PBES2 encryptor, keyed.
+enum Cipher<const KEY_LEN: usize> {
+    Cbc(AESOutputEncryptor<KEY_LEN>),
+    Ccm { key: KeyMaterial<KEY_LEN>, nonce: [u8; CCM_NONCE_LEN] },
+    Kwp(KeyMaterial<KEY_LEN>),
+}
+
+impl<const KEY_LEN: usize> Cipher<KEY_LEN>
+where
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
+{
+    fn cbc(dk: &KeyMaterial<MAX_MAC_LEN>, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        Ok(Cipher::Cbc(AESOutputEncryptor::from_key_bytes(
+            AESMode::CBC,
+            dk.ref_to_bytes(),
+            dk.security_strength(),
+            rng,
+        )?))
+    }
+
+    fn ccm(dk: &KeyMaterial<MAX_MAC_LEN>, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        let mut nonce = [0u8; CCM_NONCE_LEN];
+        rng.next_bytes_out(&mut nonce)
+            .map_err(|_| PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
+        Ok(Cipher::Ccm { key: typed(dk)?, nonce })
+    }
+
+    fn kwp(dk: &KeyMaterial<MAX_MAC_LEN>) -> Result<Self, PKIXError> {
+        Ok(Cipher::Kwp(typed(dk)?))
+    }
+
+    /// The `encryptionScheme`, its parameters in `params` where it is CCM.
+    fn identifier<'p>(
+        &'p self,
+        params: &'p mut [u8; CCM_PARAMS_LEN],
+    ) -> Result<AlgorithmIdentifier<'p>, PKIXError> {
+        match self {
+            Cipher::Cbc(cipher) => Ok(cipher.algorithm_identifier()),
+            Cipher::Ccm { nonce, .. } => {
+                let parameters = CCMParameters {
+                    aes_nonce: OctetString::new(nonce),
+                    aes_icv_len: CCM_TAG_LEN as u8,
+                };
+                identifier_in(
+                    <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::CCM,
+                    &parameters,
+                    params,
+                )
+            }
+            // RFC 5649 Section 5: "the AlgorithmIdentifier parameter field MUST be absent".
+            Cipher::Kwp(_) => Ok(AlgorithmIdentifier::new(
+                <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::WRAP_PAD,
+            )),
+        }
+    }
+
+    fn encrypted_len(&self, plaintext_len: usize) -> usize {
+        match self {
+            Cipher::Cbc(cipher) => cipher.encrypted_len(plaintext_len),
+            Cipher::Ccm { .. } => plaintext_len.saturating_add(CCM_TAG_LEN),
+            // RFC 5649 Section 4.1: the plaintext padded to a multiple of eight octets, after
+            // the eight of the alternative initial value.
+            Cipher::Kwp(_) => plaintext_len.div_ceil(8).saturating_mul(8).saturating_add(8),
+        }
+    }
+
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+        match self {
+            Cipher::Cbc(cipher) => cipher.encrypt_out(plaintext, out),
+            // The key is taken at the strength it has: one derived from a password has none.
+            Cipher::Ccm { key, nonce } => {
+                let key = CCMKey::<KEY_LEN, CCM_TAG_LEN>::from_key_material_allow_weak(&key)?;
+                Ok(key.encrypt_nonce_out(&nonce, &[], plaintext, out)?)
+            }
+            Cipher::Kwp(key) => {
+                let key = KWPKey::<KEY_LEN>::from_key_material_allow_weak(&key)?;
+                Ok(key.wrap_out(plaintext, out)?)
+            }
+        }
+    }
+}
+
 /// A [`PasswordEncryptor`] for PBES2 (RFC 8018 Section 6.2.1): the key is PBKDF2's under
-/// HMAC over `H`, and the cipher AES in CBC with a `KEY_LEN`-octet key and an IV drawn when
-/// the encryptor is made.
+/// HMAC over `H`, and the cipher AES with a `KEY_LEN`-octet key, in the mode of the
+/// constructor: CBC ([`new`](Self::new)), CCM ([`new_ccm`](Self::new_ccm)) or the key wrap
+/// with padding ([`new_kwp`](Self::new_kwp)).
 pub struct PBES2Encryptor<'s, H: MACHash, const KEY_LEN: usize> {
     algorithm: AlgorithmIdentifier<'s>,
-    cipher: AESOutputEncryptor<KEY_LEN>,
+    cipher: Cipher<KEY_LEN>,
     _hash: PhantomData<H>,
 }
 
@@ -84,15 +255,14 @@ impl<'s, H: MACHash, const KEY_LEN: usize> PBES2Encryptor<'s, H, KEY_LEN>
 where
     AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
-    /// An encryptor keyed from `password` with `salt` and `iterations` of PBKDF2, its IV
-    /// from `rng`. The parameters are encoded into `scratch`, which must hold them:
+    /// An encryptor in CBC, keyed from `password` with `salt` and `iterations` of PBKDF2,
+    /// its IV from `rng`. The parameters are encoded into `scratch`, which must hold them:
     /// [`params_scratch_len`](crate::operator::mac::params_scratch_len) of the salt's length serves.
     /// `scratch` is borrowed for as long as the encryptor lives, so once a builder has
     /// taken the encryptor the same buffer serves the next: one is enough for a loop.
     ///
     /// # Errors
-    /// [`PKIXError::InvalidForCreation`] for fewer than
-    /// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS), zero included,
+    /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], zero included,
     /// [`PKIXError::KDF`] if the derivation refuses, [`PKIXError::Cipher`] if `rng` fails,
     /// and [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn new(
@@ -102,28 +272,37 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        let count = creation_iterations(iterations)?;
-        let dk = pbkdf2_key::<H>(password, salt, count, KEY_LEN)?;
-        let cipher = AESOutputEncryptor::from_key_bytes(
-            AESMode::CBC,
-            dk.ref_to_bytes(),
-            dk.security_strength(),
-            rng,
-        )?;
-        let parameters = PBES2_params {
-            key_derivation_func: PBKDF2AlgorithmIdentifier {
-                algorithm: ID_PBKDF2,
-                parameters: PBKDF2_params {
-                    salt: PBKDF2Salt::Specified(OctetString::new(salt)),
-                    iteration_count: iterations,
-                    key_length: Some(KEY_LEN as u32),
-                    prf: Some(with_null(H::HMAC_ID)),
-                },
-            },
-            encryption_scheme: cipher.algorithm_identifier(),
-        };
-        let algorithm = identifier_in(ID_PBES2, &parameters, scratch)?;
-        Ok(PBES2Encryptor { algorithm, cipher, _hash: PhantomData })
+        Self::keyed(password, salt, iterations, scratch, |dk| Cipher::cbc(dk, rng))
+    }
+
+    /// [`new`](Self::new) in CCM, as `id-aes*-CCM` with `CCMParameters` (RFC 5084 Section
+    /// 3.1): a nonce of 12 octets from `rng` and a tag of 8, which follows the ciphertext.
+    /// The plaintext may be up to `2^24 - 1` octets.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new).
+    pub fn new_ccm(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        rng: &mut dyn RNG,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        Self::keyed(password, salt, iterations, scratch, |dk| Cipher::ccm(dk, rng))
+    }
+
+    /// [`new`](Self::new) under the AES key wrap with padding, as `id-aes*-wrap-pad` (RFC
+    /// 5649), which takes no IV and so no RNG. The plaintext must be of one octet or more.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the RNG's.
+    pub fn new_kwp(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        Self::keyed(password, salt, iterations, scratch, Cipher::kwp)
     }
 
     /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
@@ -139,13 +318,67 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut alloc::vec::Vec<u8>,
     ) -> Result<Self, PKIXError> {
-        Self::new(
-            password,
-            salt,
-            iterations,
-            rng,
-            crate::operator::mac::params_scratch(salt, scratch),
-        )
+        let scratch = crate::operator::mac::params_scratch(salt, scratch);
+        Self::new(password, salt, iterations, rng, scratch)
+    }
+
+    /// [`new_ccm`](Self::new_ccm) with its parameters in a `Vec`, as
+    /// [`new_vec_backed`](Self::new_vec_backed) has them.
+    ///
+    /// # Errors
+    /// As [`new_ccm`](Self::new_ccm), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_ccm_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        rng: &mut dyn RNG,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        let scratch = crate::operator::mac::params_scratch(salt, scratch);
+        Self::new_ccm(password, salt, iterations, rng, scratch)
+    }
+
+    /// [`new_kwp`](Self::new_kwp) with its parameters in a `Vec`, as
+    /// [`new_vec_backed`](Self::new_vec_backed) has them.
+    ///
+    /// # Errors
+    /// As [`new_kwp`](Self::new_kwp), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_kwp_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        let scratch = crate::operator::mac::params_scratch(salt, scratch);
+        Self::new_kwp(password, salt, iterations, scratch)
+    }
+
+    fn keyed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        scratch: &'s mut [u8],
+        cipher: impl FnOnce(&KeyMaterial<MAX_MAC_LEN>) -> Result<Cipher<KEY_LEN>, PKIXError>,
+    ) -> Result<Self, PKIXError> {
+        let count = creation_iterations(iterations)?;
+        let cipher = cipher(&pbkdf2_key::<H>(password, salt, count, KEY_LEN)?)?;
+        let mut scheme = [0u8; CCM_PARAMS_LEN];
+        let parameters = PBES2WithPBKDF2 {
+            key_derivation_func: PBKDF2AlgorithmIdentifier {
+                algorithm: ID_PBKDF2,
+                parameters: PBKDF2_params {
+                    salt: PBKDF2Salt::Specified(OctetString::new(salt)),
+                    iteration_count: iterations,
+                    key_length: Some(KEY_LEN as u32),
+                    prf: Some(with_null(H::HMAC_ID)),
+                },
+            },
+            encryption_scheme: cipher.identifier(&mut scheme)?,
+        };
+        let algorithm = identifier_in(ID_PBES2, &parameters, scratch)?;
+        Ok(PBES2Encryptor { algorithm, cipher, _hash: PhantomData })
     }
 }
 
@@ -166,23 +399,330 @@ where
     }
 }
 
+/// A [`PasswordEncryptor`] for PBES2 with scrypt as its key derivation function (RFC 7914
+/// Section 7): the cipher is AES with a `KEY_LEN`-octet key, in the mode of the
+/// constructor, as [`PBES2Encryptor`] has them.
+pub struct PBES2ScryptEncryptor<'s, const KEY_LEN: usize> {
+    algorithm: AlgorithmIdentifier<'s>,
+    cipher: Cipher<KEY_LEN>,
+}
+
+impl<'s, const KEY_LEN: usize> PBES2ScryptEncryptor<'s, KEY_LEN>
+where
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
+{
+    /// An encryptor in CBC, keyed from `password` with `salt` by scrypt under `params`, in
+    /// the working memory `work`, which is wiped; its IV is from `rng`. `work` must be
+    /// [`ScryptParams::work_len`] long, and `scratch` as [`PBES2Encryptor::new`] has it.
+    ///
+    /// # Errors
+    /// [`PKIXError::InvalidForCreation`] for parameters a reader counts as less work than
+    /// [`MIN_ITERATIONS`] iterations ([`PBES2Decryptor`] has the measure) or with `r` above
+    /// [`MAX_SCRYPT_BLOCK_SIZE`],
+    /// [`PKIXError::KDF`] if `work` is too short or the derivation refuses,
+    /// [`PKIXError::Cipher`] if `rng` fails, and [`PKIXError::ASN1`] if `scratch` is too
+    /// small.
+    pub fn new(
+        password: &Password,
+        salt: &[u8],
+        params: ScryptParams,
+        work: &mut [u8],
+        rng: &mut dyn RNG,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(password, salt, params, Some(work), KEY_LEN)?;
+        Self::keyed(Cipher::cbc(&dk, rng)?, salt, params, scratch)
+    }
+
+    /// [`new`](Self::new) in CCM, as [`PBES2Encryptor::new_ccm`] has it.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new).
+    pub fn new_ccm(
+        password: &Password,
+        salt: &[u8],
+        params: ScryptParams,
+        work: &mut [u8],
+        rng: &mut dyn RNG,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(password, salt, params, Some(work), KEY_LEN)?;
+        Self::keyed(Cipher::ccm(&dk, rng)?, salt, params, scratch)
+    }
+
+    /// [`new`](Self::new) under the AES key wrap with padding, as
+    /// [`PBES2Encryptor::new_kwp`] has it.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the RNG's.
+    pub fn new_kwp(
+        password: &Password,
+        salt: &[u8],
+        params: ScryptParams,
+        work: &mut [u8],
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(password, salt, params, Some(work), KEY_LEN)?;
+        Self::keyed(Cipher::kwp(&dk)?, salt, params, scratch)
+    }
+
+    /// [`new`](Self::new) with its working memory allocated for the call and its parameters
+    /// in a `Vec` that is lengthened to what they need: an empty one will do. What it held
+    /// is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's and the working memory's length, and
+    /// [`PKIXError::KDF`] if the working memory cannot be allocated.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        params: ScryptParams,
+        rng: &mut dyn RNG,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(password, salt, params, None, KEY_LEN)?;
+        let scratch = crate::operator::mac::params_scratch(salt, scratch);
+        Self::keyed(Cipher::cbc(&dk, rng)?, salt, params, scratch)
+    }
+
+    /// [`new_ccm`](Self::new_ccm) with its working memory allocated and its parameters in
+    /// a `Vec`, as [`new_vec_backed`](Self::new_vec_backed) has them.
+    ///
+    /// # Errors
+    /// As [`new_vec_backed`](Self::new_vec_backed).
+    #[cfg(feature = "alloc")]
+    pub fn new_ccm_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        params: ScryptParams,
+        rng: &mut dyn RNG,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(password, salt, params, None, KEY_LEN)?;
+        let scratch = crate::operator::mac::params_scratch(salt, scratch);
+        Self::keyed(Cipher::ccm(&dk, rng)?, salt, params, scratch)
+    }
+
+    /// [`new_kwp`](Self::new_kwp) with its working memory allocated and its parameters in
+    /// a `Vec`, as [`new_vec_backed`](Self::new_vec_backed) has them.
+    ///
+    /// # Errors
+    /// As [`new_vec_backed`](Self::new_vec_backed), less the RNG's.
+    #[cfg(feature = "alloc")]
+    pub fn new_kwp_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        params: ScryptParams,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(password, salt, params, None, KEY_LEN)?;
+        let scratch = crate::operator::mac::params_scratch(salt, scratch);
+        Self::keyed(Cipher::kwp(&dk)?, salt, params, scratch)
+    }
+
+    fn keyed(
+        cipher: Cipher<KEY_LEN>,
+        salt: &[u8],
+        params: ScryptParams,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        let mut scheme = [0u8; CCM_PARAMS_LEN];
+        let parameters = PBES2WithScrypt {
+            key_derivation_func: ScryptAlgorithmIdentifier {
+                algorithm: ID_SCRYPT,
+                parameters: scrypt_params {
+                    salt: OctetString::new(salt),
+                    cost_parameter: 1u64 << params.log2_n(),
+                    block_size: params.r(),
+                    parallelization_parameter: params.p(),
+                    key_length: Some(KEY_LEN as u32),
+                },
+            },
+            encryption_scheme: cipher.identifier(&mut scheme)?,
+        };
+        let algorithm = identifier_in(ID_PBES2, &parameters, scratch)?;
+        Ok(PBES2ScryptEncryptor { algorithm, cipher })
+    }
+}
+
+impl<'s, const KEY_LEN: usize> PasswordEncryptor<'s> for PBES2ScryptEncryptor<'s, KEY_LEN>
+where
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
+{
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'s> {
+        self.algorithm.clone()
+    }
+
+    fn encrypted_len(&self, plaintext_len: usize) -> usize {
+        self.cipher.encrypted_len(plaintext_len)
+    }
+
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+        zeroized_on_error(out, |out| self.cipher.encrypt_out(plaintext, out))
+    }
+}
+
+/// The key of `len` octets an encryptor is made with under scrypt, in `work`, or in memory
+/// allocated for the call where there is none.
+fn scrypt_creation_key(
+    password: &Password,
+    salt: &[u8],
+    params: ScryptParams,
+    work: Option<&mut [u8]>,
+    len: usize,
+) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+    if scrypt_work(u32::from(params.log2_n()), params.r(), params.p()) < u64::from(MIN_ITERATIONS) {
+        return Err(PKIXError::InvalidForCreation("scrypt at less work than MIN_ITERATIONS"));
+    }
+    if params.r() > MAX_SCRYPT_BLOCK_SIZE {
+        return Err(PKIXError::InvalidForCreation("scrypt at r above MAX_SCRYPT_BLOCK_SIZE"));
+    }
+    let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
+    // The parameters are the caller's own, and so is the memory they ask for.
+    let scrypt = Scrypt::new(params).with_max_work_len(params.work_len());
+    match work {
+        Some(work) => {
+            scrypt.derive_key_with_memory_out(password.octets(), salt, len, work, &mut dk)?
+        }
+        #[cfg(feature = "alloc")]
+        None => scrypt.derive_key_out(password.octets(), salt, len, &mut dk)?,
+        #[cfg(not(feature = "alloc"))]
+        None => return Err(PKIXError::NotAcceptedByPolicy),
+    };
+    Ok(dk)
+}
+
+/// The memory a [`PBES2Decryptor`] gives scrypt's `N` blocks at most, and its `p` blocks,
+/// unless told otherwise: 1 GiB, the limit of bc-java's BCFKS key store, which bounds them
+/// so. At the default iteration limit the work stops a message under 256 MiB first.
+pub const DEFAULT_SCRYPT_MEMORY_LIMIT: usize = 1 << 30;
+
+/// The largest scrypt block size `r` that is read or written, which is bc-java's limit. The
+/// usual value is 8.
+pub const MAX_SCRYPT_BLOCK_SIZE: u32 = 1024;
+
+/// What a reader counts scrypt under `N = 2^log2_n`, `r` and `p` as, in iterations of
+/// PBKDF2: `(N / 2 + 5) * r * p`, within about a third of the time measured against PBKDF2
+/// under HMAC with SHA-256. The 5 is its two PBKDF2 steps over `128 * r * p` octets
+/// (RFC 7914 Section 6, steps 1 and 3), and `N / 2` scryptROMix's `2 * N` calls of
+/// scryptBlockMix (Section 5).
+fn scrypt_work(log2_n: u32, r: u32, p: u32) -> u64 {
+    let work = 1u128
+        .checked_shl(log2_n)
+        .and_then(|n| (n / 2 + 5).checked_mul(u128::from(r) * u128::from(p)))
+        .unwrap_or(u128::MAX);
+    u64::try_from(work).unwrap_or(u64::MAX)
+}
+
+/// The key derivation a PBES2 structure names, with what it costs.
+struct KeyDerivation<'a> {
+    salt: &'a [u8],
+    function: Function,
+    /// `keyLength`, which either function may leave out.
+    key_length: Option<u32>,
+    /// The time it takes, in iterations of PBKDF2.
+    work: u64,
+}
+
+enum Function {
+    PBKDF2 {
+        prf: NamedHash,
+        iterations: u32,
+    },
+    /// `N = 2^log2_n`, `r` and `p`, with the working memory they need.
+    Scrypt {
+        log2_n: u32,
+        r: u32,
+        p: u32,
+        work_len: u128,
+    },
+}
+
+impl<'a> KeyDerivation<'a> {
+    /// Reads `keyDerivationFunc`: nothing is derived.
+    fn read(kdf: &AlgorithmIdentifier<'a>) -> Result<Self, PKIXError> {
+        let Some(AlgorithmParameters::Unknown(parameters)) = &kdf.parameters else {
+            return Err(PKIXError::AlgorithmMismatch);
+        };
+        // Under BER, as the MAC verifiers read theirs: a file that is BER has them so.
+        if kdf.algorithm == ID_PBKDF2 {
+            let parameters = parameters.decode_as::<PBKDF2_params<'a>>(&Config::BER)?;
+            let PBKDF2Salt::Specified(salt) = &parameters.salt else {
+                return Err(PKIXError::AlgorithmMismatch);
+            };
+            // An absent prf is HMAC with SHA-1, which is not served.
+            let prf =
+                NamedHash::hmac(parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
+            let iterations = parameters.iteration_count;
+            Ok(KeyDerivation {
+                salt: salt.as_bytes(),
+                function: Function::PBKDF2 { prf, iterations },
+                key_length: parameters.key_length,
+                work: u64::from(iterations),
+            })
+        } else if kdf.algorithm == ID_SCRYPT {
+            let parameters = parameters.decode_as::<scrypt_params<'a>>(&Config::BER)?;
+            // RFC 7914 Section 2: N "must be larger than 1, a power of 2".
+            let n = parameters.cost_parameter;
+            if n < 2 || !n.is_power_of_two() {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            let (log2_n, r, p) =
+                (n.trailing_zeros(), parameters.block_size, parameters.parallelization_parameter);
+            // V is N blocks of 128 * r octets, B is p of them, and ROMix needs one more.
+            let work_len = (u128::from(n) + u128::from(p) + 1) * 128 * u128::from(r);
+            Ok(KeyDerivation {
+                salt: parameters.salt.as_bytes(),
+                function: Function::Scrypt { log2_n, r, p, work_len },
+                key_length: parameters.key_length,
+                work: scrypt_work(log2_n, r, p),
+            })
+        } else {
+            Err(PKIXError::AlgorithmMismatch)
+        }
+    }
+}
+
 /// A [`PasswordDecryptor`] for PBES2 with the parameters the structure names: PBKDF2 under
-/// HMAC with SHA-2, a specified salt, and AES in CBC at any of its key lengths. An
-/// iteration count above the decryptor's maximum is refused, and so is a `keyLength` that
-/// is not the cipher's. A count as low as one is read, since what was encrypted so can
-/// be opened no other way:
-/// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS) is the least that is written,
-/// and the least a MAC is verified with.
+/// HMAC over a [`MACHash`] with a specified salt, or scrypt (RFC 7914), and AES at any of
+/// its key lengths in CBC, in CCM with a nonce of 12 octets and a tag of 8, 12 or 16, or as
+/// the key wrap with padding. The parameters of PBES2, of its key derivation and of CCM are
+/// read as BER, though with no string in segments, and CCM's tag length of 12 as its default,
+/// absent, or written out. A `keyLength` that is not the cipher's is refused. Under CCM and the
+/// key wrap a ciphertext that does not open, for a wrong password or for damage, is
+/// [`SymmetricCipherError::DecryptionFailed`].
+///
+/// The work a message may ask for is bounded before anything is derived. An iteration
+/// count above the decryptor's maximum is refused, and scrypt counts toward the same
+/// maximum as `(N / 2 + 5) * r * p` iterations, which is about the time it takes; scrypt is
+/// also refused where its `N` blocks of `128 * r` octets, or its `p` blocks, are more than
+/// [`with_scrypt_memory_limit`](Self::with_scrypt_memory_limit) allows, and where `r` is
+/// above [`MAX_SCRYPT_BLOCK_SIZE`]: bc-java's two bounds. Its working memory is
+/// `128 * r * (N + p + 1)` octets, so up to twice that limit and a block. A count as low as
+/// one is read, since what was encrypted so can be opened no other way:
+/// [`MIN_ITERATIONS`] is the least that is written, and the least a MAC is verified with.
+///
+/// scrypt's working memory is allocated for each decryption, or is what
+/// [`with_scrypt_memory`](Self::with_scrypt_memory) lent; without the `alloc` feature and
+/// with none lent, scrypt is refused.
 pub struct PBES2Decryptor<'k> {
     password: &'k Password,
     max_iterations: u32,
+    scrypt_memory_limit: usize,
+    scrypt_memory: Cell<Option<&'k mut [u8]>>,
 }
 
 impl<'k> PBES2Decryptor<'k> {
-    /// A decryptor over `password`, accepting up to
-    /// [`DEFAULT_MAX_ITERATIONS`].
+    /// A decryptor over `password`, accepting up to [`DEFAULT_MAX_ITERATIONS`] and giving
+    /// scrypt up to [`DEFAULT_SCRYPT_MEMORY_LIMIT`].
     pub const fn new(password: &'k Password) -> Self {
-        PBES2Decryptor { password, max_iterations: DEFAULT_MAX_ITERATIONS }
+        PBES2Decryptor {
+            password,
+            max_iterations: DEFAULT_MAX_ITERATIONS,
+            scrypt_memory_limit: DEFAULT_SCRYPT_MEMORY_LIMIT,
+            scrypt_memory: Cell::new(None),
+        }
     }
 
     /// Accepts up to `max_iterations`: the work a message may ask of this decryptor.
@@ -191,13 +731,28 @@ impl<'k> PBES2Decryptor<'k> {
         self
     }
 
-    /// The iteration count `algorithm` asks of [`decrypt_out`](Self::decrypt_out), for a
-    /// caller that bounds the counts of several.
+    /// Gives scrypt's `N` blocks up to `limit` octets, and its `p` blocks: the memory
+    /// a message may ask of this decryptor, which is at most both and a block more.
+    pub const fn with_scrypt_memory_limit(mut self, limit: usize) -> Self {
+        self.scrypt_memory_limit = limit;
+        self
+    }
+
+    /// Runs scrypt in `memory` and allocates none: parameters that need more than it holds
+    /// are refused, as those above the limit are. What scrypt used of it is wiped after
+    /// each decryption.
+    pub fn with_scrypt_memory(self, memory: &'k mut [u8]) -> Self {
+        self.scrypt_memory.set(Some(memory));
+        self
+    }
+
+    /// The work `algorithm` asks of [`decrypt_out`](Self::decrypt_out), in iterations of
+    /// PBKDF2, for a caller that bounds the work of several.
     ///
     /// # Errors
     /// [`PKIXError::AlgorithmMismatch`] and [`PKIXError::ASN1`], as decryption reports them.
-    pub(crate) fn iterations(algorithm: &AlgorithmIdentifier<'_>) -> Result<u32, PKIXError> {
-        Ok(Self::parameters(algorithm)?.key_derivation_func.parameters.iteration_count)
+    pub(crate) fn work(algorithm: &AlgorithmIdentifier<'_>) -> Result<u64, PKIXError> {
+        Ok(KeyDerivation::read(&Self::parameters(algorithm)?.key_derivation_func)?.work)
     }
 
     fn parameters<'a>(algorithm: &AlgorithmIdentifier<'a>) -> Result<PBES2_params<'a>, PKIXError> {
@@ -208,11 +763,69 @@ impl<'k> PBES2Decryptor<'k> {
             return Err(PKIXError::AlgorithmMismatch);
         };
         // Under BER, as the MAC verifiers read theirs: a file that is BER has them so.
-        let parameters = parameters.decode_as::<PBES2_params<'_>>(&Config::BER)?;
-        if parameters.key_derivation_func.algorithm != ID_PBKDF2 {
-            return Err(PKIXError::AlgorithmMismatch);
+        Ok(parameters.decode_as::<PBES2_params<'_>>(&Config::BER)?)
+    }
+
+    /// Whether scrypt may have `work_len` octets of working memory: what was lent holds
+    /// them, or none was lent and they can be allocated.
+    fn has_scrypt_memory(&self, work_len: usize) -> bool {
+        let lent = self.scrypt_memory.take();
+        let has = match &lent {
+            Some(memory) => memory.len() >= work_len,
+            None => cfg!(feature = "alloc"),
+        };
+        self.scrypt_memory.set(lent);
+        has
+    }
+
+    /// The key of `len` octets, once the work is within the decryptor's limits.
+    fn derive(
+        &self,
+        kdf: &KeyDerivation<'_>,
+        len: usize,
+    ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+        if kdf.work > u64::from(self.max_iterations) {
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
-        Ok(parameters)
+        match kdf.function {
+            Function::PBKDF2 { prf, iterations } => {
+                let iterations = NonZeroU32::new(iterations).ok_or(PKIXError::AlgorithmMismatch)?;
+                prf.pbkdf2_key(self.password, kdf.salt, iterations, len)
+            }
+            Function::Scrypt { log2_n, r, p, work_len } => {
+                if r > MAX_SCRYPT_BLOCK_SIZE {
+                    return Err(PKIXError::NotAcceptedByPolicy);
+                }
+                // V, of N blocks of 128 * r octets, and B, of p, are each within the limit.
+                let (block, limit) = (128 * u128::from(r), self.scrypt_memory_limit as u128);
+                if block << log2_n > limit || block * u128::from(p) > limit {
+                    return Err(PKIXError::NotAcceptedByPolicy);
+                }
+                let work_len =
+                    usize::try_from(work_len).map_err(|_| PKIXError::NotAcceptedByPolicy)?;
+                if !self.has_scrypt_memory(work_len) {
+                    return Err(PKIXError::NotAcceptedByPolicy);
+                }
+                let params = ScryptParams::new(log2_n as u8, r, p)?;
+                let scrypt = Scrypt::new(params).with_max_work_len(work_len);
+                let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
+                let password = self.password.octets();
+                if let Some(memory) = self.scrypt_memory.take() {
+                    let derived =
+                        scrypt.derive_key_with_memory_out(password, kdf.salt, len, memory, &mut dk);
+                    self.scrypt_memory.set(Some(memory));
+                    derived?;
+                    return Ok(dk);
+                }
+                #[cfg(feature = "alloc")]
+                {
+                    scrypt.derive_key_out(password, kdf.salt, len, &mut dk)?;
+                    Ok(dk)
+                }
+                #[cfg(not(feature = "alloc"))]
+                Err(PKIXError::NotAcceptedByPolicy)
+            }
+        }
     }
 
     fn decrypt(
@@ -222,40 +835,143 @@ impl<'k> PBES2Decryptor<'k> {
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
         let parameters = Self::parameters(algorithm)?;
-        let kdf = &parameters.key_derivation_func;
-        let PBKDF2Salt::Specified(salt) = &kdf.parameters.salt else {
-            return Err(PKIXError::AlgorithmMismatch);
-        };
-        // An absent prf is HMAC with SHA-1, which is not served.
-        let prf = SHA2::hmac(kdf.parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
+        let kdf = KeyDerivation::read(&parameters.key_derivation_func)?;
         let scheme = &parameters.encryption_scheme;
-        let key_len: usize = if scheme.algorithm == ID_AES128_CBC {
-            16
-        } else if scheme.algorithm == ID_AES192_CBC {
-            24
-        } else if scheme.algorithm == ID_AES256_CBC {
-            32
-        } else {
-            return Err(PKIXError::AlgorithmMismatch);
-        };
+        let (key_len, mode) = Mode::read(scheme)?;
         const { assert!(MAX_MAC_LEN >= 32) };
-        if kdf.parameters.key_length.is_some_and(|len| len as usize != key_len) {
+        if kdf.key_length.is_some_and(|len| len as usize != key_len) {
             return Err(PKIXError::AlgorithmMismatch);
         }
-        if kdf.parameters.iteration_count > self.max_iterations {
-            return Err(PKIXError::NotAcceptedByPolicy);
+        let dk = self.derive(&kdf, key_len)?;
+        match (mode, key_len) {
+            (Mode::Cbc, _) => decryptor(&AESInputDecryptorProvider::new(), scheme, &dk)?
+                .decrypt_out(ciphertext, out),
+            (Mode::Ccm { nonce, tag_len }, 16) => {
+                ccm_decrypt::<16>(&dk, &nonce, tag_len, ciphertext, out)
+            }
+            (Mode::Ccm { nonce, tag_len }, 24) => {
+                ccm_decrypt::<24>(&dk, &nonce, tag_len, ciphertext, out)
+            }
+            (Mode::Ccm { nonce, tag_len }, _) => {
+                ccm_decrypt::<32>(&dk, &nonce, tag_len, ciphertext, out)
+            }
+            (Mode::Kwp, 16) => kwp_unwrap::<16>(&dk, ciphertext, out),
+            (Mode::Kwp, 24) => kwp_unwrap::<24>(&dk, ciphertext, out),
+            (Mode::Kwp, _) => kwp_unwrap::<32>(&dk, ciphertext, out),
         }
-        let iterations =
-            NonZeroU32::new(kdf.parameters.iteration_count).ok_or(PKIXError::AlgorithmMismatch)?;
-        let salt = salt.as_bytes();
-        let dk = match prf {
-            SHA2::SHA224 => pbkdf2_key::<SHA224>(self.password, salt, iterations, key_len)?,
-            SHA2::SHA256 => pbkdf2_key::<SHA256>(self.password, salt, iterations, key_len)?,
-            SHA2::SHA384 => pbkdf2_key::<SHA384>(self.password, salt, iterations, key_len)?,
-            SHA2::SHA512 => pbkdf2_key::<SHA512>(self.password, salt, iterations, key_len)?,
-        };
-        decryptor(&AESInputDecryptorProvider::new(), scheme, &dk)?.decrypt_out(ciphertext, out)
     }
+}
+
+/// The mode an `encryptionScheme` names, with what its parameters hold beyond CBC's.
+enum Mode {
+    Cbc,
+    Ccm { nonce: [u8; CCM_NONCE_LEN], tag_len: CCMTagLen },
+    Kwp,
+}
+
+/// The CCM tag lengths that are read: what is written, RFC 5084's default and the whole
+/// tag.
+#[derive(Clone, Copy)]
+enum CCMTagLen {
+    Eight,
+    Twelve,
+    Sixteen,
+}
+
+impl Mode {
+    /// The key length and mode `scheme` names; CBC's IV is left to its decryptor.
+    fn read(scheme: &AlgorithmIdentifier<'_>) -> Result<(usize, Self), PKIXError> {
+        let id = &scheme.algorithm;
+        let is = |ids: [&OID<'static>; 3]| {
+            ids.iter().zip([16usize, 24, 32]).find_map(|(of, len)| (*of == id).then_some(len))
+        };
+        if let Some(key_len) = is([&ID_AES128_CBC, &ID_AES192_CBC, &ID_AES256_CBC]) {
+            Ok((key_len, Mode::Cbc))
+        } else if let Some(key_len) = is([&ID_AES128_CCM, &ID_AES192_CCM, &ID_AES256_CCM]) {
+            // RFC 5084 Section 3.1: "the AlgorithmIdentifier parameters field MUST be
+            // present, and the parameters field must contain a CCMParameter". Read as the
+            // key derivation's parameters are, so that an encoded default ICV length is 12.
+            let Some(AlgorithmParameters::Unknown(parameters)) = &scheme.parameters else {
+                return Err(PKIXError::AlgorithmMismatch);
+            };
+            let parameters: CCMParameters<'_> =
+                parameters.decode_as(&Config::BER).map_err(|_| PKIXError::AlgorithmMismatch)?;
+            let nonce = parameters.aes_nonce.as_bytes();
+            let nonce = nonce.try_into().map_err(|_| PKIXError::AlgorithmMismatch)?;
+            let tag_len = match parameters.aes_icv_len {
+                8 => CCMTagLen::Eight,
+                12 => CCMTagLen::Twelve,
+                16 => CCMTagLen::Sixteen,
+                _ => return Err(PKIXError::AlgorithmMismatch),
+            };
+            Ok((key_len, Mode::Ccm { nonce, tag_len }))
+        } else if let Some(key_len) =
+            is([&ID_AES128_WRAP_PAD, &ID_AES192_WRAP_PAD, &ID_AES256_WRAP_PAD])
+        {
+            // RFC 5649 Section 5: "the AlgorithmIdentifier parameter field MUST be absent".
+            if scheme.parameters.is_some() {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            Ok((key_len, Mode::Kwp))
+        } else {
+            Err(PKIXError::AlgorithmMismatch)
+        }
+    }
+}
+
+/// What a ciphertext that does not open under the key is reported as, whichever of CCM and
+/// the key wrap refused it and for whatever reason: a wrong password and a damaged
+/// ciphertext are not told apart.
+fn not_opened(e: SymmetricCipherError) -> PKIXError {
+    PKIXError::Cipher(match e {
+        SymmetricCipherError::AEADTagCheckFailed => SymmetricCipherError::DecryptionFailed,
+        other => other,
+    })
+}
+
+/// `ciphertext`, CCM's with its tag after it, under `dk` and no associated data.
+fn ccm_decrypt<const N: usize>(
+    dk: &KeyMaterial<MAX_MAC_LEN>,
+    nonce: &[u8; CCM_NONCE_LEN],
+    tag_len: CCMTagLen,
+    ciphertext: &[u8],
+    out: &mut [u8],
+) -> Result<usize, PKIXError>
+where
+    AESAlgorithm<N>: AESKeyLen<N>,
+{
+    fn run<K, const N: usize, const TAG_LEN: usize>(
+        key: &KeyMaterial<N>,
+        nonce: &[u8; CCM_NONCE_LEN],
+        ciphertext: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        K: FromKeyMaterial<N> + AEADDeclaredDecryptionKey<N, CCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
+    {
+        // The key is taken at the strength it has: one derived from a password has none.
+        let key = K::from_key_material_allow_weak(key)?;
+        key.decrypt_out(nonce, &[], ciphertext, out).map_err(not_opened)
+    }
+    let key = typed::<N>(dk)?;
+    match tag_len {
+        CCMTagLen::Eight => run::<CCMKey<N, 8>, N, 8>(&key, nonce, ciphertext, out),
+        CCMTagLen::Twelve => run::<CCMKey<N, 12>, N, 12>(&key, nonce, ciphertext, out),
+        CCMTagLen::Sixteen => run::<CCMKey<N, 16>, N, 16>(&key, nonce, ciphertext, out),
+    }
+}
+
+/// `ciphertext`, the key wrap with padding's, under `dk`.
+fn kwp_unwrap<const N: usize>(
+    dk: &KeyMaterial<MAX_MAC_LEN>,
+    ciphertext: &[u8],
+    out: &mut [u8],
+) -> Result<usize, PKIXError>
+where
+    AESAlgorithm<N>: AESKeyLen<N>,
+{
+    let key = KWPKey::<N>::from_key_material_allow_weak(&typed::<N>(dk)?)?;
+    key.unwrap_out(ciphertext, out).map_err(not_opened)
 }
 
 impl PasswordDecryptor for PBES2Decryptor<'_> {
@@ -361,7 +1077,7 @@ where
     ///
     /// # Errors
     /// [`PKIXError::InvalidForCreation`] for fewer than
-    /// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS), zero included,
+    /// [`MIN_ITERATIONS`], zero included,
     /// [`PKIXError::ASN1`] if `scratch` is too small, and [`PKIXError::KDF`] if the
     /// derivation refuses.
     pub fn new(
@@ -473,7 +1189,7 @@ where
     ///
     /// # Errors
     /// [`PKIXError::InvalidForCreation`] for fewer than
-    /// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS), zero included,
+    /// [`MIN_ITERATIONS`], zero included,
     /// [`PKIXError::ASN1`] if `scratch` is too small, and [`PKIXError::KDF`] if the
     /// derivation refuses.
     pub fn new(
@@ -552,7 +1268,7 @@ where
 /// 6.2.4) from the password, with the algorithms the recipient information names.
 ///
 /// The key-encryption key is PBKDF2's (RFC 3211 Section 2.1) under HMAC with SHA-1, which
-/// an absent `prf` means, or with SHA-2, over a specified salt. [`PBES2Decryptor`] refuses
+/// an absent `prf` means, or over a [`MACHash`], over a specified salt. [`PBES2Decryptor`] refuses
 /// an absent `prf`; it is taken here because the default (`DEFAULT algid-hmacWithSHA1`,
 /// RFC 8018 Appendix A.2) is what OpenSSL 3.0 and bc-java 1.88 write for a password
 /// recipient. The content-encryption key is under it in one of two forms: the AES key
@@ -578,7 +1294,7 @@ pub struct PBKDF2KeyUnwrapper<'k> {
 /// The pseudorandom function of a password recipient's PBKDF2.
 enum Prf {
     SHA1,
-    SHA2(SHA2),
+    Named(NamedHash),
 }
 
 /// The key-encryption algorithm of a password recipient.
@@ -821,7 +1537,7 @@ impl<'k> PBKDF2KeyUnwrapper<'k> {
                 }
                 Prf::SHA1
             }
-            Some(prf) => Prf::SHA2(SHA2::hmac(prf)?),
+            Some(prf) => Prf::Named(NamedHash::hmac(prf)?),
         };
         Ok(Derivation { prf, salt: salt.as_bytes(), iterations, key_length: parameters.key_length })
     }
@@ -845,10 +1561,7 @@ impl Derivation<'_> {
         let (salt, iterations) = (self.salt, self.iterations);
         match self.prf {
             Prf::SHA1 => pbkdf2_key::<SHA1>(password, salt, iterations, len),
-            Prf::SHA2(SHA2::SHA224) => pbkdf2_key::<SHA224>(password, salt, iterations, len),
-            Prf::SHA2(SHA2::SHA256) => pbkdf2_key::<SHA256>(password, salt, iterations, len),
-            Prf::SHA2(SHA2::SHA384) => pbkdf2_key::<SHA384>(password, salt, iterations, len),
-            Prf::SHA2(SHA2::SHA512) => pbkdf2_key::<SHA512>(password, salt, iterations, len),
+            Prf::Named(hash) => hash.pbkdf2_key(password, salt, iterations, len),
         }
     }
 }
@@ -1076,7 +1789,8 @@ mod tests {
             &password, &[7; 16], MIN_ITERATIONS, &mut rng, &mut scratch,
         )
         .unwrap();
-        assert_eq!(encryptor.cipher.key_strength(), SecurityStrength::None);
+        let Cipher::Cbc(cipher) = &encryptor.cipher else { panic!() };
+        assert_eq!(cipher.key_strength(), SecurityStrength::None);
 
         let dk = pbkdf2_key::<SHA256>(&password, &[7; 16], iterations, 32).unwrap();
         assert_eq!(dk.security_strength(), SecurityStrength::None);
@@ -1091,9 +1805,59 @@ mod tests {
             ]
         );
         let provider = AESInputDecryptorProvider::new();
-        let scheme = encryptor.cipher.algorithm_identifier();
+        let scheme = cipher.algorithm_identifier();
         let decryptor = decryptor(&provider, &scheme, &dk).unwrap();
         assert_eq!(decryptor.key_strength(), SecurityStrength::None);
+    }
+
+    /// The key an encryptor holds for CCM or the key wrap with padding claims no strength,
+    /// from PBKDF2 and from scrypt, and neither does the cipher's key made from it, which
+    /// only the route for a weak key makes.
+    #[test]
+    fn a_password_derived_key_claims_no_strength_in_ccm_or_the_key_wrap() {
+        use bouncycastle_core::symmetric_key::KeyStrength;
+        use bouncycastle_symmetric::modes::{CCM, KWP};
+
+        fn check(cipher: &Cipher<32>, ccm: bool) {
+            let key = match cipher {
+                Cipher::Ccm { key, .. } if ccm => key,
+                Cipher::Kwp(key) if !ccm => key,
+                _ => panic!(),
+            };
+            assert_eq!(key.security_strength(), SecurityStrength::None);
+            assert_eq!(key.key_type(), KeyType::SymmetricCipherKey);
+            assert!(AES256Key::<CCM<12, 8>>::from_key_material(key).is_err());
+            assert!(AES256Key::<KWP>::from_key_material(key).is_err());
+            let ccm = AES256Key::<CCM<12, 8>>::from_key_material_allow_weak(key).unwrap();
+            assert_eq!(ccm.security_strength(), SecurityStrength::None);
+            let kwp = AES256Key::<KWP>::from_key_material_allow_weak(key).unwrap();
+            assert_eq!(kwp.security_strength(), SecurityStrength::None);
+        }
+
+        let password = Password::from_bytes(&[0x70; 32]).unwrap();
+        let mut rng = DefaultRNG::default();
+        let mut scratch = [0u8; 256];
+        let (salt, n) = ([7u8; 16], MIN_ITERATIONS);
+        let ccm =
+            PBES2Encryptor::<SHA256, 32>::new_ccm(&password, &salt, n, &mut rng, &mut scratch);
+        check(&ccm.unwrap().cipher, true);
+        let kwp = PBES2Encryptor::<SHA256, 32>::new_kwp(&password, &salt, n, &mut scratch);
+        check(&kwp.unwrap().cipher, false);
+
+        let params = ScryptParams::new(6, 4, 1).unwrap();
+        let mut work = [0u8; 128 * 4 * (64 + 1 + 1)];
+        let ccm = PBES2ScryptEncryptor::<32>::new_ccm(
+            &password, &salt, params, &mut work, &mut rng, &mut scratch,
+        );
+        check(&ccm.unwrap().cipher, true);
+        let cbc = PBES2ScryptEncryptor::<32>::new(
+            &password, &salt, params, &mut work, &mut rng, &mut scratch,
+        );
+        let Cipher::Cbc(cipher) = &cbc.unwrap().cipher else { panic!() };
+        assert_eq!(cipher.key_strength(), SecurityStrength::None);
+        let kwp =
+            PBES2ScryptEncryptor::<32>::new_kwp(&password, &salt, params, &mut work, &mut scratch);
+        check(&kwp.unwrap().cipher, false);
     }
 
     /// A password recipient's key-encryption key claims no strength, as derived and as the

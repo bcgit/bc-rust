@@ -5,6 +5,7 @@ use core::num::NonZeroU32;
 
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
+use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
 
@@ -21,8 +22,8 @@ use crate::operator::mac::{
     DEFAULT_MAX_ITERATIONS, ID_PBMAC1, MACVerifierProvider, MAX_MAC_LEN,
     PasswordMACVerifierProvider,
 };
-use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
-use crate::operator::pbe::{ID_PBES2, PBES2Decryptor};
+use crate::operator::oid::{ID_SHA1, ID_SHA3_512, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
+use crate::operator::pbe::{DEFAULT_SCRYPT_MEMORY_LIMIT, ID_PBES2, PBES2Decryptor};
 use crate::operator::{ContentVerifier, PasswordDecryptor, zeroized_on_error};
 use crate::pkcs::{EncryptedPrivateKeyInfo, PrivateKeyInfo};
 use crate::x509::name_match::names_match;
@@ -584,8 +585,9 @@ impl<'a> PFX<'a> {
     }
 
     /// Verifies the file's MAC under `password`, accepting up to
-    /// [`DEFAULT_MAX_ITERATIONS`]: with PBMAC1 (RFC 9579) under HMAC with SHA-2, or keyed
-    /// by the derivation of RFC 7292 Appendix B under HMAC with SHA-1 or SHA-2.
+    /// [`DEFAULT_MAX_ITERATIONS`]: with PBMAC1 (RFC 9579) under HMAC with SHA-2 or SHA3-512,
+    /// or keyed by the derivation of RFC 7292 Appendix B under HMAC with SHA-1 or one of
+    /// those.
     ///
     /// # Errors
     /// [`PKCS12Error::NoMAC`] if there is none, [`PKCS12Error::NotPasswordIntegrity`] if
@@ -649,6 +651,8 @@ impl<'a> PFX<'a> {
             kdf::mac_out::<SHA512>(bmp, salt, iterations, data, &mut mac)?
         } else if *id == ID_SHA224 {
             kdf::mac_out::<SHA224>(bmp, salt, iterations, data, &mut mac)?
+        } else if *id == ID_SHA3_512 {
+            kdf::mac_out::<SHA3_512>(bmp, salt, iterations, data, &mut mac)?
         } else {
             return Err(PKIXError::AlgorithmMismatch.into());
         };
@@ -1314,11 +1318,13 @@ impl core::fmt::Debug for BagValue<'_> {
 
 /// The [`PasswordDecryptor`] for what a PKCS #12 file encrypts under its password: PBES2
 /// as [`PBES2Decryptor`] serves it, and `pbeWithSHAAnd3-KeyTripleDES-CBC` (RFC 7292
-/// Appendix C), which older files use. One is made by [`PKCS12Password::decryptor`].
+/// Appendix C), which older files use. One is made by [`PKCS12Password::decryptor`]. Its
+/// iterations are counted as [`PBES2Decryptor`] counts them, scrypt among them.
 #[derive(Debug)]
 pub struct PKCS12Decryptor<'p> {
     password: &'p PKCS12Password,
     max_iterations: u32,
+    scrypt_memory_limit: usize,
     /// What is left of the iterations of all its decryptions.
     total_iterations: Cell<u64>,
 }
@@ -1341,6 +1347,7 @@ impl PKCS12Password {
         PKCS12Decryptor {
             password: self,
             max_iterations: DEFAULT_MAX_ITERATIONS,
+            scrypt_memory_limit: DEFAULT_SCRYPT_MEMORY_LIMIT,
             total_iterations: Cell::new(DEFAULT_MAX_TOTAL_ITERATIONS),
         }
     }
@@ -1351,6 +1358,14 @@ impl PKCS12Decryptor<'_> {
     /// file may ask of this decryptor.
     pub const fn with_max_iterations(mut self, max_iterations: u32) -> Self {
         self.max_iterations = max_iterations;
+        self
+    }
+
+    /// Gives scrypt's `N` blocks up to `limit` octets in one decryption, and its `p`
+    /// blocks, where [`DEFAULT_SCRYPT_MEMORY_LIMIT`] is the default. scrypt's working memory
+    /// is allocated: without the `alloc` feature a part encrypted under it is refused.
+    pub const fn with_scrypt_memory_limit(mut self, limit: usize) -> Self {
+        self.scrypt_memory_limit = limit;
         self
     }
 
@@ -1366,11 +1381,11 @@ impl PKCS12Decryptor<'_> {
     /// # Errors
     /// [`PKIXError::NotAcceptedByPolicy`] for more than one decryption may have, or than
     /// are left.
-    fn spend(&self, iterations: u32) -> Result<(), PKIXError> {
-        if iterations > self.max_iterations {
+    fn spend(&self, iterations: u64) -> Result<(), PKIXError> {
+        if iterations > u64::from(self.max_iterations) {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
-        let left = self.total_iterations.get().checked_sub(u64::from(iterations));
+        let left = self.total_iterations.get().checked_sub(iterations);
         self.total_iterations.set(left.ok_or(PKIXError::NotAcceptedByPolicy)?);
         Ok(())
     }
@@ -1385,7 +1400,7 @@ impl PKCS12Decryptor<'_> {
             return Err(PKIXError::AlgorithmMismatch);
         };
         let parameters = parameters.decode_as::<pkcs_12PbeParams<'_>>(&READ)?;
-        self.spend(parameters.iterations)?;
+        self.spend(u64::from(parameters.iterations))?;
         let iterations =
             NonZeroU32::new(parameters.iterations).ok_or(PKIXError::AlgorithmMismatch)?;
         let salt = parameters.salt.as_bytes();
@@ -1442,13 +1457,14 @@ impl PasswordDecryptor for PKCS12Decryptor<'_> {
             let mut der = [0u8; PBES2_DER_FORM_LEN];
             let in_der_form = der_form_of_parameters(algorithm, &mut der);
             let algorithm = in_der_form.as_ref().unwrap_or(algorithm);
-            let spent = PBES2Decryptor::iterations(algorithm).and_then(|n| self.spend(n));
+            let spent = PBES2Decryptor::work(algorithm).and_then(|n| self.spend(n));
             if let Err(e) = spent {
                 out.fill(0);
                 return Err(e);
             }
             PBES2Decryptor::new(self.password.as_utf8())
                 .with_max_iterations(self.max_iterations)
+                .with_scrypt_memory_limit(self.scrypt_memory_limit)
                 .decrypt_out(algorithm, ciphertext, out)
         } else if algorithm.algorithm == ID_PBE_WITH_SHA_AND_3_KEY_TRIPLE_DES_CBC {
             zeroized_on_error(out, |out| self.decrypt_3des(algorithm, ciphertext, out))

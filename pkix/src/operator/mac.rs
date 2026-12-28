@@ -7,8 +7,8 @@
 //! `id-PasswordBasedMac` (RFC 4211 Section 4.4, as RFC 9045 updates it) and
 //! [`PBMAC1Calculator`] is PBMAC1 over PBKDF2 (RFC 8018 Section 7.1), the one RFC 9481
 //! Section 6.1 has new deployments use; [`PasswordMACVerifierProvider`] verifies both. The
-//! hashes are SHA-224, SHA-256, SHA-384 and SHA-512, and the MAC is HMAC over one of them
-//! (RFC 9481 Section 6.2.1).
+//! hashes are SHA-224, SHA-256, SHA-384, SHA-512 and SHA3-512, and the MAC is HMAC over one
+//! of them (RFC 9481 Section 6.2.1 has the four of SHA-2).
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -32,12 +32,13 @@ use bouncycastle_core::traits::Hash;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_digest::pbkdf2::PBKDF2;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
+use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
 
 use crate::PKIXError;
 use crate::asn1::{Any, Asn1, Config, Null, OID, OctetString, encode_to_slice, oid};
-use crate::operator::oid::{ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
+use crate::operator::oid::{ID_SHA3_512, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::{ContentVerifier, Password};
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
@@ -66,8 +67,14 @@ pub const ID_HMAC_WITH_SHA256: OID<'static> = oid!("1.2.840.113549.2.9");
 pub const ID_HMAC_WITH_SHA384: OID<'static> = oid!("1.2.840.113549.2.10");
 /// `id-hmacWithSHA512 ::= { digestAlgorithm 11 }` (RFC 4231 Section 3.1).
 pub const ID_HMAC_WITH_SHA512: OID<'static> = oid!("1.2.840.113549.2.11");
+/// `id-hmacWithSHA3-512 ::= { hashAlgs 16 }`, with `hashAlgs ::= { joint-iso-itu-t(2)
+/// country(16) us(840) organization(1) gov(101) csor(3) nistAlgorithm(4) 2 }` (NIST's
+/// Computer Security Objects Register, "HMAC with SHA-3 family"). The register gives it no
+/// parameters: it is written here with NULL, as HMAC with SHA-2 is, and read with NULL or
+/// with none.
+pub const ID_HMAC_WITH_SHA3_512: OID<'static> = oid!("2.16.840.1.101.3.4.2.16");
 
-/// The longest MAC value a calculator here writes, HMAC-SHA-512's.
+/// The longest MAC value a calculator here writes, that of HMAC with SHA-512 or SHA3-512.
 pub const MAX_MAC_LEN: usize = 64;
 
 /// The fewest iterations a verifier here accepts: RFC 4211 Section 4.4, "The iterationCount
@@ -207,7 +214,7 @@ mod sealed {
 }
 
 /// A hash a calculator here is made over, as the one-way function and under HMAC: SHA-224,
-/// SHA-256, SHA-384 or SHA-512.
+/// SHA-256, SHA-384, SHA-512 or SHA3-512.
 pub trait MACHash: HMACParams + sealed::Sealed {
     /// The hash's identifier.
     const HASH_ID: OID<'static>;
@@ -249,18 +256,30 @@ impl MACHash for SHA512 {
         AnyHMAC(Inner::SHA512(hmac_hazmat::inner_state(&key), key))
     }
 }
+impl sealed::Sealed for SHA3_512 {}
+impl MACHash for SHA3_512 {
+    const HASH_ID: OID<'static> = ID_SHA3_512;
+    const HMAC_ID: OID<'static> = ID_HMAC_WITH_SHA3_512;
+    fn any_hmac(key: HMACKey<Self>) -> AnyHMAC {
+        AnyHMAC(Inner::SHA3_512(hmac_hazmat::inner_state(&key), key))
+    }
+}
 
-/// An HMAC computation in progress over one of the four hashes: the inner hash, which takes
+/// An HMAC computation in progress over one of the five hashes: the inner hash, which takes
 /// the message, and the key that finishes it. The key is held beside the state, not borrowed
 /// by a worker, because the key is derived where the computation starts.
 #[doc(hidden)]
 pub struct AnyHMAC(Inner);
 
+// One computation, held once: SHA3-512's states are twice the others', and boxing them
+// would need an allocator.
+#[allow(clippy::large_enum_variant)]
 enum Inner {
     SHA224(SHA224, HMACKey<SHA224>),
     SHA256(SHA256, HMACKey<SHA256>),
     SHA384(SHA384, HMACKey<SHA384>),
     SHA512(SHA512, HMACKey<SHA512>),
+    SHA3_512(SHA3_512, HMACKey<SHA3_512>),
 }
 
 impl AnyHMAC {
@@ -269,7 +288,7 @@ impl AnyHMAC {
             Inner::SHA224(..) => 28,
             Inner::SHA256(..) => 32,
             Inner::SHA384(..) => 48,
-            Inner::SHA512(..) => 64,
+            Inner::SHA512(..) | Inner::SHA3_512(..) => 64,
         }
     }
 
@@ -279,6 +298,7 @@ impl AnyHMAC {
             Inner::SHA256(inner, _) => inner.do_update(data),
             Inner::SHA384(inner, _) => inner.do_update(data),
             Inner::SHA512(inner, _) => inner.do_update(data),
+            Inner::SHA3_512(inner, _) => inner.do_update(data),
         }
     }
 
@@ -291,6 +311,7 @@ impl AnyHMAC {
             Inner::SHA256(inner, key) => hmac_hazmat::finish_out(key, inner, out),
             Inner::SHA384(inner, key) => hmac_hazmat::finish_out(key, inner, out),
             Inner::SHA512(inner, key) => hmac_hazmat::finish_out(key, inner, out),
+            Inner::SHA3_512(inner, key) => hmac_hazmat::finish_out(key, inner, out),
         }
     }
 
@@ -374,11 +395,11 @@ pub(crate) const fn with_null(algorithm: OID<'static>) -> AlgorithmIdentifier<'s
 
 /// A length of `scratch` that serves the password-based operators that encode their
 /// parameters into one, for a salt of `salt_len` octets: [`PasswordBasedMACCalculator`],
-/// [`PBMAC1Calculator`], `PBES2Encryptor` and the
+/// [`PBMAC1Calculator`], `PBES2Encryptor`, `PBES2ScryptEncryptor` and the
 /// CMS password recipient wrappers. `[0u8; params_scratch_len(16)]` is an array of it.
 pub const fn params_scratch_len(salt_len: usize) -> usize {
-    // The largest, `PBES2-params`, is 68 octets beside the salt and the headers of the four
-    // values that hold it.
+    // The largest, `PBES2-params` with scrypt and CCM, is 71 octets beside the salt and the
+    // headers of the four values that hold it.
     salt_len.saturating_add(128)
 }
 
@@ -590,22 +611,29 @@ impl<'s, H: MACHash> MACCalculator<'s> for PBMAC1Calculator<'s, H> {
 
 /// The hash an identifier names, with absent or NULL parameters.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SHA2 {
+pub(crate) enum NamedHash {
     SHA224,
     SHA256,
     SHA384,
     SHA512,
+    SHA3_512,
 }
 
-impl SHA2 {
+impl NamedHash {
     fn named_by(
         algorithm: &AlgorithmIdentifier<'_>,
-        ids: [&OID<'static>; 4],
+        ids: [&OID<'static>; 5],
     ) -> Result<Self, PKIXError> {
         if !matches!(algorithm.parameters, None | Some(AlgorithmParameters::Null(_))) {
             return Err(PKIXError::AlgorithmMismatch);
         }
-        let hashes = [SHA2::SHA224, SHA2::SHA256, SHA2::SHA384, SHA2::SHA512];
+        let hashes = [
+            NamedHash::SHA224,
+            NamedHash::SHA256,
+            NamedHash::SHA384,
+            NamedHash::SHA512,
+            NamedHash::SHA3_512,
+        ];
         ids.iter()
             .zip(hashes)
             .find_map(|(id, hash)| (**id == algorithm.algorithm).then_some(hash))
@@ -613,7 +641,7 @@ impl SHA2 {
     }
 
     fn hash(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
-        Self::named_by(algorithm, [&ID_SHA224, &ID_SHA256, &ID_SHA384, &ID_SHA512])
+        Self::named_by(algorithm, [&ID_SHA224, &ID_SHA256, &ID_SHA384, &ID_SHA512, &ID_SHA3_512])
     }
 
     pub(crate) fn hmac(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
@@ -621,33 +649,51 @@ impl SHA2 {
             algorithm,
             [
                 &ID_HMAC_WITH_SHA224, &ID_HMAC_WITH_SHA256, &ID_HMAC_WITH_SHA384,
-                &ID_HMAC_WITH_SHA512,
+                &ID_HMAC_WITH_SHA512, &ID_HMAC_WITH_SHA3_512,
             ],
         )
     }
 
     fn output_len(self) -> usize {
         match self {
-            SHA2::SHA224 => 28,
-            SHA2::SHA256 => 32,
-            SHA2::SHA384 => 48,
-            SHA2::SHA512 => 64,
+            NamedHash::SHA224 => 28,
+            NamedHash::SHA256 => 32,
+            NamedHash::SHA384 => 48,
+            NamedHash::SHA512 | NamedHash::SHA3_512 => 64,
         }
     }
 
     fn hmac_from(self, dk: &mut KeyMaterial<MAX_MAC_LEN>) -> Result<AnyHMAC, PKIXError> {
         match self {
-            SHA2::SHA224 => hmac_from::<SHA224>(dk),
-            SHA2::SHA256 => hmac_from::<SHA256>(dk),
-            SHA2::SHA384 => hmac_from::<SHA384>(dk),
-            SHA2::SHA512 => hmac_from::<SHA512>(dk),
+            NamedHash::SHA224 => hmac_from::<SHA224>(dk),
+            NamedHash::SHA256 => hmac_from::<SHA256>(dk),
+            NamedHash::SHA384 => hmac_from::<SHA384>(dk),
+            NamedHash::SHA512 => hmac_from::<SHA512>(dk),
+            NamedHash::SHA3_512 => hmac_from::<SHA3_512>(dk),
+        }
+    }
+
+    /// [`pbkdf2_key`] under HMAC over this hash.
+    pub(crate) fn pbkdf2_key(
+        self,
+        password: &Password,
+        salt: &[u8],
+        iterations: NonZeroU32,
+        len: usize,
+    ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+        match self {
+            NamedHash::SHA224 => pbkdf2_key::<SHA224>(password, salt, iterations, len),
+            NamedHash::SHA256 => pbkdf2_key::<SHA256>(password, salt, iterations, len),
+            NamedHash::SHA384 => pbkdf2_key::<SHA384>(password, salt, iterations, len),
+            NamedHash::SHA512 => pbkdf2_key::<SHA512>(password, salt, iterations, len),
+            NamedHash::SHA3_512 => pbkdf2_key::<SHA3_512>(password, salt, iterations, len),
         }
     }
 }
 
 /// A [`MACVerifierProvider`] over a password, for `id-PasswordBasedMac` and PBMAC1 with the
-/// parameters the structure names: SHA-2 as the one-way function, PBKDF2 under HMAC with
-/// SHA-2, and HMAC with SHA-2 as the MAC, which is compared whole. An iteration count below
+/// parameters the structure names: a [`MACHash`] as the one-way function, PBKDF2 under HMAC
+/// over one, and HMAC over one as the MAC, which is compared whole. An iteration count below
 /// [`MIN_ITERATIONS`] or above the provider's maximum is refused, and so is a PBMAC1 key
 /// length outside [`MIN_PBMAC1_KEY_LEN`] to [`MAX_MAC_LEN`].
 pub struct PasswordMACVerifierProvider<'k> {
@@ -691,12 +737,13 @@ impl<'k> PasswordMACVerifierProvider<'k> {
         let parameters = parameters.decode_as::<PBMParameter<'_>>(&Config::BER)?;
         let iterations = self.check_iterations(parameters.iteration_count)?;
         let salt = parameters.salt.as_bytes();
-        let mac = SHA2::hmac(&parameters.mac)?;
-        let mut dk = match SHA2::hash(&parameters.owf)? {
-            SHA2::SHA224 => password_based_key::<SHA224>(self.password, salt, iterations),
-            SHA2::SHA256 => password_based_key::<SHA256>(self.password, salt, iterations),
-            SHA2::SHA384 => password_based_key::<SHA384>(self.password, salt, iterations),
-            SHA2::SHA512 => password_based_key::<SHA512>(self.password, salt, iterations),
+        let mac = NamedHash::hmac(&parameters.mac)?;
+        let mut dk = match NamedHash::hash(&parameters.owf)? {
+            NamedHash::SHA224 => password_based_key::<SHA224>(self.password, salt, iterations),
+            NamedHash::SHA256 => password_based_key::<SHA256>(self.password, salt, iterations),
+            NamedHash::SHA384 => password_based_key::<SHA384>(self.password, salt, iterations),
+            NamedHash::SHA512 => password_based_key::<SHA512>(self.password, salt, iterations),
+            NamedHash::SHA3_512 => password_based_key::<SHA3_512>(self.password, salt, iterations),
         };
         mac.hmac_from(&mut dk)
     }
@@ -711,8 +758,9 @@ impl<'k> PasswordMACVerifierProvider<'k> {
             return Err(PKIXError::AlgorithmMismatch);
         };
         // An absent prf is HMAC with SHA-1, which is not served.
-        let prf = SHA2::hmac(kdf.parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
-        let mac = SHA2::hmac(&parameters.message_auth_scheme)?;
+        let prf =
+            NamedHash::hmac(kdf.parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
+        let mac = NamedHash::hmac(&parameters.message_auth_scheme)?;
         let iterations = self.check_iterations(kdf.parameters.iteration_count)?;
         let iterations = NonZeroU32::new(iterations).ok_or(PKIXError::NotAcceptedByPolicy)?;
         // "The key length ... for the underlying message authentication scheme depend[s] on
@@ -725,12 +773,7 @@ impl<'k> PasswordMACVerifierProvider<'k> {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
         let salt = salt.as_bytes();
-        let mut dk = match prf {
-            SHA2::SHA224 => pbkdf2_key::<SHA224>(self.password, salt, iterations, len)?,
-            SHA2::SHA256 => pbkdf2_key::<SHA256>(self.password, salt, iterations, len)?,
-            SHA2::SHA384 => pbkdf2_key::<SHA384>(self.password, salt, iterations, len)?,
-            SHA2::SHA512 => pbkdf2_key::<SHA512>(self.password, salt, iterations, len)?,
-        };
+        let mut dk = prf.pbkdf2_key(self.password, salt, iterations, len)?;
         mac.hmac_from(&mut dk)
     }
 }

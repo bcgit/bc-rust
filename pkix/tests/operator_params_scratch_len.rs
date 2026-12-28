@@ -2,12 +2,13 @@
 //! into a scratch, and their `new_vec_backed` forms make the same operators.
 #![cfg(all(feature = "alloc", feature = "pbe"))]
 
+use bouncycastle_digest::scrypt::ScryptParams;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::operator::mac::{
     MACCalculator, PBMAC1Calculator, PasswordBasedMACCalculator, params_scratch_len,
 };
 use bouncycastle_pkix::operator::pbe::{
-    PBES2Encryptor, PBKDF2_AESKeyWrapper, PBKDF2_PWRI_KEKKeyWrapper,
+    PBES2Encryptor, PBES2ScryptEncryptor, PBKDF2_AESKeyWrapper, PBKDF2_PWRI_KEKKeyWrapper,
 };
 use bouncycastle_pkix::operator::{Password, PasswordEncryptor};
 use bouncycastle_pkix::pkcs12::{PKCS12_PBMAC1, PKCS12Password};
@@ -42,6 +43,8 @@ fn the_length_is_a_const_and_is_the_salt_and_128() {
 fn the_length_serves_each_operator_with_room_for_what_is_not_reached() {
     let password = Password::new("pw").unwrap();
     let mut rng = DefaultRNG::default();
+    let scrypt = ScryptParams::new(7, 4, 3).unwrap();
+    let mut work = vec![0u8; scrypt.work_len()];
     for salt_len in SALT_LENS {
         let salt = vec![0x5Au8; salt_len];
         let mut scratch = vec![0u8; params_scratch_len(salt_len)];
@@ -58,6 +61,18 @@ fn the_length_serves_each_operator_with_room_for_what_is_not_reached() {
             PBES2Encryptor::<SHA512, 32>::new(&password, &salt, ITERATIONS, &mut rng, &mut scratch)
                 .unwrap();
         assert!(parameters_len(&pbes2.algorithm_identifier()) <= bound, "{salt_len}");
+        let ccm = PBES2Encryptor::<SHA512, 32>::new_ccm(
+            &password, &salt, ITERATIONS, &mut rng, &mut scratch,
+        )
+        .unwrap();
+        assert!(parameters_len(&ccm.algorithm_identifier()) <= bound, "{salt_len}");
+        // scrypt's parameters reach less of their length: N in two octets of nine, and r
+        // and p in one of five each.
+        let scrypt = PBES2ScryptEncryptor::<32>::new_ccm(
+            &password, &salt, scrypt, &mut work, &mut rng, &mut scratch,
+        )
+        .unwrap();
+        assert!(parameters_len(&scrypt.algorithm_identifier()) <= bound - 15 + 4, "{salt_len}");
         // The recipient wrappers encode PBKDF2's parameters alone, a part of PBES2's.
         PBKDF2_AESKeyWrapper::<SHA512, 32>::new(&password, &salt, ITERATIONS, &mut scratch)
             .unwrap();

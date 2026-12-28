@@ -8,8 +8,9 @@ use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial, KeyStrength, KeyUnwrappingKey,
-    KeyWrappingKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
+    FromKeyMaterial, KeyStrength, KeyUnwrappingKey, KeyWrappingKey, SymmetricDecryptionKey,
+    SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::RNG;
 use bouncycastle_core::traits::{
@@ -17,7 +18,9 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_symmetric::Decrypting;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
-use bouncycastle_symmetric::modes::{CBC, CFB, CFB8, GCM, GCM_NONCE_LEN, GCMWorker, KW, ModeNames};
+use bouncycastle_symmetric::modes::{
+    CBC, CCM, CFB, CFB8, GCM, GCM_NONCE_LEN, GCMWorker, KW, KWP, ModeNames,
+};
 use bouncycastle_symmetric::padding::PKCS7;
 
 use crate::PKIXError;
@@ -56,16 +59,26 @@ pub trait AESKeyLen<const KEY_LEN: usize>: sealed::Sealed {
     type Gcm<const TAG_LEN: usize>: FromKeyMaterial<KEY_LEN>
         + AEADEncryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>
         + AEADDecryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>;
+    /// The CCM key, with a nonce of `NONCE_LEN` octets and a tag of `TAG_LEN`.
+    type Ccm<const NONCE_LEN: usize, const TAG_LEN: usize>: FromKeyMaterial<KEY_LEN>
+        + AEADDeclaredEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>
+        + AEADDeclaredDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>;
     /// The key-wrap key.
     type Wrap: FromKeyMaterial<KEY_LEN> + KeyWrappingKey<KEY_LEN> + KeyUnwrappingKey<KEY_LEN>;
+    /// The key-wrap-with-padding key.
+    type WrapPad: FromKeyMaterial<KEY_LEN> + KeyWrappingKey<KEY_LEN> + KeyUnwrappingKey<KEY_LEN>;
     /// `id-aes*-CBC`.
     const CBC: OID<'static>;
     /// `id-aes*-CFB`.
     const CFB: OID<'static>;
     /// `id-aes*-GCM`.
     const GCM: OID<'static>;
+    /// `id-aes*-CCM`.
+    const CCM: OID<'static>;
     /// `id-aes*-wrap`.
     const WRAP: OID<'static>;
+    /// `id-aes*-wrap-pad`.
+    const WRAP_PAD: OID<'static>;
 }
 
 /// AES with a `KEY_LEN`-octet key.
@@ -77,11 +90,15 @@ impl AESKeyLen<16> for AESAlgorithm<16> {
     type Cfb = AES128Key<CFB>;
     type Cfb8 = AES128Key<CFB8>;
     type Gcm<const TAG_LEN: usize> = AES128Key<GCM<TAG_LEN>>;
+    type Ccm<const NONCE_LEN: usize, const TAG_LEN: usize> = AES128Key<CCM<NONCE_LEN, TAG_LEN>>;
     type Wrap = AES128Key<KW>;
+    type WrapPad = AES128Key<KWP>;
     const CBC: OID<'static> = oid::ID_AES128_CBC;
     const CFB: OID<'static> = oid::ID_AES128_CFB;
     const GCM: OID<'static> = oid::ID_AES128_GCM;
+    const CCM: OID<'static> = oid::ID_AES128_CCM;
     const WRAP: OID<'static> = oid::ID_AES128_WRAP;
+    const WRAP_PAD: OID<'static> = oid::ID_AES128_WRAP_PAD;
 }
 
 impl sealed::Sealed for AESAlgorithm<24> {}
@@ -90,11 +107,15 @@ impl AESKeyLen<24> for AESAlgorithm<24> {
     type Cfb = AES192Key<CFB>;
     type Cfb8 = AES192Key<CFB8>;
     type Gcm<const TAG_LEN: usize> = AES192Key<GCM<TAG_LEN>>;
+    type Ccm<const NONCE_LEN: usize, const TAG_LEN: usize> = AES192Key<CCM<NONCE_LEN, TAG_LEN>>;
     type Wrap = AES192Key<KW>;
+    type WrapPad = AES192Key<KWP>;
     const CBC: OID<'static> = oid::ID_AES192_CBC;
     const CFB: OID<'static> = oid::ID_AES192_CFB;
     const GCM: OID<'static> = oid::ID_AES192_GCM;
+    const CCM: OID<'static> = oid::ID_AES192_CCM;
     const WRAP: OID<'static> = oid::ID_AES192_WRAP;
+    const WRAP_PAD: OID<'static> = oid::ID_AES192_WRAP_PAD;
 }
 
 impl sealed::Sealed for AESAlgorithm<32> {}
@@ -103,11 +124,15 @@ impl AESKeyLen<32> for AESAlgorithm<32> {
     type Cfb = AES256Key<CFB>;
     type Cfb8 = AES256Key<CFB8>;
     type Gcm<const TAG_LEN: usize> = AES256Key<GCM<TAG_LEN>>;
+    type Ccm<const NONCE_LEN: usize, const TAG_LEN: usize> = AES256Key<CCM<NONCE_LEN, TAG_LEN>>;
     type Wrap = AES256Key<KW>;
+    type WrapPad = AES256Key<KWP>;
     const CBC: OID<'static> = oid::ID_AES256_CBC;
     const CFB: OID<'static> = oid::ID_AES256_CFB;
     const GCM: OID<'static> = oid::ID_AES256_GCM;
+    const CCM: OID<'static> = oid::ID_AES256_CCM;
     const WRAP: OID<'static> = oid::ID_AES256_WRAP;
+    const WRAP_PAD: OID<'static> = oid::ID_AES256_WRAP_PAD;
 }
 
 /// The mode a content is encrypted in.

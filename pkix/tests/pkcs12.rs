@@ -5,18 +5,22 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+use bouncycastle_digest::scrypt::ScryptParams;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
+use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, ErrorKind, decode_from_slice};
 use bouncycastle_pkix::operator::PasswordDecryptor;
-use bouncycastle_pkix::operator::mac::{ID_PBMAC1, MACHash};
-use bouncycastle_pkix::operator::oid::{ID_SHA1, ID_SHA256, ID_SHA512};
-use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2Encryptor};
+use bouncycastle_pkix::operator::mac::{DEFAULT_MAX_ITERATIONS, ID_PBMAC1, MACHash};
+use bouncycastle_pkix::operator::oid::{ID_SHA1, ID_SHA3_512, ID_SHA256, ID_SHA512};
+use bouncycastle_pkix::operator::pbe::{
+    DEFAULT_SCRYPT_MEMORY_LIMIT, ID_PBES2, PBES2Encryptor, PBES2ScryptEncryptor,
+};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::oid::ID_PBE_WITH_SHA_AND_3_KEY_TRIPLE_DES_CBC;
 use bouncycastle_pkix::pkcs12::{
     BagAttributes, BagValue, DEFAULT_MAX_TOTAL_ITERATIONS, PFX, PFXBuilder, PKCS12_MAC,
-    PKCS12_PBMAC1, PKCS12Error, PKCS12Password, SafeContents, SafeContentsBuilder,
+    PKCS12_PBMAC1, PKCS12Decryptor, PKCS12Error, PKCS12Password, SafeContents, SafeContentsBuilder,
     SafeContentsInfo,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
@@ -150,16 +154,23 @@ fn rfc9579_invalid_vectors_are_refused() {
 /// Files `openssl pkcs12 -export` (3.0.13) wrote over the key and certificate above, with
 /// `-name "my key"` and password "pw": its defaults; `-macalg sha1`; `-keypbe
 /// PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1`; and `-keypbe PBE-SHA1-3DES -certpbe
-/// NONE -macalg sha512 -iter 3000`.
+/// NONE -macalg sha512 -iter 3000`. The last two are OpenSSL 3.5.10's: `-macalg sha3-512`,
+/// and that with `-pbmac1_pbkdf2 -pbmac1_pbkdf2_md sha3-512`.
 #[test]
 fn files_openssl_wrote_verify_and_open() {
     let triple_des = ID_PBE_WITH_SHA_AND_3_KEY_TRIPLE_DES_CBC.to_string();
     let pbes2 = ID_PBES2.to_string();
-    let files: [(&[u8], _, Vec<String>); 4] = [
+    let files: [(&[u8], _, Vec<String>); 6] = [
         (include_bytes!("pkcs12_data/openssl_default.p12"), ID_SHA256, vec![pbes2.clone(); 2]),
-        (include_bytes!("pkcs12_data/openssl_sha1mac.p12"), ID_SHA1, vec![pbes2; 2]),
+        (include_bytes!("pkcs12_data/openssl_sha1mac.p12"), ID_SHA1, vec![pbes2.clone(); 2]),
         (include_bytes!("pkcs12_data/openssl_legacy.p12"), ID_SHA1, vec![triple_des.clone(); 2]),
         (include_bytes!("pkcs12_data/openssl_mixed.p12"), ID_SHA512, vec![triple_des]),
+        (
+            include_bytes!("pkcs12_data/openssl_sha3_512mac.p12"),
+            ID_SHA3_512,
+            vec![pbes2.clone(); 2],
+        ),
+        (include_bytes!("pkcs12_data/openssl_pbmac1_sha3_512.p12"), ID_PBMAC1, vec![pbes2; 2]),
     ];
     for (der, mac, encryption) in files {
         let pfx = PFX::from_ber(der, &mut []).unwrap();
@@ -343,7 +354,7 @@ fn under_mac<H: MACHash>(password: &PKCS12Password) -> Vec<u8> {
     PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap()
 }
 
-/// The MAC of RFC 7292 over each SHA-2 hash verifies here, and with OpenSSL when it is on
+/// The MAC of RFC 7292 over each hash verifies here, and with OpenSSL when it is on
 /// the path.
 #[test]
 fn the_mac_over_each_hash() {
@@ -353,9 +364,10 @@ fn the_mac_over_each_hash() {
         under_mac::<SHA256>(&password),
         under_mac::<SHA384>(&password),
         under_mac::<SHA512>(&password),
+        under_mac::<SHA3_512>(&password),
     ];
     let have_openssl = Command::new("openssl").arg("version").output().is_ok();
-    for (der, mac_len) in files.iter().zip([28, 32, 48, 64]) {
+    for (der, mac_len) in files.iter().zip([28, 32, 48, 64, 64]) {
         let pfx = PFX::from_ber(der, &mut []).unwrap();
         assert_eq!(pfx.mac_data.as_ref().unwrap().mac.digest.as_bytes().len(), mac_len);
         assert_eq!(read(der, "pw").unwrap().certificates.len(), 1);
@@ -536,6 +548,179 @@ fn a_decryptor_bounds_the_iterations_of_all_it_decrypts() {
             );
             assert_eq!(out, [0u8; 2048]);
         }
+    }
+}
+
+/// A key shrouded under scrypt opens, here and with OpenSSL when it is on the path, and a
+/// decryptor takes its work from the total as `(N / 2 + 5) * r * p` iterations and bounds its
+/// memory.
+#[test]
+fn a_decryptor_counts_and_bounds_scrypt() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let mut rng = DefaultRNG::default();
+    let params = ScryptParams::new(10, 8, 1).unwrap();
+    let work = (1024 / 2 + 5) * 8;
+    let key_der = hex(KEY);
+    let key = PrivateKeyInfo::from_der(&key_der).unwrap();
+    let (mut key_params, mut safe, mut scratch) = (Vec::new(), Vec::new(), Vec::new());
+    let encryptor = PBES2ScryptEncryptor::<32>::new_vec_backed(
+        password.as_utf8(),
+        &[1; 16],
+        params,
+        &mut rng,
+        &mut key_params,
+    )
+    .unwrap();
+    let safe = SafeContentsBuilder::new_vec_backed(&mut safe)
+        .with_shrouded_key(&key, encryptor, &BagAttributes::none())
+        .finish()
+        .unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[3; 16], 1000).unwrap();
+    let der =
+        PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap();
+
+    let contents = read(&der, "pw").unwrap();
+    assert_eq!(contents.encryption, [ID_PBES2.to_string()]);
+    assert_eq!(contents.keys[0].0, key_der);
+    if Command::new("openssl").arg("version").output().is_ok() {
+        let (ok, out) = openssl(&["pkcs12", "-nodes", "-passin", "pass:pw"], &der);
+        assert!(ok && String::from_utf8_lossy(&out).contains("BEGIN PRIVATE KEY"));
+    }
+
+    let pfx = PFX::from_ber(&der, &mut []).unwrap();
+    let safe = pfx.authenticated_safe().unwrap().iter().next().unwrap().unwrap();
+    let SafeContentsInfo::Plain(safe) = safe else { panic!() };
+    let bag = safe.iter().next().unwrap().unwrap();
+    let BagValue::ShroudedKey(encrypted) = bag.value().unwrap() else { panic!() };
+    let policy = Err(PKIXError::NotAcceptedByPolicy);
+    let mut out = [0xAAu8; 256];
+
+    let decryptor = password.decryptor().with_max_total_iterations(2 * work + work - 1);
+    for _ in 0..2 {
+        let len = encrypted.decrypt_out(&decryptor, &mut out).unwrap();
+        assert_eq!(out[..len], key_der);
+    }
+    assert_eq!(encrypted.decrypt_out(&decryptor, &mut out), policy);
+    assert_eq!(out, [0u8; 256]);
+
+    let decryptor = password.decryptor().with_max_iterations(work as u32);
+    assert!(encrypted.decrypt_out(&decryptor, &mut out).is_ok());
+    let decryptor = password.decryptor().with_max_iterations(work as u32 - 1);
+    assert_eq!(encrypted.decrypt_out(&decryptor, &mut out), policy);
+
+    // The limit is on the N blocks: 128 * r * N octets.
+    let decryptor = password.decryptor().with_scrypt_memory_limit(128 * 8 * 1024);
+    assert!(encrypted.decrypt_out(&decryptor, &mut out).is_ok());
+    let decryptor = password.decryptor().with_scrypt_memory_limit(128 * 8 * 1024 - 1);
+    assert_eq!(encrypted.decrypt_out(&decryptor, &mut out), policy);
+    assert_eq!(out, [0u8; 256]);
+}
+
+/// scrypt at a small `N` is counted by `r * p`: a key shrouded at `N = 2` takes six
+/// iterations for each from the total, and one a decryptor at its defaults would have
+/// to spend more than three million on, in 67 MB, is refused.
+#[test]
+fn a_decryptor_counts_scrypt_at_a_small_n() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let mut rng = DefaultRNG::default();
+    let params = ScryptParams::new(1, 1, 256).unwrap();
+    let work = 6 * 256;
+    let key_der = hex(KEY);
+    let key = PrivateKeyInfo::from_der(&key_der).unwrap();
+    let (mut key_params, mut safe, mut scratch) = (Vec::new(), Vec::new(), Vec::new());
+    let encryptor = PBES2ScryptEncryptor::<32>::new_vec_backed(
+        password.as_utf8(),
+        &[1; 16],
+        params,
+        &mut rng,
+        &mut key_params,
+    )
+    .unwrap();
+    let safe = SafeContentsBuilder::new_vec_backed(&mut safe)
+        .with_shrouded_key(&key, encryptor, &BagAttributes::none())
+        .finish()
+        .unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[3; 16], 1000).unwrap();
+    let mut der =
+        PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap();
+
+    let shrouded = |der: &[u8], decryptor: &PKCS12Decryptor<'_>, out: &mut [u8]| {
+        let pfx = PFX::from_ber(der, &mut []).unwrap();
+        let safe = pfx.authenticated_safe().unwrap().iter().next().unwrap().unwrap();
+        let SafeContentsInfo::Plain(safe) = safe else { panic!() };
+        let bag = safe.iter().next().unwrap().unwrap();
+        let BagValue::ShroudedKey(encrypted) = bag.value().unwrap() else { panic!() };
+        encrypted.decrypt_out(decryptor, out)
+    };
+    let policy = Err(PKIXError::NotAcceptedByPolicy);
+    let mut out = [0xAAu8; 256];
+
+    let decryptor = password.decryptor().with_max_total_iterations(2 * work - 1);
+    let len = shrouded(&der, &decryptor, &mut out).unwrap();
+    assert_eq!(out[..len], key_der);
+    assert_eq!(shrouded(&der, &decryptor, &mut out), policy);
+    assert_eq!(out, [0u8; 256]);
+    let decryptor = password.decryptor().with_max_iterations(work as u32 - 1);
+    assert_eq!(shrouded(&der, &decryptor, &mut out), policy);
+
+    // The same structure with r = 16 and p = 32767 in place of 1 and 256: N, r and p are
+    // INTEGERs of the same lengths, so nothing else in the file changes.
+    let written = [0x02, 0x01, 0x02, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01, 0x00];
+    let at = der.windows(written.len()).position(|w| w == written).unwrap();
+    der[at..at + written.len()]
+        .copy_from_slice(&[0x02, 0x01, 0x02, 0x02, 0x01, 0x10, 0x02, 0x02, 0x7F, 0xFF]);
+    const { assert!(128 * 16 * (2 + 32767 + 1) < DEFAULT_SCRYPT_MEMORY_LIMIT) };
+    const { assert!(6 * 16 * 32767 > DEFAULT_MAX_ITERATIONS as usize) };
+    assert_eq!(shrouded(&der, &password.decryptor(), &mut out), policy);
+    assert_eq!(out, [0u8; 256]);
+}
+
+/// Keys shrouded in CCM and under the key wrap with padding open, and under another
+/// password are refused as what does not decrypt.
+#[test]
+fn keys_shrouded_in_ccm_and_under_the_key_wrap_open() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let mut rng = DefaultRNG::default();
+    let key_der = hex(KEY);
+    let key = PrivateKeyInfo::from_der(&key_der).unwrap();
+    let (mut ccm_params, mut kwp_params, mut safe, mut scratch) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let utf8 = password.as_utf8();
+    let ccm = PBES2Encryptor::<SHA512, 32>::new_ccm_vec_backed(
+        utf8, &[1; 16], 1000, &mut rng, &mut ccm_params,
+    )
+    .unwrap();
+    let kwp =
+        PBES2Encryptor::<SHA3_512, 32>::new_kwp_vec_backed(utf8, &[2; 16], 1000, &mut kwp_params)
+            .unwrap();
+    let safe = SafeContentsBuilder::new_vec_backed(&mut safe)
+        .with_shrouded_key(&key, ccm, &BagAttributes::none())
+        .with_shrouded_key(&key, kwp, &BagAttributes::none())
+        .finish()
+        .unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[3; 16], 1000).unwrap();
+    let der =
+        PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap();
+
+    let contents = read(&der, "pw").unwrap();
+    assert_eq!(contents.encryption, [ID_PBES2.to_string(), ID_PBES2.to_string()]);
+    assert_eq!(contents.keys.len(), 2);
+    assert!(contents.keys.iter().all(|(key, _, _)| *key == key_der));
+
+    let pfx = PFX::from_ber(&der, &mut []).unwrap();
+    let safe = pfx.authenticated_safe().unwrap().iter().next().unwrap().unwrap();
+    let SafeContentsInfo::Plain(safe) = safe else { panic!() };
+    let wrong = PKCS12Password::new("pW").unwrap();
+    for bag in safe.iter() {
+        let BagValue::ShroudedKey(encrypted) = bag.unwrap().value().unwrap() else { panic!() };
+        let mut out = [0xAAu8; 256];
+        assert_eq!(
+            encrypted.decrypt_out(&wrong.decryptor(), &mut out),
+            Err(PKIXError::Cipher(
+                bouncycastle_core::errors::SymmetricCipherError::DecryptionFailed
+            ))
+        );
+        assert_eq!(out, [0u8; 256]);
     }
 }
 

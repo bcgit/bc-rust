@@ -1,6 +1,7 @@
 //! The object identifiers of the algorithms the operators name that belong to no one format:
 //! the SHA-2 digests (RFC 5754 Section 2) and AES content encryption and key wrap (RFC 3565,
-//! NIST's AES module). Each is checked arc by arc in `tests/operator_oid_tests.rs`.
+//! RFC 5084, RFC 5649, NIST's AES module). Each is checked arc by arc in
+//! `tests/operator_oid_tests.rs`.
 
 use crate::asn1::{OID, oid};
 
@@ -20,6 +21,10 @@ pub const ID_SHA384: OID<'static> = oid!("2.16.840.1.101.3.4.2.2");
 
 /// `id-sha512 ::= { .. hashalgs(2) 3 }` (RFC 5754 Section 2.4).
 pub const ID_SHA512: OID<'static> = oid!("2.16.840.1.101.3.4.2.3");
+/// `id-sha3-512 ::= { hashAlgs 10 }`, with `hashAlgs ::= { joint-iso-itu-t(2) country(16)
+/// us(840) organization(1) gov(101) csor(3) nistAlgorithm(4) 2 }` (NIST's Computer Security
+/// Objects Register, "SHA-3 family").
+pub const ID_SHA3_512: OID<'static> = oid!("2.16.840.1.101.3.4.2.10");
 /// `id-shake128 ::= { joint-iso-itu-t(2) country(16) us(840) organization(1) gov(101) csor(3)
 /// nistAlgorithm(4) 2 11 }` (RFC 8702 Section 2): SHAKE128 as a digest, with a 256-bit output
 /// and absent parameters.
@@ -83,6 +88,22 @@ pub const ID_AES128_GCM: OID<'static> = oid!("2.16.840.1.101.3.4.1.6");
 pub const ID_AES192_GCM: OID<'static> = oid!("2.16.840.1.101.3.4.1.26");
 /// `id-aes256-GCM ::= { aes 46 }` (RFC 5084 Section 3.2).
 pub const ID_AES256_GCM: OID<'static> = oid!("2.16.840.1.101.3.4.1.46");
+
+/// `id-aes128-CCM ::= { aes 7 }` (RFC 5084 Section 3.1), with `CCMParameters`, as for the
+/// two below.
+pub const ID_AES128_CCM: OID<'static> = oid!("2.16.840.1.101.3.4.1.7");
+/// `id-aes192-CCM ::= { aes 27 }` (RFC 5084 Section 3.1).
+pub const ID_AES192_CCM: OID<'static> = oid!("2.16.840.1.101.3.4.1.27");
+/// `id-aes256-CCM ::= { aes 47 }` (RFC 5084 Section 3.1).
+pub const ID_AES256_CCM: OID<'static> = oid!("2.16.840.1.101.3.4.1.47");
+
+/// `id-aes128-wrap-pad ::= { aes 8 }` (RFC 5649 Section 5), the AES key wrap with padding:
+/// "the AlgorithmIdentifier parameter field MUST be absent", as for the two below.
+pub const ID_AES128_WRAP_PAD: OID<'static> = oid!("2.16.840.1.101.3.4.1.8");
+/// `id-aes192-wrap-pad ::= { aes 28 }` (RFC 5649 Section 5).
+pub const ID_AES192_WRAP_PAD: OID<'static> = oid!("2.16.840.1.101.3.4.1.28");
+/// `id-aes256-wrap-pad ::= { aes 48 }` (RFC 5649 Section 5).
+pub const ID_AES256_WRAP_PAD: OID<'static> = oid!("2.16.840.1.101.3.4.1.48");
 
 /// `dhSinglePass-stdDH-sha224kdf-scheme ::= { secg-scheme 11 0 }` (RFC 5753 Section 7.1.4):
 /// ephemeral-static ECDH with the X9.63 KDF over the hash named, the key wrap as the

@@ -4,15 +4,16 @@
 
 use bouncycastle_core::errors::MACError;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
+use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, OctetString, encode_to_slice};
 use bouncycastle_pkix::operator::mac::{
-    ID_HMAC_WITH_SHA256, ID_PASSWORD_BASED_MAC, ID_PBKDF2, ID_PBMAC1, MACCalculator, MACHash,
-    MACVerifierProvider, MIN_ITERATIONS, MIN_PBMAC1_KEY_LEN, PBKDF2_params,
+    ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA256, ID_PASSWORD_BASED_MAC, ID_PBKDF2, ID_PBMAC1,
+    MACCalculator, MACHash, MACVerifierProvider, MIN_ITERATIONS, MIN_PBMAC1_KEY_LEN, PBKDF2_params,
     PBKDF2AlgorithmIdentifier, PBKDF2Salt, PBMAC1_params, PBMAC1Calculator, PBMParameter,
     PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
-use bouncycastle_pkix::operator::oid::ID_SHA256;
+use bouncycastle_pkix::operator::oid::{ID_SHA3_512, ID_SHA256};
 use bouncycastle_pkix::operator::{ContentVerifier, Password};
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
@@ -64,6 +65,13 @@ fn password_based_mac_known_answers() {
             "a7a3c5c942c9934252686baeec182823af91b626eba8a7e8023bf65803d7fcf1"
         ))
     );
+    assert_eq!(
+        password_based::<SHA3_512>(1000),
+        hex(concat!(
+            "4e522ba79bf9aeff55f6b8d7226785b0589f2535343a07bf3f55a0dceb038d51",
+            "d5bf68f2e0244a0296d756d4810fba26f1ded469e23963cca3b51d94bfc3085c"
+        ))
+    );
 }
 
 /// PBKDF2 over HMAC, to one hash output, keys HMAC (RFC 8018 Section 7.1).
@@ -80,6 +88,51 @@ fn pbmac1_known_answers() {
             "3119014fca05750fc0b56517cbb69476f3f76fba9aeb6be4bb123f3d8fb42eb2"
         ))
     );
+    assert_eq!(
+        pbmac1::<SHA3_512>(1000),
+        hex(concat!(
+            "e3b6ac17cbdb36240d31abcf1c843759052b5e5fee824e0625d3258640be8e30",
+            "fc6dacd6cdd0d1644903f6fd2e317d2495bab7218bb8a27d39a69d9fed0ce020"
+        ))
+    );
+}
+
+/// Over SHA3-512 each calculator names the hash and HMAC over it, with NULL parameters as
+/// for SHA-2, and the provider verifies what it wrote, with those parameters or none.
+#[test]
+fn sha3_512_is_named_and_verified() {
+    let password = password();
+    let provider = PasswordMACVerifierProvider::new(&password);
+    let failed = Err(PKIXError::MAC(MACError::VerificationFailed));
+
+    let mut scratch = [0u8; 128];
+    let pbm =
+        PasswordBasedMACCalculator::<SHA3_512>::new(&password, &SALT, 1000, &mut scratch).unwrap();
+    let algorithm = pbm.algorithm_identifier();
+    let mut p = parameters(&algorithm).decode_as::<PBMParameter<'_>>(&Config::DER).unwrap();
+    assert_eq!(p.owf, AlgorithmIdentifier::new(ID_SHA3_512));
+    assert_eq!(p.mac, null(ID_HMAC_WITH_SHA3_512));
+    let mac = finish(pbm);
+    assert_eq!(mac.len(), 64);
+    assert_eq!(verify(&provider, &algorithm, MESSAGE, &mac), Ok(()));
+    assert_eq!(verify(&provider, &algorithm, b"another message", &mac), failed);
+    p.mac.parameters = None;
+    let mut scratch = [0u8; 128];
+    let absent = identifier(ID_PASSWORD_BASED_MAC, &p, &mut scratch);
+    assert_eq!(verify(&provider, &absent, MESSAGE, &mac), Ok(()));
+
+    let mut scratch = [0u8; 128];
+    let pbmac1 = PBMAC1Calculator::<SHA3_512>::new(&password, &SALT, 1000, &mut scratch).unwrap();
+    let algorithm = pbmac1.algorithm_identifier();
+    let p = parameters(&algorithm).decode_as::<PBMAC1_params<'_>>(&Config::DER).unwrap();
+    let kdf = &p.key_derivation_func.parameters;
+    assert_eq!(kdf.key_length, Some(64));
+    assert_eq!(kdf.prf, Some(null(ID_HMAC_WITH_SHA3_512)));
+    assert_eq!(p.message_auth_scheme, null(ID_HMAC_WITH_SHA3_512));
+    let mac = finish(pbmac1);
+    assert_eq!(mac.len(), 64);
+    assert_eq!(verify(&provider, &algorithm, MESSAGE, &mac), Ok(()));
+    assert_eq!(verify(&provider, &algorithm, b"another message", &mac), failed);
 }
 
 fn parameters<'a>(algorithm: &AlgorithmIdentifier<'a>) -> bouncycastle_pkix::asn1::Any<'a> {

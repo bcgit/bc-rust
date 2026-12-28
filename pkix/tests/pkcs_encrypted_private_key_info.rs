@@ -5,6 +5,7 @@
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, encode_to_slice};
+use bouncycastle_pkix::operator::mac::PBKDF2_params;
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2_params, PBES2Decryptor, PBES2Encryptor};
 use bouncycastle_pkix::operator::{Password, PasswordEncryptor};
 use bouncycastle_pkix::pem;
@@ -92,8 +93,9 @@ where
     };
     let parameters: PBES2_params<'_> = parameters.decode_as(&Config::DER).unwrap();
     assert_eq!(parameters.encryption_scheme.algorithm.to_string(), expected_oid);
-    assert_eq!(parameters.key_derivation_func.parameters.key_length, Some(KEY_LEN as u32));
-    assert_eq!(parameters.key_derivation_func.parameters.iteration_count, 1000);
+    let kdf = pbkdf2_params(&parameters);
+    assert_eq!(kdf.key_length, Some(KEY_LEN as u32));
+    assert_eq!(kdf.iteration_count, 1000);
     let mut back = [0u8; 256];
     let back_len = encrypted.decrypt_out(&PBES2Decryptor::new(&pw), &mut back).unwrap();
     assert_eq!(&back[..back_len], plain);
@@ -190,8 +192,33 @@ fn two_encryptions_differ_and_small_buffers_are_refused() {
     );
 }
 
-/// The OpenSSL key's algorithm with one change to its parameters.
-fn with_parameters(change: impl FnOnce(&mut PBES2_params<'_>)) -> Result<usize, PKIXError> {
+/// The parameters of PBKDF2 in `parameters`.
+fn pbkdf2_params<'a>(parameters: &PBES2_params<'a>) -> PBKDF2_params<'a> {
+    let Some(AlgorithmParameters::Unknown(kdf)) = &parameters.key_derivation_func.parameters else {
+        panic!()
+    };
+    kdf.decode_as(&Config::DER).unwrap()
+}
+
+/// The OpenSSL key's algorithm with one change to PBKDF2's parameters.
+fn with_kdf(change: impl FnOnce(&mut PBKDF2_params<'_>)) -> Result<usize, PKIXError> {
+    with_parameters(|p, encoded| {
+        let mut kdf = pbkdf2_params(p);
+        change(&mut kdf);
+        let len = encode_to_slice(&kdf, &mut *encoded).unwrap().len();
+        let encoded: &[u8] = encoded;
+        p.key_derivation_func.parameters = Some(AlgorithmParameters::Unknown(
+            bouncycastle_pkix::asn1::Any::from_der(&encoded[..len]).unwrap(),
+        ));
+    })
+}
+
+/// The OpenSSL key's algorithm with one change to its parameters, which has a buffer to
+/// encode a part of them into.
+fn with_parameters(
+    change: impl for<'p> FnOnce(&mut PBES2_params<'p>, &'p mut [u8; 96]),
+) -> Result<usize, PKIXError> {
+    let mut part = [0u8; 96];
     let der = pem::parse(OPENSSL_ENCRYPTED.as_bytes()).unwrap().decode().unwrap();
     let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
     let Some(AlgorithmParameters::Unknown(parameters)) = &encrypted.encryption_algorithm.parameters
@@ -199,7 +226,7 @@ fn with_parameters(change: impl FnOnce(&mut PBES2_params<'_>)) -> Result<usize, 
         panic!()
     };
     let mut parameters: PBES2_params<'_> = parameters.decode_as(&Config::DER).unwrap();
-    change(&mut parameters);
+    change(&mut parameters, &mut part);
     let mut encoded = [0u8; 160];
     let encoded = encode_to_slice(&parameters, &mut encoded).unwrap();
     let algorithm = AlgorithmIdentifier {
@@ -220,27 +247,24 @@ fn with_parameters(change: impl FnOnce(&mut PBES2_params<'_>)) -> Result<usize, 
 #[test]
 fn parameters_a_decryptor_refuses() {
     use bouncycastle_pkix::asn1::oid;
-    assert_eq!(with_parameters(|_| ()), Ok(138));
+    assert_eq!(with_parameters(|_, _| ()), Ok(138));
     let mismatch = Err(PKIXError::AlgorithmMismatch);
     // A keyLength that is not the cipher's; an absent one is the cipher's.
-    assert_eq!(
-        with_parameters(|p| p.key_derivation_func.parameters.key_length = Some(16)),
-        mismatch
-    );
-    assert_eq!(with_parameters(|p| p.key_derivation_func.parameters.key_length = None), Ok(138));
+    assert_eq!(with_kdf(|kdf| kdf.key_length = Some(16)), mismatch);
+    assert_eq!(with_kdf(|kdf| kdf.key_length = None), Ok(138));
     // An absent prf is HMAC with SHA-1.
-    assert_eq!(with_parameters(|p| p.key_derivation_func.parameters.prf = None), mismatch);
+    assert_eq!(with_kdf(|kdf| kdf.prf = None), mismatch);
     // Another KDF, another cipher (AES-256 in CFB), another scheme altogether.
     assert_eq!(
-        with_parameters(|p| p.key_derivation_func.algorithm = oid!("1.2.840.113549.1.5.99")),
+        with_parameters(|p, _| p.key_derivation_func.algorithm = oid!("1.2.840.113549.1.5.99")),
         mismatch
     );
     assert_eq!(
-        with_parameters(|p| p.encryption_scheme.algorithm = oid!("2.16.840.1.101.3.4.1.44")),
+        with_parameters(|p, _| p.encryption_scheme.algorithm = oid!("2.16.840.1.101.3.4.1.44")),
         mismatch
     );
     // Another count derives another key: a padding failure (or, rarely, garbage).
-    let result = with_parameters(|p| p.key_derivation_func.parameters.iteration_count = 2047);
+    let result = with_kdf(|kdf| kdf.iteration_count = 2047);
     assert!(matches!(result, Err(PKIXError::Cipher(_)) | Ok(_)));
 
     let der = pem::parse(OPENSSL_ENCRYPTED.as_bytes()).unwrap().decode().unwrap();

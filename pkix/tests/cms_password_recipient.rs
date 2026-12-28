@@ -29,6 +29,7 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::{BlockCipherEncryptor, RNG};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
+use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, ErrorKind, Null, OID, OctetString, decode_from_slice};
 use bouncycastle_pkix::cms::{
@@ -1437,6 +1438,9 @@ fn messages_written_here_open() {
     round_trips::<SHA512, 16>();
     round_trips::<SHA512, 24>();
     round_trips::<SHA512, 32>();
+    round_trips::<SHA3_512, 16>();
+    round_trips::<SHA3_512, 24>();
+    round_trips::<SHA3_512, 32>();
 }
 
 /// A content encryptor that only holds a key, of any length, and copies the content.

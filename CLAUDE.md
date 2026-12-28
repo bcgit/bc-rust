@@ -461,7 +461,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   under `crypto/` (`bouncycastle-fips` among them, and `bouncycastle-fips-image`, which has no `alloc`
   feature, in the first) and for `pkix` and `tls` (host target, so it catches a use of `std`, or of `alloc` outside
   the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s and `tls`'s unit and integration tests with no
-  feature and with `alloc` alone (each test file and example names the features it uses, in its
+  feature and with `alloc` alone, and `pkix`'s with `pbe` alone (each test file and example names the features it uses, in its
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
@@ -509,8 +509,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
   `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key
   generation (`--test rsa_keygen_tests --test rsa_rsasve_tests -- --ignored`),
-  `bouncycastle-hybrid`'s RSA-4096 composites (`--test mldsa_composite_suite_tests`) and the rest
-  of SLH-DSA's vectors (`--test slhdsa_slhdsa_bc-test-data --test slhdsa_hash_slhdsa_acvp_tests`).
+  `bouncycastle-hybrid`'s RSA-4096 composites (`--test mldsa_composite_suite_tests`), the rest
+  of SLH-DSA's vectors (`--test slhdsa_slhdsa_bc-test-data --test slhdsa_hash_slhdsa_acvp_tests`)
+  and `pkix`'s decryption of RFC 7914's private key, scrypt in 1 GiB (`--test operator_pbes2`).
   Each of the two checkouts is pinned to a commit (its `ref:` in the workflow), so
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
   flags and result classes it knows, and asserts the number of vectors a file holds, needs the

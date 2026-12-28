@@ -17,7 +17,7 @@ aes = ["dep:bouncycastle-symmetric"]
 # AES on the CPU's instructions where the target and the CPU have them. Off, the portable code
 # only.
 asm = ["bouncycastle-symmetric?/asm"]
-alloc = ["bouncycastle-core/alloc"]
+alloc = ["bouncycastle-core/alloc", "bouncycastle-digest?/alloc"]
 # The hashes: the signed-data stream reader and writer digest the content themselves, and the
 # evidence records of `ers` are hash trees. Every signature and KEM feature turns it on.
 digest = ["dep:bouncycastle-digest"]
@@ -40,12 +40,13 @@ eddsa = ["ecdsa"]
 # `ecdsa`.
 sm2 = ["ecdsa"]
 # The MAC calculators and verifiers over a password, PasswordBasedMac (RFC 4211) and PBMAC1
-# (RFC 8018) with HMAC over SHA-2: CRMF's proof-of-possession MAC and CMP's shared-secret
-# message protection.
+# (RFC 8018) with HMAC over SHA-2 or SHA3-512: CRMF's proof-of-possession MAC and CMP's
+# shared-secret message protection.
 mac = ["digest", "dep:bouncycastle-utils"]
-# Encryption under a password: PBES2 (RFC 8018) with PBKDF2 under HMAC over SHA-2 and AES in
-# CBC, for an encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292,
-# with RFC 9579's PBMAC1); and reading a CMS password recipient's key (RFC 3211, RFC 3565).
+# Encryption under a password: PBES2 (RFC 8018) with PBKDF2 under HMAC over SHA-2 or SHA3-512,
+# or scrypt (RFC 7914), and AES in CBC, in CCM or as the key wrap with padding, for an
+# encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292, with RFC 9579's
+# PBMAC1); and reading a CMS password recipient's key (RFC 3211, RFC 3565).
 pbe = ["aes", "mac"]
 # The PKIXSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
 mldsa = ["dep:bouncycastle-pqc", "dep:bouncycastle-utils", "digest"]
