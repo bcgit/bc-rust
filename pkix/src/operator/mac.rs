@@ -374,8 +374,18 @@ pub(crate) fn pbkdf2_key<H: HMACParams>(
     iterations: NonZeroU32,
     len: usize,
 ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+    pbkdf2_key_from_octets::<H>(password.octets(), salt, iterations, len)
+}
+
+/// [`pbkdf2_key`] over the octets a format makes of its password.
+fn pbkdf2_key_from_octets<H: HMACParams>(
+    octets: &dyn KeyMaterialTrait,
+    salt: &[u8],
+    iterations: NonZeroU32,
+    len: usize,
+) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
     let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-    PBKDF2::<H>::derive_key_out(password.octets(), salt, iterations, len, &mut dk)?;
+    PBKDF2::<H>::derive_key_out(octets, salt, iterations, len, &mut dk)?;
     Ok(dk)
 }
 
@@ -673,21 +683,33 @@ impl NamedHash {
         }
     }
 
-    /// [`pbkdf2_key`] under HMAC over this hash.
+    /// [`pbkdf2_key`] under HMAC over this hash, from a password's octets.
     pub(crate) fn pbkdf2_key(
         self,
-        password: &Password,
+        octets: &dyn KeyMaterialTrait,
         salt: &[u8],
         iterations: NonZeroU32,
         len: usize,
     ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
         match self {
-            NamedHash::SHA224 => pbkdf2_key::<SHA224>(password, salt, iterations, len),
-            NamedHash::SHA256 => pbkdf2_key::<SHA256>(password, salt, iterations, len),
-            NamedHash::SHA384 => pbkdf2_key::<SHA384>(password, salt, iterations, len),
-            NamedHash::SHA512 => pbkdf2_key::<SHA512>(password, salt, iterations, len),
-            NamedHash::SHA3_512 => pbkdf2_key::<SHA3_512>(password, salt, iterations, len),
+            NamedHash::SHA224 => pbkdf2_key_from_octets::<SHA224>(octets, salt, iterations, len),
+            NamedHash::SHA256 => pbkdf2_key_from_octets::<SHA256>(octets, salt, iterations, len),
+            NamedHash::SHA384 => pbkdf2_key_from_octets::<SHA384>(octets, salt, iterations, len),
+            NamedHash::SHA512 => pbkdf2_key_from_octets::<SHA512>(octets, salt, iterations, len),
+            NamedHash::SHA3_512 => {
+                pbkdf2_key_from_octets::<SHA3_512>(octets, salt, iterations, len)
+            }
         }
+    }
+
+    /// A verifier of `value` as HMAC over this hash under `dk`, a derived key.
+    #[cfg(feature = "bcfks")]
+    pub(crate) fn hmac_verifier<'v>(
+        self,
+        dk: &mut KeyMaterial<MAX_MAC_LEN>,
+        value: &'v [u8],
+    ) -> Result<HMACVerifier<'v>, PKIXError> {
+        Ok(HMACVerifier { hmac: self.hmac_from(dk)?, value })
     }
 }
 
@@ -773,7 +795,7 @@ impl<'k> PasswordMACVerifierProvider<'k> {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
         let salt = salt.as_bytes();
-        let mut dk = prf.pbkdf2_key(self.password, salt, iterations, len)?;
+        let mut dk = prf.pbkdf2_key(self.password.octets(), salt, iterations, len)?;
         mac.hmac_from(&mut dk)
     }
 }

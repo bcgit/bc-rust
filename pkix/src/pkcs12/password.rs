@@ -56,7 +56,7 @@ impl PKCS12Password {
     }
 
     /// The BMPString form with its terminator.
-    pub(in crate::pkcs12) fn bmp(&self) -> &[u8] {
+    pub(crate) fn bmp(&self) -> &[u8] {
         self.bmp.get(..self.bmp_len).unwrap_or_default()
     }
 }

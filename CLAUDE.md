@@ -461,7 +461,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   under `crypto/` (`bouncycastle-fips` among them, and `bouncycastle-fips-image`, which has no `alloc`
   feature, in the first) and for `pkix` and `tls` (host target, so it catches a use of `std`, or of `alloc` outside
   the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s and `tls`'s unit and integration tests with no
-  feature and with `alloc` alone, and `pkix`'s with `pbe` alone (each test file and example names the features it uses, in its
+  feature and with `alloc` alone, and `pkix`'s with `pbe` alone and with `bcfks` alone (each test file and example names the features it uses, in its
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's

@@ -4,6 +4,7 @@
 //! signature features; [`cms`], the
 //! Cryptographic Message Syntax's signed-data (RFC 5652); [`pkcs`], PKCS #8's private key
 //! wrapper (RFC 5958); `pkcs12`, PKCS #12 key stores (RFC 7292), with the `pbe` feature;
+//! `bcfks`, Bouncy Castle's BCFKS key stores, read, with the `bcfks` feature;
 //! [`tsp`], the Time-Stamp Protocol (RFC 3161); [`crmf`], the Certificate Request Message
 //! Format (RFC 4211); [`cmp`], the Certificate Management Protocol (RFC 9810) and its
 //! lightweight profile (RFC 9483); `ers`, the Evidence Record Syntax (RFC 4998), with the
@@ -36,6 +37,8 @@ mod error;
 mod scratch;
 
 pub mod asn1;
+#[cfg(feature = "bcfks")]
+pub mod bcfks;
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 pub mod certpath;
 pub mod cmp;

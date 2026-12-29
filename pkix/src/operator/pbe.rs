@@ -640,8 +640,9 @@ enum Function {
 }
 
 impl<'a> KeyDerivation<'a> {
-    /// Reads `keyDerivationFunc`: nothing is derived.
-    fn read(kdf: &AlgorithmIdentifier<'a>) -> Result<Self, PKIXError> {
+    /// Reads `keyDerivationFunc`: nothing is derived. With `p_as_r`, scrypt's block size is
+    /// taken for its parallelization parameter as well.
+    fn read(kdf: &AlgorithmIdentifier<'a>, p_as_r: bool) -> Result<Self, PKIXError> {
         let Some(AlgorithmParameters::Unknown(parameters)) = &kdf.parameters else {
             return Err(PKIXError::AlgorithmMismatch);
         };
@@ -668,8 +669,8 @@ impl<'a> KeyDerivation<'a> {
             if n < 2 || !n.is_power_of_two() {
                 return Err(PKIXError::AlgorithmMismatch);
             }
-            let (log2_n, r, p) =
-                (n.trailing_zeros(), parameters.block_size, parameters.parallelization_parameter);
+            let (log2_n, r) = (n.trailing_zeros(), parameters.block_size);
+            let p = if p_as_r { r } else { parameters.parallelization_parameter };
             // V is N blocks of 128 * r octets, B is p of them, and ROMix needs one more.
             let work_len = (u128::from(n) + u128::from(p) + 1) * 128 * u128::from(r);
             Ok(KeyDerivation {
@@ -707,22 +708,45 @@ impl<'a> KeyDerivation<'a> {
 /// [`with_scrypt_memory`](Self::with_scrypt_memory) lent; without the `alloc` feature and
 /// with none lent, scrypt is refused.
 pub struct PBES2Decryptor<'k> {
-    password: &'k Password,
+    password: &'k (dyn KeyMaterialTrait + Sync),
     max_iterations: u32,
     scrypt_memory_limit: usize,
     scrypt_memory: Cell<Option<&'k mut [u8]>>,
+    scrypt_p_as_r: bool,
 }
+
+// It is `Send`, the memory it was lent with it; the `Cell` keeps it from being `Sync`.
+const _: fn() = || {
+    fn is_send<T: Send>() {}
+    is_send::<PBES2Decryptor<'static>>();
+};
 
 impl<'k> PBES2Decryptor<'k> {
     /// A decryptor over `password`, accepting up to [`DEFAULT_MAX_ITERATIONS`] and giving
     /// scrypt up to [`DEFAULT_SCRYPT_MEMORY_LIMIT`].
     pub const fn new(password: &'k Password) -> Self {
+        Self::new_from_octets(password.octets())
+    }
+
+    /// [`new`](Self::new) over the octets a format makes of its password where those are
+    /// not a [`Password`]'s: `octets` is the key of the PRF, at no strength.
+    pub(crate) const fn new_from_octets(octets: &'k (dyn KeyMaterialTrait + Sync)) -> Self {
         PBES2Decryptor {
-            password,
+            password: octets,
             max_iterations: DEFAULT_MAX_ITERATIONS,
             scrypt_memory_limit: DEFAULT_SCRYPT_MEMORY_LIMIT,
             scrypt_memory: Cell::new(None),
+            scrypt_p_as_r: false,
         }
+    }
+
+    /// Runs scrypt with its block size `r` in place of the parallelization parameter the
+    /// structure names, in the derivation and in what is counted of it: what Bouncy Castle
+    /// Java's BCFKS key store derived with up to release 1.86.
+    #[cfg(feature = "bcfks")]
+    pub(crate) const fn with_scrypt_block_size_as_parallelization(mut self) -> Self {
+        self.scrypt_p_as_r = true;
+        self
     }
 
     /// Accepts up to `max_iterations`: the work a message may ask of this decryptor.
@@ -752,7 +776,41 @@ impl<'k> PBES2Decryptor<'k> {
     /// # Errors
     /// [`PKIXError::AlgorithmMismatch`] and [`PKIXError::ASN1`], as decryption reports them.
     pub(crate) fn work(algorithm: &AlgorithmIdentifier<'_>) -> Result<u64, PKIXError> {
-        Ok(KeyDerivation::read(&Self::parameters(algorithm)?.key_derivation_func)?.work)
+        Ok(KeyDerivation::read(&Self::parameters(algorithm)?.key_derivation_func, false)?.work)
+    }
+
+    /// The work the key derivation `kdf`, a `keyDerivationFunc`, asks of this decryptor, in
+    /// iterations of PBKDF2.
+    ///
+    /// # Errors
+    /// [`PKIXError::AlgorithmMismatch`] and [`PKIXError::ASN1`], as decryption reports them.
+    #[cfg(feature = "bcfks")]
+    pub(crate) fn key_derivation_work(
+        &self,
+        kdf: &AlgorithmIdentifier<'_>,
+    ) -> Result<u64, PKIXError> {
+        Ok(KeyDerivation::read(kdf, self.scrypt_p_as_r)?.work)
+    }
+
+    /// The key `kdf`, a `keyDerivationFunc`, derives at the `keyLength` it names, within
+    /// this decryptor's limits: for a format that keys something other than PBES2's cipher
+    /// the same way.
+    ///
+    /// # Errors
+    /// Those of the derivation in [`decrypt_out`](Self::decrypt_out), and
+    /// [`PKIXError::AlgorithmMismatch`] for a `keyLength` that is absent or above
+    /// [`MAX_MAC_LEN`].
+    #[cfg(feature = "bcfks")]
+    pub(crate) fn derive_key(
+        &self,
+        kdf: &AlgorithmIdentifier<'_>,
+    ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+        let kdf = KeyDerivation::read(kdf, self.scrypt_p_as_r)?;
+        let len = kdf.key_length.map_or(0, |len| len as usize);
+        if len == 0 || len > MAX_MAC_LEN {
+            return Err(PKIXError::AlgorithmMismatch);
+        }
+        self.derive(&kdf, len)
     }
 
     fn parameters<'a>(algorithm: &AlgorithmIdentifier<'a>) -> Result<PBES2_params<'a>, PKIXError> {
@@ -809,7 +867,7 @@ impl<'k> PBES2Decryptor<'k> {
                 let params = ScryptParams::new(log2_n as u8, r, p)?;
                 let scrypt = Scrypt::new(params).with_max_work_len(work_len);
                 let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-                let password = self.password.octets();
+                let password = self.password;
                 if let Some(memory) = self.scrypt_memory.take() {
                     let derived =
                         scrypt.derive_key_with_memory_out(password, kdf.salt, len, memory, &mut dk);
@@ -835,7 +893,7 @@ impl<'k> PBES2Decryptor<'k> {
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
         let parameters = Self::parameters(algorithm)?;
-        let kdf = KeyDerivation::read(&parameters.key_derivation_func)?;
+        let kdf = KeyDerivation::read(&parameters.key_derivation_func, self.scrypt_p_as_r)?;
         let scheme = &parameters.encryption_scheme;
         let (key_len, mode) = Mode::read(scheme)?;
         const { assert!(MAX_MAC_LEN >= 32) };
@@ -1561,7 +1619,7 @@ impl Derivation<'_> {
         let (salt, iterations) = (self.salt, self.iterations);
         match self.prf {
             Prf::SHA1 => pbkdf2_key::<SHA1>(password, salt, iterations, len),
-            Prf::Named(hash) => hash.pbkdf2_key(password, salt, iterations, len),
+            Prf::Named(hash) => hash.pbkdf2_key(password.octets(), salt, iterations, len),
         }
     }
 }

@@ -102,7 +102,7 @@ jobs:
       # all off: an item used under one feature and defined under another fails here.
       - name: Check bouncycastle-pkix with each feature alone
         run: |
-          for feature in aes digest std heapless ecdh ecdsa eddsa mac pbe mldsa mldsa_composite kem mlkem rsa slhdsa sm2; do
+          for feature in aes digest std heapless ecdh ecdsa eddsa mac pbe bcfks mldsa mldsa_composite kem mlkem rsa slhdsa sm2; do
             cargo check -p bouncycastle-pkix --no-default-features --features "$feature"
           done
 
@@ -114,11 +114,14 @@ jobs:
       # With its features off pkix has code of its own (the paths under `cfg(not(feature =
       # "alloc"))`) that no other build runs. Its doc examples use the features and are not run.
       # With `pbe` alone, scrypt as PBES2's key derivation has no memory but what it is lent.
+      # With `bcfks` alone, the five tests of `bcfks_samples.rs` read key stores with no
+      # allocation in the library, one of them refusing scrypt with no memory lent.
       - name: Test bouncycastle-pkix without default features
         run: |
           cargo test -p bouncycastle-pkix --no-default-features --lib --tests
           cargo test -p bouncycastle-pkix --no-default-features --features alloc --lib --tests
           cargo test -p bouncycastle-pkix --no-default-features --features pbe --lib --tests
+          cargo test -p bouncycastle-pkix --no-default-features --features bcfks --lib --tests
 
       # A test file that uses an item gated on `std` or `alloc` compiles in every other run.
       # The doc examples use the features and are not run.
