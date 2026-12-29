@@ -86,7 +86,7 @@ pub const MIN_ITERATIONS: u32 = 100;
 /// can cost: a second or so of one core.
 pub const DEFAULT_MAX_ITERATIONS: u32 = 1_000_000;
 
-/// The shortest PBMAC1 key a verifier here derives: RFC 9579 Section 9, "It's RECOMMENDED
+/// The shortest PBMAC1 key a verifier here derives: RFC 9879 Section 9, "It's RECOMMENDED
 /// to reject any KDF parameters that specify key lengths less than 20 octets". The length
 /// is the message's to name, and a MAC under a key of a few octets is forged by trying
 /// each key.
@@ -713,7 +713,7 @@ impl<'k> PasswordMACVerifierProvider<'k> {
     }
 
     /// Refuses PBMAC1 whose PBKDF2 parameters leave out `keyLength`, as a PKCS #12 file's
-    /// MAC must be refused (RFC 9579 Section 5: "Implementations MUST NOT accept PBKDF2 KDF
+    /// MAC must be refused (RFC 9879 Section 5: "Implementations MUST NOT accept PBKDF2 KDF
     /// with PBKDF2-params that omit the keyLength field").
     pub const fn with_key_length_required(mut self) -> Self {
         self.key_length_required = true;

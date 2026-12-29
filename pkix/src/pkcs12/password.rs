@@ -20,9 +20,9 @@ const BMP_CAPACITY: usize = 2 * MAX_PASSWORD_LEN + 2;
 ///   which a BMPString cannot hold, goes in as its UTF-16 surrogate pair, as OpenSSL and
 ///   Bouncy Castle Java put it.
 ///
-/// RFC 9579 Section 6 says a PBMAC1 password is the second form; its own test vectors
-/// (Appendix A) verify under the first and not the second, and so do the files other
-/// implementations write, so the first is what is used here.
+/// PBMAC1's is the first, "without a NULL terminator or Byte Order Mark (BOM)" (RFC 9879
+/// Section 6), where RFC 9579, which it obsoletes, had said the second, against its own
+/// test vectors.
 pub struct PKCS12Password {
     utf8: Password,
     bmp: Secret<[u8; BMP_CAPACITY]>,

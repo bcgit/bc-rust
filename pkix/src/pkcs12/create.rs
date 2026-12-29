@@ -77,7 +77,7 @@ pub trait PFX_MACCalculator<'s> {
 }
 
 /// The MAC of RFC 7292: HMAC over `H`, keyed by the derivation of Appendix B. It is the
-/// one every reader has; [`PKCS12_PBMAC1`] is the one RFC 9579 replaces it with.
+/// one every reader has; [`PKCS12_PBMAC1`] is the one RFC 9879 replaces it with.
 #[derive(Debug)]
 #[allow(non_camel_case_types)]
 pub struct PKCS12_MAC<'s, H: MACHash> {
@@ -127,7 +127,7 @@ impl<'s, H: MACHash> PFX_MACCalculator<'s> for PKCS12_MAC<'s, H> {
     }
 }
 
-/// The MAC of RFC 9579: PBMAC1, with PBKDF2 under HMAC over `H` and HMAC over `H`. The
+/// The MAC of RFC 9879: PBMAC1, with PBKDF2 under HMAC over `H` and HMAC over `H`. The
 /// file's `macSalt` and `iterations`, which a reader "MUST" ignore, repeat PBKDF2's.
 #[allow(non_camel_case_types)]
 pub struct PKCS12_PBMAC1<'s, H: MACHash> {

@@ -45,7 +45,7 @@ sm2 = ["ecdsa"]
 mac = ["digest", "dep:bouncycastle-utils"]
 # Encryption under a password: PBES2 (RFC 8018) with PBKDF2 under HMAC over SHA-2 or SHA3-512,
 # or scrypt (RFC 7914), and AES in CBC, in CCM or as the key wrap with padding, for an
-# encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292, with RFC 9579's
+# encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292, with RFC 9879's
 # PBMAC1); and reading a CMS password recipient's key (RFC 3211, RFC 3565).
 pbe = ["aes", "mac"]
 # The PKIXSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).

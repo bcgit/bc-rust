@@ -176,7 +176,7 @@ struct PfxFields<'a> {
 
 /// `MacData ::= SEQUENCE { mac DigestInfo, macSalt OCTET STRING, iterations INTEGER DEFAULT
 /// 1 }` (RFC 7292 Section 4). With PBMAC1 the salt and the count are in the MAC's own
-/// parameters, and the two here "MUST be ignored" (RFC 9579 Section 4).
+/// parameters, and the two here "MUST be ignored" (RFC 9879 Section 4).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct MacData<'a> {
     /// The MAC's algorithm and value.
@@ -184,7 +184,7 @@ pub struct MacData<'a> {
     /// The salt of the key derivation.
     pub mac_salt: OctetString<'a>,
     /// Its iteration count: "The default is for historical reasons and its use is
-    /// deprecated." RFC 9579's test vectors encode the default, which is read.
+    /// deprecated." RFC 9879's test vectors encode the default, which is read.
     #[asn1(default = 1, tolerate(encoded_default))]
     pub iterations: u32,
 }
@@ -585,7 +585,7 @@ impl<'a> PFX<'a> {
     }
 
     /// Verifies the file's MAC under `password`, accepting up to
-    /// [`DEFAULT_MAX_ITERATIONS`]: with PBMAC1 (RFC 9579) under HMAC with SHA-2 or SHA3-512,
+    /// [`DEFAULT_MAX_ITERATIONS`]: with PBMAC1 (RFC 9879) under HMAC with SHA-2 or SHA3-512,
     /// or keyed by the derivation of RFC 7292 Appendix B under HMAC with SHA-1 or one of
     /// those.
     ///

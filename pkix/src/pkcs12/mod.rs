@@ -1,6 +1,6 @@
 //! PKCS #12 (RFC 7292), the personal information exchange syntax: a file of private keys,
 //! certificates and CRLs, encrypted and authenticated under a password, with the PBMAC1
-//! integrity protection of RFC 9579.
+//! integrity protection of RFC 9879.
 //!
 //! What is served is password integrity mode with password privacy:
 //!

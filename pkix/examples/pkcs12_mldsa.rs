@@ -1,7 +1,7 @@
 //! Builds a PKCS #12 key store (RFC 7292) holding an ML-DSA-65 private key and its
 //! certificate, then reads it back: the key in a shrouded bag and the certificate in an
 //! encrypted `SafeContents`, both under PBES2 with AES-256, and the file under PBMAC1
-//! (RFC 9579).
+//! (RFC 9879).
 //!
 //! ```text
 //! cargo run -p bouncycastle-pkix --example pkcs12_mldsa [file.p12]

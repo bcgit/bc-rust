@@ -1,4 +1,4 @@
-//! PKCS #12: RFC 9579's test vectors, files OpenSSL wrote, the round trip through the
+//! PKCS #12: RFC 9879's test vectors, files OpenSSL wrote, the round trip through the
 //! builders, and what a reader refuses.
 #![cfg(all(feature = "alloc", feature = "pbe"))]
 
@@ -118,15 +118,15 @@ fn read(der: &[u8], password: &str) -> Result<Contents, PKCS12Error> {
     Ok(contents)
 }
 
-/// RFC 9579 Appendix A.1 to A.3, the valid files: PBMAC1 with SHA-256 for both, SHA-256
+/// RFC 9879 Appendix A.1 to A.3, the valid files: PBMAC1 with SHA-256 for both, SHA-256
 /// for the PRF with SHA-512 for the MAC, and SHA-512 for both. Each holds one key and one
 /// certificate under PBES2.
 #[test]
-fn rfc9579_valid_vectors_verify_and_open() {
+fn rfc9879_valid_vectors_verify_and_open() {
     let vectors: [&[u8]; 3] = [
-        include_bytes!("pkcs12_data/rfc9579_a1.p12"),
-        include_bytes!("pkcs12_data/rfc9579_a2.p12"),
-        include_bytes!("pkcs12_data/rfc9579_a3.p12"),
+        include_bytes!("pkcs12_data/rfc9879_a1.p12"),
+        include_bytes!("pkcs12_data/rfc9879_a2.p12"),
+        include_bytes!("pkcs12_data/rfc9879_a3.p12"),
     ];
     for (i, der) in vectors.iter().enumerate() {
         let pfx = PFX::from_ber(der, &mut []).unwrap();
@@ -142,10 +142,10 @@ fn rfc9579_valid_vectors_verify_and_open() {
 /// Appendix A.4 to A.6, the invalid ones: "Incorrect Iteration Count", "Incorrect Salt",
 /// and "Missing Key Length", which Section 5 says "MUST NOT" be accepted.
 #[test]
-fn rfc9579_invalid_vectors_are_refused() {
-    let a4 = include_bytes!("pkcs12_data/rfc9579_a4.p12");
-    let a5 = include_bytes!("pkcs12_data/rfc9579_a5.p12");
-    let a6 = include_bytes!("pkcs12_data/rfc9579_a6.p12");
+fn rfc9879_invalid_vectors_are_refused() {
+    let a4 = include_bytes!("pkcs12_data/rfc9879_a4.p12");
+    let a5 = include_bytes!("pkcs12_data/rfc9879_a5.p12");
+    let a6 = include_bytes!("pkcs12_data/rfc9879_a6.p12");
     assert_eq!(read(a4, "1234").unwrap_err(), operator(MAC_FAILED));
     assert_eq!(read(a5, "1234").unwrap_err(), operator(MAC_FAILED));
     assert_eq!(read(a6, "1234").unwrap_err(), operator(PKIXError::NotAcceptedByPolicy));
