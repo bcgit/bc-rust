@@ -38,6 +38,8 @@ pub(crate) fn scrypt_cmd(
     if len > MAX_OUT_LEN {
         return Err(CliError::Error(format!("--len must be at most {MAX_OUT_LEN}.")));
     }
+    #[cfg(bc_approved_only)]
+    crate::pbkdf2_cmd::refuse_below_sp800_132_minimums("scrypt", &salt, len)?;
     let params = ScryptParams::new(log2_n, r, p)
         .map_err(|e| CliError::Error(format!("the scrypt parameters are not valid: {e:?}")))?;
     let max_work_len = max_memory_mib.saturating_mul(1024 * 1024);
@@ -52,6 +54,8 @@ pub(crate) fn scrypt_cmd(
     if password.key_len() == 0 {
         return Err(CliError::Error("the password is empty.".to_string()));
     }
+    #[cfg(bc_approved_only)]
+    crate::pbkdf2_cmd::refuse_short_password("scrypt", password.key_len())?;
 
     let kdf = Scrypt::new(params).with_max_work_len(max_work_len);
     let mut out_key = KeyMaterial::<MAX_OUT_LEN>::new();

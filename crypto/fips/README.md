@@ -942,10 +942,8 @@ Not in this crate yet, and needed before a validation:
 * Aliases for the SP 800-108 KDFs over the approved PRFs that have none in
   `bouncycastle-symmetric` (Feedback Mode over HMAC-SHA-384 or CMAC-AES-192, say), for the
   `approved` module to name. They are gated as the named ones are.
-* `bc-rust-fips` subcommands for three-key Triple-DES decryption (approved for legacy use), for
-  PBKDF2 and scrypt, whose subcommands would have to hold SP 800-132's figures for the salt and the
-  key length, and for KBKDF, whose subcommands would have to refuse a key-derivation key under 112
-  bits.
+* `bc-rust-fips` subcommands for three-key Triple-DES decryption (approved for legacy use) and for
+  KBKDF, whose subcommands would have to refuse a key-derivation key under 112 bits.
 * The software integrity test on targets other than Linux and Android: a build with
   `--cfg bouncycastle_fips_integrity` for any other target, other ELF systems such as FreeBSD
   included, stops at a `compile_error!` in `bouncycastle-fips-image` (`program.rs`). Windows
@@ -975,14 +973,18 @@ Not in this crate yet, and needed before a validation:
   until it is answered the policy has to put the condition on the operator.
 * The security policy's statements on PBKDF2 and scrypt (IG D.N): that their keys may be used in
   storage applications only; that Option 1a of SP 800-132 Section 5.4 is the one used; the minimum
-  length of a password, with an upper bound on the probability of guessing it and an informal
-  justification, which nobody has chosen yet; and the justification of the iteration count, which
-  for scrypt, whose PBKDF2 steps have a count of 1, is that of `N`, `r` and `p`. The module enforces
-  none of them, nor the 128 random bits of salt and the 112-bit key SP 800-132 asks for, so the
-  policy has to put them on the operator. IG D.N and SP 800-132 do not name scrypt: that `N`, `r`
-  and `p` stand for the count, that its two PBKDF2 steps run with a count of 1, and that the
-  second step's salt is the mixed blocks and not random bits, are to be confirmed with the
-  laboratory. The CAVP validation IG D.N requires of PBKDF is `bc-acvp`'s, in bc-fips-tools-rust.
+  length of a password, 14 bytes, with an upper bound on the probability of guessing it and an
+  informal justification, which nobody has derived yet; and the justification of the iteration
+  count, which for scrypt, whose PBKDF2 steps have a count of 1, is that of `N`, `r` and `p`. The
+  module enforces none of them, nor the 128 random bits of salt and the 112-bit key SP 800-132 asks
+  for, so the policy has to put them on the operator; `bc-rust-fips`'s `pbkdf2` and `scrypt` refuse
+  a salt under 128 bits, a key under 112 and a password under 14 bytes, and
+  cli-fips/APPROVED_MODE.md has the statement for the rest. IG D.N and SP 800-132 do not name
+  scrypt: that `N`, `r` and `p` stand for the count, that its two PBKDF2 steps run with a count of
+  1, and that the second step's salt is the mixed blocks and not random bits, are to be confirmed
+  with the laboratory. So is PBKDF2's iteration count having no enforced minimum (`pbkdf2
+  --iterations` defaults to 1000 and takes any count from 1), its justification being the policy's
+  under IG D.N. The CAVP validation IG D.N requires of PBKDF is `bc-acvp`'s, in bc-fips-tools-rust.
 * The security policy's statements on the SP 800-108 KDFs (IG D.M): that the key-derivation key is
   one generated, entered or established by a method approved or allowed for keys in the approved
   mode, and not a shared secret, and that it is at least 112 bits long (SP 800-131A Rev. 2 Section

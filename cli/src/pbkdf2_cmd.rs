@@ -18,7 +18,66 @@ use std::num::NonZeroU32;
 /// The most key one invocation produces: the other KDF commands' bound.
 const MAX_OUT_LEN: usize = 255 * 64;
 
-/// The HMAC PBKDF2 runs over.
+/// The iteration count when `--iterations` is not given: the minimum NIST SP 800-132 Section 5.2
+/// recommends. A smaller count is taken, in the approved-mode CLI too.
+pub(crate) const DEFAULT_ITERATIONS: NonZeroU32 = NonZeroU32::new(1000).unwrap();
+
+/// The shortest salt the approved-mode CLI takes: 128 bits.
+#[cfg(bc_approved_only)]
+const APPROVED_MIN_SALT_LEN: usize = 128 / 8;
+
+/// The shortest derived key the approved-mode CLI gives: 112 bits.
+#[cfg(bc_approved_only)]
+const APPROVED_MIN_KEY_LEN: usize = 112 / 8;
+
+/// The shortest password the approved-mode CLI takes: 112 bits, what it asks of an HMAC key.
+#[cfg(bc_approved_only)]
+const APPROVED_MIN_PASSWORD_LEN: usize = 112 / 8;
+
+/// In the approved-mode CLI, refuses a password of under 14 bytes, for `pbkdf2` and `scrypt`,
+/// once it has been read and before anything is derived from it.
+#[cfg(bc_approved_only)]
+pub(crate) fn refuse_short_password(service: &str, password_len: usize) -> Result<(), CliError> {
+    if password_len < APPROVED_MIN_PASSWORD_LEN {
+        return Err(CliError::Error(format!(
+            "{service} needs a password of at least 112 bits ({APPROVED_MIN_PASSWORD_LEN} bytes) in approved mode; got {password_len} bytes."
+        )));
+    }
+    Ok(())
+}
+
+/// In the approved-mode CLI, refuses a salt under 128 bits or a derived key under 112, before the
+/// password is read: the two minimums of NIST SP 800-132 that have a fixed figure (Section
+/// 5.1 of the salt's randomly generated portion, Section 5 of kLen; both quoted in
+/// `bouncycastle::digest::pbkdf2`, "Using PBKDF2 in approved mode"), and so of `scrypt`, approved
+/// as an augmentation of it under the same conditions. Where a salt came from cannot be told
+/// here, so its length is necessary and not sufficient.
+///
+/// Section 5.2 only recommends an iteration count, so there is no minimum for it, nor for scrypt's
+/// N, r and p: with the rest of that list they are the operator's (cli-fips/APPROVED_MODE.md).
+#[cfg(bc_approved_only)]
+pub(crate) fn refuse_below_sp800_132_minimums(
+    service: &str,
+    salt: &[u8],
+    len: usize,
+) -> Result<(), CliError> {
+    if salt.len() < APPROVED_MIN_SALT_LEN {
+        return Err(CliError::Error(format!(
+            "{service} needs a salt of at least 128 bits ({APPROVED_MIN_SALT_LEN} bytes) in approved mode (SP 800-132 Section 5.1); got {} bytes.",
+            salt.len()
+        )));
+    }
+    if len < APPROVED_MIN_KEY_LEN {
+        return Err(CliError::Error(format!(
+            "{service} needs a derived key of at least 112 bits ({APPROVED_MIN_KEY_LEN} bytes) in approved mode (SP 800-132 Section 5); got --len {len}."
+        )));
+    }
+    Ok(())
+}
+
+/// The HMAC PBKDF2 runs over: SHA-2 or SHA-3, each an approved hash function, which is what NIST
+/// SP 800-132 Section 5.3 asks of the PRF. The approved-mode CLI offers them all; a hash that is
+/// not approved does not belong here without `#[cfg(not(bc_approved_only))]`.
 #[derive(ValueEnum, Clone, Copy, Debug)]
 pub(crate) enum Pbkdf2Prf {
     #[value(name = "hmac-sha224")]
@@ -75,11 +134,15 @@ pub(crate) fn pbkdf2_cmd(
     if len > MAX_OUT_LEN {
         return Err(CliError::Error(format!("--len must be at most {MAX_OUT_LEN}.")));
     }
+    #[cfg(bc_approved_only)]
+    refuse_below_sp800_132_minimums("PBKDF2", &salt, len)?;
     // The password's bytes as they are, a trailing newline included: the function takes octets.
     let password = read_secret_file_or_stdin(password_file)?;
     if password.key_len() == 0 {
         return Err(CliError::Error("the password is empty.".to_string()));
     }
+    #[cfg(bc_approved_only)]
+    refuse_short_password("PBKDF2", password.key_len())?;
 
     let written = match prf {
         Pbkdf2Prf::HmacSha224 => run::<SHA224>(&password, &salt, iterations, len, output_hex),

@@ -3335,11 +3335,12 @@ pub(crate) enum Subcommands {
     /// Supports streaming for low memory footprint and continuous processing from stdin to stdout.
     HexEncode,
 
-    #[cfg(not(bc_approved_only))]
     /// PBKDF2 (RFC 8018 Section 5.2) over HMAC: a derived key of len bytes from a password, a salt
     /// and an iteration count. The password is read from --password-file, or from stdin, as the
     /// bytes it is given: a trailing newline is part of it.
     #[command(name = "pbkdf2")]
+    // The approved-mode CLI's minimums, which the full CLI does not have.
+    #[cfg_attr(bc_approved_only, command(about = "PBKDF2 (NIST SP 800-132) over HMAC: a derived key of len bytes from a password, a salt and an iteration count, for storage applications only (FIPS 140-3 IG D.N). The salt is at least 16 bytes and the key at least 14 (SP 800-132 Sections 5.1 and 5), and the password at least 14 bytes. The password is read from --password-file, or from stdin, as the bytes it is given: a trailing newline is part of it.", long_about = None))]
     PBKDF2 {
         /// The HMAC to run PBKDF2 over.
         #[arg(long, value_enum)]
@@ -3359,7 +3360,13 @@ pub(crate) enum Subcommands {
         salt_file: Option<String>,
 
         /// The iteration count: at least 1.
-        #[arg(short = 'c', long)]
+        #[arg(short = 'c', long, default_value_t = pbkdf2_cmd::DEFAULT_ITERATIONS)]
+        #[cfg_attr(
+            bc_approved_only,
+            arg(
+                help = "The iteration count: at least 1. The default is the minimum SP 800-132 Section 5.2 recommends; the count used is the operator's to justify, in line with the Security Policy (FIPS 140-3 IG D.N)."
+            )
+        )]
         iterations: std::num::NonZeroU32,
 
         /// Length of the derived key, in bytes: at most 16320.
@@ -3371,12 +3378,13 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    #[cfg(not(bc_approved_only))]
     /// scrypt (RFC 7914): a derived key of len bytes from a password, a salt and the cost
     /// parameters N, r and p. The password is read from --password-file, or from stdin, as the
     /// bytes it is given: a trailing newline is part of it. The working memory is
     /// `128 * r * (N + p + 1)` bytes.
     #[command(name = "scrypt")]
+    // The approved-mode CLI's minimums, which the full CLI does not have.
+    #[cfg_attr(bc_approved_only, command(about = "scrypt (RFC 7914), approved as an augmentation of PBKDF2 (NIST SP 800-132): a derived key of len bytes from a password, a salt and the cost parameters N, r and p, for storage applications only (FIPS 140-3 IG D.N). The salt is at least 16 bytes and the key at least 14 (SP 800-132 Sections 5.1 and 5), and the password at least 14 bytes. The password is read from --password-file, or from stdin, as the bytes it is given: a trailing newline is part of it. The working memory is `128 * r * (N + p + 1)` bytes.", long_about = None))]
     Scrypt {
         /// log2 of the CPU/memory cost parameter N: 14 is N = 16384.
         #[arg(short = 'n', long)]
@@ -10573,11 +10581,9 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
         Some(Subcommands::HexEncode) => {
             encoders_cmd::hex_encode_cmd()?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::PBKDF2 { prf, password_file, salt, salt_file, iterations, len, x }) => {
             pbkdf2_cmd::pbkdf2_cmd(*prf, password_file, salt, salt_file, *iterations, *len, *x)?;
         }
-        #[cfg(not(bc_approved_only))]
         Some(Subcommands::Scrypt {
             log2_n,
             r,

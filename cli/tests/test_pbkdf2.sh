@@ -64,6 +64,16 @@ test_pbkdf2_inputs_all_count() {
     [ "$base" != "$other" ] || fail "a trailing newline is part of the password"
 }
 
+# Without -c the count is 1000.
+test_pbkdf2_iteration_count_defaults_to_1000() {
+    local base other
+    base=$(printf 'password' | hex_out "$BC_RUST" pbkdf2 --prf hmac-sha256 --salt 73616c74 --len 32 -x)
+    other=$(printf 'password' | hex_out "$BC_RUST" pbkdf2 --prf hmac-sha256 --salt 73616c74 -c 1000 --len 32 -x)
+    [ "$base" = "$other" ] || fail "no -c is not -c 1000"
+    other=$(printf 'password' | hex_out "$BC_RUST" pbkdf2 --prf hmac-sha256 --salt 73616c74 -c 1 --len 32 -x)
+    [ "$base" != "$other" ] || fail "no -c is -c 1"
+}
+
 test_pbkdf2_refuses_bad_requests() {
     printf 'password' >"$TMP/password"
     : >"$TMP/empty"

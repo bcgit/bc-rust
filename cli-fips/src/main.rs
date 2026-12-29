@@ -74,8 +74,12 @@ mod mldsa_cmd;
 mod mlkem_cmd;
 #[path = "../../cli/src/ofb_cmd.rs"]
 mod ofb_cmd;
+#[path = "../../cli/src/pbkdf2_cmd.rs"]
+mod pbkdf2_cmd;
 #[path = "../../cli/src/rng_cmd.rs"]
 mod rng_cmd;
+#[path = "../../cli/src/scrypt_cmd.rs"]
+mod scrypt_cmd;
 #[path = "../../cli/src/sha2_cmd.rs"]
 mod sha2_cmd;
 #[path = "../../cli/src/sha3_cmd.rs"]
@@ -403,6 +407,25 @@ mod tests {
         "-l,--len=uint",
         "-x",
     ];
+    // The eight HMACs the `approved` module names for PBKDF2, and no other. No argument holds
+    // the salt's or the key's minimum, or the password's: `refuse_below_sp800_132_minimums` and
+    // `refuse_short_password` of `pbkdf2_cmd` do. The iteration count has none, and a count of 1
+    // is taken.
+    const PBKDF2: &[&str] = &[
+        "--prf=hmac-sha224|hmac-sha256|hmac-sha384|hmac-sha512|hmac-sha3-224|hmac-sha3-256|\
+         hmac-sha3-384|hmac-sha3-512",
+        "--password-file=*",
+        "--salt=*",
+        "-s,--salt-file=*",
+        "-c,--iterations=1..=4294967295",
+        "-l,--len=uint",
+        "-x",
+    ];
+    const SCRYPT: &[&str] = &[
+        "-n,--log2-n=0..=255", "-r,--r=0..=4294967295", "-p,--p=0..=4294967295",
+        "--max-memory=uint", "--password-file=*", "--salt=*", "-s,--salt-file=*", "-l,--len=uint",
+        "-x",
+    ];
     const ECDSA: &[&str] = &[
         "<action>=keygen|pk-from-sk|check-consistency|sign|verify",
         "--skfile=*",
@@ -578,7 +601,9 @@ mod tests {
         ("parallelhash256", PARALLELHASH),
         ("parallelhashxof128", PARALLELHASH),
         ("parallelhashxof256", PARALLELHASH),
+        ("pbkdf2", PBKDF2),
         ("rng", RNG),
+        ("scrypt", SCRYPT),
         ("sha224", HASH),
         ("sha256", HASH),
         ("sha3-224", HASH),

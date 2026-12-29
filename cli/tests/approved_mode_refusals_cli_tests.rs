@@ -1,6 +1,8 @@
 //! What the approved-mode `bc-rust-fips` refuses and the full `bc-rust` still offers: HMAC and
 //! KMAC under a key of less than 112 bits, `rng --seed-file`, a caller's IV for AES-GCM
-//! encryption and GMAC generation, and a caller's nonce for Ascon-AEAD128 encryption.
+//! encryption and GMAC generation, a caller's nonce for Ascon-AEAD128 encryption, and PBKDF2
+//! and scrypt under a salt of less than 128 bits, for a key of less than 112, or under a
+//! password of less than 14 bytes.
 //! `cli-fips/tests/fips_cli_tests.rs` checks the refusals.
 
 mod common;
@@ -63,4 +65,24 @@ fn ascon_aead128_takes_a_caller_nonce_to_encrypt() {
     assert_eq!(ct.len(), 14 + 16, "ciphertext || tag, and no nonce");
     let pt = run_ok(&["ascon-aead128", "-d", "decrypt", "--key", KEY16, "--nonce", nonce], &ct);
     assert_eq!(pt, b"attack at dawn");
+}
+
+/// `pbkdf2` and `scrypt` take a password of under 14 bytes and a 4-byte salt and give a 13-byte
+/// key: RFC 7914 Section 11's first PBKDF2-HMAC-SHA-256 vector (P="passwd", S="salt", c=1) and Section 12's second scrypt vector
+/// (P="password", S="NaCl", N=1024, r=8, p=16), each whole and as its first 13 bytes.
+#[test]
+fn pbkdf2_and_scrypt_take_a_short_salt_and_give_a_short_key() {
+    let pbkdf2 = ["pbkdf2", "--prf", "hmac-sha256", "--salt", "73616c74", "-c", "1", "-x"];
+    let dk = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc\
+              49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783";
+    let scrypt = ["scrypt", "-n", "10", "-r", "8", "-p", "16", "--salt", "4e61436c", "-x"];
+    let scrypt_dk = "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162\
+                     2eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640";
+    for (command, password, dk) in [(&pbkdf2[..], "passwd", dk), (&scrypt, "password", scrypt_dk)] {
+        for len in [64, 13] {
+            let out =
+                run_ok(&[command, &["--len", &len.to_string()]].concat(), password.as_bytes());
+            assert_eq!(out, &dk.as_bytes()[..2 * len], "{}", command[0]);
+        }
+    }
 }

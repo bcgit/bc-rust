@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
+use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data, bc_test_data_json};
 
 #[path = "../../cli/tests/common/fips_install.rs"]
 mod fips_install;
@@ -199,6 +199,218 @@ fn short_mac_keys_are_refused() {
     );
 }
 
+/// A salt of 16 bytes, SP 800-132 Section 5.1's 128 bits, and one a byte short of it.
+const SALT_16: &str = "000102030405060708090a0b0c0d0e0f";
+const SALT_15: &str = "000102030405060708090a0b0c0d0e";
+
+/// A password of 14 bytes, the least `pbkdf2` and `scrypt` take, and one a byte short of it.
+const PASSWORD_14: &[u8] = b"fourteen bytes";
+const PASSWORD_13: &[u8] = b"thirteen byte";
+
+/// `pbkdf2` and `scrypt` are offered, over the approved hashes alone, and named in the help.
+#[test]
+fn pbkdf2_and_scrypt_are_offered() {
+    let help = String::from_utf8(ok(run(&["--help"], b""))).unwrap();
+    for command in ["pbkdf2", "scrypt"] {
+        assert!(help.lines().any(|l| l.trim_start().starts_with(&format!("{command} "))), "{help}");
+        let help = String::from_utf8(ok(run(&[command, "--help"], b""))).unwrap();
+        assert!(help.contains("at least 16 bytes") && help.contains("IG D.N"), "{help}");
+    }
+    let derive = |prf: &str| {
+        run(
+            &["pbkdf2", "--prf", prf, "--salt", SALT_16, "-c", "2", "--len", "14", "-x"],
+            PASSWORD_14,
+        )
+    };
+    let mut keys = Vec::new();
+    for prf in [
+        "hmac-sha224", "hmac-sha256", "hmac-sha384", "hmac-sha512", "hmac-sha3-224",
+        "hmac-sha3-256", "hmac-sha3-384", "hmac-sha3-512",
+    ] {
+        let key = hex_output(derive(prf));
+        assert_eq!(key.len(), 14, "{prf}");
+        assert!(!keys.contains(&key), "{prf} derived another PRF's key");
+        keys.push(key);
+    }
+    // A hash that is not approved, or that the module does not name for PBKDF2, is no value of
+    // `--prf`.
+    for prf in ["hmac-sha1", "hmac-sm3", "hmac-ripemd160", "hmac-blake2b-512", "sha256"] {
+        let out = derive(prf);
+        assert_eq!(out.status.code(), Some(2), "{prf}");
+        assert!(out.stdout.is_empty(), "{prf}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(&format!("invalid value '{prf}' for '--prf <PRF>'")), "{stderr}");
+    }
+}
+
+/// PBKDF2 gives ACVP's answers (bc-test-data's `PBKDF-1.0-live`: tcId 20 over HMAC-SHA2-256,
+/// with the password on stdin and the salt inline, and tcId 74 over HMAC-SHA3-256, both from
+/// files), whose passwords, salts and keys are over the minimums.
+#[test]
+fn pbkdf2_gives_the_acvp_answers() {
+    let file = scratch("fips-cli-pbkdf2-acvp");
+    let set = "crypto/acvp/trimmed-samples/PBKDF-1.0-live";
+    let (prompt, expected) =
+        (bc_test_data_json(set, "prompt.json"), bc_test_data_json(set, "expectedResults.json"));
+    // A `tcId` is one case of the whole set; the answers' groups do not name their HMAC.
+    let case = |doc: &Value, tc_id: u64| {
+        let groups = doc["testGroups"].as_array().unwrap().iter();
+        let mut found = groups.flat_map(|group| {
+            let tests = group["tests"].as_array().unwrap().iter();
+            tests.filter(|t| t["tcId"] == tc_id).map(move |t| (group.clone(), t.clone()))
+        });
+        let case = found.next().unwrap_or_else(|| panic!("no tcId {tc_id}"));
+        assert!(found.next().is_none(), "two cases with tcId {tc_id}");
+        case
+    };
+    for (hmac_alg, prf, tc_id, inline) in
+        [("SHA2-256", "hmac-sha256", 20, true), ("SHA3-256", "hmac-sha3-256", 74, false)]
+    {
+        let (group, test) = case(&prompt, tc_id);
+        assert_eq!(group["hmacAlg"], hmac_alg, "tcId {tc_id}");
+        let (password, salt) = (test["password"].as_str().unwrap(), test["salt"].as_str().unwrap());
+        let count = test["iterationCount"].as_u64().unwrap().to_string();
+        let bits = test["keyLen"].as_u64().unwrap();
+        assert!(salt.len() / 2 >= 16 && bits >= 112 && bits % 8 == 0, "tcId {tc_id}");
+        assert!(password.len() >= 14, "tcId {tc_id}");
+        let len = (bits / 8).to_string();
+        let common = ["pbkdf2", "--prf", prf, "-c", &count, "--len", &len, "-x"];
+        let derived = if inline {
+            run(&[&common[..], &["--salt", salt]].concat(), password.as_bytes())
+        } else {
+            let (password, salt) =
+                (file("password", password.as_bytes()), file("salt", &unhex(salt)));
+            run(&[&common[..], &["--password-file", &password, "--salt-file", &salt]].concat(), b"")
+        };
+        let (_, answer) = case(&expected, tc_id);
+        assert_eq!(hex_output(derived), unhex(answer["derivedKey"].as_str().unwrap()), "{tc_id}");
+    }
+}
+
+/// scrypt gives the library's answer. RFC 7914 Section 12's salts are "", "NaCl" and
+/// "SodiumChloride", none of 16 bytes, so there is no published answer the command may give:
+/// the second vector's N, r and p here, under a password of 14 bytes and a salt of 16.
+#[test]
+fn scrypt_gives_the_library_s_answer() {
+    use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+    use bouncycastle::digest::scrypt::{Scrypt, ScryptParams};
+
+    let scrypt = Scrypt::new(ScryptParams::new(10, 8, 16).unwrap());
+    let password = KeyMaterial::<14>::from_bytes_as_type(PASSWORD_14, KeyType::Unknown).unwrap();
+    let mut key = KeyMaterial::<64>::new();
+    assert_eq!(scrypt.derive_key_out(&password, &unhex(SALT_16), 64, &mut key), Ok(64));
+
+    let args = ["scrypt", "-n", "10", "-r", "8", "-p", "16", "--salt", SALT_16, "--len", "64"];
+    assert_eq!(ok(run(&args, PASSWORD_14)), key.ref_to_bytes());
+    // The same from files, r at its default of 8.
+    let file = scratch("fips-cli-scrypt");
+    let (password, salt) = (file("password", PASSWORD_14), file("salt", &unhex(SALT_16)));
+    let args = [
+        "scrypt", "--log2-n", "10", "--password-file", &password, "--salt-file", &salt, "-p", "16",
+        "--len", "64", "-x",
+    ];
+    assert_eq!(hex_output(run(&args, b"")), key.ref_to_bytes());
+}
+
+/// SP 800-132 Section 5.1: at least 128 bits of salt; Section 5: a key of at least 112 bits. A
+/// salt of 15 bytes and a key of 13 are refused before the password is read, by `pbkdf2` and by
+/// `scrypt`, and 16 and 14 are taken. Neither has a least iteration count or N, r and p.
+#[test]
+fn pbkdf2_and_scrypt_refuse_a_short_salt_and_a_short_key() {
+    let file = scratch("fips-cli-kdf-minimums");
+    let (salt_15, salt_16) = (file("salt15", &[7; 15]), file("salt16", &[7; 16]));
+    // A password file that does not exist: a refusal on the lengths comes before it is opened.
+    let no_password = ["--password-file", "/nonexistent/password"];
+    for (service, command) in [
+        ("PBKDF2", &["pbkdf2", "--prf", "hmac-sha256", "-c", "1"][..]),
+        ("scrypt", &["scrypt", "-n", "1", "-r", "1"]),
+    ] {
+        let derive = |args: &[&str]| run(&[command, args, &["-x"]].concat(), PASSWORD_14);
+        for salt in [&["--salt", SALT_15][..], &["--salt-file", &salt_15], &["--salt", ""]] {
+            let salt_error = format!(
+                "{service} needs a salt of at least 128 bits (16 bytes) in approved mode (SP \
+                 800-132 Section 5.1); got {} bytes.",
+                if salt[1].is_empty() { 0 } else { 15 }
+            );
+            refused(derive(&[salt, &["--len", "32"]].concat()), &salt_error);
+            refused(derive(&[salt, &["--len", "32"], &no_password].concat()), &salt_error);
+        }
+        for len in ["13", "1", "0"] {
+            let key_error = format!(
+                "{service} needs a derived key of at least 112 bits (14 bytes) in approved mode \
+                 (SP 800-132 Section 5); got --len {len}."
+            );
+            refused(derive(&["--salt", SALT_16, "--len", len]), &key_error);
+            refused(
+                derive(&[&["--salt", SALT_16, "--len", len], &no_password[..]].concat()),
+                &key_error,
+            );
+        }
+        // The boundary: 16 bytes of salt, inline and from a file, and 14 of key.
+        assert_eq!(hex_output(derive(&["--salt", SALT_16, "--len", "14"])).len(), 14, "{service}");
+        assert_eq!(hex_output(derive(&["--salt-file", &salt_16, "--len", "14"])).len(), 14);
+        assert_eq!(hex_output(derive(&["--salt", SALT_16, "--len", "32"])).len(), 32, "{service}");
+    }
+}
+
+/// `pbkdf2` without `-c` runs 1000 iterations, the minimum SP 800-132 Section 5.2 recommends,
+/// and says so in its help; no count is refused but 0, and a count of 1 gives another key.
+#[test]
+fn pbkdf2_s_iteration_count_defaults_to_1000_and_has_no_minimum() {
+    let derive = |count: &[&str]| {
+        let args = ["pbkdf2", "--prf", "hmac-sha256", "--salt", SALT_16, "--len", "32", "-x"];
+        hex_output(run(&[&args[..], count].concat(), PASSWORD_14))
+    };
+    let default = derive(&[]);
+    assert_eq!(default.len(), 32);
+    assert_eq!(default, derive(&["-c", "1000"]));
+    assert_eq!(default, derive(&["--iterations", "1000"]));
+    assert_ne!(default, derive(&["-c", "999"]));
+    let one = derive(&["-c", "1"]);
+    assert_eq!(one.len(), 32);
+    assert_ne!(default, one);
+
+    let help = String::from_utf8(ok(run(&["pbkdf2", "--help"], b""))).unwrap();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in ["SP 800-132 Section 5.2", "Security Policy (FIPS 140-3 IG D.N)", "[default: 1000]"]
+    {
+        assert!(help.contains(said), "{said}: {help}");
+    }
+}
+
+/// A password of 13 bytes is refused by `pbkdf2` and by `scrypt`, from stdin and from a file,
+/// with nothing derived, and one of 14 is taken: the 112 bits asked of an HMAC key.
+#[test]
+fn pbkdf2_and_scrypt_refuse_a_short_password() {
+    let file = scratch("fips-cli-kdf-password");
+    let (file_13, file_14) = (file("password13", PASSWORD_13), file("password14", PASSWORD_14));
+    for (service, command) in [
+        ("PBKDF2", &["pbkdf2", "--prf", "hmac-sha256", "-c", "1"][..]),
+        ("scrypt", &["scrypt", "-n", "1", "-r", "1"]),
+    ] {
+        let command = [command, &["--salt", SALT_16, "--len", "32", "-x"]].concat();
+        let from_file = |path: &str| run(&[&command[..], &["--password-file", path]].concat(), b"");
+        let error = |len: usize| {
+            format!(
+                "{service} needs a password of at least 112 bits (14 bytes) in approved mode; \
+                 got {len} bytes."
+            )
+        };
+        refused(run(&command, PASSWORD_13), &error(13));
+        refused(from_file(&file_13), &error(13));
+        refused(run(&command, b"p"), &error(1));
+        // In hex, it is the bytes that count: 26 digits are 13.
+        refused(run(&[&["--hex-input"], &command[..]].concat(), &[b'6'; 26]), &error(13));
+        let key = hex_output(run(&command, PASSWORD_14));
+        assert_eq!(key.len(), 32, "{service}");
+        assert_eq!(hex_output(from_file(&file_14)), key, "{service}");
+        assert_eq!(
+            hex_output(run(&[&["--hex-input"], &command[..]].concat(), &[b'6'; 28])).len(),
+            32
+        );
+    }
+}
+
 /// SP 800-185 Sec 8.4.2: KMACXOF, like KMAC, gives at least 4 bytes.
 #[test]
 fn kmacxof_refuses_an_output_under_4_bytes() {
@@ -346,8 +558,8 @@ fn only_approved_subcommands_are_offered() {
         "tdes2-cbc", "eccdh-secp256k1", "ed25519", "ed448", "x25519", "x448", "mldsa-composite",
         "frodokem976-shake", "frodokem976-aes", "frodokem1344-shake", "frodokem1344-aes",
         "efrodokem976-shake", "efrodokem976-aes", "efrodokem1344-shake", "efrodokem1344-aes",
-        "tls-client", "tls-server", "rsa-2048", "rsa-oaep-2048", "rsasve-2048", "pbkdf2", "scrypt",
-        "kbkdf-counter", "kbkdf-kmac128", "tss1-011b", "hex-encode", "base64-encode",
+        "tls-client", "tls-server", "rsa-2048", "rsa-oaep-2048", "rsasve-2048", "kbkdf-counter",
+        "kbkdf-kmac128", "tss1-011b", "hex-encode", "base64-encode",
     ] {
         let out = run(&[command], b"");
         assert!(!out.status.success(), "{command}");
@@ -968,6 +1180,27 @@ fn a_known_answer_mismatch_in_a_pqc_algorithm_stops_its_commands() {
             }
         }
     }
+}
+
+/// The same for PBKDF2: with a wrong known answer, `pbkdf2` and `scrypt`, which waits for
+/// PBKDF2's self-test, are stopped, after HMAC, whose own self-test passes, has run.
+#[test]
+#[ignore = "builds the program again with --cfg bouncycastle_fips_corrupt_kat; CI runs it with -- --ignored"]
+fn a_known_answer_mismatch_in_pbkdf2_stops_pbkdf2_and_scrypt() {
+    let program = fips_install::built_with_corrupt_kat("cli-fips", "bc-rust-fips", "", "pbkdf2");
+    let run = |args: &[&str]| run_program(&program, args, PASSWORD_14);
+
+    assert!(!ok(run(&["hmac-sha256", "--key", SALT_16, "-x"])).is_empty());
+    for args in [
+        &["pbkdf2", "--prf", "hmac-sha256", "--salt", SALT_16, "-c", "2", "--len", "32", "-x"][..],
+        &["pbkdf2", "--prf", "hmac-sha3-512", "--salt", SALT_16, "-c", "2", "--len", "32"],
+        &["scrypt", "-n", "4", "--salt", SALT_16, "--len", "32", "-x"],
+    ] {
+        stopped_by_a_failed_self_test(&run(args), "PBKDF2");
+    }
+    // A request refused on its lengths derives nothing, and the CAST does not run for it.
+    let short = ["pbkdf2", "--prf", "hmac-sha256", "--salt", SALT_15, "-c", "2", "--len", "32"];
+    refused(run(&short), "128 bits");
 }
 
 /// With `--cfg bouncycastle_fips_integrity`: no command runs, not even help, until the binary

@@ -103,14 +103,13 @@ A subcommand is offered when everything it runs is an approved service of the mo
 self-test: AES in every mode but GCM-SIV, SHA-2 and SHA-3 (and SHAKE, cSHAKE, KMAC, TupleHash,
 ParallelHash), HMAC over SHA-2 and SHA-3, HKDF and the X9.63 KDF over SHA-256, SHA-384 and
 SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the Ascon hashes and
-Ascon-AEAD128, ECDSA and ECC CDH on the curves of their gates (ECC CDH without its DHKEM
-actions), the Hash_DRBG, and ML-KEM, ML-DSA and SLH-DSA (see below). Not offered although inside
+Ascon-AEAD128, PBKDF2 over HMAC with SHA-2 and SHA-3, and scrypt (see below), ECDSA and ECC CDH
+on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG, and ML-KEM,
+ML-DSA and SLH-DSA (see below). Not offered although inside
 the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
-a key of any length; PBKDF2, an approved service for storage applications alone, whose
-subcommand takes any salt and key length, and scrypt, approved as an augmentation of it under the
-same conditions, whose subcommand does too; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
+a key of any length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
 approved services with their self-tests, but whose subcommands have not been added to the
 reviewed surface; and RSA, whose signatures are approved services with their self-test, but whose
 key generation and OAEP are not, and whose subcommands have not been added either.
@@ -120,7 +119,9 @@ verification under one is legacy use and still offered), `rng` has no `--seed-fi
 encryption and GMAC generation always draw their IV from the DRBG, taking `--iv` and `--iv-file`
 for decryption and verification only (IG C.H), and Ascon-AEAD128 encryption draws its nonce the
 same way, taking `--nonce` and `--nonce-file` for decryption only (SP 800-232 Section 4.3 R3),
-and `hash-mldsa*` and `hash-slhdsa-*` have no `--allow-weak-hash`.
+and `hash-mldsa*` and `hash-slhdsa-*` have no `--allow-weak-hash`, and `pbkdf2` and `scrypt`
+refuse a salt under 128 bits and a derived key under 112 (SP 800-132 Sections 5.1 and 5), and a
+password under 14 bytes.
 Every invocation runs the pre-operational self-tests first, before it parses its arguments
 (`bouncycastle_fips::pre_operational_self_tests()`: the software integrity test, behind the
 SHA-512 and HMAC CASTs), and nothing else runs if they fail, not `--help`, `--version` or a usage
@@ -195,6 +196,27 @@ sampling of random values required for key generation (as specified in ML-KEM.Ke
 encapsulation (as specified in ML-KEM.Encaps) shall be performed by the cryptographic module"),
 `mldsa-composite`, and anything of `bouncycastle-hybrid`.
 
+**PBKDF2 and scrypt** are offered for storage applications (IG D.N): `pbkdf2` over HMAC with
+SHA-224, SHA-256, SHA-384, SHA-512 and the four SHA-3 hashes, the eight the `approved` module
+names (SP 800-132 Section 5.3: "This Recommendation approves PBKDF2 as the PBKDF using HMAC with
+any approved hash function as the PRF"), and `scrypt`, approved as an augmentation of PBKDF2 and
+not as an algorithm of its own, under PBKDF2's conditions. Each reads the whole password, from
+`--password-file` or stdin, and writes the key; neither streams. `bouncycastle_digest::pbkdf2`
+quotes the conditions, under "Using PBKDF2 in approved mode"; before reading the password, each
+command refuses the two SP 800-132 minimums that have a fixed figure:
+
+* a salt of less than 16 bytes, the 128 bits SP 800-132 Section 5.1 has an approved Random Bit
+  Generator give. A shorter salt cannot hold them; one of 16 bytes or more is not thereby random.
+* a derived key of less than 14 bytes, the 112 bits of Section 5.
+
+Once it has read the password, and before it derives anything, each refuses one of less than 14
+bytes: the same 112 bits the module asks of an HMAC key.
+
+Neither has a least iteration count or least `N`, `r` and `p`: Section 5.2 recommends a minimum
+count and requires none, and scrypt's own PBKDF2 steps need a count of 1. `pbkdf2`'s
+`--iterations` defaults to 1000, the recommended minimum, and takes any count from 1. The count
+and the other conditions stay with the operator; the statement is below.
+
 **A caller's IV for the confidentiality modes is taken.** CBC, CBC-CS, CFB, CFB8, OFB and CTR
 encryption draw a fresh IV from the DRBG and write it ahead of the ciphertext (for CTR a 12-byte
 nonce, the counter block being `nonce || 00000000`), and also take one through `--iv` or
@@ -237,6 +259,25 @@ choices are intended to support a security strength of 112 bits or more". The st
 > operator. The module does not check its entropy. The operator shall supply only a shared
 > secret produced by an approved key-agreement scheme, or a key, of at least 112 bits of
 > security strength.
+
+**A key derived from a password.** `pbkdf2` and `scrypt` refuse a salt under 128 bits, a derived
+key under 112 and a password under 14 bytes, and check nothing else: not what the key is used
+for, where the salt came from (`rng` is an approved Random Bit Generator), what the password's
+bytes are, or the cost. Those are IG D.N's and SP 800-132's conditions as
+`bouncycastle_digest::pbkdf2` quotes them ("Using PBKDF2 in approved mode"), and IG D.N has the
+Security Policy state them and justify the iteration count. Nobody has derived the bound on
+guessing a password of that length yet (`<bound>` below). For scrypt,
+whose two PBKDF2 steps have a count of 1 (RFC 7914 Section 6, steps 1 and 3), the cost is `N`,
+`r` and `p`; IG D.N and SP 800-132 do not name scrypt, and the points to confirm with the
+laboratory are in crypto/fips/README.md's Deferred list. The statement:
+
+> Keys derived by `pbkdf2` or `scrypt` shall be used in storage applications only, directly as
+> the Data Protection Key (SP 800-132 Section 5.4, Option 1a). The operator shall supply a salt of
+> which at least 128 bits were generated by an approved Random Bit Generator, and a password of
+> at least 14 bytes, for which the probability of a random guess is at most `<bound>`.
+> The module sets no minimum for PBKDF2's iteration count or for scrypt's `N`, `r` and `p`: the
+> operator shall select them as large as the time acceptable to the users allows (SP 800-132
+> Section 5.2), with an iteration count of at least 1,000 recommended.
 
 **The AES-GCM IV.** `aes*-gcm` encryption and `aes*-gmac` generation draw a 12-byte IV from a
 Hash_DRBG (SHA-512) that the module instantiates for the invocation, and take no IV from the
