@@ -420,8 +420,20 @@ mod hardware {
     /// passed, since that is what tests the GHASH kernels; the first call runs it, as an AES
     /// key's gate does. Where it has not passed, and wherever [`detect`] gives no proof, the
     /// caller is left the portable multiplier.
+    ///
+    /// In a program built with `--cfg bouncycastle_fips_integrity` the AES self-test waits on the
+    /// software integrity test, which this does not start: it returns nothing to say that the
+    /// test failed, and the mode's own gate, which does, would then find the module already in
+    /// the error state. So a key made before that test has passed, which only one over a cipher
+    /// from outside the crate can be, keeps the portable multiplier.
     pub(crate) fn detect_self_tested() -> Option<Aes> {
         let cx = detect()?;
+        #[cfg(all(feature = "fips", bouncycastle_fips_integrity))]
+        if bouncycastle_digest::integrity::self_test_status()
+            != bouncycastle_core::fips::SelfTestStatus::Passed
+        {
+            return None;
+        }
         #[cfg(feature = "fips")]
         if !crate::aes::self_test::kernels_tested() {
             return None;
