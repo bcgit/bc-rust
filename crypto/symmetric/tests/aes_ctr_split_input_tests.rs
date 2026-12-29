@@ -8,17 +8,28 @@
 //! start at counter 0 and, through `seek`, near the top of the 32-bit counter field, so pieces
 //! cross the kernel's passes at every alignment and end at the last counter the field holds.
 //!
-//! The reference is pinned to the CTR vectors by `aes_ctr_vector_tests.rs` and the BC Java and
-//! bc-test-data suites, which run the same `Bitsliced` route.
+//! CTR itself is held to its vectors by `aes_ctr_vector_tests.rs` and the BC Java and
+//! bc-test-data suites, which run the default engine.
+//!
+//! # In every build
+//!
+//! Each test's reference outputs hash to [`PINS`], made from the portable engine
+//! (`common/engine_pins.rs`). With `fips`, where a key on `Bitsliced` is refused in a process
+//! that runs AES on the CPU's instructions (`aes_fips_named_engine_tests.rs`), the reference is the
+//! default engine's own whole-message route: the feedings are held to that, and the pin is the
+//! only tie to the portable engine. Every feeding runs in every process; in one whose engine is
+//! the portable one (`BC_AES_ENGINE=portable`, no `asm`, or a CPU without the instructions) they
+//! are of the portable route's streaming and buffering, which is split-tested in this file.
 
-// With `fips`, a key on `Bitsliced` is refused in a process that runs AES on the CPU's
-// instructions (`aes_fips_named_engine_tests.rs`), so this comparison is built without it, as
-// `cargo test -p bouncycastle-symmetric` builds the crate.
-#![cfg(not(feature = "fips"))]
+#![cfg(feature = "std")]
 
 #[path = "common/split_input.rs"]
 #[allow(dead_code, reason = "CTR has no tag, so the tag hold-back splits go unused")]
 mod split_input;
+
+#[path = "common/engine_pins.rs"]
+#[allow(dead_code, reason = "the engine agreement files' feedings and comparison go unused")]
+mod engine_pins;
 
 use bouncycastle_core::hazmat::{
     ElectronicCodeBook, Mode, SymmetricDecryptMode, SymmetricEncryptMode,
@@ -29,10 +40,13 @@ use bouncycastle_core::traits::{
     SeekableStreamCipher, StreamCipherDecryptor, StreamCipherEncryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle_symmetric::aes::hazmat::AESInternal;
-use bouncycastle_symmetric::aes::hazmat::engine::{Bitsliced, DefaultEngine};
+#[cfg(not(feature = "fips"))]
+use bouncycastle_symmetric::aes::hazmat::engine::Bitsliced;
+use bouncycastle_symmetric::aes::hazmat::engine::DefaultEngine;
 use bouncycastle_symmetric::aes::{AES128Params, AES192Params, AES256Params};
 use bouncycastle_symmetric::modes::{CTR, CTR_NONCE_LEN, CTRWorker, ModeNames};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
+use engine_pins::{check_pin, record};
 use split_input::{Lcg, Split, first_difference, pieces};
 
 type Nonce = [u8; CTR_NONCE_LEN];
@@ -127,7 +141,11 @@ fn run<const K: usize, P>(
     }
 }
 
-fn split_runs<const K: usize, R, P>(seed: u64)
+/// From counter 0 and near the top of the counter field: the large messages under the large
+/// families and the short ones under every two- and three-way split, over `P`, against the
+/// reference over `R`. Returns the transcript of the reference's
+/// ciphertexts.
+fn split_runs<const K: usize, R, P>(seed: u64) -> Vec<u8>
 where
     R: ElectronicCodeBook<K, 16> + ModeNames + Clone,
     P: ElectronicCodeBook<K, 16> + ModeNames + Clone,
@@ -140,10 +158,12 @@ where
     let state = <CTR as Mode<P>>::key_state(P::new(&key).unwrap(), strength);
     let nonce: Nonce = rng.bytes(CTR_NONCE_LEN).try_into().unwrap();
     let name = core::any::type_name::<P>();
+    let mut transcript = Vec::new();
     for start in [0, NEAR_TOP] {
         for len in [131072, 131079] {
             let pt = rng.bytes(len);
             let ct = reference::<K, R>(&ref_state, &nonce, start, &pt);
+            record(&mut transcript, &ct);
             let splits = split_input::large(len, seed ^ len as u64, 32);
             run::<K, P>(
                 &state,
@@ -158,6 +178,7 @@ where
         for len in 0..=64 {
             let pt = rng.bytes(len);
             let ct = reference::<K, R>(&ref_state, &nonce, start, &pt);
+            record(&mut transcript, &ct);
             let mut splits = split_input::two_way(len);
             if len <= 33 {
                 splits.extend(split_input::three_way(len));
@@ -173,26 +194,48 @@ where
             );
         }
     }
+    transcript
 }
 
-type Ref128 = AESInternal<AES128Params, Bitsliced<AES128Params>>;
 type Def128 = AESInternal<AES128Params, DefaultEngine<AES128Params>>;
-type Ref192 = AESInternal<AES192Params, Bitsliced<AES192Params>>;
 type Def192 = AESInternal<AES192Params, DefaultEngine<AES192Params>>;
-type Ref256 = AESInternal<AES256Params, Bitsliced<AES256Params>>;
 type Def256 = AESInternal<AES256Params, DefaultEngine<AES256Params>>;
+#[cfg(not(feature = "fips"))]
+type Ref128 = AESInternal<AES128Params, Bitsliced<AES128Params>>;
+#[cfg(not(feature = "fips"))]
+type Ref192 = AESInternal<AES192Params, Bitsliced<AES192Params>>;
+#[cfg(not(feature = "fips"))]
+type Ref256 = AESInternal<AES256Params, Bitsliced<AES256Params>>;
+// With `fips` the reference is the default engine (see the header).
+#[cfg(feature = "fips")]
+type Ref128 = Def128;
+#[cfg(feature = "fips")]
+type Ref192 = Def192;
+#[cfg(feature = "fips")]
+type Ref256 = Def256;
+
+/// The SHA-256 of each test's reference transcript over the portable engine
+/// (`common/engine_pins.rs`).
+const PINS: &[(&str, &str)] = &[
+    ("split_input_aes128", "09bef9a0db08560f409e187728cfcea949592ebd2e06e695b95af21a7f97d7e0"),
+    ("split_input_aes192", "b574fea992249c647f1fd8e54fabd9194fff4d382d87f1a5d1841cc87f877127"),
+    ("split_input_aes256", "1b4b575d27cf447b1d0b75be2364d0564ca5a72b83154a90b5b55ca3b64488b2"),
+];
 
 #[test]
 fn split_input_aes128() {
-    split_runs::<16, Ref128, Def128>(0x3c6e_f372_fe94_f82b);
+    let transcript = split_runs::<16, Ref128, Def128>(0x3c6e_f372_fe94_f82b);
+    check_pin("split_input_aes128", PINS, &transcript);
 }
 
 #[test]
 fn split_input_aes192() {
-    split_runs::<24, Ref192, Def192>(0xa54f_f53a_5f1d_36f1);
+    let transcript = split_runs::<24, Ref192, Def192>(0xa54f_f53a_5f1d_36f1);
+    check_pin("split_input_aes192", PINS, &transcript);
 }
 
 #[test]
 fn split_input_aes256() {
-    split_runs::<32, Ref256, Def256>(0x510e_527f_ade6_82d1);
+    let transcript = split_runs::<32, Ref256, Def256>(0x510e_527f_ade6_82d1);
+    check_pin("split_input_aes256", PINS, &transcript);
 }

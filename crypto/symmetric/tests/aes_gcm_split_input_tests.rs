@@ -7,7 +7,12 @@
 //!
 //! The reference is the whole message in one `do_encrypt_out` call, between one `do_update_aad`
 //! and `do_encrypt_final_detached`, on a GCM worker over the `Bitsliced` engine: pure-Rust AES,
-//! the separate CTR and GHASH steps, no kernel of the `asm` module and no in-place helper. That
+//! the separate CTR and GHASH steps, no AES kernel of the `asm` module and no in-place helper.
+//! Its GHASH multiplies on the CPU's GHASH kernel where the process has one and its cap allows it
+//! (`GhashPowers::new` asks `aes::engine_cap::detect_self_tested`), so the reference varies the
+//! AES engine only: the portable GHASH is tied in by the pins, which hold in a build without
+//! `asm`, where GHASH is portable as well, and by `modes::gcm`'s `ghash::tests`, which hold each
+//! GHASH kernel to a bit-serial reference. That
 //! engine and route are pinned against the GCM vectors by `aes_gcm_tests.rs`,
 //! `aes_gcm_wycheproof.rs`, `aes_gcm_bc_java_tests.rs` and `aes_gcm_bc-test-data.rs`, and the
 //! reference itself is pinned here per key size by a hard-coded tag and the first and last 16
@@ -39,11 +44,19 @@
 //!
 //! A failure names the key size, direction, family, pieces and the first differing offset. The
 //! driver is `common/gcm_split_input.rs`, shared with `sm4_gcm_split_input_tests.rs`.
+//!
+//! # In every build
+//!
+//! Each test's reference outputs, ciphertext and tag of every message, hash to [`PINS`], made from
+//! the portable engine (`common/engine_pins.rs`). With `fips`, where a key on `Bitsliced` is
+//! refused in a process that runs AES on the CPU's instructions (`aes_fips_named_engine_tests.rs`),
+//! the reference is the default engine's own whole-message route: the feedings are held to that,
+//! and the pin is the only tie to the portable engine. Every feeding runs in every process; in one
+//! whose engine is the portable one (`BC_AES_ENGINE=portable`, no `asm`, or a CPU without the
+//! instructions) they are of the portable route's streaming and buffering, which is split-tested
+//! in this file.
 
-// With `fips`, a key on `Bitsliced` is refused in a process that runs AES on the CPU's
-// instructions (`aes_fips_named_engine_tests.rs`), so this comparison is built without it, as
-// `cargo test -p bouncycastle-symmetric` builds the crate.
-#![cfg(not(feature = "fips"))]
+#![cfg(feature = "std")]
 
 #[path = "common/split_input.rs"]
 mod split_input;
@@ -51,17 +64,50 @@ mod split_input;
 #[path = "common/gcm_split_input.rs"]
 mod gcm_split_input;
 
+#[path = "common/engine_pins.rs"]
+#[allow(dead_code, reason = "the engine agreement files' feedings and comparison go unused")]
+mod engine_pins;
+
 use bouncycastle_symmetric::aes::hazmat::AESInternal;
-use bouncycastle_symmetric::aes::hazmat::engine::{Bitsliced, DefaultEngine};
+#[cfg(not(feature = "fips"))]
+use bouncycastle_symmetric::aes::hazmat::engine::Bitsliced;
+use bouncycastle_symmetric::aes::hazmat::engine::DefaultEngine;
 use bouncycastle_symmetric::aes::{AES128Params, AES192Params, AES256Params};
+use engine_pins::check_pin;
 use gcm_split_input::{LARGE, Tag, large, long_aad, single_shot, small};
 
-type Ref128 = AESInternal<AES128Params, Bitsliced<AES128Params>>;
 type Def128 = AESInternal<AES128Params, DefaultEngine<AES128Params>>;
-type Ref192 = AESInternal<AES192Params, Bitsliced<AES192Params>>;
 type Def192 = AESInternal<AES192Params, DefaultEngine<AES192Params>>;
-type Ref256 = AESInternal<AES256Params, Bitsliced<AES256Params>>;
 type Def256 = AESInternal<AES256Params, DefaultEngine<AES256Params>>;
+#[cfg(not(feature = "fips"))]
+type Ref128 = AESInternal<AES128Params, Bitsliced<AES128Params>>;
+#[cfg(not(feature = "fips"))]
+type Ref192 = AESInternal<AES192Params, Bitsliced<AES192Params>>;
+#[cfg(not(feature = "fips"))]
+type Ref256 = AESInternal<AES256Params, Bitsliced<AES256Params>>;
+// With `fips` the reference is the default engine (see the header).
+#[cfg(feature = "fips")]
+type Ref128 = Def128;
+#[cfg(feature = "fips")]
+type Ref192 = Def192;
+#[cfg(feature = "fips")]
+type Ref256 = Def256;
+
+/// The SHA-256 of each test's reference transcript over the portable engine
+/// (`common/engine_pins.rs`), which the driver records (`common/gcm_split_input.rs`).
+const PINS: &[(&str, &str)] = &[
+    ("large_128", "8090ed0cd6e46d6cb8deffaebef7dda34c6837c3964eb8537c64483d88533443"),
+    ("large_192", "f89e448225a87cc7da66ea84b56c47f7ec8a834a9822533ff4bdcae1ff664be8"),
+    ("large_256", "6c6ec3c83acbbc027866aa0da834fe3067dd24e443261b6cef68cd0e9e5fa645"),
+    ("small_128", "81e628bf0337d8559fb3dcc740565d8c31fec3acc14fae2d0791a40ef33a778e"),
+    ("small_192", "5cd1e9048d51a8845f70757ad280df19888698df19d7deb4ddc221a398d387e5"),
+    ("small_256", "f4bb839b6429b56d78e6ec2206c5dfbb6ce9f71d63d1057fe24c05d80916fd2e"),
+    ("long_aad_128", "670e5bca469cf01577b9633b0c0e673ca127e9f6f2cca5f8ae37610a71de8a8f"),
+    ("long_aad_256", "faf9433e3c14eb72dbcd090556168ed431e9af60f07f1df88a97a9e9039e39be"),
+    ("single_shot_128", "d3df42d94dc2840f8dc1fdf43ffefe18be463dfb836251bb635ab626bf43e1f4"),
+    ("single_shot_192", "12bd5b4426e2b91a2e43233f5d33af74e6b260cc5f47ed18813642bf1530c1d9"),
+    ("single_shot_256", "ae68b88c21f48212a1f1e7934106775dba15af849ed78cea301ac5fe041d87f5"),
+];
 
 const SEED128: u64 = 0x510e_527f_ade6_82d1;
 const SEED192: u64 = 0x9b05_688c_2b3e_6c1f;
@@ -69,57 +115,79 @@ const SEED256: u64 = 0x1f83_d9ab_fb41_bd6b;
 
 #[test]
 fn large_messages_aes128() {
-    large::<16, Ref128, Def128>(SEED128, &LARGE, PINNED_128);
+    let mut transcript = Vec::new();
+    large::<16, Ref128, Def128>(SEED128, &LARGE, PINNED_128, &mut transcript);
+    check_pin("large_128", PINS, &transcript);
 }
 
 #[test]
 fn large_messages_aes192() {
-    large::<24, Ref192, Def192>(SEED192, &LARGE, PINNED_192);
+    let mut transcript = Vec::new();
+    large::<24, Ref192, Def192>(SEED192, &LARGE, PINNED_192, &mut transcript);
+    check_pin("large_192", PINS, &transcript);
 }
 
 #[test]
 fn large_messages_aes256() {
-    large::<32, Ref256, Def256>(SEED256, &LARGE, PINNED_256);
+    let mut transcript = Vec::new();
+    large::<32, Ref256, Def256>(SEED256, &LARGE, PINNED_256, &mut transcript);
+    check_pin("large_256", PINS, &transcript);
 }
 
 #[test]
 fn small_messages_aes128() {
-    small::<16, Ref128, Def128>(SEED128);
+    let mut transcript = Vec::new();
+    small::<16, Ref128, Def128>(SEED128, &mut transcript);
+    check_pin("small_128", PINS, &transcript);
 }
 
 #[test]
 fn small_messages_aes192() {
-    small::<24, Ref192, Def192>(SEED192);
+    let mut transcript = Vec::new();
+    small::<24, Ref192, Def192>(SEED192, &mut transcript);
+    check_pin("small_192", PINS, &transcript);
 }
 
 #[test]
 fn small_messages_aes256() {
-    small::<32, Ref256, Def256>(SEED256);
+    let mut transcript = Vec::new();
+    small::<32, Ref256, Def256>(SEED256, &mut transcript);
+    check_pin("small_256", PINS, &transcript);
 }
 
 #[test]
 fn long_aad_aes128() {
-    long_aad::<16, Ref128, Def128>(SEED128);
+    let mut transcript = Vec::new();
+    long_aad::<16, Ref128, Def128>(SEED128, &mut transcript);
+    check_pin("long_aad_128", PINS, &transcript);
 }
 
 #[test]
 fn long_aad_aes256() {
-    long_aad::<32, Ref256, Def256>(SEED256);
+    let mut transcript = Vec::new();
+    long_aad::<32, Ref256, Def256>(SEED256, &mut transcript);
+    check_pin("long_aad_256", PINS, &transcript);
 }
 
 #[test]
 fn single_shot_aes128() {
-    single_shot::<16, Ref128, Def128>(SEED128);
+    let mut transcript = Vec::new();
+    single_shot::<16, Ref128, Def128>(SEED128, &mut transcript);
+    check_pin("single_shot_128", PINS, &transcript);
 }
 
 #[test]
 fn single_shot_aes192() {
-    single_shot::<24, Ref192, Def192>(SEED192);
+    let mut transcript = Vec::new();
+    single_shot::<24, Ref192, Def192>(SEED192, &mut transcript);
+    check_pin("single_shot_192", PINS, &transcript);
 }
 
 #[test]
 fn single_shot_aes256() {
-    single_shot::<32, Ref256, Def256>(SEED256);
+    let mut transcript = Vec::new();
+    single_shot::<32, Ref256, Def256>(SEED256, &mut transcript);
+    check_pin("single_shot_256", PINS, &transcript);
 }
 
 /// The reference's tag, first and last 16 ciphertext bytes for the 128 KiB message with no AAD,

@@ -2796,6 +2796,8 @@ pub(super) mod ghash {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use alloc::vec;
+        use alloc::vec::Vec;
         use bouncycastle_core::hazmat::finish_token;
 
         /// A minimal xorshift64* generator, so the >= 10000 pseudo-random test pairs below do not need
@@ -3004,6 +3006,193 @@ pub(super) mod ghash {
                     );
                     assert_eq!(*s, *expected, "front {front_len}, rear {rear_len}");
                 }
+            }
+        }
+
+        /// GHASH of `aad` then `data` as GCM hashes them (Algorithm 4 step 5: each zero-padded to
+        /// whole blocks, then `[len(A)]_64 || [len(C)]_64`), folded one block at a time with the
+        /// bit-serial [`mul_reference`] (Algorithm 2 over Algorithm 1): the oracle for the long
+        /// inputs below, sharing no code with the kernels or the portable multiplier.
+        fn ghash_reference(h: &[u8; 16], aad: &[u8], data: &[u8]) -> [u8; 16] {
+            let hb = block_from_bytes(h);
+            let mut y: Block = [0, 0];
+            let mut lengths = [0u8; 16];
+            lengths[..8].copy_from_slice(&(aad.len() as u64 * 8).to_be_bytes());
+            lengths[8..].copy_from_slice(&(data.len() as u64 * 8).to_be_bytes());
+            for part in [aad, data, &lengths[..]] {
+                for chunk in part.chunks(16) {
+                    let mut b = [0u8; 16];
+                    b[..chunk.len()].copy_from_slice(chunk);
+                    let x = block_from_bytes(&b);
+                    y = mul_reference(&[y[0] ^ x[0], y[1] ^ x[1]], &hb);
+                }
+            }
+            block_to_bytes(&y)
+        }
+
+        /// The powers of `h` for every multiplier this process can run, each named: the portable
+        /// one, and where the CPU has the instructions the hash-only kernel at each tier from the
+        /// narrowest up to the widest the engine cap allows (one on AArch64; AES-NI, VAES and
+        /// AVX-512 on x86-64, as far as the CPU and the compiler have them).
+        fn multipliers(h: &[u8; 16]) -> Vec<(alloc::string::String, GhashPowers)> {
+            let mut out = vec![];
+            #[cfg(all(
+                feature = "asm",
+                any(
+                    all(
+                        target_arch = "aarch64",
+                        target_endian = "little",
+                        target_feature = "neon",
+                        any(
+                            target_feature = "aes",
+                            target_os = "linux",
+                            target_os = "android",
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "windows"
+                        )
+                    ),
+                    all(target_arch = "x86_64", not(target_env = "sgx"))
+                )
+            ))]
+            {
+                out.push(("portable".into(), GhashPowers::with_proof(h, None)));
+                if let Some(cx) = crate::aes::engine_cap::detect() {
+                    // `each_tier` runs narrowest first, as `HARDWARE_TIERS` names them.
+                    let names = crate::aes::HARDWARE_TIERS;
+                    for (i, tier) in cx.each_tier().enumerate() {
+                        let name = names.get(i).copied().unwrap_or("an unnamed tier");
+                        out.push((
+                            alloc::format!("kernel {name}"),
+                            GhashPowers::with_proof(h, Some(tier)),
+                        ));
+                    }
+                }
+            }
+            if out.is_empty() {
+                out.push(("portable".into(), GhashPowers::new(h)));
+            }
+            out
+        }
+
+        /// Ways of cutting `len` bytes for [`Ghash::update`], each as its piece lengths, empty
+        /// pieces included: whole; random pieces of 1..=40 with an empty call after every third;
+        /// random pieces of 1..=20000 with empty calls; pieces cycling through sizes either side of
+        /// the four-, eight- and sixteen-block groups the kernels fold.
+        fn ghash_cuts(rng: &mut Lcg, len: usize) -> Vec<Vec<usize>> {
+            let mut out = vec![vec![len]];
+            for (hi, every) in [(40usize, 3usize), (20_000, 2)] {
+                let (mut pieces, mut rest) = (vec![0], len);
+                while rest > 0 {
+                    let take = (1 + (rng.next_u64() as usize) % hi).min(rest);
+                    pieces.push(take);
+                    rest -= take;
+                    if pieces.len() % every == 0 {
+                        pieces.push(0);
+                    }
+                }
+                out.push(pieces);
+            }
+            const ODD: [usize; 10] = [1, 15, 17, 63, 65, 127, 129, 255, 257, 1000];
+            let (mut pieces, mut rest, mut i) = (vec![], len, 0);
+            while rest > 0 {
+                let take = ODD[i % ODD.len()].min(rest);
+                pieces.push(take);
+                rest -= take;
+                i += 1;
+            }
+            out.push(pieces);
+            out
+        }
+
+        /// Long AAD and data, of lengths that are not whole blocks and up to past 256 KiB, through
+        /// [`Ghash`] over every multiplier this process has ([`multipliers`]: the portable one and
+        /// each kernel tier, with the key's precomputed powers of `H` for the kernels) and every
+        /// cutting of [`ghash_cuts`], AAD and data each: against [`ghash_reference`]. Each is also
+        /// finished with the data's last bytes given to [`Ghash::finish_tail`] instead of
+        /// [`Ghash::update`], as the single-shot GCM path does.
+        #[test]
+        fn long_inputs_match_the_bit_serial_reference_on_every_multiplier() {
+            extern crate std;
+            let mut rng = Lcg(0x4528_21e6_38d0_1377);
+            let lengths: [(usize, usize); 13] = [
+                (0, 0),
+                (0, 1),
+                (1, 0),
+                (13, 37),
+                (15, 17),
+                (16, 16),
+                (17, 255),
+                (63, 129),
+                (127, 1025),
+                (4103, 16391),
+                (16391, 65543),
+                (37, 262_151),
+                (262_147, 0),
+            ];
+            let mut checked = 0;
+            for (aad_len, data_len) in lengths {
+                let h_bytes: [u8; 16] = core::array::from_fn(|_| rng.next_u64() as u8);
+                let aad: Vec<u8> = (0..aad_len).map(|_| rng.next_u64() as u8).collect();
+                let data: Vec<u8> = (0..data_len).map(|_| rng.next_u64() as u8).collect();
+                let want = ghash_reference(&h_bytes, &aad, &data);
+                let mut h: Secret<[u8; 16]> = Secret::new();
+                *h = h_bytes;
+                let aad_cuts = ghash_cuts(&mut rng, aad_len);
+                let data_cuts = ghash_cuts(&mut rng, data_len);
+                let tail = data_len.min(64);
+                for (name, powers) in multipliers(&h_bytes) {
+                    for (c, (aad_cut, data_cut)) in aad_cuts.iter().zip(&data_cuts).enumerate() {
+                        for with_tail in [false, true] {
+                            let mut g = Ghash::new(&h, &powers);
+                            let mut at = 0;
+                            for &n in aad_cut {
+                                g.update(&aad[at..at + n]);
+                                at += n;
+                            }
+                            g.pad_to_block();
+                            let body = if with_tail { data_len - tail } else { data_len };
+                            let mut at = 0;
+                            for &n in data_cut {
+                                let n = n.min(body - at);
+                                g.update(&data[at..at + n]);
+                                at += n;
+                            }
+                            let mut s: Secret<[u8; 16]> = Secret::new();
+                            g.finish_tail(
+                                &finish_token(),
+                                &data[at..],
+                                aad_len as u64 * 8,
+                                data_len as u64 * 8,
+                                &mut s,
+                            );
+                            assert_eq!(
+                                *s, want,
+                                "{name}, AAD {aad_len} bytes, data {data_len} bytes, cutting {c}, \
+                                 tail {with_tail}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+            let names: Vec<_> = multipliers(&[0; 16]).into_iter().map(|(name, _)| name).collect();
+            std::println!("{checked} hashes checked over {names:?}");
+            assert_eq!(checked, 13 * 8 * names.len(), "every length, cutting and finish ran");
+            // The kernels must not drop out unnoticed: where the process runs AES on the CPU's
+            // instructions (`engine_name`, the crate's public report, not the `detect` call that
+            // `multipliers` iterates), every tier up to and including that one is hashed, as many
+            // as its place in `HARDWARE_TIERS`, which lists the tiers this compiler has narrowest
+            // first.
+            let engine = crate::aes::engine_name();
+            if let Some(at) = crate::aes::HARDWARE_TIERS.iter().position(|&tier| tier == engine) {
+                assert_eq!(
+                    names.len() - 1,
+                    at + 1,
+                    "the process runs {engine}, so every tier up to it must be hashed: {names:?}"
+                );
+            } else {
+                assert_eq!(names, ["portable"], "the process runs {engine}: {names:?}");
             }
         }
 

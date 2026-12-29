@@ -497,7 +497,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `cfg` given where the build script does not see it (`cargo rustc -- --cfg`). Before that step, `bouncycastle-symmetric`'s tests under the AES engine cap
   (`BC_AES_ENGINE=portable` without and with `fips`, `x86-aesni` with it: a CPU with the
   instructions otherwise never runs the portable AES under `fips`, where the comparisons with
-  `Bitsliced` are not built), and `aes_fips_self_test_kernels_tests` and `aes_fips_ghash_gate_tests` with `--cfg
+  `Bitsliced` are not built; the three are built with `--profile mutants`, the portable engine
+  taking many times as long unoptimised, and with `CARGO_PROFILE_MUTANTS_DEBUG_ASSERTIONS` and
+  `CARGO_PROFILE_MUTANTS_OVERFLOW_CHECKS` set, which keep an unoptimised build's checks), and `aes_fips_self_test_kernels_tests` and `aes_fips_ghash_gate_tests` with `--cfg
   bouncycastle_asm_trace`, which counts the x86-64 kernel calls of `bouncycastle-symmetric`'s `asm` module by tier, on the
   process's own tier and under each cap below it, and a check that `bouncycastle-symmetric` does not
   build with that `cfg` and `bouncycastle_fips_validated`, nor `bouncycastle-modexp` with `bouncycastle_rsa_ct_harness` and it. bc-test-data and Wycheproof are checked out as in `rust-test.yml`,

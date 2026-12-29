@@ -193,13 +193,20 @@ jobs:
       # it is run on each tier the runner's CPU has (a cap above the CPU's is the CPU's). That
       # cfg is a test's, and bouncycastle-symmetric must not build with it in a validated build.
       # The step is an x86-64 runner's: on another architecture the `x86-` caps are refused and
-      # the trace test holds no test, which `test_nonempty.sh` fails.
+      # the trace test holds no test, which `test_nonempty.sh` fails. The three runs of the whole
+      # crate are optimised (the `mutants` profile), the portable engine taking many times as
+      # long unoptimised, with the debug assertions and overflow checks of an unoptimised build
+      # kept on by the two `CARGO_PROFILE_MUTANTS_` variables, which no other command of the
+      # step reads.
       - name: Test AES under each engine cap
         if: runner.arch == 'X64'
+        env:
+          CARGO_PROFILE_MUTANTS_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_MUTANTS_OVERFLOW_CHECKS: "true"
         run: |
-          BC_AES_ENGINE=portable cargo test -p bouncycastle-symmetric
-          BC_AES_ENGINE=portable cargo test -p bouncycastle-symmetric --features fips
-          BC_AES_ENGINE=x86-aesni cargo test -p bouncycastle-symmetric --features fips
+          BC_AES_ENGINE=portable cargo test --profile mutants -p bouncycastle-symmetric
+          BC_AES_ENGINE=portable cargo test --profile mutants -p bouncycastle-symmetric --features fips
+          BC_AES_ENGINE=x86-aesni cargo test --profile mutants -p bouncycastle-symmetric --features fips
           RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_self_test_kernels_tests
           RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_ghash_gate_tests
           BC_AES_ENGINE=x86-aesni RUSTFLAGS='--cfg bouncycastle_asm_trace' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_self_test_kernels_tests

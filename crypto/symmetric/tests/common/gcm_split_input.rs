@@ -1,8 +1,12 @@
 //! The GCM split-input driver: the reference, the split feeds in both directions, the negative
 //! cases and the single-shot check, generic over the permutation. `aes_gcm_split_input_tests.rs`
 //! describes the families and what each check demands; `sm4_gcm_split_input_tests.rs` runs the
-//! same over SM4. Included by path, beside `split_input.rs`.
+//! same over SM4. Included by path, beside `split_input.rs` and `engine_pins.rs`.
+//!
+//! Each entry point appends the reference's output for every message, ciphertext then tag, each
+//! with its length before it, to `transcript`, for a caller that pins it.
 
+use crate::engine_pins::record;
 use crate::split_input::{self, Lcg, Split, first_difference, pieces};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
@@ -283,8 +287,12 @@ where
 /// The large messages under the large families and the tag hold-back splits, with each AAD.
 /// `pinned` is the reference tag and first and last 16 ciphertext bytes of the first of
 /// `lengths` with no AAD, taken on c8a4147e.
-pub fn large<const K: usize, R, P>(seed: u64, lengths: &[usize], pinned: (Tag, [u8; 16], [u8; 16]))
-where
+pub fn large<const K: usize, R, P>(
+    seed: u64,
+    lengths: &[usize],
+    pinned: (Tag, [u8; 16], [u8; 16]),
+    transcript: &mut Vec<u8>,
+) where
     R: ElectronicCodeBook<K, 16>,
     P: ElectronicCodeBook<K, 16>,
     GCM: AEADEncryptMode<R, K, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>
@@ -297,6 +305,8 @@ where
         for aad_len in [0, 13, 37] {
             let aad = rng.bytes(aad_len);
             let (ct, tag) = reference::<K, R>(&ref_state, &nonce, &aad, &pt);
+            record(transcript, &ct);
+            record(transcript, &tag);
             if len == lengths[0] && aad_len == 0 {
                 let first: [u8; 16] = ct[..16].try_into().unwrap();
                 let last: [u8; 16] = ct[len - 16..].try_into().unwrap();
@@ -336,7 +346,7 @@ where
 /// Long AAD fed unevenly: 4103 and 16391 bytes of AAD (not block multiples, and crossing the
 /// four-, eight- and sixteen-block folds) under the large families, with a 37-byte message and
 /// with an empty one, the message fed whole and, for decryption, with its tag inline.
-pub fn long_aad<const K: usize, R, P>(seed: u64)
+pub fn long_aad<const K: usize, R, P>(seed: u64, transcript: &mut Vec<u8>)
 where
     R: ElectronicCodeBook<K, 16>,
     P: ElectronicCodeBook<K, 16>,
@@ -350,6 +360,8 @@ where
         for pt_len in [0, 37] {
             let pt = rng.bytes(pt_len);
             let (ct, tag) = reference::<K, R>(&ref_state, &nonce, &aad, &pt);
+            record(transcript, &ct);
+            record(transcript, &tag);
             let whole = [Split { family: "whole", pieces: vec![pt_len] }];
             let whole_inline = [Split { family: "whole", pieces: vec![pt_len + TAG_LEN] }];
             for aad_split in split_input::large(aad_len, seed ^ aad_len as u64, 8) {
@@ -375,7 +387,7 @@ where
 
 /// Every length 0..=64 under every two-way split, and 0..=33 under every three-way split, with
 /// and without AAD (an empty message with AAD is GMAC's shape).
-pub fn small<const K: usize, R, P>(seed: u64)
+pub fn small<const K: usize, R, P>(seed: u64, transcript: &mut Vec<u8>)
 where
     R: ElectronicCodeBook<K, 16>,
     P: ElectronicCodeBook<K, 16>,
@@ -389,6 +401,8 @@ where
         for aad_len in [0, 13] {
             let aad = rng.bytes(aad_len);
             let (ct, tag) = reference::<K, R>(&ref_state, &nonce, &aad, &pt);
+            record(transcript, &ct);
+            record(transcript, &tag);
             let mut splits = split_input::two_way(len);
             let mut inline_splits = split_input::two_way(len + TAG_LEN);
             inline_splits.extend(split_input::tag_hold_back(len, TAG_LEN));
@@ -420,7 +434,7 @@ where
 
 /// The in-place single-shot calls at every length 0..=300 and the large ones, with and without
 /// AAD, both directions, against the reference.
-pub fn single_shot<const K: usize, R, P>(seed: u64)
+pub fn single_shot<const K: usize, R, P>(seed: u64, transcript: &mut Vec<u8>)
 where
     R: ElectronicCodeBook<K, 16>,
     P: ElectronicCodeBook<K, 16>,
@@ -436,6 +450,8 @@ where
             let ctx =
                 format!("{} single-shot len={len} aad={aad_len}", core::any::type_name::<P>());
             let (ct, tag) = reference::<K, R>(&ref_state, &nonce, &aad, &pt);
+            record(transcript, &ct);
+            record(transcript, &tag);
             let mut buf = pt.clone();
             let (written, got_tag) = <GCM as AEADInPlaceEncryptMode<
                 P,

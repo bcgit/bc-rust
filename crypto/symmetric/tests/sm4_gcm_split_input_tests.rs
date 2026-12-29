@@ -7,10 +7,14 @@
 //! (one `do_encrypt_out` between one `do_update_aad` and `do_encrypt_final_detached`, no in-place
 //! helper). That route is pinned against the SM4-GCM vectors by `sm4_gcm_wycheproof.rs`, and here
 //! by the tag and the first and last 16 ciphertext bytes of the [`LENGTH`]-byte message, taken on
-//! c8a4147e.
+//! c8a4147e. The driver's transcript of the reference, which the AES tests pin, goes unused.
 
 #[path = "common/split_input.rs"]
 mod split_input;
+
+#[path = "common/engine_pins.rs"]
+#[allow(dead_code, reason = "the driver uses `record` alone")]
+mod engine_pins;
 
 #[path = "common/gcm_split_input.rs"]
 mod gcm_split_input;
@@ -26,22 +30,22 @@ const SEED: u64 = 0x5be0_cd19_137e_2179;
 
 #[test]
 fn large_messages_sm4() {
-    large::<16, SM4Internal, SM4Internal>(SEED, &[LENGTH], PINNED);
+    large::<16, SM4Internal, SM4Internal>(SEED, &[LENGTH], PINNED, &mut Vec::new());
 }
 
 #[test]
 fn small_messages_sm4() {
-    small::<16, SM4Internal, SM4Internal>(SEED);
+    small::<16, SM4Internal, SM4Internal>(SEED, &mut Vec::new());
 }
 
 #[test]
 fn long_aad_sm4() {
-    long_aad::<16, SM4Internal, SM4Internal>(SEED);
+    long_aad::<16, SM4Internal, SM4Internal>(SEED, &mut Vec::new());
 }
 
 #[test]
 fn single_shot_sm4() {
-    single_shot::<16, SM4Internal, SM4Internal>(SEED);
+    single_shot::<16, SM4Internal, SM4Internal>(SEED, &mut Vec::new());
 }
 
 /// The reference's tag, first and last 16 ciphertext bytes for the [`LENGTH`]-byte message with no AAD,
