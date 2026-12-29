@@ -130,6 +130,8 @@ fn assert_reads(
             // of the version and the scalar; the provider's own encoding, printed beside
             // it, adds the curve again inside. The scalar is the same.
             assert_eq!(encoded.len(), 67, "{file}");
+            // An OCTET STRING of 39 octets: SEQUENCE { INTEGER 1, OCTET STRING (32) }.
+            assert_eq!(encoded[26..33], [0x04, 0x27, 0x30, 0x25, 0x02, 0x01, 0x01], "{file}");
             assert_eq!(encoded[5..26], java[alias][5..26], "{file}: the algorithm");
             assert_eq!(encoded[33..], java[alias][33..67], "{file}: the scalar");
         } else {

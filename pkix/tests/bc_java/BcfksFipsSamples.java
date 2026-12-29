@@ -6,7 +6,9 @@
 //   java -cp bc-fips-2.1.4.jar BcfksFipsSamples.java rewrite <store file> <store password>
 //           <entry password> ccm|kwp sha512|sha3-512 hmac-sha512|hmac-sha3-512
 //
-// "dump" reads a store keytool wrote with the provider at its defaults:
+// "dump" reads a store keytool wrote with the provider at its defaults (the keytool of
+// OpenJDK 11.0.33.1, whose own generator made the keys: the P-256 key is in the store as
+// that generator encoded it):
 //
 //   P="-storetype BCFKS -providerpath bc-fips-2.1.4.jar -storepass storePassword
 //      -providerclass org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider"
@@ -19,7 +21,10 @@
 //   keytool -genseckey -alias aes -keyalg AES -keysize 256 -keystore default.bcfks $P
 //       -keypass entryPassword
 //
-// "rewrite" stores the same entries again under the algorithms named. Each prints one
+// "rewrite" stores the same entries again under the algorithms named, at 2048 iterations:
+// bc_fips_2.1.4_kwp_sha3-512_hmac-sha3-512.txt is "rewrite default.bcfks storePassword
+// entryPassword kwp sha3-512 hmac-sha3-512", and bc_fips_2.1.4_default.txt is "dump
+// default.bcfks storePassword entryPassword". Each prints one
 // name=hex line: the store, and under the aliases above the PrivateKeyInfo of "ec" (the
 // store password) and of "rsa" (the entry password), each one's certificate as "ec-chain"
 // and "rsa-chain", the certificate "trusted" and the AES-256 key "aes" (the entry password).
