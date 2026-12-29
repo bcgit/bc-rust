@@ -53,9 +53,9 @@
 //!
 //! * The PBKDF2s over the SHA-2 and SHA-3 hashes are gated: none derives until the self-test has
 //!   passed. If it has not run, the first derivation runs it (others made meanwhile wait for that
-//!   run) and goes ahead only if it passes; otherwise [`PBKDF2::derive_key_out`] and
-//!   [`hazmat::pbkdf2_into`] return `KDFError::SelfTestNotPassed` with the status, and leave the
-//!   output zeroized.
+//!   run) and goes ahead only if it passes; otherwise [`PBKDF2::derive_key_out`],
+//!   [`hazmat::pbkdf2_into`] and [`hazmat::derive_key_allow_weak_out`] return
+//!   `KDFError::SelfTestNotPassed` with the status, and leave the output zeroized.
 //! * PBKDF2 over SHA-1 passes the same gate but is still a non-approved service, as SHA-1 is
 //!   ([`crate::sha1`], "The `fips` feature"): `bouncycastle_fips::approved` does not offer it.
 //! * PBKDF2 over SM3, RIPEMD-160 or a hash from another crate is not approved and has no
@@ -75,8 +75,8 @@
 //! ## Using PBKDF2 in approved mode
 //!
 //! What NIST SP 800-132 and FIPS 140-3 IG D.N ask for, for the module's Security Policy and its
-//! users. **The module enforces none of it**, and cannot tell a derivation that meets it from one
-//! that does not:
+//! users. **The module enforces the password's length and nothing else of it**, and cannot tell a
+//! derivation that meets the rest from one that does not:
 //!
 //! * **Storage only.** IG D.N: "keys derived from passwords, as shown in SP 800-132, may only be
 //!   used in storage applications", which is protecting data at rest, not data in transit. Its
@@ -95,10 +95,19 @@
 //!   the Security Policy justify the count used.
 //! * **The derived key is at least 112 bits** (Section 5: "The kLen value shall be at least 112 bits
 //!   in length").
-//! * **The password's strength is the key's.** IG D.N has the Security Policy give the length of a
-//!   password and "an upper bound for the probability of having this parameter guessed at random".
-//!   Any length is accepted here, so the policy sets the minimum for its users. SP 800-132 Appendix
-//!   A.1: "Passwords shorter than 10 characters are usually considered to be weak."
+//! * **The password is at least 14 bytes.** IG D.N has the Security Policy give the length of a
+//!   password and "an upper bound for the probability of having this parameter guessed at random",
+//!   and leaves the length to the module: "The decision on the minimum length of a password used
+//!   for key derivation is the vendor's". 14 bytes is the module's own figure, the 112 bits it
+//!   asks of an HMAC key; SP 800-132 gives none (Appendix A.1: "Passwords shorter than 10
+//!   characters are usually considered to be weak"). With the `fips` feature
+//!   [`PBKDF2::derive_key_out`] and [`hazmat::pbkdf2_into`] refuse a shorter one with
+//!   `KeyMaterialError::SecurityStrength`. The length is all that is checked: the password's
+//!   strength is the key's, and how hard it is to guess is the policy's to bound.
+//! * **A shorter password reads, and protects nothing new.**
+//!   [`hazmat::derive_key_allow_weak_out`] takes a password of any length, for decrypting or
+//!   verifying what exists. It is not an approved way to derive a key that encrypts, wraps or
+//!   authenticates.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -110,9 +119,9 @@
 //!   `bouncycastle_core::hazmat::do_hazardous_operations`; one deriving from a real key wants
 //!   HKDF or KBKDF.
 //! - **The salt and the iteration count are the caller's to choose, and nothing here enforces
-//!   a minimum.** NIST SP 800-132's are under "Using PBKDF2 in approved mode" above, with the
-//!   least length of a key. A new salt for each key is what stops one dictionary serving every
-//!   user.
+//!   a minimum**, nor, without the `fips` feature, one for the password. NIST SP 800-132's are
+//!   under "Using PBKDF2 in approved mode" above, with the least length of a key. A new salt for
+//!   each key is what stops one dictionary serving every user.
 //! - **A long password gains nothing.** RFC 8018 Appendix B.1.1: a password longer than the
 //!   hash's block is hashed first, so the search space for the derived key is bounded by the
 //!   hash output, whatever `dkLen` is.
@@ -124,6 +133,8 @@ use crate::hmac::{HMACKey, HMACParams, LARGEST_HASHER_BLOCK_LEN, hazmat as hmac_
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_core::errors::KDFError;
+#[cfg(feature = "fips")]
+use bouncycastle_core::errors::KeyMaterialError;
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -143,6 +154,30 @@ pub use self_test::{self_test, self_test_status};
 /// The largest HMAC output this module's block buffers hold: 64 bytes, HMAC-SHA512's. A hash
 /// with a longer output is refused at compile time.
 pub(in crate::pbkdf2) const MAX_HMAC_OUTPUT_LEN: usize = 64;
+
+/// The shortest password an ordinary derivation takes with the `fips` feature: 112 bits, the
+/// least strength the module takes an HMAC key at.
+#[cfg(feature = "fips")]
+const FIPS_MIN_PASSWORD_LEN: usize = 14;
+
+/// The password rule of an ordinary derivation, PBKDF2's or scrypt's, for a password of `len`
+/// bytes. It refuses nothing without the `fips` feature.
+///
+/// # Errors
+/// With the `fips` feature, `KeyMaterialError::SecurityStrength` for a password under 14 bytes.
+#[inline(always)]
+pub(crate) fn admit_password(len: usize) -> Result<(), KDFError> {
+    #[cfg(feature = "fips")]
+    if len < FIPS_MIN_PASSWORD_LEN {
+        return Err(KeyMaterialError::SecurityStrength(
+            "with the fips feature, a key is derived from a password of at least 112 bits (14 bytes)",
+        )
+        .into());
+    }
+    #[cfg(not(feature = "fips"))]
+    let _ = len;
+    Ok(())
+}
 
 /// PBKDF2 over HMAC-SHA224.
 #[allow(non_camel_case_types)]
@@ -225,13 +260,28 @@ impl<H: HMACParams> PBKDF2<H> {
     /// too long", step 1) or exceeds `dk`'s capacity; `dk` is left zeroized.
     /// With the `fips` feature, `KDFError::SelfTestNotPassed` with the status if PBKDF2's, HMAC's
     /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
-    /// docs); checked first, and `dk` is left zeroized.
+    /// docs), checked first, and, checked last, [`KDFError::KeyMaterialError`] with
+    /// `KeyMaterialError::SecurityStrength` for a password under 14 bytes, which
+    /// [`hazmat::derive_key_allow_weak_out`] takes; `dk` is left zeroized.
     pub fn derive_key_out(
         password: &(impl KeyMaterialTrait + ?Sized),
         salt: &[u8],
         iterations: NonZeroU32,
         len: usize,
         dk: &mut (impl KeyMaterialTrait + ?Sized),
+    ) -> Result<usize, KDFError> {
+        Self::derive(password, salt, iterations, len, dk, false)
+    }
+
+    /// [`PBKDF2::derive_key_out`], and with `allow_weak` [`hazmat::derive_key_allow_weak_out`],
+    /// which scrypt's last step is as well.
+    pub(crate) fn derive(
+        password: &(impl KeyMaterialTrait + ?Sized),
+        salt: &[u8],
+        iterations: NonZeroU32,
+        len: usize,
+        dk: &mut (impl KeyMaterialTrait + ?Sized),
+        allow_weak: bool,
     ) -> Result<usize, KDFError> {
         let () = Self::CHECKS;
 
@@ -251,6 +301,9 @@ impl<H: HMACParams> PBKDF2<H> {
         }
         if len > dk.capacity() {
             return Err(KDFError::InvalidLength("the output buffer cannot hold dkLen bytes"));
+        }
+        if !allow_weak {
+            admit_password(password.key_len())?;
         }
 
         let key = Self::prf_key(&[password])?;
@@ -273,6 +326,37 @@ impl<H: HMACParams> PBKDF2<H> {
         }
         labelled?;
         Ok(len)
+    }
+
+    /// [`hazmat::pbkdf2_into`], and with `allow_weak` without its password rule, which is how
+    /// scrypt, having asked the rule itself, runs its first step.
+    pub(crate) fn derive_into(
+        keys: &[&dyn KeyMaterialTrait],
+        salt: &[u8],
+        iterations: NonZeroU32,
+        out: &mut [u8],
+        allow_weak: bool,
+    ) -> Result<usize, KDFError> {
+        let () = Self::CHECKS;
+        out.fill(0);
+        // The FIPS 140-3 gate, as `PBKDF2::derive_key_out`'s.
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
+        if out.is_empty() {
+            return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
+        }
+        if keys.is_empty() {
+            return Err(KDFError::InvalidLength("a derivation from no keys is refused"));
+        }
+        if out.len() > Self::MAX_LEN {
+            return Err(KDFError::InvalidLength("derived key too long"));
+        }
+        if !allow_weak {
+            admit_password(keys.iter().fold(0usize, |n, k| n.saturating_add(k.key_len())))?;
+        }
+        let key = Self::prf_key(keys)?;
+        Self::fill(&key, salt, iterations, out);
+        Ok(out.len())
     }
 
     /// The PRF, HMAC, keyed with the password, the concatenation of `keys` (Appendix B.1.1).
@@ -348,18 +432,39 @@ impl<H: HMACParams> PBKDF2<H> {
 pub mod hazmat {
     //! PBKDF2 into a plain byte buffer, for a construction that uses it as a step and holds
     //! the result itself: scrypt's first step fills its working memory this way (RFC 7914
-    //! Section 6). See [`bouncycastle_core::hazmat`] for what the path means.
+    //! Section 6). And PBKDF2 from a password of any length under the `fips` feature. See
+    //! [`bouncycastle_core::hazmat`] for what the path means.
     //!
     //! # 🚨 Security Considerations 🚨
     //!
     //! The output of [`pbkdf2_into`] is key material in a buffer that carries no type, no
     //! strength and no zeroization: the caller wipes it. Use [`PBKDF2`] unless
     //! a `KeyMaterial` cannot hold what is being derived.
+    //!
+    //! [`derive_key_allow_weak_out`] is for reading what a short password already protects. A key
+    //! that will protect something new is derived with [`PBKDF2::derive_key_out`].
 
     use super::{KDFError, PBKDF2};
     use crate::hmac::HMACParams;
     use bouncycastle_core::key_material::KeyMaterialTrait;
     use core::num::NonZeroU32;
+
+    /// [`PBKDF2::derive_key_out`] over HMAC with `H`, without its `fips` rule for the password's
+    /// length: the key of data that exists, to decrypt or verify it, whatever password it was
+    /// made under (the module docs' "Using PBKDF2 in approved mode"). Without the `fips` feature
+    /// the two are the same function.
+    ///
+    /// # Errors
+    /// As [`PBKDF2::derive_key_out`], less the password's.
+    pub fn derive_key_allow_weak_out<H: HMACParams>(
+        password: &(impl KeyMaterialTrait + ?Sized),
+        salt: &[u8],
+        iterations: NonZeroU32,
+        len: usize,
+        dk: &mut (impl KeyMaterialTrait + ?Sized),
+    ) -> Result<usize, KDFError> {
+        PBKDF2::<H>::derive(password, salt, iterations, len, dk, true)
+    }
 
     /// RFC 8018 Section 5.2 over HMAC with `H`: `out`, all of it, with `dkLen = out.len()`
     /// octets of derived key from the password, the concatenation of `keys`, the salt and the
@@ -369,30 +474,15 @@ pub mod hazmat {
     /// # Errors
     /// [`KDFError::InvalidLength`] if `out` is empty or longer than `(2^32 - 1) * hLen`, or if
     /// `keys` is empty; `out` is left cleared. With the `fips` feature,
-    /// `KDFError::SelfTestNotPassed` as for [`PBKDF2::derive_key_out`], checked first.
+    /// `KDFError::SelfTestNotPassed` as for [`PBKDF2::derive_key_out`], checked first, and its
+    /// refusal of a password under 14 bytes, checked last.
     pub fn pbkdf2_into<H: HMACParams>(
         keys: &[&dyn KeyMaterialTrait],
         salt: &[u8],
         iterations: NonZeroU32,
         out: &mut [u8],
     ) -> Result<usize, KDFError> {
-        let () = PBKDF2::<H>::CHECKS;
-        out.fill(0);
-        // The FIPS 140-3 gate, as `PBKDF2::derive_key_out`'s.
-        #[cfg(feature = "fips")]
-        PBKDF2::<H>::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
-        if out.is_empty() {
-            return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
-        }
-        if keys.is_empty() {
-            return Err(KDFError::InvalidLength("a derivation from no keys is refused"));
-        }
-        if out.len() > PBKDF2::<H>::MAX_LEN {
-            return Err(KDFError::InvalidLength("derived key too long"));
-        }
-        let key = PBKDF2::<H>::prf_key(keys)?;
-        PBKDF2::<H>::fill(&key, salt, iterations, out);
-        Ok(out.len())
+        PBKDF2::<H>::derive_into(keys, salt, iterations, out, false)
     }
 }
 

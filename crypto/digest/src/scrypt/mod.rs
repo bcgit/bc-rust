@@ -69,9 +69,12 @@
 //! ## Using scrypt in approved mode
 //!
 //! The conditions are PBKDF2's ([`crate::pbkdf2`], "Using PBKDF2 in approved mode"), and **the
-//! module enforces none of them**: storage applications only, a derived key of at least 112 bits
-//! used as the Data Protection Key, a salt with at least 128 bits from an approved Random Bit
-//! Generator, and a password whose strength is the key's. One differs. The iteration count of
+//! module enforces the last of them alone**: storage applications only, a derived key of at least
+//! 112 bits used as the Data Protection Key, a salt with at least 128 bits from an approved Random
+//! Bit Generator, and a password of at least 14 bytes. With the `fips` feature a derivation
+//! refuses a shorter one, before any of its work, with `KeyMaterialError::SecurityStrength`; the
+//! functions of [`hazmat`] take one of any length, to read what exists and to protect nothing
+//! new. One condition differs. The iteration count of
 //! both PBKDF2 steps is 1 (RFC 7914 Section 6, steps 1 and 3), fixed by the algorithm, so the cost
 //! of a guess is set by `N`, `r` and `p`, and those are what the Security Policy has to justify
 //! where IG D.N has it justify the count.
@@ -97,8 +100,7 @@
 //!   is normally uniquely and randomly generated"). The password's encoding is the caller's:
 //!   the function takes octets.
 
-use crate::pbkdf2::{PBKDF2_HMAC_SHA256, hazmat::pbkdf2_into};
-use crate::sha2::SHA256;
+use crate::pbkdf2::{PBKDF2_HMAC_SHA256, admit_password};
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -246,7 +248,10 @@ impl Scrypt {
     /// [`KDFError::InvalidLength`] if `work` is too short, or if `len` is zero, exceeds
     /// `(2^32 - 1) * 32` or exceeds `dk`'s capacity; `dk` is left zeroized.
     /// With the `fips` feature, `KDFError::SelfTestNotPassed` if the FIPS 140-3 gate of
-    /// PBKDF2-HMAC-SHA256 refuses (see "The `fips` feature" in the module docs); checked first.
+    /// PBKDF2-HMAC-SHA256 refuses (see "The `fips` feature" in the module docs), checked first,
+    /// and, checked last and before any work, [`KDFError::KeyMaterialError`] with
+    /// `KeyMaterialError::SecurityStrength` for a password under 14 bytes, which
+    /// [`hazmat::derive_key_allow_weak_with_memory_out`] takes.
     pub fn derive_key_with_memory_out(
         &self,
         password: &dyn KeyMaterialTrait,
@@ -255,6 +260,19 @@ impl Scrypt {
         work: &mut [u8],
         dk: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError> {
+        self.derive_with_memory(password, salt, len, work, dk, false)
+    }
+
+    /// [`Scrypt::derive_key_with_memory_out`], and with `allow_weak` without its password rule.
+    fn derive_with_memory(
+        &self,
+        password: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        len: usize,
+        work: &mut [u8],
+        dk: &mut dyn KeyMaterialTrait,
+        allow_weak: bool,
+    ) -> Result<usize, KDFError> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dk.zeroize();
         Self::fips_gate()?;
@@ -262,7 +280,7 @@ impl Scrypt {
         let Some(work) = work.get_mut(..self.params.work_len) else {
             return Err(KDFError::InvalidLength("the working memory is shorter than work_len"));
         };
-        let derived = self.derive_in(password, salt, len, work, dk);
+        let derived = self.derive_in(password, salt, len, work, dk, allow_weak);
         // B, V and X are derived from the password, so the memory is wiped on every path.
         for byte in work.iter_mut() {
             zeroize_in_place(byte);
@@ -294,6 +312,7 @@ impl Scrypt {
         len: usize,
         work: &mut [u8],
         dk: &mut dyn KeyMaterialTrait,
+        allow_weak: bool,
     ) -> Result<usize, KDFError> {
         let block_len = self.params.block_len();
         let b_len = block_len * self.params.p as usize;
@@ -301,9 +320,13 @@ impl Scrypt {
         let (t, v) = rest.split_at_mut(block_len);
 
         // Step 1: B[0] || B[1] || ... || B[p - 1] = PBKDF2-HMAC-SHA256 (P, S, 1, p * 128 * r).
-        // A bad request is refused here, before any work is done, by the final step's own rules.
+        // A bad request is refused here, before any work is done, by the final step's own rules,
+        // and then a password the PBKDF2 steps would refuse: asked once, so both run without it.
         Self::check_request(len, dk)?;
-        pbkdf2_into::<SHA256>(&[password], salt, ONE, b)?;
+        if !allow_weak {
+            admit_password(password.key_len())?;
+        }
+        PBKDF2_HMAC_SHA256::derive_into(&[password], salt, ONE, b, true)?;
 
         // Step 2: for i = 0 to p - 1 do B[i] = scryptROMix (r, B[i], N).
         for block in b.chunks_exact_mut(block_len) {
@@ -311,7 +334,7 @@ impl Scrypt {
         }
 
         // Step 3: DK = PBKDF2-HMAC-SHA256 (P, B[0] || B[1] || ... || B[p - 1], 1, dkLen).
-        PBKDF2_HMAC_SHA256::derive_key_out(password, b, ONE, len, dk)
+        PBKDF2_HMAC_SHA256::derive(password, b, ONE, len, dk, true)
     }
 
     /// The checks that need no work done, in the order PBKDF2 makes them: `dkLen` not zero,
@@ -337,7 +360,8 @@ impl Scrypt {
     /// bytes of working memory, or if `len` is zero, exceeds `(2^32 - 1) * 32` or exceeds `dk`'s
     /// capacity; [`KDFError::GenericError`] if the working memory cannot be allocated. `dk` is
     /// left zeroized. With the `fips` feature, `KDFError::SelfTestNotPassed` as for
-    /// [`Scrypt::derive_key_with_memory_out`], checked first.
+    /// [`Scrypt::derive_key_with_memory_out`], checked first, and its refusal of a password under
+    /// 14 bytes, before the allocation, which [`hazmat::derive_key_allow_weak_out`] takes.
     #[cfg(feature = "alloc")]
     pub fn derive_key_out(
         &self,
@@ -345,6 +369,19 @@ impl Scrypt {
         salt: &[u8],
         len: usize,
         dk: &mut dyn KeyMaterialTrait,
+    ) -> Result<usize, KDFError> {
+        self.derive_allocating(password, salt, len, dk, false)
+    }
+
+    /// [`Scrypt::derive_key_out`], and with `allow_weak` without its password rule.
+    #[cfg(feature = "alloc")]
+    fn derive_allocating(
+        &self,
+        password: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        len: usize,
+        dk: &mut dyn KeyMaterialTrait,
+        allow_weak: bool,
     ) -> Result<usize, KDFError> {
         dk.zeroize();
         Self::fips_gate()?;
@@ -355,13 +392,63 @@ impl Scrypt {
         }
         // Before the allocation, which a request that will be refused should not cost.
         Self::check_request(len, dk)?;
+        if !allow_weak {
+            admit_password(password.key_len())?;
+        }
         // Fallibly: `vec![0; n]` aborts the process when the memory is not there, and the limit
         // is the caller's to raise.
         let mut work = alloc::vec::Vec::new();
         work.try_reserve_exact(self.params.work_len)
             .map_err(|_| KDFError::GenericError("the working memory could not be allocated"))?;
         work.resize(self.params.work_len, 0u8);
-        self.derive_key_with_memory_out(password, salt, len, &mut work, dk)
+        self.derive_with_memory(password, salt, len, &mut work, dk, allow_weak)
+    }
+}
+
+pub mod hazmat {
+    //! scrypt from a password of any length under the `fips` feature. See
+    //! [`bouncycastle_core::hazmat`] for what the path means.
+    //!
+    //! # 🚨 Security Considerations 🚨
+    //!
+    //! These are for reading what a short password already protects. A key that will protect
+    //! something new is derived with [`Scrypt`]'s own methods.
+
+    use super::Scrypt;
+    use bouncycastle_core::errors::KDFError;
+    use bouncycastle_core::key_material::KeyMaterialTrait;
+
+    /// [`Scrypt::derive_key_with_memory_out`] without its `fips` rule for the password's length:
+    /// the key of data that exists, to decrypt or verify it, whatever password it was made under.
+    /// Without the `fips` feature the two are the same function.
+    ///
+    /// # Errors
+    /// As [`Scrypt::derive_key_with_memory_out`], less the password's.
+    pub fn derive_key_allow_weak_with_memory_out(
+        scrypt: &Scrypt,
+        password: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        len: usize,
+        work: &mut [u8],
+        dk: &mut dyn KeyMaterialTrait,
+    ) -> Result<usize, KDFError> {
+        scrypt.derive_with_memory(password, salt, len, work, dk, true)
+    }
+
+    /// [`Scrypt::derive_key_out`] without its `fips` rule for the password's length, as
+    /// [`derive_key_allow_weak_with_memory_out`] is.
+    ///
+    /// # Errors
+    /// As [`Scrypt::derive_key_out`], less the password's.
+    #[cfg(feature = "alloc")]
+    pub fn derive_key_allow_weak_out(
+        scrypt: &Scrypt,
+        password: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        len: usize,
+        dk: &mut dyn KeyMaterialTrait,
+    ) -> Result<usize, KDFError> {
+        scrypt.derive_allocating(password, salt, len, dk, true)
     }
 }
 

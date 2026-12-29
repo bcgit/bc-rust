@@ -161,6 +161,14 @@ required-features = ["fips"]
 name = "pbkdf2_fips_failure_before_power_on_tests"
 required-features = ["fips"]
 
+[[test]]
+name = "pbkdf2_fips_password_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "scrypt_fips_password_tests"
+required-features = ["fips", "alloc"]
+
 # As `sha2_fips_corrupt_kat_tests`: `--cfg 'bouncycastle_fips_corrupt_kat="pbkdf2"'`.
 [[test]]
 name = "pbkdf2_fips_corrupt_kat_tests"

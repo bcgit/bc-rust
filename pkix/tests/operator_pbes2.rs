@@ -6,6 +6,7 @@
 
 use bouncycastle_core::errors::{KDFError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_digest::scrypt::hazmat::derive_key_allow_weak_out;
 use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::SHA3_512;
@@ -109,6 +110,11 @@ fn password(text: &[u8]) -> Password {
     Password::from_bytes(text).unwrap()
 }
 
+/// The password of what is encrypted here: of 14 octets or more, which an encryptor needs
+/// where `bouncycastle-digest` is built with its `fips` feature. What OpenSSL and bc-java
+/// encrypted is under "pw", which a decryptor takes in every build.
+const OURS: &[u8] = b"correct horse battery staple";
+
 /// The PBES2 parameters `encrypted` names.
 fn parameters<'a>(encrypted: &EncryptedPrivateKeyInfo<'a>) -> PBES2_params<'a> {
     let Some(AlgorithmParameters::Unknown(parameters)) = &encrypted.encryption_algorithm.parameters
@@ -146,6 +152,7 @@ fn pbkdf2_under_hmac_with_sha3_512() {
     ));
     assert_eq!(out, [0u8; 256]);
 
+    let pw = password(OURS);
     let mut rng = DefaultRNG::default();
     let mut scratch = [0u8; 160];
     let encryptor =
@@ -274,10 +281,9 @@ fn rfc_7914_section_13_decrypts() {
     let params = ScryptParams::new(20, 8, 1).unwrap();
     let rabbit = KeyMaterial::<16>::from_bytes_as_type(b"Rabbit", KeyType::MACKey).unwrap();
     let mut dk = KeyMaterial::<32>::new();
-    Scrypt::new(params)
-        .with_max_work_len(params.work_len())
-        .derive_key_out(&rabbit, b"Mouse", 32, &mut dk)
-        .unwrap();
+    // A password of six octets, which only the form that reads takes in every build.
+    let scrypt = Scrypt::new(params).with_max_work_len(params.work_len());
+    derive_key_allow_weak_out(&scrypt, &rabbit, b"Mouse", 32, &mut dk).unwrap();
     assert_eq!(dk.ref_to_bytes(), hex(RFC_7914_SECTION_13_KEY));
 
     let pw = password(b"Rabbit");
@@ -451,7 +457,7 @@ fn scrypt_round_trip<const KEY_LEN: usize>(
     AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     let plain = hex(PLAIN);
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let mut rng = DefaultRNG::default();
     let params = ScryptParams::new(7, 4, 3).unwrap();
     let (mut scratch, mut grown) = ([0u8; 160], Vec::new());
@@ -502,7 +508,7 @@ fn what_is_encrypted_under_scrypt_decrypts() {
 /// written with, nor in working memory that is too short.
 #[test]
 fn what_a_scrypt_encryptor_refuses() {
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let mut rng = DefaultRNG::default();
     let mut scratch = [0u8; 160];
     // (N / 2 + 5) * r * p is 91, and MIN_ITERATIONS 100.
@@ -584,7 +590,7 @@ fn encrypted_by<'s>(encryptor: impl PasswordEncryptor<'s>, plain: &[u8]) -> Vec<
     out[..written].to_vec()
 }
 
-/// `plain` under "pw" with `cipher` and `kdf`, at the least work that is written, from the
+/// `plain` under [`OURS`] with `cipher` and `kdf`, at the least work that is written, from the
 /// constructor that takes a `Vec` or the one that takes a buffer.
 fn encrypt<const N: usize>(cipher: Cipher, kdf: Kdf, vec_backed: bool, plain: &[u8]) -> Vec<u8>
 where
@@ -598,7 +604,7 @@ where
     where
         AESAlgorithm<N>: AESKeyLen<N>,
     {
-        let (pw, salt, n) = (password(b"pw"), [7u8; 16], MIN_ITERATIONS);
+        let (pw, salt, n) = (password(OURS), [7u8; 16], MIN_ITERATIONS);
         let mut rng = DefaultRNG::default();
         let (mut scratch, mut grown) = ([0u8; 160], Vec::new());
         let encryptor = match (cipher, vec_backed) {
@@ -620,7 +626,7 @@ where
         Kdf::Sha512 => pbkdf2::<SHA512, N>(cipher, vec_backed, plain),
         Kdf::Sha3_512 => pbkdf2::<SHA3_512, N>(cipher, vec_backed, plain),
         Kdf::Scrypt => {
-            let (pw, salt) = (password(b"pw"), [7u8; 16]);
+            let (pw, salt) = (password(OURS), [7u8; 16]);
             let params = ScryptParams::new(7, 4, 3).unwrap();
             let mut rng = DefaultRNG::default();
             let (mut scratch, mut grown) = ([0u8; 160], Vec::new());
@@ -661,7 +667,7 @@ where
     AESAlgorithm<N>: AESKeyLen<N>,
 {
     let plain = hex(PLAIN);
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let der = encrypt::<N>(cipher, kdf, vec_backed, &plain);
     let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
     let parameters = parameters(&encrypted);
@@ -715,7 +721,7 @@ fn what_is_encrypted_in_ccm_and_under_the_key_wrap_decrypts() {
 /// removes the padding.
 #[test]
 fn plaintexts_of_every_length_decrypt() {
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let mut rng = DefaultRNG::default();
     let content = [0x5Au8; 40];
     for len in 1..=content.len() {
@@ -781,7 +787,7 @@ fn keys_bc_java_encrypted_decrypt() {
 #[test]
 fn a_damaged_ciphertext_is_refused_as_a_wrong_password_is() {
     let plain = hex(PLAIN);
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let decryptor = PBES2Decryptor::new(&pw);
     for cipher in CIPHERS {
         for kdf in KDFS {
@@ -895,10 +901,10 @@ fn ccm_is_read_at_three_icv_lengths() {
     use std::num::NonZeroU32;
 
     let plain = hex(PLAIN);
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let decryptor = PBES2Decryptor::new(&pw);
     let der = encrypt::<32>(Cipher::Ccm, Kdf::Sha256, false, &plain);
-    let octets = KeyMaterial::<16>::from_bytes_as_type(b"pw", KeyType::MACKey).unwrap();
+    let octets = KeyMaterial::<32>::from_bytes_as_type(OURS, KeyType::MACKey).unwrap();
     let mut dk = KeyMaterial::<32>::new();
     let iterations = NonZeroU32::new(MIN_ITERATIONS).unwrap();
     PBKDF2::<SHA256>::derive_key_out(&octets, &[7; 16], iterations, 32, &mut dk).unwrap();
@@ -951,7 +957,7 @@ fn ccm_is_read_at_three_icv_lengths() {
 #[test]
 fn schemes_a_decryptor_refuses() {
     let plain = hex(PLAIN);
-    let pw = password(b"pw");
+    let pw = password(OURS);
     let der = encrypt::<32>(Cipher::Ccm, Kdf::Sha512, false, &plain);
     let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
     let ciphertext = encrypted.encrypted_data.as_bytes();

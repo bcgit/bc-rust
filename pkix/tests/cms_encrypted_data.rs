@@ -26,7 +26,7 @@ fn encryptor<'s>(pw: &Password, scratch: &'s mut [u8]) -> PBES2Encryptor<'s, SHA
 
 #[test]
 fn encrypted_data_round_trips() {
-    let pw = password(b"pw");
+    let pw = password(b"correct horse battery staple");
     let mut scratch = [0u8; 128];
     let mut out = [0xAAu8; 512];
     let enc = encryptor(&pw, &mut scratch);
@@ -103,7 +103,7 @@ fn encrypted_data_round_trips() {
 
 #[test]
 fn encrypted_data_in_a_content_info() {
-    let pw = password(b"pw");
+    let pw = password(b"correct horse battery staple");
     let mut scratch = [0u8; 128];
     let mut out = [0u8; 512];
     let enc = encryptor(&pw, &mut scratch);

@@ -3339,7 +3339,8 @@ pub(crate) enum Subcommands {
     /// and an iteration count. The password is read from --password-file, or from stdin, as the
     /// bytes it is given: a trailing newline is part of it.
     #[command(name = "pbkdf2")]
-    // The approved-mode CLI's minimums, which the full CLI does not have.
+    // The approved-mode CLI's minimums; of them the full CLI has the password's, from the
+    // library, when it is built with `fips`.
     #[cfg_attr(bc_approved_only, command(about = "PBKDF2 (NIST SP 800-132) over HMAC: a derived key of len bytes from a password, a salt and an iteration count, for storage applications only (FIPS 140-3 IG D.N). The salt is at least 16 bytes and the key at least 14 (SP 800-132 Sections 5.1 and 5), and the password at least 14 bytes. The password is read from --password-file, or from stdin, as the bytes it is given: a trailing newline is part of it.", long_about = None))]
     PBKDF2 {
         /// The HMAC to run PBKDF2 over.
@@ -3383,7 +3384,8 @@ pub(crate) enum Subcommands {
     /// bytes it is given: a trailing newline is part of it. The working memory is
     /// `128 * r * (N + p + 1)` bytes.
     #[command(name = "scrypt")]
-    // The approved-mode CLI's minimums, which the full CLI does not have.
+    // The approved-mode CLI's minimums; of them the full CLI has the password's, from the
+    // library, when it is built with `fips`.
     #[cfg_attr(bc_approved_only, command(about = "scrypt (RFC 7914), approved as an augmentation of PBKDF2 (NIST SP 800-132): a derived key of len bytes from a password, a salt and the cost parameters N, r and p, for storage applications only (FIPS 140-3 IG D.N). The salt is at least 16 bytes and the key at least 14 (SP 800-132 Sections 5.1 and 5), and the password at least 14 bytes. The password is read from --password-file, or from stdin, as the bytes it is given: a trailing newline is part of it. The working memory is `128 * r * (N + p + 1)` bytes.", long_about = None))]
     Scrypt {
         /// log2 of the CPU/memory cost parameter N: 14 is N = 16384.

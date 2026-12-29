@@ -77,10 +77,12 @@ fn openssl_opens<'s>(encryptor: impl PasswordEncryptor<'s>, what: &str) {
     let mut out = [0u8; 512];
     let len = key.encrypt_out(encryptor, &mut out).unwrap();
     let read = ["pkcs8", "-topk8", "-nocrypt", "-inform", "DER", "-outform", "DER", "-passin"];
-    let (ok, opened) = openssl(&[&read[..], &["pass:pw"]].concat(), &out[..len]);
+    let (ok, opened) =
+        openssl(&[&read[..], &["pass:correct horse battery staple"]].concat(), &out[..len]);
     assert!(ok, "openssl refused {what}");
     assert_eq!(opened, plain, "{what}");
-    let (ok, _) = openssl(&[&read[..], &["pass:pW"]].concat(), &out[..len]);
+    let (ok, _) =
+        openssl(&[&read[..], &["pass:correct horse battery stable"]].concat(), &out[..len]);
     assert!(!ok, "openssl took a wrong password for {what}");
 }
 
@@ -88,7 +90,7 @@ fn openssl_opens_at<const N: usize>(sha3: bool)
 where
     AESAlgorithm<N>: AESKeyLen<N>,
 {
-    let pw = Password::new("pw").unwrap();
+    let pw = Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let (salt, mut scratch) = ([7u8; 16], Vec::new());
     let (rng, scratch) = (&mut rng, &mut scratch);

@@ -31,6 +31,7 @@ use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_core::traits::Hash;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_digest::pbkdf2::PBKDF2;
+use bouncycastle_digest::pbkdf2::hazmat::derive_key_allow_weak_out;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -367,25 +368,40 @@ fn password_based_key<H: MACHash>(
 }
 
 /// RFC 8018 Section 7.1.1 step 3: `DK = KDF (P, S, c, dkLen)` with PBKDF2 under HMAC over
-/// `H`.
+/// `H`, for a key that will encrypt, wrap or authenticate: where `bouncycastle-digest` is built
+/// with its `fips` feature, a password under 14 octets is refused
+/// (`bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode").
 pub(crate) fn pbkdf2_key<H: HMACParams>(
     password: &Password,
     salt: &[u8],
     iterations: NonZeroU32,
     len: usize,
 ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
-    pbkdf2_key_from_octets::<H>(password.octets(), salt, iterations, len)
+    let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
+    PBKDF2::<H>::derive_key_out(password.octets(), salt, iterations, len, &mut dk)?;
+    Ok(dk)
 }
 
-/// [`pbkdf2_key`] over the octets a format makes of its password.
-fn pbkdf2_key_from_octets<H: HMACParams>(
+/// [`pbkdf2_key`] for a key that decrypts, unwraps or verifies what exists, which was made
+/// under whatever password it was: one of any length is taken, in every build.
+pub(crate) fn pbkdf2_key_allow_weak<H: HMACParams>(
+    password: &Password,
+    salt: &[u8],
+    iterations: NonZeroU32,
+    len: usize,
+) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+    pbkdf2_key_from_octets_allow_weak::<H>(password.octets(), salt, iterations, len)
+}
+
+/// [`pbkdf2_key_allow_weak`] over the octets a format makes of its password.
+fn pbkdf2_key_from_octets_allow_weak<H: HMACParams>(
     octets: &dyn KeyMaterialTrait,
     salt: &[u8],
     iterations: NonZeroU32,
     len: usize,
 ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
     let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-    PBKDF2::<H>::derive_key_out(octets, salt, iterations, len, &mut dk)?;
+    derive_key_allow_weak_out::<H>(octets, salt, iterations, len, &mut dk)?;
     Ok(dk)
 }
 
@@ -683,8 +699,8 @@ impl NamedHash {
         }
     }
 
-    /// [`pbkdf2_key`] under HMAC over this hash, from a password's octets.
-    pub(crate) fn pbkdf2_key(
+    /// [`pbkdf2_key_allow_weak`] under HMAC over this hash, from a password's octets.
+    pub(crate) fn pbkdf2_key_allow_weak(
         self,
         octets: &dyn KeyMaterialTrait,
         salt: &[u8],
@@ -692,12 +708,20 @@ impl NamedHash {
         len: usize,
     ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
         match self {
-            NamedHash::SHA224 => pbkdf2_key_from_octets::<SHA224>(octets, salt, iterations, len),
-            NamedHash::SHA256 => pbkdf2_key_from_octets::<SHA256>(octets, salt, iterations, len),
-            NamedHash::SHA384 => pbkdf2_key_from_octets::<SHA384>(octets, salt, iterations, len),
-            NamedHash::SHA512 => pbkdf2_key_from_octets::<SHA512>(octets, salt, iterations, len),
+            NamedHash::SHA224 => {
+                pbkdf2_key_from_octets_allow_weak::<SHA224>(octets, salt, iterations, len)
+            }
+            NamedHash::SHA256 => {
+                pbkdf2_key_from_octets_allow_weak::<SHA256>(octets, salt, iterations, len)
+            }
+            NamedHash::SHA384 => {
+                pbkdf2_key_from_octets_allow_weak::<SHA384>(octets, salt, iterations, len)
+            }
+            NamedHash::SHA512 => {
+                pbkdf2_key_from_octets_allow_weak::<SHA512>(octets, salt, iterations, len)
+            }
             NamedHash::SHA3_512 => {
-                pbkdf2_key_from_octets::<SHA3_512>(octets, salt, iterations, len)
+                pbkdf2_key_from_octets_allow_weak::<SHA3_512>(octets, salt, iterations, len)
             }
         }
     }
@@ -795,7 +819,7 @@ impl<'k> PasswordMACVerifierProvider<'k> {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
         let salt = salt.as_bytes();
-        let mut dk = prf.pbkdf2_key(self.password.octets(), salt, iterations, len)?;
+        let mut dk = prf.pbkdf2_key_allow_weak(self.password.octets(), salt, iterations, len)?;
         mac.hmac_from(&mut dk)
     }
 }

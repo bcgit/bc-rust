@@ -1,5 +1,10 @@
 //! PBKDF2 against RFC 7914 Section 11's PBKDF2-HMAC-SHA-256 vectors and RFC 8018 Section 5.2's
 //! steps by hand, with the limits, and the typing of the output.
+//!
+//! With the `fips` feature the ordinary derivation refuses a password under 14 bytes
+//! (`pbkdf2_fips_password_tests`), so the passwords here are that long or longer, and the cases
+//! that need a shorter one, RFC 7914's and the empty password, go through
+//! `hazmat::derive_key_allow_weak_out`, which is the same function without the feature.
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -9,7 +14,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{Algorithm, HashOneShot};
 use bouncycastle_digest::hmac::{HMACKey, HMACParams};
-use bouncycastle_digest::pbkdf2::hazmat::pbkdf2_into;
+use bouncycastle_digest::pbkdf2::hazmat::{derive_key_allow_weak_out, pbkdf2_into};
 use bouncycastle_digest::pbkdf2::{
     PBKDF2, PBKDF2_HMAC_SHA3_256, PBKDF2_HMAC_SHA224, PBKDF2_HMAC_SHA256, PBKDF2_HMAC_SHA384,
     PBKDF2_HMAC_SHA512,
@@ -66,7 +71,7 @@ fn rfc_7914_section_11() {
         let expected = hex_decode(dk).unwrap();
         let mut out = KeyMaterial::<64>::new();
         let written =
-            PBKDF2_HMAC_SHA256::derive_key_out(&password(p), s, c(count), 64, &mut out).unwrap();
+            derive_key_allow_weak_out::<SHA256>(&password(p), s, c(count), 64, &mut out).unwrap();
         assert_eq!(written, 64);
         assert_eq!(out.ref_to_bytes(), &expected[..], "c = {count}");
     }
@@ -76,7 +81,7 @@ fn rfc_7914_section_11() {
 /// and U_j = PRF(P, U_{j-1}), the PRF being HMAC keyed with the password.
 #[test]
 fn matches_the_xor_of_the_prf_iterates() {
-    let (p, s) = (b"a password".as_slice(), b"a salt of some length".as_slice());
+    let (p, s) = (b"a password of some length".as_slice(), b"a salt of some length".as_slice());
     for count in [1u32, 2, 3, 7] {
         let mut expected = Vec::new();
         for i in 1..=3u32 {
@@ -115,7 +120,7 @@ fn matches_the_xor_of_the_prf_iterates() {
     let u = hmac_sha256(b"", &[&1u32.to_be_bytes()]);
     let mut out = KeyMaterial::<32>::new();
     assert_eq!(
-        PBKDF2_HMAC_SHA256::derive_key_out(&KeyMaterial::<32>::new(), b"", c(1), 32, &mut out),
+        derive_key_allow_weak_out::<SHA256>(&KeyMaterial::<32>::new(), b"", c(1), 32, &mut out),
         Ok(32)
     );
     assert_eq!(out.ref_to_bytes(), &u[..]);
@@ -146,7 +151,7 @@ fn a_long_password_is_hashed_as_hmac_does() {
 
 #[test]
 fn bad_requests_are_refused_with_the_buffer_zeroized() {
-    let p = password(b"password");
+    let p = password(b"a password of some length");
     let stale = || {
         let mut out = KeyMaterial::<32>::new();
         out.set_bytes_as_type(&[0xAA; 32], KeyType::CryptographicRandom).unwrap();
@@ -205,7 +210,10 @@ fn the_output_claims_nothing_whatever_the_input() {
     let unknown = (KeyType::Unknown, SecurityStrength::None);
 
     assert_eq!(label::<SHA256>(&password(b"correct horse battery staple"), 32), unknown);
-    assert_eq!(label::<SHA256>(&KeyMaterial::<32>::new(), 32), unknown);
+    let mut out = KeyMaterial::<64>::new();
+    derive_key_allow_weak_out::<SHA256>(&KeyMaterial::<32>::new(), b"salt", c(2), 32, &mut out)
+        .unwrap();
+    assert_eq!((out.key_type(), out.security_strength()), unknown);
     let strong = typed(64, SecurityStrength::_256bit);
     assert_eq!(label::<SHA256>(&strong, 64), unknown);
     assert_eq!(label::<SHA512>(&strong, 64), unknown);
@@ -218,8 +226,26 @@ fn the_output_claims_nothing_whatever_the_input() {
 /// (the module's Security Considerations): no minimum is enforced, and this pins that so a
 /// change is noticed.
 #[test]
-fn no_minimum_is_enforced() {
-    assert_eq!(derive::<SHA256>(&password(b"p"), b"", 1, 1).key_len(), 1);
+fn no_minimum_is_enforced_for_the_key_the_salt_or_the_count() {
+    assert_eq!(derive::<SHA256>(&password(&[b'p'; 14]), b"", 1, 1).key_len(), 1);
+}
+
+/// Without the `fips` feature a password of any length is taken, by each form.
+#[cfg(not(feature = "fips"))]
+#[test]
+fn no_minimum_is_enforced_for_the_password_without_fips() {
+    for p in [b"".as_slice(), b"p", &[b'p'; 13]] {
+        let strict = derive::<SHA256>(&password(p), b"salt", 1, 32);
+        let mut weak = KeyMaterial::<64>::new();
+        assert_eq!(
+            derive_key_allow_weak_out::<SHA256>(&password(p), b"salt", c(1), 32, &mut weak),
+            Ok(32)
+        );
+        assert_eq!(strict.ref_to_bytes(), weak.ref_to_bytes());
+        let mut out = [0u8; 32];
+        assert_eq!(pbkdf2_into::<SHA256>(&[&password(p)], b"salt", c(1), &mut out), Ok(32));
+        assert_eq!(&out[..], strict.ref_to_bytes());
+    }
 }
 
 #[test]
@@ -232,7 +258,7 @@ fn names_and_parameters() {
     assert_eq!(PBKDF2_HMAC_SHA512::MAX_SECURITY_STRENGTH, SecurityStrength::_256bit);
 
     // The salt and the count each change the output.
-    let p = password(b"pw");
+    let p = password(b"a password of some length");
     let base = derive::<SHA256>(&p, b"the salt", 5, 32);
     assert_ne!(derive::<SHA256>(&p, b"the salt", 6, 32).ref_to_bytes(), base.ref_to_bytes());
     assert_ne!(derive::<SHA256>(&p, b"the salT", 5, 32).ref_to_bytes(), base.ref_to_bytes());

@@ -181,7 +181,8 @@ fn keys_on_first_use_then_power_on_runs_the_rest() {
     assert_eq!(derive(&X963KDF_SHA256::new()), Ok(32));
     assert_eq!(self_test_status(SelfTestedAlgorithm::X963KDF), SelfTestStatus::Passed);
     assert_eq!(self_test_status(SelfTestedAlgorithm::PBKDF2), SelfTestStatus::NotRun);
-    let password = KeyMaterial::<8>::from_bytes_as_type(b"password", KeyType::Unknown).unwrap();
+    let password =
+        KeyMaterial::<14>::from_bytes_as_type(b"a password: 14", KeyType::Unknown).unwrap();
     let mut key = KeyMaterial::<32>::new();
     let one = core::num::NonZeroU32::MIN;
     assert_eq!(

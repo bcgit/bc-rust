@@ -82,7 +82,7 @@ fn the_key_wrappers() {
     let _: XDHKeyWrapper<'_, X25519, XDH_HKDF<SHA256>, 32> =
         XDH_AES256KeyWrapper::<X25519, XDH_HKDF<SHA256>>::new(&x_pk);
 
-    let pw = Password::from_bytes(b"pass phrase").unwrap();
+    let pw = Password::from_bytes(b"a longer pass phrase").unwrap();
     let mut scratch = [0u8; 64];
     let _: PBKDF2_AESKeyWrapper<'_, SHA256, 16> =
         PBKDF2_AES128KeyWrapper::<SHA256>::new(&pw, &[1; 8], MIN_ITERATIONS, &mut scratch).unwrap();

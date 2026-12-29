@@ -10,7 +10,9 @@ use bouncycastle_core::traits::KDF;
 use bouncycastle_digest::concatkdf::{ConcatKDF, ConcatKDFParams};
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams};
 use bouncycastle_digest::hmac::HMACParams;
-use bouncycastle_digest::pbkdf2::{PBKDF2, hazmat::pbkdf2_into};
+use bouncycastle_digest::pbkdf2::PBKDF2;
+use bouncycastle_digest::pbkdf2::hazmat::{derive_key_allow_weak_out, pbkdf2_into};
+use bouncycastle_digest::scrypt::{Scrypt, ScryptParams, hazmat as scrypt_hazmat};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
@@ -66,7 +68,52 @@ pub fn pbkdf2_plain<H: HMACParams>() -> (Result<usize, KDFError>, [u8; 32]) {
     (pbkdf2_into::<H>(&[&ikm()], &[0x5a; 16], two, &mut out), out)
 }
 
-/// Every PBKDF2 over SHA-1, SHA-2 or SHA-3 derives, the same through both entry points.
+/// As [`pbkdf2`], through the form that takes a password of any length.
+pub fn pbkdf2_allow_weak<H: HMACParams>() -> (Result<usize, KDFError>, KeyMaterial<64>) {
+    let mut out = stale();
+    let two = NonZeroU32::new(2).unwrap();
+    (derive_key_allow_weak_out::<H>(&ikm(), &[0x5a; 16], two, 32, &mut out), out)
+}
+
+/// The smallest scrypt: `N = 2`, `r = 1`, `p = 1`.
+fn scrypt_instance() -> Scrypt {
+    Scrypt::new(ScryptParams::new(1, 1, 1).unwrap())
+}
+
+/// scrypt, which passes PBKDF2-HMAC-SHA256's gate: 32 bytes through each of its forms, the
+/// ordinary one and the one that takes a password of any length over caller memory and, with
+/// `alloc`, each over its own.
+pub fn scrypt() -> Vec<(Result<usize, KDFError>, KeyMaterial<64>)> {
+    let scrypt = scrypt_instance();
+    let mut work = vec![0u8; scrypt.params().work_len()];
+    let mut results = Vec::new();
+    let mut out = stale();
+    let result = scrypt.derive_key_with_memory_out(&ikm(), b"salt", 32, &mut work, &mut out);
+    results.push((result, out));
+    let mut out = stale();
+    let result = scrypt_hazmat::derive_key_allow_weak_with_memory_out(
+        &scrypt,
+        &ikm(),
+        b"salt",
+        32,
+        &mut work,
+        &mut out,
+    );
+    results.push((result, out));
+    #[cfg(feature = "alloc")]
+    {
+        let mut out = stale();
+        results.push((scrypt.derive_key_out(&ikm(), b"salt", 32, &mut out), out));
+        let mut out = stale();
+        let result =
+            scrypt_hazmat::derive_key_allow_weak_out(&scrypt, &ikm(), b"salt", 32, &mut out);
+        results.push((result, out));
+    }
+    results
+}
+
+/// Every PBKDF2 over SHA-1, SHA-2 or SHA-3 derives, the same through its three entry points,
+/// and so does scrypt, the same through each of its own.
 pub fn assert_every_gated_pbkdf2_admitted() {
     fn admitted<H: HMACParams>() {
         let (result, out) = pbkdf2::<H>();
@@ -74,6 +121,14 @@ pub fn assert_every_gated_pbkdf2_admitted() {
         let (result, plain) = pbkdf2_plain::<H>();
         assert_eq!(result, Ok(32));
         assert_eq!(out.ref_to_bytes(), plain);
+        let (result, weak) = pbkdf2_allow_weak::<H>();
+        assert_eq!(result, Ok(32));
+        assert_eq!(out.ref_to_bytes(), weak.ref_to_bytes());
+    }
+    let derived = scrypt();
+    for (i, (result, out)) in derived.iter().enumerate() {
+        assert_eq!(*result, Ok(32), "scrypt, form {i}");
+        assert_eq!(out.ref_to_bytes(), derived[0].1.ref_to_bytes(), "scrypt, form {i}");
     }
     admitted::<SHA1>();
     admitted::<SHA224>();
@@ -88,12 +143,41 @@ pub fn assert_every_gated_pbkdf2_admitted() {
     admitted::<SHA3_512>();
 }
 
-/// Every PBKDF2 over SHA-1, SHA-2 or SHA-3 is refused with `status` through both entry points,
-/// its output zeroized.
+/// Every PBKDF2 over SHA-1, SHA-2 or SHA-3 is refused with `status` through its three entry
+/// points, its output zeroized, and so is scrypt through each of its own, before it looks at its
+/// working memory or its limit on it.
 pub fn assert_every_gated_pbkdf2_refused(status: SelfTestStatus) {
     fn refused<H: HMACParams>(status: SelfTestStatus) {
         assert_refused(pbkdf2::<H>(), status);
         assert_eq!(pbkdf2_plain::<H>(), (Err(KDFError::SelfTestNotPassed(status)), [0; 32]));
+        assert_refused(pbkdf2_allow_weak::<H>(), status);
+    }
+    for derivation in scrypt() {
+        assert_refused(derivation, status);
+    }
+    let scrypt = scrypt_instance();
+    let mut out = stale();
+    let result = scrypt.derive_key_with_memory_out(&ikm(), b"salt", 32, &mut [], &mut out);
+    assert_refused((result, out), status);
+    let mut out = stale();
+    let result = scrypt_hazmat::derive_key_allow_weak_with_memory_out(
+        &scrypt,
+        &ikm(),
+        b"salt",
+        32,
+        &mut [],
+        &mut out,
+    );
+    assert_refused((result, out), status);
+    #[cfg(feature = "alloc")]
+    {
+        let scrypt = scrypt_instance().with_max_work_len(0);
+        let mut out = stale();
+        assert_refused((scrypt.derive_key_out(&ikm(), b"salt", 32, &mut out), out), status);
+        let mut out = stale();
+        let result =
+            scrypt_hazmat::derive_key_allow_weak_out(&scrypt, &ikm(), b"salt", 32, &mut out);
+        assert_refused((result, out), status);
     }
     refused::<SHA1>(status);
     refused::<SHA224>(status);

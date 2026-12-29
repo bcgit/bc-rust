@@ -50,7 +50,7 @@ fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
 /// The file of `build_file`, with its MAC or with none.
 fn build_file_with(extra: Option<&[u8]>, mac: bool) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let iterations = 1000;
     let (mut params, mut key_params) = ([0u8; 128], [0u8; 128]);
     let key_encryptor = PBES2Encryptor::<SHA256, 32>::new(
@@ -114,7 +114,7 @@ fn build_file_with(extra: Option<&[u8]>, mac: bool) -> Vec<u8> {
 /// verified either way.
 #[test]
 fn a_file_with_no_mac_is_opened_when_that_is_allowed() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let wrong = PKCS12Password::new("wp").unwrap();
     let (with, without) = (build_file_with(None, true), build_file_with(None, false));
     assert!(PFX::from_ber(&with, &mut []).unwrap().has_mac());
@@ -142,7 +142,7 @@ fn a_file_with_no_mac_is_opened_when_that_is_allowed() {
 /// MAC having verified.
 #[test]
 fn a_store_is_bounded_in_the_iterations_it_makes() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let file = build_file_with(None, true);
     let open = |max| PFXCredentialStore::from_ber_with_max_total_iterations(&file, &password, max);
     assert_eq!(aliases(&open(STORE_MAX_TOTAL_ITERATIONS).unwrap()), ["ed", "ec"]);
@@ -198,7 +198,7 @@ fn verifies(credential: &Credential<'_>, algorithm: &AlgorithmIdentifier<'_>, si
 #[test]
 fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     let file = build_file(None);
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let store = PFXCredentialStore::from_ber(&file, &password).unwrap();
 
     // Every named key bag's name, once, whatever its key; the scratch is left zeroized.
@@ -352,7 +352,11 @@ fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
     assert_eq!(aliases(&token), ["slot 1"]);
     // Which kind of store it is can be decided at run time.
     let file = build_file(None);
-    let pfx = PFXCredentialStore::from_ber(&file, &PKCS12Password::new("pw").unwrap()).unwrap();
+    let pfx = PFXCredentialStore::from_ber(
+        &file,
+        &PKCS12Password::new("correct horse battery staple").unwrap(),
+    )
+    .unwrap();
     let stores: [(&dyn CredentialStore, &str); 2] = [(&token, "slot 1"), (&pfx, "ed")];
     for (store, alias) in stores {
         let credential = store.credential(alias).unwrap().unwrap();

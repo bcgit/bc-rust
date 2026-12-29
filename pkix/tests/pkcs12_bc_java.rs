@@ -23,6 +23,10 @@ use bouncycastle_rng::DefaultRNG;
 
 const PASSWORD: &str = "pässwörd";
 
+/// The password of a store made here: of 14 octets or more, which its encryptors and PBMAC1 need
+/// where `bouncycastle-digest` is built with its `fips` feature.
+const OUR_PASSWORD: &str = "pässwörd pässwörd";
+
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -64,7 +68,7 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
     let mut private_key = vec![0u8; MLDSA65PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
     let key = sk.to_private_key_info(&mut private_key).unwrap();
 
-    let password = PKCS12Password::new(PASSWORD).unwrap();
+    let password = PKCS12Password::new(OUR_PASSWORD).unwrap();
     let attributes = BagAttributes::none().with_friendly_name("signer").with_local_key_id(&[7]);
     let (mut key_params, mut cert_params, mut mac_params) = ([0u8; 128], [0u8; 128], [0u8; 128]);
     let utf8 = password.as_utf8();
@@ -99,7 +103,7 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
 fn key_stores_made_here_load_in_bc_java() {
     for pbmac1 in [false, true] {
         let der = ml_dsa_store(pbmac1);
-        let Some(output) = bc_java(&["read", &to_hex(&der), PASSWORD]) else { return };
+        let Some(output) = bc_java(&["read", &to_hex(&der), OUR_PASSWORD]) else { return };
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(stdout.trim(), "KEY signer ML-DSA-65");

@@ -1,9 +1,12 @@
 //! scrypt over working memory the caller supplies: the part of the module that exists with and
-//! without the `alloc` feature, so this file runs in both configurations.
+//! without the `alloc` feature, so this file runs in both configurations. RFC 7914's passwords
+//! are under 14 bytes, so its vectors go through the `hazmat` form (`scrypt_scrypt_tests`), and
+//! without the `fips` feature through the ordinary one as well.
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_digest::scrypt::hazmat::derive_key_allow_weak_with_memory_out;
 use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
 
 #[path = "scrypt_common/mod.rs"]
@@ -19,7 +22,8 @@ fn rfc_7914_section_12_in_caller_memory() {
         let params = ScryptParams::new(*log2_n, *r, *par).unwrap();
         let mut work = vec![0xEEu8; params.work_len() + 1];
         let mut out = KeyMaterial::<64>::new();
-        let written = Scrypt::new(params).derive_key_with_memory_out(
+        let written = derive_key_allow_weak_with_memory_out(
+            &Scrypt::new(params),
             &password(p),
             s,
             64,
@@ -30,12 +34,26 @@ fn rfc_7914_section_12_in_caller_memory() {
         assert_eq!(out.ref_to_bytes(), &expected[..], "vector {index}");
         assert!(work[..params.work_len()].iter().all(|b| *b == 0), "vector {index}");
         assert_eq!(work[params.work_len()], 0xEE, "vector {index}");
+
+        #[cfg(not(feature = "fips"))]
+        {
+            let mut out = KeyMaterial::<64>::new();
+            let written = Scrypt::new(params).derive_key_with_memory_out(
+                &password(p),
+                s,
+                64,
+                &mut work,
+                &mut out,
+            );
+            assert_eq!(written, Ok(64), "vector {index}");
+            assert_eq!(out.ref_to_bytes(), &expected[..], "vector {index}");
+        }
     }
 }
 
 #[test]
 fn bad_requests_are_refused_in_caller_memory() {
-    let p = password(b"password");
+    let p = password(b"a password of some length");
     let params = ScryptParams::new(4, 1, 1).unwrap();
     let kdf = Scrypt::new(params);
     let stale = || {

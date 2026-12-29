@@ -18,7 +18,7 @@ const WORK_LEN: usize = 67_584;
 
 #[test]
 fn scrypt_runs_in_memory_that_is_lent() {
-    let pw = Password::new("pw").unwrap();
+    let pw = Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let params = ScryptParams::new(7, 4, 3).unwrap();
     assert_eq!(params.work_len(), WORK_LEN);

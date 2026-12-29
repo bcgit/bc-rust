@@ -29,3 +29,6 @@ bouncycastle-ec.workspace = true
 bouncycastle-symmetric.workspace = true
 # tests/tls_key_share_error_state_tests.rs: bouncycastle-tls has no `fips` feature either.
 bouncycastle-tls = { workspace = true, features = ["std"] }
+# tests/pkix_password_minimum_tests.rs: bouncycastle-pkix has no `fips` feature either, and its
+# password-based operators are over the digest crate's PBKDF2 and scrypt.
+bouncycastle-pkix = { workspace = true, features = ["std", "pbe"] }

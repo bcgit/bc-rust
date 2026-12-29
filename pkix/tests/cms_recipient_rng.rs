@@ -116,7 +116,7 @@ fn wrappers_alive_together_are_served_by_one_rng() {
     let (kem_pk, kem_sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let (ec_pk, ec_sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     let (x_pk, x_sk) = X25519PrivateKey::generate(&mut rng).unwrap();
-    let pw = Password::from_bytes(b"pass phrase").unwrap();
+    let pw = Password::from_bytes(b"a longer pass phrase").unwrap();
     let mut pwri_scratch = [0u8; 64];
 
     let rsa_wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&rsa_pk);
@@ -221,7 +221,7 @@ fn a_failing_rng_refuses_the_recipient_and_leaves_the_builder_usable() {
     let (kem_pk, _) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let (ec_pk, _) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     let (x_pk, _) = X25519PrivateKey::generate(&mut rng).unwrap();
-    let pw = Password::from_bytes(b"pass phrase").unwrap();
+    let pw = Password::from_bytes(b"a longer pass phrase").unwrap();
     let mut pwri_scratch = [0u8; 64];
     let rsa_wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&rsa_pk);
     let kem_wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk);

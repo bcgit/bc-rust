@@ -82,7 +82,7 @@ fn file(
     key_id: &[u8],
 ) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut params = [0u8; 128];
     let encryptor = PBES2Encryptor::<SHA256, 32>::new(
         password.as_utf8(),
@@ -119,7 +119,7 @@ fn file(
 }
 
 fn chain_of(der: &[u8], name: &str) -> Result<Vec<Vec<u8>>, PKCS12Error> {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let pfx = PFX::from_ber(der, &mut []).unwrap();
     let mut out = vec![0xA5u8; 4 * der.len()];
     let result = pfx.certificate_chain_out(name, &password.decryptor(), &mut out).map(|chain| {
@@ -190,7 +190,7 @@ fn a_chain_is_found_by_name_and_put_in_order() {
     let mut out = vec![0xA5u8; 4 * der.len()];
     assert!(pfx.certificate_chain_out("ee", &wrong.decryptor(), &mut out).is_err());
     assert!(out.iter().all(|b| *b == 0));
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     for short in [0, 16, ee_der.len(), root_der.len() + ee_der.len() + 8] {
         let mut out = vec![0xA5u8; short];
         let result = pfx.certificate_chain_out("ee", &password.decryptor(), &mut out);

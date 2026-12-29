@@ -13,6 +13,11 @@
 //! parameters set. Use a salt drawn afresh from an RNG and as much work as the reader will
 //! bear.
 //!
+//! Where `bouncycastle-digest` is built with its `fips` feature, what protects (the encryptors
+//! and key wrappers here, and [`PBMAC1Calculator`](super::mac::PBMAC1Calculator)) refuses a
+//! password of fewer than 14 octets with [`PKIXError::KDF`]; what reads (the decryptor, the
+//! unwrapper and the MAC verifier) takes one of any length, since the data exists.
+//!
 //! CBC gives no integrity. A wrong password or an altered ciphertext is usually reported
 //! as a padding failure, but about one time in 256 it is not, and the output is then
 //! garbage that the caller must not take for the value; nor should a padding failure be
@@ -44,6 +49,7 @@ use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey,
 };
 use bouncycastle_core::traits::{BlockCipherEncryptor, RNG, RNGExt};
+use bouncycastle_digest::scrypt::hazmat::derive_key_allow_weak_with_memory_out;
 use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -61,7 +67,7 @@ use crate::operator::aes::{
 use crate::operator::mac::{
     DEFAULT_MAX_ITERATIONS, ID_HMAC_WITH_SHA1, ID_PBKDF2, MACHash, MAX_MAC_LEN, MIN_ITERATIONS,
     NamedHash, PBKDF2_params, PBKDF2AlgorithmIdentifier, PBKDF2Salt, creation_iterations,
-    identifier_in, pbkdf2_key, with_null,
+    identifier_in, pbkdf2_key, pbkdf2_key_allow_weak, with_null,
 };
 use crate::operator::oid::{
     DES_EDE3_CBC, ID_AES128_CBC, ID_AES128_CCM, ID_AES128_WRAP, ID_AES128_WRAP_PAD, ID_AES192_CBC,
@@ -848,7 +854,7 @@ impl<'k> PBES2Decryptor<'k> {
         match kdf.function {
             Function::PBKDF2 { prf, iterations } => {
                 let iterations = NonZeroU32::new(iterations).ok_or(PKIXError::AlgorithmMismatch)?;
-                prf.pbkdf2_key(self.password, kdf.salt, iterations, len)
+                prf.pbkdf2_key_allow_weak(self.password, kdf.salt, iterations, len)
             }
             Function::Scrypt { log2_n, r, p, work_len } => {
                 if r > MAX_SCRYPT_BLOCK_SIZE {
@@ -869,15 +875,18 @@ impl<'k> PBES2Decryptor<'k> {
                 let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
                 let password = self.password;
                 if let Some(memory) = self.scrypt_memory.take() {
-                    let derived =
-                        scrypt.derive_key_with_memory_out(password, kdf.salt, len, memory, &mut dk);
+                    let derived = derive_key_allow_weak_with_memory_out(
+                        &scrypt, password, kdf.salt, len, memory, &mut dk,
+                    );
                     self.scrypt_memory.set(Some(memory));
                     derived?;
                     return Ok(dk);
                 }
                 #[cfg(feature = "alloc")]
                 {
-                    scrypt.derive_key_out(password, kdf.salt, len, &mut dk)?;
+                    bouncycastle_digest::scrypt::hazmat::derive_key_allow_weak_out(
+                        &scrypt, password, kdf.salt, len, &mut dk,
+                    )?;
                     Ok(dk)
                 }
                 #[cfg(not(feature = "alloc"))]
@@ -1618,8 +1627,10 @@ impl Derivation<'_> {
     ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
         let (salt, iterations) = (self.salt, self.iterations);
         match self.prf {
-            Prf::SHA1 => pbkdf2_key::<SHA1>(password, salt, iterations, len),
-            Prf::Named(hash) => hash.pbkdf2_key(password.octets(), salt, iterations, len),
+            Prf::SHA1 => pbkdf2_key_allow_weak::<SHA1>(password, salt, iterations, len),
+            Prf::Named(hash) => {
+                hash.pbkdf2_key_allow_weak(password.octets(), salt, iterations, len)
+            }
         }
     }
 }
@@ -2059,7 +2070,7 @@ mod tests {
     fn a_wrapper_refuses_an_output_too_short_for_the_wrapped_key() {
         use sealed::PasswordWrap;
 
-        let password = Password::from_bytes(b"secret").unwrap();
+        let password = Password::from_bytes(b"a longer secret").unwrap();
         let (mut rng, mut pwri_scratch, mut wrap_scratch) =
             (DefaultRNG::default(), [0u8; 64], [0u8; 64]);
         let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(

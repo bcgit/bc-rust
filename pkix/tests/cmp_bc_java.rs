@@ -20,7 +20,12 @@ use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{GeneralName, NameBuilder, SubjectPublicKeyInfo};
 use bouncycastle_rng::DefaultRNG;
 
-const PASSWORD: &str = "shared secret";
+/// The password `CmpInterop.java` protects under.
+const BC_JAVA_PASSWORD: &str = "shared secret";
+
+/// The password of what is protected here: of 14 octets, which PBMAC1 needs where
+/// `bouncycastle-digest` is built with its `fips` feature.
+const PASSWORD: &str = "a shared secret";
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -40,8 +45,8 @@ fn bc_java(args: &[&str]) -> Option<Output> {
     Some(Command::new("java").args(["-cp", &classpath, source]).args(args).output().expect("java"))
 }
 
-fn password() -> Password {
-    Password::from_bytes(PASSWORD.as_bytes()).unwrap()
+fn password(text: &str) -> Password {
+    Password::from_bytes(text.as_bytes()).unwrap()
 }
 
 fn general_name<'s>(scratch: &'s mut [u8], common_name: &str) -> GeneralName<'s> {
@@ -77,7 +82,7 @@ fn messages_protected_here_verify_with_bc_java() {
         PKIMessageBuilder::new(header, PKIBody::ir(CertReqMessages::from_slice(&requests)));
 
     let signed = builder.sign(KeySigner::new(&sk, &mut rng).unwrap()).unwrap();
-    let password = password();
+    let password = password(PASSWORD);
     let mut scratch = [0u8; 128];
     let pbm =
         PasswordBasedMACCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
@@ -124,7 +129,7 @@ fn messages_protected_by_bc_java_verify_here() {
         Some(text.lines().map(|line| from_hex(line.trim())).collect::<Vec<_>>())
     };
     let Some(signed) = made("sig") else { return };
-    let password = password();
+    let password = password(BC_JAVA_PASSWORD);
     let mac_provider = PasswordMACVerifierProvider::new(&password);
     let other = Password::from_bytes(b"another secret").unwrap();
 

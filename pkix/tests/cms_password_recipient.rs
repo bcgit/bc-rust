@@ -1351,14 +1351,14 @@ fn check_entry(
 }
 
 /// Messages for the recipient of `wrapper`, of each kind, form and content key length,
-/// are as [`check_entry`] has them and open under "pass phrase" and no other password.
+/// are as [`check_entry`] has them and open under "a longer pass phrase" and no other password.
 fn round_trips_with<W: PasswordKeyWrapper>(
     wrapper: &W,
     form: Form,
     hmac: &OID<'static>,
     kek_len: usize,
 ) {
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
     let unwrapper = PBKDF2KeyUnwrapper::new(&pw);
     let wrong = password(b"pass-phrase");
     let wrong = PBKDF2KeyUnwrapper::new(&wrong);
@@ -1380,7 +1380,7 @@ fn round_trips_with<W: PasswordKeyWrapper>(
                 check_entry(&recipients[0], form, derivation, kek_len, cek_len);
             });
             assert_eq!(open_with(&message, &unwrapper).unwrap(), CONTENT, "{at}");
-            assert_eq!(stream_open(&message, b"pass phrase", 7).unwrap(), CONTENT, "{at}");
+            assert_eq!(stream_open(&message, b"a longer pass phrase", 7).unwrap(), CONTENT, "{at}");
             let refused = open_with(&message, &wrong).unwrap_err();
             assert!(matches!(refused, CMSError::PKIX(PKIXError::Cipher(_))), "{at} {refused:?}");
         }
@@ -1398,7 +1398,11 @@ fn round_trips_with<W: PasswordKeyWrapper>(
                 check_entry(&recipients[0], form, derivation, kek_len, cek_len);
             });
             assert_eq!(open_auth(&message, &unwrapper).unwrap(), CONTENT, "{at}");
-            assert_eq!(stream_open_auth(&message, b"pass phrase", 7).unwrap(), CONTENT, "{at}");
+            assert_eq!(
+                stream_open_auth(&message, b"a longer pass phrase", 7).unwrap(),
+                CONTENT,
+                "{at}"
+            );
             let refused = open_auth(&message, &wrong).unwrap_err();
             assert!(matches!(refused, CMSError::PKIX(PKIXError::Cipher(_))), "{at} {refused:?}");
         }
@@ -1410,7 +1414,7 @@ fn round_trips<H: MACHash, const KEK_LEN: usize>()
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
     let (mut pwri_scratch, mut wrap_scratch) = ([0u8; 64], [0u8; 64]);
     let pwri =
         PBKDF2_PWRI_KEKKeyWrapper::<H, KEK_LEN>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
@@ -1505,9 +1509,10 @@ fn entry_for<W: PasswordKeyWrapper>(
     }))
 }
 
-/// PBKDF2 under HMAC with SHA-256 of "secret" over [`SALT`] with [`ITERATIONS`], 16 octets,
-/// as Python's `hashlib.pbkdf2_hmac` has it.
-const KEK_SHA256: &str = "c298dffcee7ee18766cdbc39ea68358e";
+/// PBKDF2 under HMAC with SHA-256 of "a longer secret" over [`SALT`] with [`ITERATIONS`], 16
+/// octets, as Python's `hashlib.pbkdf2_hmac` has it. The password is of 14 octets or more, which
+/// a wrapper needs where `bouncycastle-digest` is built with its `fips` feature.
+const KEK_SHA256: &str = "5cd4919b4010f29162f1c086319115c7";
 
 /// RFC 3211 Section 2.3.1, checked without the unwrapper: the encrypted key is taken apart
 /// under a key-encryption key computed elsewhere, and what was encrypted is the count, the
@@ -1522,7 +1527,7 @@ fn a_key_is_wrapped_as_rfc_3211_has_it() {
     let drawn: Vec<u8> = (1..=251).collect();
     let mut rng = FixedSeedRNG::new(drawn.clone());
     let mut drawn = drawn.iter().copied().cycle();
-    let pw = password(b"secret");
+    let pw = password(b"a longer secret");
     let mut scratch = [0u8; 64];
     let wrapper =
         PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, ITERATIONS, &mut scratch).unwrap();
@@ -1535,7 +1540,7 @@ fn a_key_is_wrapped_as_rfc_3211_has_it() {
         assert_eq!(kdf, pbkdf2(&SALT, ITERATIONS, &hex("020110300c06082a864886f70d02090500")));
         assert_eq!(wrapped.len(), wrapped_len, "{key_len}");
         // The unwrapper has the key of it.
-        assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(key.clone()), "{key_len}");
+        assert_eq!(unwrap(b"a longer secret", &kdf, &wrap, &wrapped), Ok(key.clone()), "{key_len}");
         // The padding is drawn, then the IV.
         let padding: Vec<u8> = drawn.by_ref().take(wrapped_len - 4 - key_len).collect();
         let iv: [u8; 16] = core::array::from_fn(|_| drawn.next().unwrap());
@@ -1561,7 +1566,7 @@ fn a_key_is_wrapped_as_rfc_3211_has_it() {
 /// unwrapper takes, to 255, the most its one-octet count holds.
 #[test]
 fn a_pwri_kek_key_is_held_to_its_lengths() {
-    let pw = password(b"secret");
+    let pw = password(b"a longer secret");
     let (mut rng, mut scratch) = (DefaultRNG::default(), [0u8; 64]);
     let wrapper =
         PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 32>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch)
@@ -1575,7 +1580,7 @@ fn a_pwri_kek_key_is_held_to_its_lengths() {
     for key_len in [16, 255] {
         let key = vec![0x42; key_len];
         let (kdf, wrap, wrapped) = entry_for(&wrapper, &key, &mut rng).unwrap();
-        assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(key), "{key_len}");
+        assert_eq!(unwrap(b"a longer secret", &kdf, &wrap, &wrapped), Ok(key), "{key_len}");
     }
 }
 
@@ -1583,7 +1588,7 @@ fn a_pwri_kek_key_is_held_to_its_lengths() {
 /// "the AES key wrap algorithm applied to the AES CEK value").
 #[test]
 fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
-    let pw = password(b"secret");
+    let pw = password(b"a longer secret");
     let mut scratch = [0u8; 64];
     let wrapper =
         PBKDF2_AESKeyWrapper::<SHA256, 32>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch).unwrap();
@@ -1599,7 +1604,7 @@ fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
         let key = vec![0x42; key_len];
         let (kdf, wrap, wrapped) = entry_for(&wrapper, &key, &mut DefaultRNG::default()).unwrap();
         assert_eq!(wrapped.len(), key_len + 8);
-        assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(key), "{key_len}");
+        assert_eq!(unwrap(b"a longer secret", &kdf, &wrap, &wrapped), Ok(key), "{key_len}");
     }
 }
 
@@ -1607,7 +1612,7 @@ fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
 /// different entries, each with its own IV, and each opens the message.
 #[test]
 fn two_wraps_of_one_key_differ_and_both_unwrap() {
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
     let (mut rng, mut pwri_scratch) = (DefaultRNG::default(), [0u8; 64]);
     let wrapper =
         PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
@@ -1634,7 +1639,7 @@ fn two_wraps_of_one_key_differ_and_both_unwrap() {
         // No block is shared: the padding differs as well as the IV.
         assert!(one.chunks(16).all(|block| !other.chunks(16).any(|b| b == block)));
     });
-    assert_eq!(opened_by(&message, b"pass phrase"), [true, true]);
+    assert_eq!(opened_by(&message, b"a longer pass phrase"), [true, true]);
 }
 
 /// Which of the password recipients of the enveloped-data `message`, in order, open it to
@@ -1667,7 +1672,7 @@ fn opened_by(message: &[u8], pw: &[u8]) -> Vec<bool> {
 /// neither.
 #[test]
 fn two_password_recipients_each_open() {
-    let (first, second) = (password(b"the first"), password(b"the second"));
+    let (first, second) = (password(b"the first pass phrase"), password(b"the second pass phrase"));
     let (mut rng, mut pwri_scratch, mut wrap_scratch) =
         (DefaultRNG::default(), [0u8; 64], [0u8; 64]);
     let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
@@ -1704,8 +1709,8 @@ fn two_password_recipients_each_open() {
     });
     let mut by_first = [false, false];
     by_first[pwri_at] = true;
-    assert_eq!(opened_by(&message, b"the first"), by_first);
-    assert_eq!(opened_by(&message, b"the second"), by_first.map(|opened| !opened));
+    assert_eq!(opened_by(&message, b"the first pass phrase"), by_first);
+    assert_eq!(opened_by(&message, b"the second pass phrase"), by_first.map(|opened| !opened));
     assert_eq!(opened_by(&message, b"the third"), [false, false]);
 }
 
@@ -1722,7 +1727,7 @@ fn a_message_for_a_password_and_a_key_transport_recipient() {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = RSAKEMPrivateKey::<RSA2048>::generate(&mut rng).unwrap();
     let rid = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(b"ktri-1"));
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
 
     for with_password in [true, false] {
         let mut pwri_scratch = [0u8; 64];
@@ -1753,7 +1758,7 @@ fn a_message_for_a_password_and_a_key_transport_recipient() {
         assert_eq!(&out[..len], CONTENT);
         if with_password {
             // `open` finds one password recipient and the version 3.
-            assert_eq!(open(&message, b"pass phrase").unwrap(), CONTENT);
+            assert_eq!(open(&message, b"a longer pass phrase").unwrap(), CONTENT);
         } else {
             assert_eq!(enveloped.password_recipients().count(), 0);
         }
@@ -1767,7 +1772,7 @@ fn a_password_recipient_that_was_not_added_does_not_set_the_version() {
     let mut rng = DefaultRNG::default();
     let material = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK), KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
     let mut pwri_scratch = [0u8; 64];
     let pwri =
         PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
@@ -1832,7 +1837,7 @@ impl RNG for FailsAfter {
 /// recipient, which is then not added.
 #[test]
 fn the_rngs_failure_is_the_wraps() {
-    let pw = password(b"secret");
+    let pw = password(b"a longer secret");
     let failed = RNGError::GenericError("no more draws");
     let failed = CMSError::PKIX(PKIXError::Cipher(SymmetricCipherError::RNGError(failed)));
     for draws in [0, 1] {
@@ -1854,7 +1859,7 @@ fn the_rngs_failure_is_the_wraps() {
 /// holds its PBKDF2 parameters: 24 octets and the salt, for this count and a salt this short.
 #[test]
 fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
-    let pw = password(b"secret");
+    let pw = password(b"a longer secret");
     let mut rng = DefaultRNG::default();
     let mut scratch = [0u8; 64];
     let too_few = || Some(PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
@@ -1887,7 +1892,7 @@ fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
                 .unwrap();
         let (kdf, wrap, wrapped) = entry_for(&wrapper, &[0x42; 16], &mut rng).unwrap();
         assert_eq!(kdf, pbkdf2(salt, MIN_ITERATIONS, &hex("020110300c06082a864886f70d02090500")));
-        assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(vec![0x42; 16]));
+        assert_eq!(unwrap(b"a longer secret", &kdf, &wrap, &wrapped), Ok(vec![0x42; 16]));
     }
 }
 
@@ -1895,7 +1900,7 @@ fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
 /// are errors that leave nothing written.
 #[test]
 fn a_builder_is_held_to_its_scratch_and_its_output() {
-    let pw = password(b"secret");
+    let pw = password(b"a longer secret");
     let (mut rng, mut pwri_scratch) = (DefaultRNG::default(), [0u8; 64]);
     let wrapper =
         PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
@@ -1929,13 +1934,13 @@ fn to_hex(octets: &[u8]) -> String {
     octets.iter().map(|octet| format!("{octet:02x}")).collect()
 }
 
-/// An `id-alg-PWRI-KEK` message for the tools, its recipient holding "pass phrase":
+/// An `id-alg-PWRI-KEK` message for the tools, its recipient holding "a longer pass phrase":
 /// enveloped-data, or with `auth` authenticated-enveloped-data, the content under AES-128.
 fn for_the_tools<H: MACHash, const KEK_LEN: usize>(auth: bool, stream: bool) -> Vec<u8>
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
     let mut scratch = [0u8; 64];
     let salt: [u8; 16] = core::array::from_fn(|i| i as u8 ^ 0xA5);
     let wrapper =
@@ -1958,7 +1963,7 @@ fn messages_for_the_tools(auth: bool, stream: bool) -> [(&'static str, Vec<u8>);
 }
 
 const OPENSSL_DECRYPT: [&str; 6] =
-    ["cms", "-decrypt", "-inform", "DER", "-pwri_password", "pass phrase"];
+    ["cms", "-decrypt", "-inform", "DER", "-pwri_password", "a longer pass phrase"];
 
 /// OpenSSL opens what is written here under `id-alg-PWRI-KEK`, with the PBKDF2 `prf` named
 /// and the `keyLength` present: enveloped-data and authenticated-enveloped-data, from one
@@ -1979,7 +1984,7 @@ fn bc_java_opens_messages_written_here() {
     for (auth, stream) in [(false, false), (false, true), (true, false), (true, true)] {
         let mode = if auth { "open-auth" } else { "open" };
         for (named, message) in messages_for_the_tools(auth, stream) {
-            let Some(content) = bc_java(&[mode, &to_hex(&message), "pass phrase"]) else {
+            let Some(content) = bc_java(&[mode, &to_hex(&message), "a longer pass phrase"]) else {
                 return;
             };
             assert_eq!(content, CONTENT, "{named} {auth} {stream}");
@@ -1993,19 +1998,19 @@ fn bc_java_opens_messages_written_here() {
 /// absent parameters.
 #[test]
 fn neither_tool_opens_the_aes_key_wrap_form() {
-    let pw = password(b"pass phrase");
+    let pw = password(b"a longer pass phrase");
     let mut scratch = [0u8; 64];
     let wrapper =
         PBKDF2_AESKeyWrapper::<SHA256, 16>::new(&pw, &SALT, ITERATIONS, &mut scratch).unwrap();
     let message = write_enveloped::<_, 16>(&wrapper, false);
-    assert_eq!(open(&message, b"pass phrase").unwrap(), CONTENT);
+    assert_eq!(open(&message, b"a longer pass phrase").unwrap(), CONTENT);
 
     if let Some(output) = openssl_output(&OPENSSL_DECRYPT, &message) {
         assert!(!output.status.success());
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.contains("unsupported key encryption algorithm"), "{said}");
     }
-    if let Some(output) = bc_java_output(&["open", &to_hex(&message), "pass phrase"]) {
+    if let Some(output) = bc_java_output(&["open", &to_hex(&message), "a longer pass phrase"]) {
         assert!(!output.status.success());
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.contains("PasswordRecipientInformation"), "{said}");

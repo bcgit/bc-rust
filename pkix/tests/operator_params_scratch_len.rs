@@ -41,7 +41,7 @@ fn the_length_is_a_const_and_is_the_salt_and_128() {
 
 #[test]
 fn the_length_serves_each_operator_with_room_for_what_is_not_reached() {
-    let password = Password::new("pw").unwrap();
+    let password = Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let scrypt = ScryptParams::new(7, 4, 3).unwrap();
     let mut work = vec![0u8; scrypt.work_len()];
@@ -83,7 +83,7 @@ fn the_length_serves_each_operator_with_room_for_what_is_not_reached() {
 
 #[test]
 fn the_vec_backed_forms_make_the_same_operators() {
-    let password = Password::new("pw").unwrap();
+    let password = Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let salt = [0x5Au8; 16];
     let mut fixed = [0u8; params_scratch_len(16)];
@@ -144,7 +144,7 @@ fn the_vec_backed_forms_make_the_same_operators() {
     .unwrap();
     assert_eq!(grown.len(), params_scratch_len(16));
 
-    let pkcs12 = PKCS12Password::new("pw").unwrap();
+    let pkcs12 = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut grown = Vec::new();
     PKCS12_PBMAC1::<SHA256>::new_vec_backed(&pkcs12, &salt, 1000, &mut grown).unwrap();
     assert_eq!(grown.len(), params_scratch_len(16));

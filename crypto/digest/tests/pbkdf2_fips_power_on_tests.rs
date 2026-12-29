@@ -11,21 +11,24 @@ use bouncycastle_core::fips::{SelfTestStatus, error_state};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_digest::hmac;
-use bouncycastle_digest::pbkdf2::{PBKDF2_HMAC_SHA256, self_test, self_test_status};
+use bouncycastle_digest::pbkdf2::hazmat::derive_key_allow_weak_out;
+use bouncycastle_digest::pbkdf2::{self_test, self_test_status};
 use bouncycastle_digest::ripemd::RIPEMD160;
+use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sm3::SM3;
 use core::num::NonZeroU32;
 use fips_helpers::{assert_every_gated_pbkdf2_admitted, pbkdf2, pbkdf2_plain};
 use std::sync::Barrier;
 
-/// RFC 7914 Section 11's first PBKDF2-HMAC-SHA-256 vector: P = "passwd", S = "salt", c = 1.
+/// RFC 7914 Section 11's first PBKDF2-HMAC-SHA-256 vector: P = "passwd", S = "salt", c = 1. Its
+/// password is under 14 bytes, so it is derived through the form that takes one.
 const RFC_7914: &str = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc\
                         49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783";
 
 fn rfc_7914() -> Vec<u8> {
     let password = KeyMaterial::<6>::from_bytes_as_type(b"passwd", KeyType::Unknown).unwrap();
     let mut out = KeyMaterial::<64>::new();
-    PBKDF2_HMAC_SHA256::derive_key_out(&password, b"salt", NonZeroU32::MIN, 64, &mut out).unwrap();
+    derive_key_allow_weak_out::<SHA256>(&password, b"salt", NonZeroU32::MIN, 64, &mut out).unwrap();
     out.ref_to_bytes().to_vec()
 }
 

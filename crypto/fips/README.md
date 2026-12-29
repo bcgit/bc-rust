@@ -287,7 +287,8 @@ source pin (the module table and module HMAC).
 * **New derivations** of the KDFs go through the gate first: the one-step and X9.63 KDFs' in
   `derive_keys_out`, under every `KDF` method, and HKDF's in every entry point (`with_salt`, the
   `KDF` derivations, `extract_and_expand_out`, `expand_out`, and the extract, whose error is a
-  `MACError`), and PBKDF2's in both (`derive_key_out` and `hazmat::pbkdf2_into`). They refuse with `KDFError::SelfTestNotPassed(status)`, the extract with
+  `MACError`), and PBKDF2's in each (`derive_key_out`, `hazmat::pbkdf2_into` and
+  `hazmat::derive_key_allow_weak_out`). They refuse with `KDFError::SelfTestNotPassed(status)`, the extract with
   `MACError::SelfTestNotPassed(status)`, and leave the output buffer zeroized. Each gate is
   keyed on a trait flag (`HMACParams::FIPS_GATED` for HKDF and PBKDF2), so HKDF or PBKDF2 over SM3
   or RIPEMD-160 passes the module-wide gate instead. scrypt asks PBKDF2's gate before it
@@ -558,8 +559,12 @@ Reading the results:
   over every SHA-2 and SHA-3 hash, which the `approved` module names, and over SHA-1, which stays a
   non-approved service; over SM3, RIPEMD-160 or a foreign hash it is one too, behind the module-wide
   gate. The approved use is for storage only (IG D.N), under SP 800-132 Section 5.4, Option 1a: the
-  Master Key is the caller's Data Protection Key. The salt, the iteration count, the password and
-  the key length are the caller's, and nothing enforces SP 800-132's figures for them
+  Master Key is the caller's Data Protection Key. The salt, the iteration count and the key length
+  are the caller's, and nothing enforces SP 800-132's figures for them. The password is the
+  caller's too, and PBKDF2 and scrypt refuse one under 14 bytes, the module's own figure
+  (`KeyMaterialError::SecurityStrength`), except through the `_allow_weak` functions of their
+  `hazmat` modules, which derive the key of what exists, to decrypt or verify it, and are not
+  approved for a key that protects
   (`bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode"). scrypt, whose first and last
   steps are PBKDF2-HMAC-SHA256, is approved as an augmentation of PBKDF2, not as an algorithm of its
   own: it waits for this CAST at the same gate, has no other, and is named by the `approved` module
@@ -1038,10 +1043,13 @@ Not in this crate yet, and needed before a validation:
   length of a password, 14 bytes, with an upper bound on the probability of guessing it and an
   informal justification, which nobody has derived yet; and the justification of the iteration
   count, which for scrypt, whose PBKDF2 steps have a count of 1, is that of `N`, `r` and `p`. The
-  module enforces none of them, nor the 128 random bits of salt and the 112-bit key SP 800-132 asks
-  for, so the policy has to put them on the operator; `bc-rust-fips`'s `pbkdf2` and `scrypt` refuse
-  a salt under 128 bits, a key under 112 and a password under 14 bytes, and
-  cli-fips/APPROVED_MODE.md has the statement for the rest. IG D.N and SP 800-132 do not name
+  module enforces the password's length and none of the others, nor the 128 random bits of salt and
+  the 112-bit key SP 800-132 asks for, so the policy has to put them on the operator;
+  `bc-rust-fips`'s `pbkdf2` and `scrypt` also refuse a salt under 128 bits and a key under 112,
+  and cli-fips/APPROVED_MODE.md has the statement for the rest. Whether deriving the key of
+  existing data under a shorter password (the `hazmat` `_allow_weak` functions, which `pkix`'s
+  decryptors and MAC verifiers use) is legacy use or a non-approved service is a question for the
+  laboratory. IG D.N and SP 800-132 do not name
   scrypt: that `N`, `r` and `p` stand for the count, that its two PBKDF2 steps run with a count of
   1, and that the second step's salt is the mixed blocks and not random bits, are to be confirmed
   with the laboratory. So is PBKDF2's iteration count having no enforced minimum (`pbkdf2

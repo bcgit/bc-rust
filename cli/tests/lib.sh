@@ -36,6 +36,9 @@ SCRATCH="$(mktemp -d "$SCRATCH_ROOT/$(basename "$0" .sh).XXXXXXXX")"
 
 PASS=0
 FAIL=0
+SKIP=0
+# The exit status of a test that skipped itself, with its reason as the last line of its stderr.
+SKIPPED=77
 
 # ---- running --------------------------------------------------------------------------------
 
@@ -54,6 +57,9 @@ run_test() {
     if [ "$rc" -eq 0 ]; then
         PASS=$((PASS + 1))
         echo "ok   $name"
+    elif [ "$rc" -eq "$SKIPPED" ]; then
+        SKIP=$((SKIP + 1))
+        echo "skip $name: $(tail -n 1 "$dir/.stderr")"
     else
         FAIL=$((FAIL + 1))
         echo "FAIL $name"
@@ -69,13 +75,36 @@ run_all() {
     for t in $(compgen -A function test_); do
         run_test "$t"
     done
-    echo "$(basename "$0"): $PASS passed, $FAIL failed"
+    if [ "$SKIP" -eq 0 ]; then
+        echo "$(basename "$0"): $PASS passed, $FAIL failed"
+    else
+        echo "$(basename "$0"): $PASS passed, $FAIL failed, $SKIP skipped"
+    fi
     if [ "$FAIL" -eq 0 ]; then
         rm -rf "$SCRATCH"
         return 0
     fi
     echo "scratch files left in $SCRATCH"
     return 1
+}
+
+# `skip REASON` ends the test as skipped, not passed and not failed, and has the reason printed.
+skip() {
+    echo "$*" >&2
+    exit "$SKIPPED"
+}
+
+# `skip_if_short_passwords_are_refused WHAT` skips the test when this bc-rust refuses a password
+# of less than 14 bytes, as one built over the library's `fips` feature does (a workspace build,
+# or `--features fips`), which is told by the library's own refusal of one. Any other failure
+# of the probe is left for the test to meet.
+skip_if_short_passwords_are_refused() {
+    if printf 'passwd' | "$BC_RUST" pbkdf2 --prf hmac-sha256 --salt 73616c74 -c 1 --len 16 >/dev/null 2>"$TMP/.probe"; then
+        return 0
+    fi
+    if grep -q "a password of at least 112 bits (14 bytes)" "$TMP/.probe"; then
+        skip "$1, and this bc-rust refuses a password under 14 bytes (the library's fips feature)"
+    fi
 }
 
 # ---- inputs ---------------------------------------------------------------------------------

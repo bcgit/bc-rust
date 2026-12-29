@@ -16,12 +16,12 @@
 //!   ANSI X9.63 KDF over SHA-2 ([`X963KDF_SHA256`] and siblings).
 //! * PBKDF2 over HMAC with SHA-2 and SHA-3 ([`PBKDF2_HMAC_SHA256`] and siblings; SP 800-132
 //!   Section 5.3: "using HMAC with any approved hash function as the PRF"), for storage
-//!   applications only, and with a salt, an iteration count, a password and a key length that are
-//!   the application's to choose and are not checked: `bouncycastle_digest::pbkdf2`, "Using PBKDF2
-//!   in approved mode", has the conditions.
+//!   applications only, from a password of at least 14 bytes, which is checked, and with a salt,
+//!   an iteration count and a key length that are the application's to choose and are not:
+//!   `bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode", has the conditions.
 //! * scrypt ([`Scrypt`], with its [`ScryptParams`]; RFC 7914), approved as an augmentation of
-//!   PBKDF2, whose self-test it waits for: under PBKDF2's conditions, none of them checked, and
-//!   with the cost parameters `N`, `r` and `p`, the application's to choose, where PBKDF2 has its
+//!   PBKDF2, whose self-test it waits for: under PBKDF2's conditions, the password's length
+//!   alone checked, and with the cost parameters `N`, `r` and `p`, the application's to choose, where PBKDF2 has its
 //!   iteration count (`bouncycastle_digest::scrypt`, "Using scrypt in approved mode").
 //! * The SP 800-108r1 KDFs, each mode over the PRFs that `bouncycastle-symmetric` has an alias for:
 //!   Counter Mode ([`KDF_Counter_HMAC_SHA256`] and siblings), Feedback Mode
@@ -129,7 +129,9 @@
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
-//!   `p` that RFC 7914 allows, `N = 2` included.
+//!   `p` that RFC 7914 allows, `N = 2` included. The `_allow_weak` functions of the two `hazmat`
+//!   modules, which take a password under 14 bytes, derive the key of what exists and are not
+//!   here.
 //! * The SP 800-108 KDFs take a key-derivation key of any type, length and strength: a derivation
 //!   from one under 112 bits, or from a shared secret, is not an approved one.
 //! * `HMACKey::from_key_material_allow_weak` builds an HMAC key under 112 bits.

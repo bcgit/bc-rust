@@ -74,7 +74,7 @@ where
 {
     let plain = plain();
     let key = PrivateKeyInfo::from_der(&plain).unwrap();
-    let pw = password(b"correct horse");
+    let pw = password(b"correct horse battery staple");
     let mut rng = DefaultRNG::default();
     let mut scratch = [0u8; 160];
     let encryptor =
@@ -151,7 +151,7 @@ fn a_key_round_trips_at_each_aes_key_length() {
 fn two_encryptions_differ_and_small_buffers_are_refused() {
     let plain = plain();
     let key = PrivateKeyInfo::from_der(&plain).unwrap();
-    let pw = password(b"pw");
+    let pw = password(b"correct horse battery staple");
     let mut rng = DefaultRNG::default();
     let encrypt = |rng: &mut DefaultRNG, out: &mut [u8]| {
         let mut scratch = [0u8; 160];

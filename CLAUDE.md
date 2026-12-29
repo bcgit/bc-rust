@@ -158,8 +158,12 @@ holds the tests that need both `bouncycastle-fips` and `bouncycastle-fips-build`
 the first would turn `fips` on in the digest the build script links. It also holds the tests of an
 X25519MLKEM768 and of a Composite ML-DSA key's `Debug`, public and private, of Composite
 ML-DSA's errors and of a TLS server's ML-KEM key share, in the error state, and of an HPKE setup whose
-KDF fails its self-test: `bouncycastle-hybrid`
-and `tls` have no `fips` feature to dev-depend on themselves with.
+KDF fails its self-test, and of `pkix`'s PBES2 and PBMAC1 operators under the 14-byte password
+minimum (the decryptor, the unwrapper and the MAC verifier take a shorter one; the encryptors,
+the key wrappers and `PBMAC1Calculator` refuse it): `bouncycastle-hybrid`, `tls` and
+`pkix` have no `fips` feature to dev-depend on themselves with. A `pkix` or CLI test that
+protects under a password uses one of 14 bytes or more, or asks PBKDF2 first whether a shorter
+one is refused, since a workspace run builds it over the digest crate with `fips` on.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
 tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under
@@ -468,7 +472,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests; then
   `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng`, `-ec` and `-modexp` without `fips` (the workspace runs have
-  it on), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, and `bouncycastle-fips`'s
+  it on), and on `bouncycastle-pkix` and `cli`'s `approved_mode_refusals_cli_tests` over them (where a PKCS #12 file is written under a password of less than
+  14 bytes and RFC 7914's vectors go through `pbkdf2` and `scrypt`), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, and `bouncycastle-fips`'s
   `approved_tests` and doctests with `approved-only`; `cargo test -p cli --features
   fips`, and again with `fips-failure-hook` for the tests of a module that has failed before a command starts, and the `#[ignore]`d tests of `cli` and `cli-fips` that build a CLI again with a FIPS `cfg` (`--test fips_cli_tests -- --ignored`), which no workspace run makes; and the builds the three FIPS `cfg`s gate (the `#[ignore]`d CLI tests also build `bc-rust` with the first and `bc-rust-fips` with the first two; nothing else compiles the third): with `--cfg
   bouncycastle_fips_integrity`, `bouncycastle-fips-image`'s tests, the unwritten-slot tests of

@@ -246,7 +246,7 @@ fn build(password: &PKCS12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
 /// An encryptor's parameter buffer is free again once a builder has taken the encryptor.
 #[test]
 fn one_parameter_buffer_serves_several_shrouded_keys() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let key_der = hex(KEY);
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
@@ -285,10 +285,32 @@ fn one_parameter_buffer_serves_several_shrouded_keys() {
     }
 }
 
+/// Whether a key that protects is refused a password under 14 octets: `bouncycastle-digest`
+/// built with its `fips` feature, which another crate of the build turns on and this one
+/// cannot name, so PBKDF2 itself is asked.
+fn short_passwords_are_refused() -> bool {
+    use bouncycastle_core::errors::{KDFError, KeyMaterialError};
+    use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+    use bouncycastle_digest::pbkdf2::PBKDF2;
+    let short = KeyMaterial::<13>::from_bytes_as_type(&[b'p'; 13], KeyType::Unknown).unwrap();
+    let mut dk = KeyMaterial::<32>::new();
+    let one = core::num::NonZeroU32::MIN;
+    match PBKDF2::<SHA256>::derive_key_out(&short, &[7; 16], one, 32, &mut dk) {
+        Ok(32) => false,
+        Err(KDFError::KeyMaterialError(KeyMaterialError::SecurityStrength(_))) => true,
+        other => panic!("neither a key nor the refusal of the password: {other:?}"),
+    }
+}
+
 #[test]
 fn what_the_builders_write_reads_back() {
     // A character outside the Basic Multilingual Plane goes through both password forms.
-    for text in ["pw", "", "pässwörd \u{1F511}"] {
+    for text in ["pw", "", "pässwörd \u{1F511}", "correct horse battery staple"] {
+        // The builders' encryptors and PBMAC1 derive a key that protects, which a password
+        // under 14 octets gives only where `bouncycastle-digest` is built without `fips`.
+        if text.len() < 14 && short_passwords_are_refused() {
+            continue;
+        }
         let password = PKCS12Password::new(text).unwrap();
         for (pbmac1, vec_backed) in [(false, false), (false, true), (true, false), (true, true)] {
             let der = build(&password, pbmac1, vec_backed);
@@ -330,7 +352,11 @@ fn openssl_reads_what_the_builders_write() {
         eprintln!("openssl not found; skipping");
         return;
     }
-    for text in ["pw", "pässwörd"] {
+    for text in ["pw", "pässwörd", "correct horse battery staple", "pässwörd pässwörd"] {
+        // As in `what_the_builders_write_reads_back`.
+        if text.len() < 14 && short_passwords_are_refused() {
+            continue;
+        }
         let der = build(&PKCS12Password::new(text).unwrap(), false, false);
         let pass = format!("pass:{text}");
         let (ok, out) = openssl(&["pkcs12", "-nodes", "-passin", &pass], &der);
@@ -424,7 +450,7 @@ fn the_other_bags_and_an_unprotected_file() {
 
 #[test]
 fn what_cannot_be_written_or_read() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     assert_eq!(PKCS12Password::new(&"p".repeat(129)).unwrap_err(), PKCS12Error::PasswordTooLong);
     PKCS12Password::new(&"p".repeat(128)).unwrap();
     assert_eq!(format!("{password:?}"), "PKCS12Password");
@@ -556,7 +582,7 @@ fn a_decryptor_bounds_the_iterations_of_all_it_decrypts() {
 /// memory.
 #[test]
 fn a_decryptor_counts_and_bounds_scrypt() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let params = ScryptParams::new(10, 8, 1).unwrap();
     let work = (1024 / 2 + 5) * 8;
@@ -579,11 +605,12 @@ fn a_decryptor_counts_and_bounds_scrypt() {
     let der =
         PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap();
 
-    let contents = read(&der, "pw").unwrap();
+    let contents = read(&der, "correct horse battery staple").unwrap();
     assert_eq!(contents.encryption, [ID_PBES2.to_string()]);
     assert_eq!(contents.keys[0].0, key_der);
     if Command::new("openssl").arg("version").output().is_ok() {
-        let (ok, out) = openssl(&["pkcs12", "-nodes", "-passin", "pass:pw"], &der);
+        let (ok, out) =
+            openssl(&["pkcs12", "-nodes", "-passin", "pass:correct horse battery staple"], &der);
         assert!(ok && String::from_utf8_lossy(&out).contains("BEGIN PRIVATE KEY"));
     }
 
@@ -621,7 +648,7 @@ fn a_decryptor_counts_and_bounds_scrypt() {
 /// to spend more than three million on, in 67 MB, is refused.
 #[test]
 fn a_decryptor_counts_scrypt_at_a_small_n() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let params = ScryptParams::new(1, 1, 256).unwrap();
     let work = 6 * 256;
@@ -679,7 +706,7 @@ fn a_decryptor_counts_scrypt_at_a_small_n() {
 /// password are refused as what does not decrypt.
 #[test]
 fn keys_shrouded_in_ccm_and_under_the_key_wrap_open() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     let key_der = hex(KEY);
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
@@ -702,7 +729,7 @@ fn keys_shrouded_in_ccm_and_under_the_key_wrap_open() {
     let der =
         PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap();
 
-    let contents = read(&der, "pw").unwrap();
+    let contents = read(&der, "correct horse battery staple").unwrap();
     assert_eq!(contents.encryption, [ID_PBES2.to_string(), ID_PBES2.to_string()]);
     assert_eq!(contents.keys.len(), 2);
     assert!(contents.keys.iter().all(|(key, _, _)| *key == key_der));
@@ -939,7 +966,7 @@ fn bags_of_other_types_and_attributes_of_other_counts() {
 
 #[test]
 fn crl_bags_keys_already_encrypted_and_the_other_integrity_mode() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     // The shrouded key of a file made here goes into another as it is.
     let der = build(&password, false, false);
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -999,7 +1026,7 @@ fn a_secret_with_a_long_type_identifier() {
 #[test]
 fn a_key_is_found_by_its_friendly_name() {
     let mut rng = DefaultRNG::default();
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let (key_der, certificate) = (hex(KEY), hex(CERTIFICATE));
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
     let named = |name| BagAttributes::none().with_friendly_name(name);
@@ -1113,7 +1140,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
     use bouncycastle_pkix::pkcs12::oid::{ID_FRIENDLY_NAME, ID_KEY_BAG};
 
     let mut rng = DefaultRNG::default();
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let (key_der, certificate) = (hex(KEY), hex(CERTIFICATE));
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
     let named = |name| BagAttributes::none().with_friendly_name(name);
@@ -1181,7 +1208,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
 /// and what is added goes after them under a new MAC.
 #[test]
 fn a_file_is_built_from_one_that_was_read() {
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let der = build(&password, true, false);
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
     pfx.verify_mac(&password).unwrap();
@@ -1198,7 +1225,7 @@ fn a_file_is_built_from_one_that_was_read() {
     let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).with_safe_contents(added);
     let rebuilt = rebuilt.finish(mac()).unwrap();
 
-    let contents = read(&rebuilt, "pw").unwrap();
+    let contents = read(&rebuilt, "correct horse battery staple").unwrap();
     assert_eq!(contents.keys, [(hex(KEY), Some("käy".into()), Some(vec![1, 2, 3]))]);
     assert_eq!(
         contents.certificates,
@@ -1242,7 +1269,7 @@ fn a_large_key_beside_a_string_in_segments_is_found_in_the_stated_length() {
     fn len(n: usize) -> Vec<u8> {
         if n < 128 { vec![n as u8] } else { vec![0x82, (n >> 8) as u8, n as u8] }
     }
-    let password = PKCS12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("correct horse battery staple").unwrap();
     let mut rng = DefaultRNG::default();
     for key_len in [100usize, 700, 2400, 4900] {
         // PrivateKeyInfo { 0, rsaEncryption, OCTET STRING of key_len octets }.
