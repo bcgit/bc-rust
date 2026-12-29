@@ -36,6 +36,7 @@ use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
 use bouncycastle_digest::integrity::{image_hmac, module_integrity_self_test};
+use bouncycastle_digest::pbkdf2::PBKDF2_HMAC_SHA256;
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::SHA3_256;
@@ -182,6 +183,16 @@ const RETURNING: &[Service] = &[
     ("HKDF", || derive(&HKDF_SHA256::new())),
     ("one-step KDF", || derive(&ConcatKDF_SHA256::new())),
     ("X9.63 KDF", || derive(&X963KDF_SHA256::new())),
+    ("PBKDF2", || {
+        let password = material::<32>(KeyType::Unknown);
+        let one = core::num::NonZeroU32::MIN;
+        let mut key = KeyMaterial::<32>::new();
+        match PBKDF2_HMAC_SHA256::derive_key_out(&password, &[0x5a; 16], one, 32, &mut key) {
+            Ok(_) => Ok(()),
+            Err(KDFError::SelfTestNotPassed(status)) => Err(status),
+            Err(e) => panic!("{e:?}"),
+        }
+    }),
     ("ECDSA", || {
         let key = ECDSAPrivateKey::<P256, SHA256>::from_bytes(&[0x11; 32]).expect("a scalar");
         // The public key's gate, then the signer's.

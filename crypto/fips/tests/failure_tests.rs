@@ -21,6 +21,7 @@ use bouncycastle_digest::blake3::BLAKE3;
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
+use bouncycastle_digest::pbkdf2::PBKDF2_HMAC_SHA256;
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::{KMAC128Key, SHA3_256, SHAKE128};
@@ -104,6 +105,8 @@ fn one_failure_stops_the_module_until_restart() {
     assert_eq!(HKDF_SHA256::new().derive_key_out(&z, b"", 32, &mut out), kdf_refused);
     assert_eq!(ConcatKDF_SHA256::new().derive_key_out(&z, b"", 32, &mut out), kdf_refused);
     assert_eq!(X963KDF_SHA256::new().derive_key_out(&z, b"", 32, &mut out), kdf_refused);
+    let one = core::num::NonZeroU32::MIN;
+    assert_eq!(PBKDF2_HMAC_SHA256::derive_key_out(&z, &[0x5a; 16], one, 32, &mut out), kdf_refused);
     // Every Hash_DRBG constructor comes through `new_uninitialized`; `new_from_os` exists only
     // with `std`.
     assert!(std::panic::catch_unwind(HashDRBG_SHA512::new_uninitialized).is_err());

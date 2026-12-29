@@ -55,6 +55,7 @@ fn the_fips_cfgs_and_the_rustflags_in_the_record() {
         ("sha256", cfg!(bouncycastle_fips_corrupt_kat = "sha256")),
         ("sha512", cfg!(bouncycastle_fips_corrupt_kat = "sha512")),
         ("aes", cfg!(bouncycastle_fips_corrupt_kat = "aes")),
+        ("pbkdf2", cfg!(bouncycastle_fips_corrupt_kat = "pbkdf2")),
         ("hash_drbg", cfg!(bouncycastle_fips_corrupt_kat = "hash_drbg")),
         ("ecdsa", cfg!(bouncycastle_fips_corrupt_kat = "ecdsa")),
         ("ed25519", cfg!(bouncycastle_fips_corrupt_kat = "ed25519")),

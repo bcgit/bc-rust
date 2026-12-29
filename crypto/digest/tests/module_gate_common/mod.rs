@@ -3,7 +3,8 @@
 //! it, and checks that each is made, or refused. The services are SM3, the four RIPEMD hashes,
 //! BLAKE2b and BLAKE2s (hash and MAC), BLAKE3 (hash, XOF, keyed hash, key derivation), HMAC and
 //! HKDF over SM3, RIPEMD-160 or a hash from another crate, the one-step and X9.63 KDFs over a
-//! hash from another crate, PBKDF2 and scrypt.
+//! hash from another crate, PBKDF2 over SM3, RIPEMD-160 or such a hash, and scrypt, which passes
+//! PBKDF2's gate.
 
 #![allow(dead_code)]
 
@@ -35,7 +36,6 @@ use bouncycastle_digest::ripemd::{
     SUSPENDED_RIPEMD160_STATE_LEN, SUSPENDED_RIPEMD256_STATE_LEN, SUSPENDED_RIPEMD320_STATE_LEN,
 };
 use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
-use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sm3::{SM3, SUSPENDED_SM3_STATE_LEN};
 use bouncycastle_digest::x963kdf::{X963KDF, X963KDFParams};
 use core::num::NonZeroU32;
@@ -316,7 +316,6 @@ pub fn make_every_service() -> Made {
     assert_eq!(derive(&X963KDF::<Foreign>::new()).0, Ok(32));
     assert_eq!(pbkdf2::<SM3>().0, Ok(32));
     assert_eq!(pbkdf2::<Foreign>().0, Ok(32));
-    assert_eq!(pbkdf2::<SHA256>().0, Ok(32));
     assert_eq!(pbkdf2_plain::<SM3>().0, Ok(32));
     for (result, _) in scrypt() {
         assert_eq!(result, Ok(32));
@@ -413,8 +412,6 @@ pub fn assert_no_service_is_made(suspended: &Suspended) {
         pbkdf2::<SM3>(),
         pbkdf2::<RIPEMD160>(),
         pbkdf2::<Foreign>(),
-        // PBKDF2 and scrypt have no self-test of their own, over an approved hash either.
-        pbkdf2::<SHA256>(),
     ];
     derivations.extend(scrypt());
     for (i, (result, out)) in derivations.iter().enumerate() {

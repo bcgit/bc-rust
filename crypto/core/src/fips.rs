@@ -68,8 +68,8 @@ compile_error!(
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"sha512\", \"aes\", \
-     \"hash_drbg\", \"ecdsa\", \"ed25519\", \"ed448\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \
-     \"mldsa\", \"mldsa_lowmemory\")"
+     \"pbkdf2\", \"hash_drbg\", \"ecdsa\", \"ed25519\", \"ed448\", \"slhdsa\", \"mlkem\", \
+     \"mlkem_lowmemory\", \"mldsa\", \"mldsa_lowmemory\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -319,6 +319,9 @@ pub enum SelfTestedAlgorithm {
     /// The ANSI X9.63 KDF (SEC 1 v2 Section 3.6.1), over every SHA-2 hash (IG D.F
     /// Additional Comment 11).
     X963KDF,
+    /// PBKDF2 (RFC 8018, SP 800-132), the derivation of the Master Key, over every approved hash
+    /// (IG 10.3.A Resolution 8).
+    PBKDF2,
     /// Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1): instantiate, reseed and generate, over SHA-256
     /// and SHA-512 (IG 10.3.A Resolution 6).
     #[allow(non_camel_case_types)]
@@ -370,7 +373,7 @@ impl SelfTestedAlgorithm {
     /// keys an HMAC, Ed25519, which hashes with SHA-512, Ed448, which hashes with SHAKE256,
     /// ECC CDH, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and the two
     /// implementations of ML-KEM and of ML-DSA, which hash with SHA-3.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -385,6 +388,7 @@ impl SelfTestedAlgorithm {
         Self::HKDF,
         Self::ConcatKDF,
         Self::X963KDF,
+        Self::PBKDF2,
         Self::Hash_DRBG,
         Self::ECDSA,
         Self::Ed25519,
@@ -414,16 +418,17 @@ impl SelfTestedAlgorithm {
             Self::HKDF => 11,
             Self::ConcatKDF => 12,
             Self::X963KDF => 13,
-            Self::Hash_DRBG => 14,
-            Self::ECDSA => 15,
-            Self::Ed25519 => 16,
-            Self::Ed448 => 17,
-            Self::ECC_CDH => 18,
-            Self::SLHDSA => 19,
-            Self::MLKEM => 20,
-            Self::MLKEMLowMemory => 21,
-            Self::MLDSA => 22,
-            Self::MLDSALowMemory => 23,
+            Self::PBKDF2 => 14,
+            Self::Hash_DRBG => 15,
+            Self::ECDSA => 16,
+            Self::Ed25519 => 17,
+            Self::Ed448 => 18,
+            Self::ECC_CDH => 19,
+            Self::SLHDSA => 20,
+            Self::MLKEM => 21,
+            Self::MLKEMLowMemory => 22,
+            Self::MLDSA => 23,
+            Self::MLDSALowMemory => 24,
         }
     }
 
@@ -444,6 +449,7 @@ impl SelfTestedAlgorithm {
             Self::HKDF => "HKDF",
             Self::ConcatKDF => "one-step KDF",
             Self::X963KDF => "ANSI X9.63 KDF",
+            Self::PBKDF2 => "PBKDF2",
             Self::Hash_DRBG => "Hash_DRBG",
             Self::ECDSA => "ECDSA",
             Self::Ed25519 => "Ed25519",

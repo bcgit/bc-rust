@@ -17,6 +17,7 @@ use bouncycastle_core::traits::{KDF, KeyPairGenerator};
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
+use bouncycastle_digest::pbkdf2::PBKDF2_HMAC_SHA256;
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::SHA3_256;
@@ -101,8 +102,11 @@ fn this_build_self_tests_the_hashes_then_hmac_then_the_ciphers() {
             SelfTestedAlgorithm::HKDF,
             SelfTestedAlgorithm::ConcatKDF,
             SelfTestedAlgorithm::X963KDF,
+            SelfTestedAlgorithm::PBKDF2,
             SelfTestedAlgorithm::Hash_DRBG,
             SelfTestedAlgorithm::ECDSA,
+            SelfTestedAlgorithm::Ed25519,
+            SelfTestedAlgorithm::Ed448,
             SelfTestedAlgorithm::ECC_CDH,
             SelfTestedAlgorithm::SLHDSA,
             SelfTestedAlgorithm::MLKEM,
@@ -163,6 +167,15 @@ fn keys_on_first_use_then_power_on_runs_the_rest() {
     assert_eq!(self_test_status(SelfTestedAlgorithm::X963KDF), SelfTestStatus::NotRun);
     assert_eq!(derive(&X963KDF_SHA256::new()), Ok(32));
     assert_eq!(self_test_status(SelfTestedAlgorithm::X963KDF), SelfTestStatus::Passed);
+    assert_eq!(self_test_status(SelfTestedAlgorithm::PBKDF2), SelfTestStatus::NotRun);
+    let password = KeyMaterial::<8>::from_bytes_as_type(b"password", KeyType::Unknown).unwrap();
+    let mut key = KeyMaterial::<32>::new();
+    let one = core::num::NonZeroU32::MIN;
+    assert_eq!(
+        PBKDF2_HMAC_SHA256::derive_key_out(&password, &[0x5a; 16], one, 32, &mut key),
+        Ok(32)
+    );
+    assert_eq!(self_test_status(SelfTestedAlgorithm::PBKDF2), SelfTestStatus::Passed);
     assert_eq!(self_test_status(SelfTestedAlgorithm::Hash_DRBG), SelfTestStatus::NotRun);
     // Seeded here rather than by `new_from_os`, so that this test also runs without `std`, as
     // CI's `cargo test -p bouncycastle-fips --no-default-features` does.

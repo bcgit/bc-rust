@@ -46,15 +46,59 @@
 //!
 //! # The `fips` feature
 //!
-//! PBKDF2 has no FIPS 140-3 self-test of its own, and is not offered as an approved service.
-//! With the crate's off-by-default `fips` cargo feature a derivation first passes the gate of
-//! its PRF, the HMAC over the hash ([`crate::hmac`], "The `fips` feature"): the HMAC self-test
-//! and the hash's for SHA-1, SHA-2 and SHA-3, and for any other hash the module-wide gate of a
-//! service with no self-test (`integrity::module_gate`). A refusal is
-//! `KDFError::SelfTestNotPassed`, with the output zeroized: nothing is derived in the FIPS
-//! 140-3 error state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before
-//! the software integrity test has passed. A derivation that is running when the module
-//! enters the error state panics in its next HMAC.
+//! With the crate's off-by-default `fips` cargo feature, PBKDF2 carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
+//! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
+//! vector it embeds.
+//!
+//! * The PBKDF2s over the SHA-2 and SHA-3 hashes are gated: none derives until the self-test has
+//!   passed. If it has not run, the first derivation runs it (others made meanwhile wait for that
+//!   run) and goes ahead only if it passes; otherwise [`PBKDF2::derive_key_out`] and
+//!   [`hazmat::pbkdf2_into`] return `KDFError::SelfTestNotPassed` with the status, and leave the
+//!   output zeroized.
+//! * PBKDF2 over SHA-1 passes the same gate but is still a non-approved service, as SHA-1 is
+//!   ([`crate::sha1`], "The `fips` feature"): `bouncycastle_fips::approved` does not offer it.
+//! * PBKDF2 over SM3, RIPEMD-160 or a hash from another crate is not approved and has no
+//!   self-test. It passes the gate of its HMAC, which for such a hash is the module-wide gate
+//!   (`integrity::module_gate`): the same calls return the same error in the error state, and, in
+//!   a program built with `--cfg bouncycastle_fips_integrity`, unless the software integrity test
+//!   has passed.
+//! * The HMAC and hash underneath have gates of their own, which a gated PBKDF2 runs after its own:
+//!   it also waits for their self-tests, and a refusal by either is the same error.
+//! * A failure of any self-test puts the module in the error state
+//!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: nothing is derived,
+//!   and a derivation that is running panics in its next HMAC.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of PBKDF2, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
+//! ## Using PBKDF2 in approved mode
+//!
+//! What NIST SP 800-132 and FIPS 140-3 IG D.N ask for, for the module's Security Policy and its
+//! users. **The module enforces none of it**, and cannot tell a derivation that meets it from one
+//! that does not:
+//!
+//! * **Storage only.** IG D.N: "keys derived from passwords, as shown in SP 800-132, may only be
+//!   used in storage applications", which is protecting data at rest, not data in transit. Its
+//!   Additional Comment 2 also approves PBKDF2 for hashing the passwords of the module's own
+//!   operators; the module authenticates none and does not claim that use.
+//! * **SP 800-132 Section 5.4, Option 1a**, is the option claimed: "the MK (or a segment of the MK)
+//!   is used directly as the DPK". What a derivation returns is the Master Key (MK), and the caller
+//!   uses it as the Data Protection Key (DPK). The module has no service that derives a DPK from an
+//!   MK (Option 1b) or protects a DPK under one (Options 2a and 2b).
+//! * **The salt is the caller's.** Section 5.1: "All or a portion of the salt shall be generated
+//!   using an approved Random Bit Generator", and that portion "shall be at least 128 bits".
+//!   `bouncycastle-rng`'s Hash_DRBG is one.
+//! * **The iteration count is the caller's.** Section 5.2: it "shall be selected as large as
+//!   possible, as long as the time required to generate the key using the entered password is
+//!   acceptable for the users", and "A minimum iteration count of 1,000 is recommended." IG D.N has
+//!   the Security Policy justify the count used.
+//! * **The derived key is at least 112 bits** (Section 5: "The kLen value shall be at least 112 bits
+//!   in length").
+//! * **The password's strength is the key's.** IG D.N has the Security Policy give the length of a
+//!   password and "an upper bound for the probability of having this parameter guessed at random".
+//!   Any length is accepted here, so the policy sets the minimum for its users. SP 800-132 Appendix
+//!   A.1: "Passwords shorter than 10 characters are usually considered to be weak."
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -91,6 +135,12 @@ use bouncycastle_utils::const_str::ConstStr;
 use bouncycastle_utils::secret::Secret;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
+
+#[cfg(feature = "fips")]
+mod self_test;
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 /// The largest HMAC output this module's block buffers hold: 64 bytes, HMAC-SHA512's. A hash
 /// with a longer output is refused at compile time.
@@ -150,6 +200,21 @@ impl<H: HMACParams> PBKDF2<H> {
         assert!(H::OUTPUT_LEN > 0);
     };
 
+    /// The FIPS 140-3 gate of a PBKDF2. Over a hash whose HMAC is self-tested
+    /// (`HMACParams::FIPS_GATED`: SHA-1, SHA-2 and SHA-3) it admits once the PBKDF2 self-test has
+    /// passed, and then the HMAC's and the hash's, running each on first use, and otherwise gives
+    /// the status for the caller to wrap. Over any other hash it is the HMAC's gate alone, which
+    /// for such a hash is the module-wide gate of a service with no self-test of its own. The
+    /// self-test's own PBKDF2 passes ungated.
+    #[cfg(feature = "fips")]
+    pub(crate) fn require_self_test_passed() -> Result<(), bouncycastle_core::fips::SelfTestStatus>
+    {
+        if H::FIPS_GATED {
+            self_test::require_passed()?;
+        }
+        crate::hmac::require_self_tests_passed::<H>()
+    }
+
     /// RFC 8018 Section 5.2: `dkLen = len` bytes of derived key from the password, the salt
     /// and the iteration count ("c, a positive integer" is the type's), written to the front of `dk`, which is zeroized first. Returns
     /// the number of bytes written, `len`.
@@ -160,9 +225,9 @@ impl<H: HMACParams> PBKDF2<H> {
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero, exceeds [`PBKDF2::MAX_LEN`] ("derived key
     /// too long", step 1) or exceeds `dk`'s capacity; `dk` is left zeroized.
-    /// With the `fips` feature, `KDFError::SelfTestNotPassed` if the FIPS 140-3 gate of the
-    /// HMAC over `H` refuses (see "The `fips` feature" in the module docs); checked first, and
-    /// `dk` is left zeroized.
+    /// With the `fips` feature, `KDFError::SelfTestNotPassed` with the status if PBKDF2's, HMAC's
+    /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
+    /// docs); checked first, and `dk` is left zeroized.
     pub fn derive_key_out(
         password: &(impl KeyMaterialTrait + ?Sized),
         salt: &[u8],
@@ -175,10 +240,9 @@ impl<H: HMACParams> PBKDF2<H> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dk.zeroize();
 
-        // The FIPS 140-3 gate, before anything else is checked or derived: PBKDF2 has no
-        // self-test of its own, and its PRF's gate covers it.
+        // The FIPS 140-3 gate, before anything else is checked or derived.
         #[cfg(feature = "fips")]
-        crate::hmac::require_self_tests_passed::<H>().map_err(KDFError::SelfTestNotPassed)?;
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
 
         if len == 0 {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
@@ -318,7 +382,7 @@ pub mod hazmat {
         out.fill(0);
         // The FIPS 140-3 gate, as `PBKDF2::derive_key_out`'s.
         #[cfg(feature = "fips")]
-        crate::hmac::require_self_tests_passed::<H>().map_err(KDFError::SelfTestNotPassed)?;
+        PBKDF2::<H>::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
         if out.is_empty() {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
         }

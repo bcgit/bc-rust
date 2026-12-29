@@ -1,4 +1,5 @@
-//! Helpers shared by the `hkdf_fips_*`, `concatkdf_fips_*` and `x963kdf_fips_*` test binaries.
+//! Helpers shared by the `hkdf_fips_*`, `concatkdf_fips_*`, `x963kdf_fips_*` and
+//! `pbkdf2_fips_*` test binaries.
 
 #![allow(dead_code)]
 
@@ -8,9 +9,13 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrai
 use bouncycastle_core::traits::KDF;
 use bouncycastle_digest::concatkdf::{ConcatKDF, ConcatKDFParams};
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams};
+use bouncycastle_digest::hmac::HMACParams;
+use bouncycastle_digest::pbkdf2::{PBKDF2, hazmat::pbkdf2_into};
+use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_digest::x963kdf::{X963KDF, X963KDFParams};
+use core::num::NonZeroU32;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// RFC 5869 Appendix A.3, "Test Case 3" (SHA-256, zero-length salt and info): IKM and OKM.
@@ -45,6 +50,62 @@ pub fn concatkdf<H: ConcatKDFParams>() -> (Result<usize, KDFError>, KeyMaterial<
 pub fn x963kdf<H: X963KDFParams>() -> (Result<usize, KDFError>, KeyMaterial<64>) {
     let mut out = stale();
     (X963KDF::<H>::new().derive_key_out(&ikm(), b"info", 32, &mut out), out)
+}
+
+/// PBKDF2 over HMAC with `H`: 32 bytes, two iterations, into a buffer that held stale bytes.
+pub fn pbkdf2<H: HMACParams>() -> (Result<usize, KDFError>, KeyMaterial<64>) {
+    let mut out = stale();
+    let two = NonZeroU32::new(2).unwrap();
+    (PBKDF2::<H>::derive_key_out(&ikm(), &[0x5a; 16], two, 32, &mut out), out)
+}
+
+/// As [`pbkdf2`], through the plain-buffer form.
+pub fn pbkdf2_plain<H: HMACParams>() -> (Result<usize, KDFError>, [u8; 32]) {
+    let mut out = [0xA5; 32];
+    let two = NonZeroU32::new(2).unwrap();
+    (pbkdf2_into::<H>(&[&ikm()], &[0x5a; 16], two, &mut out), out)
+}
+
+/// Every PBKDF2 over SHA-1, SHA-2 or SHA-3 derives, the same through both entry points.
+pub fn assert_every_gated_pbkdf2_admitted() {
+    fn admitted<H: HMACParams>() {
+        let (result, out) = pbkdf2::<H>();
+        assert_eq!(result, Ok(32));
+        let (result, plain) = pbkdf2_plain::<H>();
+        assert_eq!(result, Ok(32));
+        assert_eq!(out.ref_to_bytes(), plain);
+    }
+    admitted::<SHA1>();
+    admitted::<SHA224>();
+    admitted::<SHA256>();
+    admitted::<SHA384>();
+    admitted::<SHA512>();
+    admitted::<SHA512_224>();
+    admitted::<SHA512_256>();
+    admitted::<SHA3_224>();
+    admitted::<SHA3_256>();
+    admitted::<SHA3_384>();
+    admitted::<SHA3_512>();
+}
+
+/// Every PBKDF2 over SHA-1, SHA-2 or SHA-3 is refused with `status` through both entry points,
+/// its output zeroized.
+pub fn assert_every_gated_pbkdf2_refused(status: SelfTestStatus) {
+    fn refused<H: HMACParams>(status: SelfTestStatus) {
+        assert_refused(pbkdf2::<H>(), status);
+        assert_eq!(pbkdf2_plain::<H>(), (Err(KDFError::SelfTestNotPassed(status)), [0; 32]));
+    }
+    refused::<SHA1>(status);
+    refused::<SHA224>(status);
+    refused::<SHA256>(status);
+    refused::<SHA384>(status);
+    refused::<SHA512>(status);
+    refused::<SHA512_224>(status);
+    refused::<SHA512_256>(status);
+    refused::<SHA3_224>(status);
+    refused::<SHA3_256>(status);
+    refused::<SHA3_384>(status);
+    refused::<SHA3_512>(status);
 }
 
 /// Every HKDF over SHA-2 or SHA-3 derives.

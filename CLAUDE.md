@@ -478,7 +478,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
-  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `hash_drbg`, `ecdsa`,
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `hash_drbg`, `ecdsa`,
   `ed25519`, `ed448`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `sha256` also `bouncycastle-ec`'s
   `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `sha512` the

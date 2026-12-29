@@ -24,6 +24,7 @@ use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
 use bouncycastle_digest::integrity::{self, FAILURE_HELP};
+use bouncycastle_digest::pbkdf2::PBKDF2_HMAC_SHA256;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_digest::sm3::SM3;
@@ -110,7 +111,7 @@ fn derives(kdf: &dyn KDF) -> bool {
 }
 
 /// The services [`service`] asks for.
-const SERVICES: usize = 16;
+const SERVICES: usize = 17;
 
 /// The `n`th service asked for, each through its gate. `true` if it was provided: a gate
 /// returns the refusal or panics on it, and a service already past its gate when the module
@@ -156,6 +157,19 @@ fn service(n: usize) -> bool {
         // module-wide gate too.
         14 => AgreementKey::<RawSharedSecret, 32>::create_agreement(&held().eccdh, RawSharedSecret)
             .is_ok(),
+        15 => {
+            let password = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::Unknown);
+            let one = core::num::NonZeroU32::MIN;
+            let mut key = KeyMaterial256::new();
+            PBKDF2_HMAC_SHA256::derive_key_out(
+                &password.expect("16 bytes"),
+                &[0x5a; 16],
+                one,
+                32,
+                &mut key,
+            )
+            .is_ok()
+        }
         // A key schedule on its own: the AES gate alone, where a key of a mode passes the
         // module-wide gate first.
         _ => AES128Internal::new_from_raw_key(&[0x42; 16]).is_ok(),

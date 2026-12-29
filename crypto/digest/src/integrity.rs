@@ -53,8 +53,8 @@
 //! # The module-wide gate
 //!
 //! [`module_gate`] and [`require_module_gate`] are the gate of every service of the module that
-//! has no self-test of its own (SM3, RIPEMD, BLAKE2, BLAKE3, PBKDF2, scrypt, HMAC or a KDF over
-//! such a hash or over a hash from another crate; and, in the other crates of the module, the
+//! has no self-test of its own (SM3, RIPEMD, BLAKE2, BLAKE3, HMAC or a KDF, PBKDF2 included,
+//! over such a hash or over a hash from another crate; and, in the other crates of the module, the
 //! ciphers and curves with no CAST). The requirement is AS03.07 (NIST SP 800-140, March 2020,
 //! Section 6.3), quoted in the `bouncycastle-fips` crate docs: data output is inhibited during
 //! the pre-operational self-tests and in the error state, with no exception for a service that

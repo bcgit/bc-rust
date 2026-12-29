@@ -96,7 +96,7 @@ mod fips {
              software integrity: not compiled in\n\
              SHA-3: Passed\nAES: Passed\n\
              Triple-DES: Passed\nAscon-Hash256: Passed\nAscon-AEAD128: Passed\nHKDF: Passed\n\
-             one-step KDF: Passed\nANSI X9.63 KDF: Passed\nHash_DRBG: Passed\nECDSA: Passed\n\
+             one-step KDF: Passed\nANSI X9.63 KDF: Passed\nPBKDF2: Passed\nHash_DRBG: Passed\nECDSA: Passed\n\
              Ed25519: Passed\nEd448: Passed\nECC CDH: Passed\nSLH-DSA: Passed\nML-KEM: Passed\n\
              ML-KEM (low-memory): Passed\nML-DSA: Passed\nML-DSA (low-memory): Passed\n"
         );
@@ -205,6 +205,7 @@ mod fips {
                 "self-test HKDF: NotRun",
                 "self-test one-step KDF: NotRun",
                 "self-test ANSI X9.63 KDF: NotRun",
+                "self-test PBKDF2: NotRun",
                 "self-test Hash_DRBG: NotRun",
                 "self-test ECDSA: NotRun",
                 "self-test Ed25519: NotRun",

@@ -2,7 +2,7 @@
 //! `approved-only` feature): type aliases that fix an approved choice, and wrapper functions that
 //! take only an approved DRBG.
 //!
-//! The algorithm crates stay generic: HMAC, HKDF and the one-step and X9.63 KDFs take any hash
+//! The algorithm crates stay generic: HMAC, HKDF, PBKDF2 and the one-step and X9.63 KDFs take any hash
 //! that implements the crate's parameter trait, which any crate can implement, and key generation
 //! and random-`k` signing take any `&mut dyn RNG`. The module boundary holds non-approved services
 //! too (SM2, SM3, SM4, ...). A compile-time switch cannot remove a generic, so this module names
@@ -13,6 +13,11 @@
 //! * HKDF over SHA-2 ([`HKDF_SHA256`], [`HKDF_SHA384`], [`HKDF_SHA512`]; SP 800-56C Rev. 2,
 //!   Table 4), the one-step KDF over SHA-2 and SHA-3 ([`ConcatKDF_SHA256`] and siblings) and the
 //!   ANSI X9.63 KDF over SHA-2 ([`X963KDF_SHA256`] and siblings).
+//! * PBKDF2 over HMAC with SHA-2 and SHA-3 ([`PBKDF2_HMAC_SHA256`] and siblings; SP 800-132
+//!   Section 5.3: "using HMAC with any approved hash function as the PRF"), for storage
+//!   applications only, and with a salt, an iteration count, a password and a key length that are
+//!   the application's to choose and are not checked: `bouncycastle_digest::pbkdf2`, "Using PBKDF2
+//!   in approved mode", has the conditions.
 //! * ECDSA key generation and signing with a random `k`, and ECC CDH key generation, drawing only
 //!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]): [`ApprovedDRBG`] is
 //!   sealed, so the wrappers take no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
@@ -53,6 +58,9 @@
 //!   `SigningKey::create_signer` and `OneShotSigningKey::sign` on the ECDSA ones, take any
 //!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`] and [`ApprovedECCDHKey`] have
 //!   `KeyPairGenerator` as a supertrait, so `generate` sits beside `generate_approved`.
+//! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
+//!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
+//!   approved one.
 //! * `HMACKey::from_key_material_allow_weak` builds an HMAC key under 112 bits.
 //! * The `hazmat` modules of the family crates, such as `bouncycastle_digest::hmac::hazmat`'s
 //!   `inner_state` and `finish_out`, and the curve arithmetic of `bouncycastle_ec::hazmat`.
@@ -145,6 +153,10 @@ pub use bouncycastle_digest::hkdf::{HKDF_SHA256, HKDF_SHA384, HKDF_SHA512};
 pub use bouncycastle_digest::hmac::{
     HMAC_SHA3_224, HMAC_SHA3_256, HMAC_SHA3_384, HMAC_SHA3_512, HMAC_SHA224, HMAC_SHA256,
     HMAC_SHA384, HMAC_SHA512, HMAC_SHA512_224, HMAC_SHA512_256,
+};
+pub use bouncycastle_digest::pbkdf2::{
+    PBKDF2_HMAC_SHA3_224, PBKDF2_HMAC_SHA3_256, PBKDF2_HMAC_SHA3_384, PBKDF2_HMAC_SHA3_512,
+    PBKDF2_HMAC_SHA224, PBKDF2_HMAC_SHA256, PBKDF2_HMAC_SHA384, PBKDF2_HMAC_SHA512,
 };
 pub use bouncycastle_digest::x963kdf::{
     X963KDF_SHA224, X963KDF_SHA256, X963KDF_SHA384, X963KDF_SHA512,

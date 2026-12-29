@@ -414,12 +414,21 @@ fn the_aliases_are_the_algorithm_crates_own() {
     use bouncycastle_digest::hmac::HMACKey;
     use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
     use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
-    use bouncycastle_digest::{hkdf, hmac};
+    use bouncycastle_digest::{hkdf, hmac, pbkdf2::PBKDF2};
 
     assert_eq!(TypeId::of::<HKDF_SHA256>(), TypeId::of::<hkdf::HKDF_SHA256>());
     assert_eq!(TypeId::of::<HKDF_SHA384>(), TypeId::of::<hkdf::HKDF_SHA384>());
     assert_eq!(TypeId::of::<HKDF_SHA512>(), TypeId::of::<hkdf::HKDF_SHA512>());
     assert_ne!(TypeId::of::<HKDF_SHA256>(), TypeId::of::<HKDF_SHA512>());
+
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA224>(), TypeId::of::<PBKDF2<SHA224>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA256>(), TypeId::of::<PBKDF2<SHA256>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA384>(), TypeId::of::<PBKDF2<SHA384>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA512>(), TypeId::of::<PBKDF2<SHA512>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_224>(), TypeId::of::<PBKDF2<SHA3_224>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_256>(), TypeId::of::<PBKDF2<SHA3_256>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_384>(), TypeId::of::<PBKDF2<SHA3_384>>());
+    assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_512>(), TypeId::of::<PBKDF2<SHA3_512>>());
 
     assert_eq!(TypeId::of::<HMAC_SHA224_Key>(), TypeId::of::<HMACKey<SHA224>>());
     assert_eq!(TypeId::of::<HMAC_SHA256_Key>(), TypeId::of::<HMACKey<SHA256>>());

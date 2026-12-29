@@ -19,7 +19,7 @@ What remains is:
    program keeps to it: cargo unifies a feature across one build, so a `bc-rust` built with
    `bc-rust-fips` (`cargo build --workspace --all-features`) records it too.
 2. **The `approved` module names approved choices** where the algorithm crates are generic: HMAC,
-   HKDF and the one-step and X9.63 KDFs accept any hash that implements their parameter trait,
+   HKDF, PBKDF2 and the one-step and X9.63 KDFs accept any hash that implements their parameter trait,
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
    in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
@@ -98,8 +98,9 @@ SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the As
 Ascon-AEAD128, ECDSA and ECC CDH on the curves of their gates (ECC CDH without its DHKEM
 actions), the Hash_DRBG, and ML-KEM, ML-DSA and SLH-DSA (see below). Not offered although inside
 the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
-decryption only while the `tdes-*` commands also encrypt; PBKDF2 and KBKDF, which have no
-self-test yet; and Ed25519, Ed25519ph, Ed448 and Ed448ph, which are approved services with their
+decryption only while the `tdes-*` commands also encrypt; KBKDF, which has no
+self-test yet; PBKDF2, an approved service for storage applications alone, whose subcommand takes any
+salt and key length; and Ed25519, Ed25519ph, Ed448 and Ed448ph, which are approved services with their
 self-tests, but whose subcommands have not been added to the reviewed surface.
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC

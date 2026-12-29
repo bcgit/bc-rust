@@ -171,6 +171,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::HKDF,
             SelfTestedAlgorithm::ConcatKDF,
             SelfTestedAlgorithm::X963KDF,
+            SelfTestedAlgorithm::PBKDF2,
             SelfTestedAlgorithm::Hash_DRBG,
             SelfTestedAlgorithm::ECDSA,
             SelfTestedAlgorithm::Ed25519,
@@ -197,6 +198,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::HKDF.name(), "HKDF");
     assert_eq!(SelfTestedAlgorithm::ConcatKDF.name(), "one-step KDF");
     assert_eq!(SelfTestedAlgorithm::X963KDF.name(), "ANSI X9.63 KDF");
+    assert_eq!(SelfTestedAlgorithm::PBKDF2.name(), "PBKDF2");
     assert_eq!(SelfTestedAlgorithm::Hash_DRBG.name(), "Hash_DRBG");
     assert_eq!(SelfTestedAlgorithm::ECDSA.name(), "ECDSA");
     assert_eq!(SelfTestedAlgorithm::Ed25519.name(), "Ed25519");

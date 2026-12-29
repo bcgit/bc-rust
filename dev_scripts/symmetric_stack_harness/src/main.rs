@@ -911,10 +911,10 @@ fn named(name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
 #[cfg(feature = "fips")]
 fn self_tests() {
     use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
-    use bouncycastle_digest::{concatkdf, hkdf, hmac, sha1, sha2, sha3, x963kdf};
+    use bouncycastle_digest::{concatkdf, hkdf, hmac, pbkdf2, sha1, sha2, sha3, x963kdf};
     use bouncycastle_symmetric::{aes, ascon, tdes};
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
-    let all: [SelfTest; 13] = [
+    let all: [SelfTest; 14] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
         ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
         ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
@@ -923,6 +923,7 @@ fn self_tests() {
         ("HKDF", hkdf::self_test, hkdf::self_test_status),
         ("the concatenation KDF", concatkdf::self_test, concatkdf::self_test_status),
         ("the X9.63 KDF", x963kdf::self_test, x963kdf::self_test_status),
+        ("PBKDF2", pbkdf2::self_test, pbkdf2::self_test_status),
         ("AES", aes::self_test, aes::self_test_status),
         ("Triple-DES", tdes::self_test, tdes::self_test_status),
         ("the Ascon hashes", ascon::hash_self_test, ascon::hash_self_test_status),

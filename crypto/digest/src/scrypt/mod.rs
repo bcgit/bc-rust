@@ -56,9 +56,9 @@
 //!
 //! # The `fips` feature
 //!
-//! scrypt has no FIPS 140-3 self-test, and is not an approved service. With the crate's
-//! off-by-default `fips` cargo feature a derivation first passes the gate of HMAC-SHA256, which
-//! its first and last steps run through ([`crate::hmac`], "The `fips` feature"): a refusal is
+//! scrypt has no FIPS 140-3 self-test of its own, and is not an approved service. With the crate's
+//! off-by-default `fips` cargo feature a derivation first passes the gate of PBKDF2-HMAC-SHA256,
+//! which its first and last steps are ([`crate::pbkdf2`], "The `fips` feature"): a refusal is
 //! `KDFError::SelfTestNotPassed`, with the output zeroized, so nothing is derived in the FIPS
 //! 140-3 error state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before
 //! the software integrity test has passed. A derivation that is running when the module
@@ -234,7 +234,7 @@ impl Scrypt {
     /// [`KDFError::InvalidLength`] if `work` is too short, or if `len` is zero, exceeds
     /// `(2^32 - 1) * 32` or exceeds `dk`'s capacity; `dk` is left zeroized.
     /// With the `fips` feature, `KDFError::SelfTestNotPassed` if the FIPS 140-3 gate of
-    /// HMAC-SHA256 refuses (see "The `fips` feature" in the module docs); checked first.
+    /// PBKDF2-HMAC-SHA256 refuses (see "The `fips` feature" in the module docs); checked first.
     pub fn derive_key_with_memory_out(
         &self,
         password: &dyn KeyMaterialTrait,
@@ -262,15 +262,15 @@ impl Scrypt {
     }
 
     /// With the `fips` feature, the FIPS 140-3 gate of a derivation, before anything else is
-    /// checked, allocated or derived: scrypt has no self-test of its own, and the gate of
-    /// HMAC-SHA256, which its first and last steps run through, covers it.
+    /// checked, allocated or derived: scrypt has no self-test of its own, and passes the gate of
+    /// PBKDF2-HMAC-SHA256, which its first and last steps are, so that neither is refused later.
     ///
     /// # Errors
     /// `KDFError::SelfTestNotPassed` if that gate refuses.
     #[inline(always)]
     fn fips_gate() -> Result<(), KDFError> {
         #[cfg(feature = "fips")]
-        crate::hmac::require_self_tests_passed::<SHA256>().map_err(KDFError::SelfTestNotPassed)?;
+        PBKDF2_HMAC_SHA256::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
         Ok(())
     }
 
