@@ -564,7 +564,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   through the module's `ct_harness`, which exists only under `--cfg bouncycastle_rsa_ct_harness`) under
   memcheck with the key undefined, with controls that must
   be reported. `dev_scripts/check_rsa_stack.sh` runs `dev_scripts/rsa_stack_harness`, which paints the stack, runs
-  each private-key operation, and the KEMs' by-value forms, and searches what it used for the key and what was derived from it. The second is
+  each private-key operation, key generation with the validation of the new pair among them, and the KEMs' by-value forms, and searches what it used for the key and what was derived from it,
+  building and running it twice, without and with its `fips` feature (the gates, and key generation's pair-wise
+  consistency test under its wipe, whose size is that build's own). The stack check is
   sized by measurement for an x86-64 release build, so a new compiler that lays frames out deeper fails it: that
   is the check working, and the fix is to re-measure the wipe sizes, not to drop the step.
 - `sm2-stack.yml`: `dev_scripts/check_sm2_stack.sh` on stable, as a matrix over an x86-64 and an arm64 runner

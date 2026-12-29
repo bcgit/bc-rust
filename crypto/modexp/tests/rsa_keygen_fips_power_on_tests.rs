@@ -1,7 +1,7 @@
-//! With the `fips` feature: RSA key generation waits for the RSA self-test and runs it on first use,
-//! ahead of any look at its RNG, and every route to a key pair then gives one that has passed its
-//! pair-wise consistency test. A key made from its numbers runs neither. Its own test binary, as
-//! the status is process-global. What a pair that fails the test does is the unit test
+//! With the `fips` feature: RSA key generation waits for the RSA self-test and runs it on first
+//! use, ahead of any look at its RNG, and every route to a key pair then gives one that has passed
+//! its pair-wise consistency test. A key made from its numbers runs neither. Its own test binary,
+//! as the status is process-global. What a pair that fails the test does is the unit test
 //! `a_failed_pct_in_key_generation_enters_the_error_state`, since no pair the generator makes does;
 //! the refusals once the module has failed are in the `rsa_signature_fips_failure*` binaries.
 

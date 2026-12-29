@@ -1,5 +1,5 @@
-//! With the `fips` feature: a self-test failure after OAEP has been used -- another algorithm's, the
-//! only one a test outside the crate can force -- refuses every RSAES-OAEP service, stops the
+//! With the `fips` feature: a self-test failure after OAEP has been used -- another algorithm's,
+//! the only one a test outside the crate can force -- refuses every RSAES-OAEP service, stops the
 //! workers and keys that already exist, and cannot be left by re-running. Its own test binary, as
 //! the error state is process-global and permanent.
 

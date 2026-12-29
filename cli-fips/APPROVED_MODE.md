@@ -117,8 +117,9 @@ decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an app
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
 approved services with their self-tests, but whose subcommands have not been added to the
-reviewed surface; and RSA, whose signatures, key generation, OAEP and RSASVE are approved services with their self-test,
-but whose subcommands have not been added either (`rsa-oaep-*` also takes SHA-1).
+reviewed surface; and RSA, whose signatures, key generation, OAEP and RSASVE are approved
+services with their self-test, but whose subcommands have not been added either (`rsa-oaep-*`
+also takes SHA-1).
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
 verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM

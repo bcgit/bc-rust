@@ -334,22 +334,27 @@
 //!   zeroized, the call returns `SignatureError::ConsistencyCheckFailed`
 //!   (`KEMError::ConsistencyCheckFailed` for a KEM key), and the module enters the error state. A
 //!   key decoded or made from its numbers is not tested.
+//! * **Key-pair validation waits for it too** ([`RSAPrivateComponents::validate`], and
+//!   [`RSAKEMPrivateKey::validate`]): the owner's validation of a key pair is part of an approved
+//!   key agreement's shared secret computation (IG D.F, Scenario 1).
 //! * **RSAES-OAEP waits for it too**: the making of an encapsulator or a decapsulator, and so their
-//!   one-shots, and the transport and recovery of a key. It needs no known answer of its own, as its
-//!   encryption and decryption run the exponentiations that signatures verify and sign with (IG D.G,
-//!   "The SP 800-56Brev2 Self-Tests"); the hash of the label and the one under MGF1 pass their own
-//!   gates. It is an approved service over the SHA-2 hashes and not over SHA-1. SP 800-56B Rev. 2
-//!   §6.4.1.1 step 3 asks the owner of a key pair to have it validated before its first use, which
-//!   is [`RSAKEMPrivateKey::validate`]: `bouncycastle_fips::approved` runs it on each pair it generates.
-//! * **RSASVE waits for it too**, raw and with HKDF: the making of an encapsulator or a decapsulator,
-//!   and so their one-shots. It runs the same two exponentiations, and needs no known answer of its
-//!   own (IG D.F, Scenario 1, "The applicable self-tests"); HKDF passes its own gate. What is
-//!   approved is the shared secret computation (KAS-IFC-SSC), and HKDF as a KDF, not a key
+//!   one-shots, and the transport and recovery of a key. It needs no known answer of its own, as
+//!   its encryption and decryption run the exponentiations that signatures verify and sign with (IG
+//!   D.G, "The SP 800-56Brev2 Self-Tests"); the hash of the label and the one under MGF1 pass their
+//!   own gates. It is an approved service over the SHA-2 hashes and not over SHA-1. SP 800-56B Rev.
+//!   2 §6.4.1.1 step 3 asks the owner of a key pair to have it validated before its first use,
+//!   which is [`RSAKEMPrivateKey::validate`]; [`RSAKEMPrivateKey::generate_validated`] generates a
+//!   pair and validates it, as `bouncycastle_fips::approved` does.
+//! * **RSASVE waits for it too**, raw and with HKDF: the making of an encapsulator or a
+//!   decapsulator, and so their one-shots. It runs the same two exponentiations, and needs no known
+//!   answer of its own (IG D.F, Scenario 1, "The applicable self-tests"); HKDF passes its own gate.
+//!   What is approved is the shared secret computation (KAS-IFC-SSC), and HKDF as a KDF, not a key
 //!   encapsulation mechanism (IG D.S Additional Comment 7) nor the whole of KAS1, whose key
 //!   derivation takes a nonce from the party that decapsulates (SP 800-56B Rev. 2 §8.2.2): a
 //!   protocol that runs KAS1 puts it in HKDF's `info`, and nothing here asks for it.
 //! * **The rest passes the module-wide gate** (`bouncycastle_digest::integrity::module_gate`): the
-//!   making, validating and encoding of a private key and the bare exponentiations. They have no self-test of their own yet and are not approved services.
+//!   making and encoding of a private key and the bare exponentiations. They have no self-test
+//!   of their own yet and are not approved services.
 //!
 //! With the feature **a key signs only with a public exponent above 2^16** (FIPS 186-5 Section 5.4
 //! (e)). After its gate, whatever makes a signer or a signature refuses a private key with a

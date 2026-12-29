@@ -1,5 +1,5 @@
-//! With the `fips` feature: a module that entered the error state before RSA was self-tested makes no
-//! RSAES-OAEP service, and its first use does not run the self-test. Its own test binary, as the
+//! With the `fips` feature: a module that entered the error state before RSA was self-tested makes
+//! no RSAES-OAEP service, and its first use does not run the self-test. Its own test binary, as the
 //! error state is process-global and permanent.
 
 mod rsa_module_gate_common;

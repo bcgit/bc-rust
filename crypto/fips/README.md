@@ -101,8 +101,9 @@ source pin (the module table and module HMAC).
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
    `bouncycastle-rng` offers Hash_DRBG alone, which is self-tested. `bouncycastle-pqc`'s
-   FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, OAEP and RSASVE, pass the module-wide gate (Scope). What has no gate produces no cryptographic
-   output; the crate docs list it.
+   FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key-pair
+   validation, OAEP and RSASVE, pass the module-wide gate (Scope). What has no gate produces no
+   cryptographic output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
    check, are `cfg`s (decision 8).
@@ -282,7 +283,7 @@ source pin (the module table and module HMAC).
   generator need not know what the pair is for. A failure zeroizes the private key, returns
   `ConsistencyCheckFailed` and enters the error state, naming RSA. It costs one private-key operation
   and two public ones, little beside the search for the primes. A key made from its numbers
-  or decoded is not tested: "PCT is not required by AS10.35 when importing a key or key pair".
+  or decoded is not tested: AS10.35 asks for no PCT of an imported key (Additional Comment 1).
 * **New derivations** of the KDFs go through the gate first: the one-step and X9.63 KDFs' in
   `derive_keys_out`, under every `KDF` method, and HKDF's in every entry point (`with_salt`, the
   `KDF` derivations, `extract_and_expand_out`, `expand_out`, and the extract, whose error is a
@@ -627,8 +628,8 @@ Reading the results:
   there with OAEP, below. It runs 25 Miller-Rabin rounds on each
   prime at every size, the second of the two choices IG C.F strongly recommends.
 * **RSAES-OAEP** (SP 800-56B Rev. 2) has no CAST of its own: it waits for the RSA signature
-  self-test. IG D.G allows that where the module uses "same code for the RSA primitive
-  computations", and it does: decryption and signing are both the size's `crt_exp`, encryption and
+  self-test. IG D.G allows that where the module uses the same code for the RSA primitive
+  computations (the crate docs quote it), and it does: decryption and signing are both the size's `crt_exp`, encryption and
   verification both its `public_exp`. The gate is asked where an encapsulator or a decapsulator is
   made, and so by their one-shots, and by the transport and recovery of a key; the hash of the label
   and the one under MGF1 pass their own gates (IG 10.3.A GeneralNote3). It gates OAEP over SHA-1 too,
@@ -637,13 +638,17 @@ Reading the results:
   `approved` module draws the key and the seed from a Hash_DRBG (`rsa_oaep_encaps`,
   `rsa_oaep_transport`). SP 800-56B Section 6.4.1.1 has the owner of a pair obtain assurance of its
   validity before its first use, in three steps: generation, a pair-wise consistency test and a
-  validation. The generator does two of them, so `ApprovedRSAKEMKey::generate_approved` also
-  validates the new pair (Section 6.4.1.4.3), with bases from the same DRBG; it is in that wrapper
-  and not in the generator, which signature keys share and which FIPS 186-5 asks no such thing of.
-  `validate_approved` is the same for a key from elsewhere, which nothing runs unasked.
+  validation. The generator does two of them, so `RSAKEMPrivateKey::generate_validated`, which
+  `ApprovedRSAKEMKey::generate_approved` is with a Hash_DRBG, also validates the new pair (Section
+  6.4.1.4.3), with bases from the same RNG and under key generation's stack wipe; it is that
+  key type's and not in the generator, which signature keys share and which FIPS 186-5 asks no such
+  thing of.
+  `validate_approved` is the same for a key from elsewhere, which nothing runs unasked. Validation
+  waits for the RSA self-test too: IG D.F counts it in the shared secret computation of an approved
+  key agreement scheme (the crate docs quote it), so it is not one of the non-approved services below.
 * **RSASVE**, raw and with HKDF (SP 800-56B Rev. 2 Section 7.2.1), has no CAST of its own either, and
   waits for the RSA signature self-test: IG D.F, Scenario 1, allows that for both parties of
-  KAS1-basic where the module uses "same code for the RSA primitive computations", which are the
+  KAS1-basic where the module uses the same code for the RSA primitive computations, which are the
   `crt_exp` and `public_exp` above. The gate is asked where an encapsulator or a decapsulator is made,
   and so by their one-shots; HKDF passes its own at each derivation. **What is claimed is the shared
   secret computation**, KAS-IFC-SSC (path (1) of that scenario), and HKDF as a key-derivation
@@ -795,9 +800,10 @@ Reading the results:
   `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
   that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
 * **The rest of RSA is in the boundary as non-approved services, behind the module-wide gate**:
-  all that `bouncycastle-modexp` holds but the signatures, key generation, OAEP and RSASVE above. The gate
+  all that `bouncycastle-modexp` holds but the signatures, key generation, key-pair validation, OAEP
+  and RSASVE above. The gate
   is asked by the primality test called alone; by a private key's construction from its
-  components or primes and its decoding, which compute the modulus, by its validation, and by
+  components or primes and its decoding, which compute the modulus, and by
   its private exponent's computation and check; by a private key's `encode` and `encode_out`; and by the two
   modular exponentiations of `rsa::modexp`. A signer, verifier or KEM worker made before a
   failure asks for the error state at each later step. Every RSA service, signatures included, that
@@ -1011,8 +1017,8 @@ Not in this crate yet, and needed before a validation:
   implemented and tested", Additional Comment 3); that the nonce and the key derivation of the whole
   scheme are the application's; and the same assurances as for RSAES-OAEP.
 * **The partial validation of a received RSA public key** (SP 800-56B Rev. 2 Section 6.4.2.2, by the
-  plausibility tests of SP 800-89 Section 5.3.3). IG D.F Additional Comment 5: "The module shall
-  obtain these assurances if it receives the necessary input(s) to perform them", and it does receive
+  plausibility tests of SP 800-89 Section 5.3.3). IG D.F Additional Comment 5 has the module obtain
+  these assurances where it receives the inputs they need (quoted in the crate docs), and it does receive
   the modulus and the exponent. The length, the parity and the exponent are checked; the module has no
   test that the modulus is composite, not a power of a prime and without small factors. Either
   it gets one, or the lab agrees that the Security Policy leaves this to the operator.

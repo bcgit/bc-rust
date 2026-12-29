@@ -600,13 +600,15 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// [`SignatureError::DecodingError`], naming the criterion, if the key pair is not valid;
     /// [`SignatureError::RNGError`] if `rng` is weaker than the size's
     /// [`STRENGTH`](RSASize::STRENGTH) or fails to deliver; [`SignatureError::GenericError`] if
-    /// it gave no usable Miller-Rabin base in 128 draws.
+    /// it gave no usable Miller-Rabin base in 128 draws. With the `fips` feature,
+    /// `SignatureError::SelfTestNotPassed` if the RSA self-test, which the first use runs, has
+    /// not passed.
     ///
     /// # 🚨 Security Considerations 🚨
     ///
     /// Not constant time in the key, as key generation is not.
     pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), SignatureError> {
-        service_gate::admit_signature()?;
+        service_gate::admit_signing()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }

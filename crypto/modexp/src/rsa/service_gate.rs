@@ -1,11 +1,12 @@
-//! The FIPS 140-3 gates, as the RSA services ask them. Signatures, key generation, RSAES-OAEP and
-//! RSASVE wait for the RSA self-test (`self_test::require_passed`): [`admit_signing`],
-//! [`require_signing`], [`admit_kem`] and [`admit_transport`]. The rest, the making of a private
-//! key and the bare exponentiations, has no self-test of its own, so what holds it back is
-//! `bouncycastle_digest::integrity::module_gate`, where a key or an output is made. At each later step of a worker both make the error-state check of
-//! `bouncycastle_core::fips`; the rule for which is used where is in that module's docs, "The
-//! module-wide gate". Every function here does nothing, and costs nothing, without the `fips`
-//! cargo feature, so the call sites carry no `cfg`.
+//! The FIPS 140-3 gates, as the RSA services ask them. Signatures, key generation, key-pair
+//! validation, RSAES-OAEP and RSASVE wait for the RSA self-test (`self_test::require_passed`):
+//! [`admit_signing`], [`require_signing`], [`admit_kem`] and [`admit_transport`]. The rest, the
+//! making of a private key and the bare exponentiations, has no self-test of its own, so what holds
+//! it back is `bouncycastle_digest::integrity::module_gate`, where a key or an output is made. At
+//! each later step of a worker both make the error-state check of `bouncycastle_core::fips`; the
+//! rule for which is used where is in that module's docs, "The module-wide gate". Every function
+//! here does nothing, and costs nothing, without the `fips` cargo feature, so the call sites carry
+//! no `cfg`.
 //!
 //! A gate is asked where its answer comes ahead of any error the arguments would get, and an
 //! output buffer is zeroized before it is asked. Under a stack wipe it is asked at the level
@@ -22,7 +23,9 @@ use crate::rsa::size::RSASigningSize;
 pub(in crate::rsa) const RSA: &str = "RSA";
 
 /// The gate of a function that makes a signer, a verifier, a signature or its encoding, or
-/// verifies one, and of key generation, which signs and verifies with each new pair: it admits once the RSA self-test has passed, and runs it if nothing has.
+/// verifies one, of key generation, which signs and verifies with each new pair, and of the
+/// validation of a key pair: it admits once the RSA self-test has passed, and runs it if nothing
+/// has.
 ///
 /// # Errors
 /// With the `fips` feature, `SignatureError::SelfTestNotPassed` if the gate refuses.
@@ -75,7 +78,7 @@ pub(in crate::rsa) fn require_signing(service: &str) {
     let _ = service;
 }
 
-/// The module-wide gate of a function that makes or validates a key and returns a
+/// The module-wide gate of a function that makes a key or computes over one and returns a
 /// [`SignatureError`].
 ///
 /// # Errors

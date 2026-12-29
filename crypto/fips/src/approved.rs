@@ -45,8 +45,8 @@
 //! * RSA key generation (FIPS 186-5 Appendix A.1.3, probable primes) at 2048, 3072, 4096 and 8192
 //!   bits, drawing only from an [`ApprovedDRBG`], through [`ApprovedRSAKey`], for the keys of the
 //!   signature algorithms below. Each prime passes 25 Miller-Rabin rounds with random bases, the
-//!   second of the two choices FIPS 140-3 IG C.F "strongly recommends": "Perform at least 25
-//!   Miller-Rabin tests with the randomly chosen Miller-Rabin bases".
+//!   second of the two choices FIPS 140-3 IG C.F recommends (quoted in
+//!   [the crate docs](crate#requirements)).
 //! * RSA signatures (FIPS 186-5 Section 5) at 2048, 3072, 4096 and 8192 bits, signing and
 //!   verifying: [`RSAPrivateKey`] and [`RSAPublicKey`] over
 //!   RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512 ([`RSA2048_PKCS1_v1_5_SHA256`] and
@@ -65,13 +65,13 @@
 //!   [`OAEPParams`]. Decapsulation and recovery draw nothing, and are the methods of
 //!   [`RSAKEMPrivateKey`]. Its key pairs are generated and validated through
 //!   [`ApprovedRSAKEMKey`]; what else SP 800-56B asks of a key is in that trait's docs.
-//! * RSASVE (SP 800-56B Rev. 2 Section 7.2.1; FIPS 140-3 IG D.F, Scenario 1) at 2048, 3072, 4096 and
-//!   8192 bits, raw and with HKDF over SHA-256, SHA-384 or SHA-512 ([`ApprovedRSASVE`]), with the
-//!   secret value drawn from an [`ApprovedDRBG`] ([`rsasve_encaps`]). Decapsulation draws nothing,
-//!   and is the method of [`RSAKEMPrivateKey`], whose pairs are those of RSAES-OAEP. **What is
-//!   claimed is the shared secret computation of a key agreement scheme**, and not a key
-//!   encapsulation mechanism or a whole key agreement scheme: that trait's docs say why, and what is
-//!   left to the application.
+//! * RSASVE (SP 800-56B Rev. 2 Section 7.2.1; FIPS 140-3 IG D.F, Scenario 1) at 2048, 3072, 4096
+//!   and 8192 bits, raw and with HKDF over SHA-256, SHA-384 or SHA-512 ([`ApprovedRSASVE`]), with
+//!   the secret value drawn from an [`ApprovedDRBG`] ([`rsasve_encaps`]). Decapsulation draws
+//!   nothing, and is the method of [`RSAKEMPrivateKey`], whose pairs are those of
+//!   RSAES-OAEP. **What is claimed is the shared secret computation of a key agreement scheme**,
+//!   and not a key encapsulation mechanism or a whole key agreement scheme: that trait's docs say
+//!   why, and what is left to the application.
 //! * RSA verification at 1024 and 1536 bits, for legacy use only: signatures that already exist
 //!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings). There is no
 //!   private key of either size.
@@ -105,8 +105,9 @@
 //!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`], [`ApprovedECCDHKey`],
 //!   [`ApprovedRSAKey`] and [`ApprovedRSAKEMKey`] have
 //!   `KeyPairGenerator` as a supertrait, so `generate` sits beside `generate_approved`.
-//! * `RSASigningSize::keygen` and `bouncycastle_modexp::rsa::keygen::keygen_from_rng`, which take any
-//!   `&mut dyn RNG`, and the second any count of Miller-Rabin rounds.
+//! * `RSASigningSize::keygen` and `bouncycastle_modexp::rsa::keygen::keygen_from_rng`, which take
+//!   any `&mut dyn RNG`, and the second any count of Miller-Rabin rounds and any strength to ask of
+//!   the RNG.
 //! * `SigningKey::create_signer` and `OneShotSigningKey::sign` on an RSASSA-PSS key, which take any
 //!   `&mut dyn RNG`; the signer's `set_salt` and `sign_from_hash_with_salt`, whose salt is the
 //!   caller's; and `create_signer_with_algorithm`, `create_signer_deterministic_with_algorithm` and
@@ -123,8 +124,8 @@
 //!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
 //! * RSASVE with HKDF over a hash that is not approved, SM3 or RIPEMD-160.
 //! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps` and `transport` on the RSA public
-//!   key, which take any `&mut dyn RNG`; and `generate` on the private key, which does not validate
-//!   the pair.
+//!   key and `generate_validated` and `validate` on the private key, which take any
+//!   `&mut dyn RNG`; and `generate` on the private key, which does not validate the pair.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
@@ -710,7 +711,7 @@ where
 /// or 8192 bits. Sealed.
 ///
 /// SP 800-56B Rev. 2 Section 6.4.1.1 has the owner of a key pair obtain assurance that it is valid
-/// "prior to the first use of the key pair in a key-establishment transaction", in three steps:
+/// before its first use in key establishment, in three steps:
 /// generation as Section 6.3 specifies, a pair-wise consistency test, and validation.
 /// [`generate_approved`](Self::generate_approved) does all three. For a pair that comes from
 /// elsewhere, [`validate_approved`](Self::validate_approved) is the third step; the second is a key
@@ -744,8 +745,9 @@ where
 /// # fn main() {}
 /// ```
 pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError> {
-    /// A new key pair, `(pk, sk)`, drawn from `drbg` and validated: the key type's
-    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG, and then
+    /// A new key pair, `(pk, sk)`, drawn from `drbg` and validated:
+    /// [`RSAKEMPrivateKey::generate_validated`], with the RNG restricted to an approved DRBG. That
+    /// is the key type's `KeyPairGenerator::generate` and then
     /// [`validate_approved`](Self::validate_approved), which draws from `drbg` too.
     ///
     /// # Errors
@@ -754,13 +756,8 @@ pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError>
     /// [`KEMError::GenericError`] if FIPS 186-5's limit on candidates is reached, which a working
     /// DRBG does not do. Those of the validation, which a new pair passes. Also the
     /// [self-test errors](self#self-test-errors).
-    fn generate_approved(
-        drbg: &mut impl ApprovedDRBG,
-    ) -> Result<(Self::PublicKey, Self), KEMError> {
-        let (pk, sk) = Self::generate(drbg)?;
-        sk.validate_approved(drbg)?;
-        Ok((pk, sk))
-    }
+    fn generate_approved(drbg: &mut impl ApprovedDRBG)
+    -> Result<(Self::PublicKey, Self), KEMError>;
 
     /// Validates the key pair as SP 800-56B Rev. 2 Section 6.4.1.4.3 does, with the Miller-Rabin
     /// bases drawn from `drbg`: [`RSAKEMPrivateKey::validate`].
@@ -768,12 +765,18 @@ pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError>
     /// # Errors
     /// Those of that function: [`KEMError::DecodingError`] for a pair that is not valid, and
     /// [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus size or
-    /// fails. [`KEMError::SelfTestNotPassed`] in the module's error state.
+    /// fails. Also the [self-test errors](self#self-test-errors).
     fn validate_approved(&self, drbg: &mut impl ApprovedDRBG) -> Result<(), KEMError>;
 }
 
 impl<K: RSASigningSize> sealed::Sealed for RSAKEMPrivateKey<K> {}
 impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(RSAKEMPublicKey<K>, Self), KEMError> {
+        Self::generate_validated(drbg)
+    }
+
     fn validate_approved(&self, drbg: &mut impl ApprovedDRBG) -> Result<(), KEMError> {
         self.validate(drbg)
     }
@@ -894,18 +897,19 @@ where
 /// # What is claimed
 ///
 /// The shared secret computation of an RSA-based key agreement scheme, KAS-IFC-SSC: path (1) of
-/// Scenario 1 of FIPS 140-3 IG D.F, "the derivation of a shared secret Z in one of the schemes in
-/// Sections 8.2 and 8.3 of SP 800-56Brev2". With HKDF, that and an approved key-derivation method
+/// Scenario 1 of FIPS 140-3 IG D.F, the derivation of a shared secret Z in a scheme of SP 800-56B
+/// Rev. 2 Sections 8.2 and 8.3. With HKDF, that and an approved key-derivation method
 /// (SP 800-56C Rev. 2), each on its own.
 ///
 /// * **Not a key encapsulation mechanism**, though it has the interface of one. IG D.S Additional
-///   Comment 7: constructions from the schemes of SP 800-56A and SP 800-56B "would still be
-///   documented as approved key agreement scheme(s) (KAS) rather than approved KEM".
+///   Comment 7 has constructions from the schemes of SP 800-56A and SP 800-56B documented as
+///   approved key agreement schemes, not as approved KEMs.
 /// * **Not the whole of KAS1**, with HKDF either. In KAS1-basic (SP 800-56B Rev. 2 Section 8.2.2)
-///   "a nonce is used as a party V-selected contribution to the key-derivation method, ensuring that
-///   both parties influence the derived keying material", party V being the one that decapsulates.
-///   The module neither makes that nonce nor asks for it. An application that runs KAS1 obtains it
-///   and puts it, with the rest of the scheme's fixed information, in the `info` of the KDF.
+///   "a nonce is used as a party V-selected contribution to the key-derivation method, ensuring
+///   that both parties influence the derived keying material", party V being the one that
+///   decapsulates. The module neither makes that nonce nor asks for it. An application that runs
+///   KAS1 obtains it and puts it, with the rest of the scheme's fixed information, in the `info` of
+///   the KDF.
 ///
 /// The raw secret value is not a key: it goes into an approved key-derivation method and nowhere
 /// else. The assurances the scheme asks of the keys are those of RSAES-OAEP, at
@@ -971,8 +975,8 @@ macro_rules! approved_rsasve_hkdf {
 approved_rsasve_hkdf!(SHA256, SHA384, SHA512);
 
 /// RSASVE.GENERATE with the secret value drawn from `drbg`: the ciphertext for `pk`, and the secret
-/// value itself under `RawSharedSecret` or the key HKDF derives from it under `KDFParams`. It is the
-/// key's `EncapsulatingKey::encaps`. An example is at [`ApprovedRSASVE`].
+/// value itself under `RawSharedSecret` or the key HKDF derives from it under `KDFParams`. It is
+/// the key's `EncapsulatingKey::encaps`. An example is at [`ApprovedRSASVE`].
 ///
 /// # Errors
 /// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus

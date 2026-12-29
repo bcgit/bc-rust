@@ -1,8 +1,9 @@
 //! What the `rsa_module_gate_fips_*`, `rsa_signature_fips_*`, `rsa_keygen_fips_*`,
-//! `rsa_oaep_fips_*`, `rsa_rsasve_fips_*` and `rsa_integrity_fips_*` binaries share: every RSA service,
-//! run once end to end ([`generate_keys`], [`make_every_service`]), and the assertions about them in the FIPS 140-3
-//! error state: none is made ([`assert_no_service_is_made`]), a worker made before it has stopped
-//! ([`assert_every_worker_stops`]), and so has a key ([`assert_every_made_key_has_stopped`]).
+//! `rsa_oaep_fips_*`, `rsa_rsasve_fips_*` and `rsa_integrity_fips_*` binaries share: every RSA
+//! service, run once end to end ([`generate_keys`], [`make_every_service`]), and the assertions
+//! about them in the FIPS 140-3 error state: none is made ([`assert_no_service_is_made`]), a worker
+//! made before it has stopped ([`assert_every_worker_stops`]), and so has a key
+//! ([`assert_every_made_key_has_stopped`]).
 //!
 //! A refusal is asked for with arguments the function would refuse on their own account wherever
 //! it has such an argument (an RNG below the size's strength, a key never filled, an even prime,
@@ -287,8 +288,6 @@ pub fn assert_no_service_is_made() {
     assert_decoding_refused(RSA2048KEMPrivateKey::from_bytes(&[2; 5]).err());
 
     // What computes over a private key, or writes it out; the key was never filled.
-    assert_eq!(pss.components().validate(&mut weak_rng()), Err(SIGNATURE));
-    assert_eq!(kem.validate(&mut weak_rng()), Err(KEM));
     let mut d = [0xA5u8; SIG_LEN];
     assert_eq!(pss.components().private_exponent_be_out(&mut d), Err(SIGNATURE));
     assert_eq!(d, [0; SIG_LEN]);
@@ -311,8 +310,8 @@ pub fn assert_no_service_is_made() {
     );
 }
 
-/// No RSA signature is made or verified, nor encoded, and no key pair is generated: the services
-/// behind the RSA self-test.
+/// No RSA signature is made or verified, nor encoded, and no key pair is generated or validated:
+/// the services behind the RSA self-test.
 pub fn assert_no_signature_service_is_made() {
     let pss_pk = RSAPublicKey::<Pss>::new(&N, E).unwrap();
     let pkcs1_pk = RSAPublicKey::<Pkcs1>::new(&N, E).unwrap();
@@ -335,6 +334,10 @@ pub fn assert_no_signature_service_is_made() {
     );
 
     assert_no_key_is_generated();
+
+    // Key-pair validation; the key was never filled, and no size accepts the RNG.
+    assert_eq!(pss.components().validate(&mut weak_rng()), Err(SIGNATURE));
+    assert_eq!(RSA2048KEMPrivateKey::zeroized().validate(&mut weak_rng()), Err(KEM));
 }
 
 /// No route generates a key pair, and a held key is left zeroized.
@@ -342,6 +345,7 @@ fn assert_no_key_is_generated() {
     // Key generation, the RNG being too weak for it.
     assert_eq!(RSAPrivateKey::<Pss>::generate(&mut weak_rng()).err(), Some(SIGNATURE));
     assert_eq!(RSA2048KEMPrivateKey::generate(&mut weak_rng()).err(), Some(KEM));
+    assert_eq!(RSA2048KEMPrivateKey::generate_validated(&mut weak_rng()).err(), Some(KEM));
     assert_eq!(RSA2048::keygen(&mut weak_rng()).err(), Some(SIGNATURE));
     assert_eq!(
         keygen_from_rng::<RSA2048, 16, 32, 33>(

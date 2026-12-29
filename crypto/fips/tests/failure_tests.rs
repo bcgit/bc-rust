@@ -3,8 +3,8 @@
 //! `Failed`, and no SHA-1, SHA-2, SHA-3 or Ascon hash, no HMAC, KMAC, AES, three-key Triple-DES or
 //! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA, Ed25519, Ed448 or ECC CDH key pair is
 //! made, and no RSA signature verified nor key encapsulated under RSAES-OAEP
-//! or RSASVE. Nor is a service with no self-test, behind the module-wide gate: one of each crate's kinds is
-//! tried here, and each crate's `module_gate_fips_failure_tests` tries them all. A failing
+//! or RSASVE. Nor is a service with no self-test, behind the module-wide gate: one of each crate's
+//! kinds is tried here, and each crate's `module_gate_fips_failure_tests` tries them all. A failing
 //! known-answer test enters the error state through `bouncycastle_core::fips`, as this test does
 //! directly, naming its algorithm.
 

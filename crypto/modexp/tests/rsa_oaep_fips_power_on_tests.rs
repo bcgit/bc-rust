@@ -1,6 +1,8 @@
 //! With the `fips` feature: the first use of RSAES-OAEP runs the RSA self-test and is admitted once
 //! it has passed; several threads at once, each by a different service, wait for the one run; and
-//! OAEP stays usable through on-demand re-runs. Making the key runs no RSA self-test. One test in its own binary, as the self-test status is process-global.
+//! OAEP stays usable through on-demand re-runs. Making the key runs no RSA self-test. One test in
+//! its own binary, as the self-test status is process-global; the transport of a key and its
+//! recovery are each the one first use of a process besides, which a second test starts.
 
 mod rsa_module_gate_common;
 
@@ -97,4 +99,46 @@ fn oaep_on_first_use_and_through_re_runs() {
     });
     assert_eq!(self_test_status(), SelfTestStatus::Passed);
     assert_eq!(error_state(), None);
+}
+
+/// The transport of a key and its recovery each run the self-test when they are the first use,
+/// with no other thread to have run it for them: each in a process of its own.
+#[test]
+fn key_transport_and_recovery_are_each_a_first_use() {
+    for child in ["child_transport_is_the_first_use", "child_recovery_is_the_first_use"] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", child])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+}
+
+/// Run by [`key_transport_and_recovery_are_each_a_first_use`] in a process of its own.
+#[test]
+#[ignore = "must be the first use of RSA in its process; run by the test above"]
+fn child_transport_is_the_first_use() {
+    let pk = RSA2048KEMPrivateKey::from_primes(&P, &Q, E).unwrap().pub_key().unwrap();
+    let key = KeyMaterial::<32>::from_bytes(&[0xA5; 32]).unwrap();
+    assert_eq!(self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(
+        pk.transport(&mut weak_rng(), oaep(), &key).err(),
+        Some(KeyTransportError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+    );
+    assert_eq!(self_test_status(), SelfTestStatus::Passed);
+}
+
+/// Run by [`key_transport_and_recovery_are_each_a_first_use`] in a process of its own.
+#[test]
+#[ignore = "must be the first use of RSA in its process; run by the test above"]
+fn child_recovery_is_the_first_use() {
+    let sk = RSA2048KEMPrivateKey::from_primes(&P, &Q, E).unwrap();
+    assert_eq!(self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(
+        sk.recover::<32>(&[0; CT_LEN], oaep()).err(),
+        Some(KeyTransportError::DecryptionFailed)
+    );
+    assert_eq!(self_test_status(), SelfTestStatus::Passed);
 }

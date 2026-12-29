@@ -20,11 +20,12 @@
 //! `cargo test -p bouncycastle-modexp --release --test rsa_keygen_tests -- --ignored`, as CI's test
 //! job does under the `mutants` profile.
 
-use bouncycastle_core::errors::{RNGError, SignatureError};
+use bouncycastle_core::errors::{KEMError, RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey,
 };
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::PrivateKey;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
@@ -35,7 +36,9 @@ use bouncycastle_modexp::rsa::RSA4096;
 use bouncycastle_modexp::rsa::RSA8192;
 use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
 use bouncycastle_modexp::rsa::keygen::{PUBLIC_EXPONENT, is_probable_prime};
-use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256, SIG_LEN};
+use bouncycastle_modexp::rsa::rsa_2048::{
+    RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256, RSA2048KEMPrivateKey, SIG_LEN,
+};
 use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle_modexp::rsa::{rsa_3072, rsa_4096, rsa_8192};
@@ -454,4 +457,68 @@ fn keygen_gives_up_on_q_after_10_nlen_candidates() {
         LimbStreamRng { prefix, repeat: P.to_vec(), strength: RSA2048::STRENGTH, draws: 0 };
     assert!(matches!(RSA2048::keygen(&mut rng), Err(SignatureError::GenericError(_))));
     assert_eq!(rng.draws, 16 * (1 + mr_rounds + 10 * 2048));
+}
+
+/// A reproducible stream (xorshift64) at 256 bits of claimed strength, which turns to zeros
+/// after `zeros_after` calls, and counts its calls.
+struct XorShiftRng {
+    state: u64,
+    calls: usize,
+    zeros_after: usize,
+}
+impl XorShiftRng {
+    fn new() -> Self {
+        Self { state: 0x9E37_79B9_7F4A_7C15, calls: 0, zeros_after: usize::MAX }
+    }
+}
+impl RNG for XorShiftRng {
+    fn next_int(&mut self) -> Result<u32, RNGError> {
+        unimplemented!()
+    }
+    fn next_bytes_out(&mut self, out: &mut [u8]) -> Result<usize, RNGError> {
+        self.calls += 1;
+        for byte in out.iter_mut() {
+            self.state ^= self.state << 13;
+            self.state ^= self.state >> 7;
+            self.state ^= self.state << 17;
+            *byte = if self.calls > self.zeros_after { 0 } else { (self.state >> 32) as u8 };
+        }
+        Ok(out.len())
+    }
+    fn fill_keymaterial_out(
+        &mut self,
+        _out: &mut dyn bouncycastle_core::key_material::KeyMaterialTrait,
+    ) -> Result<usize, RNGError> {
+        unimplemented!()
+    }
+    fn security_strength(&self) -> SecurityStrength {
+        SecurityStrength::_256bit
+    }
+}
+
+/// `generate_validated` is `generate` and then `validate` over the same RNG: the same pair, the
+/// RNG moved on by what a validation draws, and a validation that fails is the call's error.
+#[test]
+fn generate_validated_generates_and_then_validates() {
+    let (mut one_call, mut two_calls) = (XorShiftRng::new(), XorShiftRng::new());
+    let (pk, sk) = RSA2048KEMPrivateKey::generate_validated(&mut one_call).unwrap();
+    let (expected_pk, expected_sk) = RSA2048KEMPrivateKey::generate(&mut two_calls).unwrap();
+    assert!(pk == expected_pk && sk == expected_sk);
+    let generation_calls = two_calls.calls;
+    expected_sk.validate(&mut two_calls).unwrap();
+    assert!(two_calls.calls > generation_calls);
+    assert_eq!((one_call.calls, one_call.state), (two_calls.calls, two_calls.state));
+
+    // The same generation, and then no Miller-Rabin base for the validation.
+    let mut no_bases = XorShiftRng { zeros_after: generation_calls, ..XorShiftRng::new() };
+    assert_eq!(
+        RSA2048KEMPrivateKey::generate_validated(&mut no_bases).err(),
+        Some(KEMError::GenericError("RNG produced no usable Miller-Rabin base in 128 draws"))
+    );
+
+    let mut weak = ConstantRng { fill: 0x42, strength: SecurityStrength::None };
+    assert_eq!(
+        RSA2048KEMPrivateKey::generate_validated(&mut weak).err(),
+        Some(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+    );
 }

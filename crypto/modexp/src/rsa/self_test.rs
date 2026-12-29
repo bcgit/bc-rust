@@ -1,6 +1,7 @@
 //! The FIPS 140-3 cryptographic algorithm self-test (CAST) for RSA signatures, and the status that
-//! gates the module's RSA signatures, key generation, RSAES-OAEP and RSASVE on it, and the
-//! pair-wise consistency test on every key pair they generate. Only compiled with the `fips` cargo feature.
+//! gates the module's RSA signatures, key generation, key-pair validation, RSAES-OAEP and RSASVE on
+//! it, and the pair-wise consistency test on every key pair they generate. Only compiled with the
+//! `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
 //! implements the RSA one and nothing else. FIPS 140-3 IG 10.3.A Resolution 10 asks for a CAST of
@@ -45,8 +46,9 @@
 //! # The status and the gate
 //!
 //! [`STATUS`] is private to this module: only [`self_test`] can move it to `Passed`, and only by
-//! producing the known answers. A failure, of the self-test or of a pair-wise consistency test, puts the whole module in the error state through
-//! `bouncycastle_core::fips::enter_error_state`, for the life of the process.
+//! producing the known answers. A failure, of the self-test or of a pair-wise consistency test,
+//! puts the whole module in the error state through `bouncycastle_core::fips::enter_error_state`,
+//! for the life of the process.
 //!
 //! Every RSA signature waits for it, whatever the size, the scheme, the hash and the mask: they
 //! run the one RSASP1 and RSAVP1 tested here, and a gate with no exception cannot let an approved
@@ -59,13 +61,11 @@
 //! # RSAES-OAEP
 //!
 //! OAEP waits for this self-test and has no known answer of its own. FIPS 140-3 IG D.G, "The SP
-//! 800-56Brev2 Self-Tests": "If an RSA signature generation algorithm and an approved RSA-based key
-//! un-encapsulation scheme are both supported by the module using the same implementation (same
-//! hardware, same code for the RSA primitive computations) and the module is performing the
-//! signature generation self-test then it is not necessary to also perform a self-test for the key
-//! un-encapsulation scheme, as long as the signature generation CAST is performed prior to the
-//! first use of the signature generation or key un-encapsulation functions", and the same of
-//! signature verification and encapsulation. The code is the same:
+//! 800-56Brev2 Self-Tests", asks for none of key un-encapsulation where it and signature
+//! generation run the same code for the RSA primitive computations and the signature generation
+//! CAST comes before the first use of either, and says the same of encapsulation and signature
+//! verification (the `bouncycastle-fips` crate docs, "Requirements", quote it). The code is the
+//! same:
 //!
 //! * RSADP in OAEP's decryption and RSASP1 (`rsa_core::rsasp1`) are both the size's `crt_exp`,
 //!   which is `rsa_core::crt_exp_checked`, the result check with the public exponent included;
@@ -80,15 +80,11 @@
 //! RSASVE, raw and with HKDF, waits for this self-test and has no known answer of its own either.
 //! It is the shared secret computation of KAS1-basic (SP 800-56B Rev. 2 Section 8.2.2), party U's
 //! part being RSASVE.GENERATE and party V's RSASVE.RECOVER, so FIPS 140-3 IG D.F has its self-test,
-//! under "Scenario 1": "If an RSA signature generation algorithm and KAS-IFC-SSC using the
-//! KAS1-basic scheme are both supported by the module using the same implementation (same hardware,
-//! same code for the RSA primitive computations) and the module is performing the signature
-//! generation self-test, then it is not necessary to also perform a self-test for the party V
-//! procedure of the KAS-IFC-SSC, as long as the signature generation CAST is performed prior to the
-//! first use of the RSA signature generation or the party V procedure of the KAS-IFC-SSC", and the
-//! same of signature verification and the party U procedure. The code is the same, by the calls
-//! named above for OAEP: RSASVE.RECOVER's RSADP is the size's `crt_exp`, and RSASVE.GENERATE's RSAEP
-//! its `public_exp`. HKDF is self-tested as a KDF and passes its own gate at each derivation.
+//! under "Scenario 1", "The applicable self-tests": on the terms of IG D.G above, the signature
+//! generation CAST serves the party V procedure of KAS-IFC-SSC and the signature verification one
+//! the party U procedure (quoted in the same place). The code is the same, by the calls
+//! named above for OAEP: RSASVE.RECOVER's RSADP is the size's `crt_exp`, and RSASVE.GENERATE's
+//! RSAEP its `public_exp`. HKDF is self-tested as a KDF and passes its own gate at each derivation.
 //!
 //! # The pair-wise consistency test
 //!
@@ -99,10 +95,10 @@
 //! before it returns the pair, with RSASSA-PKCS1-v1_5 over SHA-256 at the size of the key, which
 //! draws no salt. The generator does not know what the pair is for, and need not:
 //!
-//! * the comment's footnote 1: "a RSA PCT which satisfies TE10.35.02 (for signatures) also
-//!   satisfies TE10.35.01 (for key transport), even if the intended usage is known". The reverse
-//!   does not hold, so the test is the signature one;
-//! * for a key-establishment pair, SP 800-56B Rev. 2 Section 6.4.1.1 step 2 (and Section 6.3.1.3
+//! * for a key-transport pair, the comment's footnote 1 takes a PCT that satisfies TE10.35.02, the
+//!   one for signatures, as satisfying TE10.35.01 too (quoted in the `bouncycastle-fips` crate
+//!   docs). The reverse does not hold, so the test is the signature one;
+//! * for a key-agreement pair, SP 800-56B Rev. 2 Section 6.4.1.1 step 2 (and Section 6.3.1.3
 //!   step 6, of key generation) asks for "a pair-wise consistency test by verifying that
 //!   m = (m^e)^d mod n for some integer m satisfying 1 < m < (n - 1)". The signature `s` is such an
 //!   `m`: signing computed `s = EM^d mod n` from the encoded message `EM`, and verification finds
@@ -111,10 +107,10 @@
 //!   them.
 //!
 //! That is step 2 of Section 6.4.1.1 alone. Its step 3, the validation of the pair, is
-//! `RSAPrivateComponents::validate`, which `bouncycastle_fips::approved` runs on each
-//! key-establishment pair it generates. "PCT is not required by AS10.35 when importing a key or key
-//! pair from outside of the module's cryptographic boundary", so a key made from its numbers or
-//! decoded is not tested.
+//! `RSAPrivateComponents::validate`, which `RSAKEMPrivateKey::generate_validated` runs on the
+//! key-establishment pair it generates, and `bouncycastle_fips::approved` through it. AS10.35 asks
+//! for no PCT of a key or key pair imported from outside the module's boundary (IG 10.3.A
+//! Additional Comment 1), so a key made from its numbers or decoded is not tested.
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{
@@ -533,7 +529,8 @@ const SELF_TEST_KAT: Kat = {
 /// compiled-in signature that must be rejected, after the SHA-256 self-test if that has not
 /// passed. It covers RSASSA-PSS and every size too. If it has not run when an RSA signature is
 /// first made or verified, a key pair generated, or RSAES-OAEP or RSASVE used, that use runs it. It
-/// may be run again at any time; once it has passed, those services stay available while it runs again.
+/// may be run again at any time; once it has passed, those services stay available while it runs
+/// again.
 ///
 /// An application that wants every self-test run up front, rather than on first use, calls this
 /// through `bouncycastle_fips::power_on_self_tests()`, which also runs the other algorithms'
@@ -579,21 +576,23 @@ pub fn self_test() -> Result<(), SelfTestError> {
     STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
-/// Where the RSA self-test stands. RSA signatures are made and verified, key pairs generated,
-/// keys encapsulated and transported under RSAES-OAEP and secrets established with RSASVE only in
-/// [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
-/// [`SelfTestStatus::Failed`] once any self-tested algorithm has failed, not only RSA.
+/// Where the RSA self-test stands. RSA signatures are made and verified, key pairs generated and
+/// validated, keys encapsulated and transported under RSAES-OAEP and secrets established with
+/// RSASVE only in [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading
+/// while it runs. [`SelfTestStatus::Failed`] once any self-tested algorithm has failed, not only
+/// RSA.
 pub fn self_test_status() -> SelfTestStatus {
     STATUS.get()
 }
 
 /// The gate of every RSA signature service (making a signer or a verifier, the functions of a
-/// message hash, and PSS's encodings), of key generation, of RSAES-OAEP and of RSASVE. It admits only
-/// in `Passed`, and otherwise gives the status it refuses with. On first use (`NotRun`) it runs the
-/// self-test itself, and while another thread's first run is in progress (`Running`) it waits for that run; either way it then
-/// admits or refuses on the result. `Failed`, and the module error state, refuse without
-/// running anything. The KAT does not come through here, so the run this starts never re-enters
-/// it.
+/// message hash, and PSS's encodings), of key generation, of key-pair validation, of RSAES-OAEP and
+/// of RSASVE. It admits only in `Passed`, and otherwise gives the status it refuses with.
+/// On first use (`NotRun`) it runs the
+/// self-test itself, and while another thread's first run is in progress (`Running`) it waits for
+/// that run; either way it then admits or refuses on the result. `Failed`, and the module error
+/// state, refuse without running anything. The KAT does not come through here, so the run this
+/// starts never re-enters it.
 pub(in crate::rsa) fn require_passed() -> Result<(), SelfTestStatus> {
     match STATUS.get() {
         SelfTestStatus::Passed => {}
@@ -618,6 +617,8 @@ pub(in crate::rsa) fn pairwise_consistency_test<K: RSASigningSize>(
     sk: &RSAPrivateComponents<K>,
     pk: &RSAPublicComponents<K>,
 ) -> Result<(), SignatureError> {
+    #[cfg(test)]
+    tests::PCT_RUNS.with(|runs| runs.set(runs.get() + 1));
     if K::signs_and_verifies(sk, pk, EngineToken::new()) {
         Ok(())
     } else {
@@ -710,8 +711,11 @@ mod tests {
 
     use super::*;
     use crate::rsa::RSA2048;
-    use crate::rsa::keygen::accept_generated;
+    use crate::rsa::keygen::{accept_generated, keygen_from_rng};
+    use crate::rsa::rsa_2048::{RSA2048_PSS_SHA256, RSA2048KEMPrivateKey};
+    use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_rng::DefaultRNG;
+    use core::cell::Cell;
     use std::string::String;
 
     #[test]
@@ -819,6 +823,42 @@ mod tests {
             crate::rsa::rsasve::keygen_from::<RSA2048>(failed),
             Err(bouncycastle_core::errors::KEMError::ConsistencyCheckFailed(_))
         ));
+    }
+
+    std::thread_local! {
+        /// The pair-wise consistency tests this thread has run.
+        pub(super) static PCT_RUNS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    // Every way of generating a key pair runs the pair-wise consistency test, once; a key made
+    // from its numbers runs none.
+    #[test]
+    fn every_key_generation_runs_the_consistency_test() {
+        fn runs<T>(name: &str, expected: usize, make: impl FnOnce() -> T) {
+            let before = PCT_RUNS.get();
+            make();
+            assert_eq!(PCT_RUNS.get() - before, expected, "{name}");
+        }
+        type Key = RSAPrivateKey<RSA2048_PSS_SHA256>;
+        type KEMKey = RSA2048KEMPrivateKey;
+        let rng = &mut DefaultRNG::default();
+        runs("keygen", 1, || RSA2048::keygen(rng).unwrap());
+        runs("keygen_from_rng", 1, || {
+            keygen_from_rng::<RSA2048, 16, 32, 33>(rng, RSA2048::MR_ROUNDS, RSA2048::STRENGTH)
+                .unwrap()
+        });
+        runs("RSAPrivateKey::generate", 1, || Key::generate(rng).unwrap());
+        runs("RSAPrivateKey::generate_out", 1, || {
+            Key::generate_out(rng, &mut Key::zeroized()).unwrap()
+        });
+        runs("RSAKEMPrivateKey::generate", 1, || KEMKey::generate(rng).unwrap());
+        runs("RSAKEMPrivateKey::generate_out", 1, || {
+            KEMKey::generate_out(rng, &mut KEMKey::zeroized()).unwrap()
+        });
+        runs("RSAKEMPrivateKey::generate_validated", 1, || {
+            KEMKey::generate_validated(rng).unwrap()
+        });
+        runs("from_be_crt", 0, kat_private_key);
     }
 
     #[test]

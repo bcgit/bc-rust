@@ -13,11 +13,12 @@
 //!
 //! # Miller-Rabin rounds
 //!
-//! Every size runs 25 rounds with random bases on each prime. FIPS 140-3 IG C.F "strongly
-//! recommends, but does not require" one of two choices for a module that claims FIPS 186-5: Table
-//! B.1's count followed by a Lucas test, or "(2) Perform at least 25 Miller-Rabin tests with the
-//! randomly chosen Miller-Rabin bases". This is the second. [`keygen_from_rng`] takes the count as
-//! an argument, and a caller of its own that passes fewer does not follow that recommendation.
+//! Every size runs 25 rounds with random bases on each prime. FIPS 140-3 IG C.F recommends,
+//! without requiring it, one of two choices for a module that claims FIPS 186-5: Table B.1's
+//! count followed by a Lucas test, or at least 25 Miller-Rabin tests with random bases (the
+//! `bouncycastle-fips` crate docs quote it). This is the second. [`keygen_from_rng`] takes the
+//! count as an argument, and a caller of its own that passes fewer does not follow that
+//! recommendation.
 //!
 //! # What is and is not constant-time here
 //!
@@ -918,18 +919,60 @@ fn keygen_as_in_own_frame<K: RSASigningSize, T, E>(
     finish(K::keygen(rng))
 }
 
+/// As [`keygen_as`], with the new pair validated before `finish` has it, as SP 800-56B Rev. 2
+/// §6.4.1.1 step 3.a asks of the owner of a key-establishment pair:
+/// [`RSAPrivateComponents::validate`], with its Miller-Rabin bases from `rng`. The validation
+/// runs inside the wiped frame too, on the pair where key generation returned it, and a pair it
+/// refuses is zeroized there and `finish` handed the refusal.
+pub(in crate::rsa) fn keygen_validated_as<K: RSASigningSize, T, E>(
+    rng: &mut dyn RNG,
+    finish: impl FnOnce(
+        Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>,
+    ) -> Result<T, E>,
+) -> Result<T, E> {
+    let _wipe =
+        WipeStackBelowScaledOnDrop::<K::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED>::new();
+    keygen_validated_as_in_own_frame::<K, T, E>(rng, finish)
+}
+
+/// The work of [`keygen_validated_as`]. Never inlined, so that what it leaves lies below its
+/// caller's frame, where `wipe_stack_below_scaled` reaches it.
+#[inline(never)]
+fn keygen_validated_as_in_own_frame<K: RSASigningSize, T, E>(
+    rng: &mut dyn RNG,
+    finish: impl FnOnce(
+        Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>,
+    ) -> Result<T, E>,
+) -> Result<T, E> {
+    let mut pair = K::keygen(rng);
+    // Matched by reference: taken out of the `Result`, the pair would be copied.
+    if let Ok((_, sk)) = &pair
+        && let Err(refusal) = sk.validate(rng)
+    {
+        pair = Err(refusal);
+    }
+    finish(pair)
+}
+
 /// What `wipe_stack_below_scaled` overwrites after key generation: this many `[u64; HALF2]` values
-/// and this many words. Measured in x86-64 release builds (rustc 1.88 and 1.97), key
-/// generation uses 11480 bytes at RSA-2048, 16600 at RSA-3072, 21976 at RSA-4096 and 41144 at
-/// RSA-8192; these cover 13568, 19328, 25088 and 48128, the difference being room for a
-/// compiler that lays the frames out less tightly.
-///
-/// With the `fips` feature the pair-wise consistency test takes key generation deeper than this:
-/// to 16024 bytes at RSA-2048, 22744 at RSA-3072 and 29288 at RSA-4096, wipes included, as
-/// `dev_scripts/check_rsa_stack.sh` prints them (rustc 1.101 nightly). What it leaves below these is a
-/// signature, which is no secret, its private-key exponentiation wiping its own stack.
+/// and this many words, sized for each build. Measured in x86-64 release builds with the wipes'
+/// bodies taken out (`dev_scripts/check_rsa_stack.sh`, rustc 1.88, 1.100 and 1.101, the deepest
+/// of the three), key generation uses 7456 bytes at RSA-2048, 10520 at RSA-3072 and 13896 at
+/// RSA-4096, and 24600 at RSA-8192 (rustc 1.100); these cover 13568, 19328, 25088 and 48128,
+/// the difference being room for a compiler that lays the frames out less tightly.
+#[cfg(not(feature = "fips"))]
 const KEYGEN_STACK_PER_LIMB: usize = 45;
+#[cfg(not(feature = "fips"))]
 const KEYGEN_STACK_FIXED: usize = 256;
+
+/// The same with the `fips` feature, where the pair-wise consistency test runs under the wipe
+/// and takes key generation deeper: to 14296 bytes at RSA-2048, 19448 at RSA-3072 and 25368 at
+/// RSA-4096, and 49432 at RSA-8192 (rustc 1.100), measured the same way; these cover 18048,
+/// 25472, 32896 and 62592, a quarter over at the least.
+#[cfg(feature = "fips")]
+const KEYGEN_STACK_PER_LIMB: usize = 58;
+#[cfg(feature = "fips")]
+const KEYGEN_STACK_FIXED: usize = 400;
 
 /// The work of [`keygen_from_rng`]. Never inlined, so that what it leaves lies below its
 /// caller's frame, where `wipe_stack_below_scaled` reaches it.

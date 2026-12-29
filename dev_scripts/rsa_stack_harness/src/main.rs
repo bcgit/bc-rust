@@ -333,6 +333,13 @@ macro_rules! scan_size {
                 "key generation (RSAKEMPrivateKey::generate)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
+            // With the validation of the new pair, which runs under the same wipe.
+            let pair = scan.run(|| RSAKEMPrivateKey::<$K>::generate_validated(&mut *rng));
+            let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
+            scan.clean(
+                "key generation (RSAKEMPrivateKey::generate_validated)",
+                &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
+            );
             let mut held: Box<RSAPrivateKey<Pss>> = Box::new(RSAPrivateKey::zeroized());
             scan.run(|| RSAPrivateKey::<Pss>::generate_out(&mut *rng, &mut held)).unwrap();
             let other: Box<[u8; SK_LEN]> = Box::new(held.encode());

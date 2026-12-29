@@ -1,7 +1,7 @@
 //! RSASVE (SP 800-56B Rev. 2 §7.2.1): the algorithm marker, the key-establishment key types and
 //! their workers. The scheme is described on [`RSASVE`], the keys' rules on [`RSAKEMPublicKey`].
 
-use crate::rsa::keygen::{fill_bytes, keygen_as};
+use crate::rsa::keygen::{fill_bytes, keygen_as, keygen_validated_as};
 use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents, decoding_error};
 use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
@@ -285,6 +285,20 @@ impl<K: RSASigningSize> RSAKEMPrivateKey<K> {
     /// Those of [`RSAPrivateComponents::validate`], as the [`KEMError`] of the same name.
     pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), KEMError> {
         self.0.validate(rng).map_err(kem_error)
+    }
+
+    /// A new key pair, `(pk, sk)`, generated as
+    /// [`generate`](bouncycastle_core::traits::KeyPairGenerator::generate) does and then
+    /// validated as [`validate`](Self::validate) does, with the Miller-Rabin bases drawn from
+    /// `rng` as well: the generation, pair-wise consistency test (with the `fips` feature) and
+    /// validation SP 800-56B Rev. 2 §6.4.1.1 asks of the owner of a key pair before its first
+    /// use in key establishment. The stack all of it used is wiped before the pair is returned.
+    ///
+    /// # Errors
+    /// Those of `generate`, and those of [`validate`](Self::validate), which a pair this
+    /// generator makes passes.
+    pub fn generate_validated(rng: &mut dyn RNG) -> Result<(RSAKEMPublicKey<K>, Self), KEMError> {
+        keygen_validated_as::<K, _, _>(rng, keygen_from::<K>)
     }
 }
 

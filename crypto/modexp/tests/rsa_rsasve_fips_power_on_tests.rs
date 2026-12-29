@@ -1,7 +1,7 @@
-//! With the `fips` feature: the first use of RSASVE, raw or with HKDF, runs the RSA self-test and is
-//! admitted once it has passed; several threads at once, each by a different service, wait for the
-//! one run; and RSASVE stays usable through on-demand re-runs. Making the key runs no RSA self-test.
-//! One test in its own binary, as the self-test status is process-global.
+//! With the `fips` feature: the first use of RSASVE, raw or with HKDF, runs the RSA self-test and
+//! is admitted once it has passed; several threads at once, each by a different service, wait for
+//! the one run; and RSASVE stays usable through on-demand re-runs. Making the key runs no RSA
+//! self-test. One test in its own binary, as the self-test status is process-global.
 
 mod rsa_module_gate_common;
 
