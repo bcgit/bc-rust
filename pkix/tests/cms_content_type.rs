@@ -477,5 +477,9 @@ fn bc_java_reads_the_types() {
     let message = builder.finish().unwrap();
     let text = java("CmsSignedInterop.java", &["verify", &to_hex(&der), &to_hex(&message)]);
     eprintln!("bc-java:\n{text}");
-    assert_eq!(text.lines().collect::<Vec<_>>(), ["valid", "contentType=1.2.840.113549.1.7.2"]);
+    // The builder's algorithm protection attribute is reported after the type.
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines[..2], ["valid", "contentType=1.2.840.113549.1.7.2"]);
+    assert!(lines[2].starts_with("algorithmProtection=30"), "{text}");
 }
