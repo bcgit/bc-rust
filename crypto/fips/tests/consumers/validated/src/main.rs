@@ -73,6 +73,7 @@ use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256};
+use bouncycastle_symmetric::kbkdf::KDF_Counter_HMAC_SHA256;
 use bouncycastle_symmetric::modes::{CBC, GCM};
 use bouncycastle_symmetric::padding::PKCS7;
 use bouncycastle_symmetric::tdes::TDES3Key;
@@ -193,6 +194,7 @@ const RETURNING: &[Service] = &[
             Err(e) => panic!("{e:?}"),
         }
     }),
+    ("KBKDF", || derive(&KDF_Counter_HMAC_SHA256::new())),
     ("ECDSA", || {
         let key = ECDSAPrivateKey::<P256, SHA256>::from_bytes(&[0x11; 32]).expect("a scalar");
         // The public key's gate, then the signer's.

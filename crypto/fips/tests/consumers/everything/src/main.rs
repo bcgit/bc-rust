@@ -38,6 +38,7 @@ use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::ascon::AsconHash256;
+use bouncycastle_symmetric::kbkdf::KDF_Counter_HMAC_SHA256;
 use bouncycastle_symmetric::modes::{CBC, GCM};
 use bouncycastle_symmetric::padding::PKCS7;
 use bouncycastle_symmetric::tdes::TDES3Key;
@@ -111,7 +112,7 @@ fn derives(kdf: &dyn KDF) -> bool {
 }
 
 /// The services [`service`] asks for.
-const SERVICES: usize = 17;
+const SERVICES: usize = 18;
 
 /// The `n`th service asked for, each through its gate. `true` if it was provided: a gate
 /// returns the refusal or panics on it, and a service already past its gate when the module
@@ -170,6 +171,7 @@ fn service(n: usize) -> bool {
             )
             .is_ok()
         }
+        16 => derives(&KDF_Counter_HMAC_SHA256::new()),
         // A key schedule on its own: the AES gate alone, where a key of a mode passes the
         // module-wide gate first.
         _ => AES128Internal::new_from_raw_key(&[0x42; 16]).is_ok(),

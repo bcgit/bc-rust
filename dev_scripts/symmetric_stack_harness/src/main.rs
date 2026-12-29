@@ -912,9 +912,9 @@ fn named(name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
 fn self_tests() {
     use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
     use bouncycastle_digest::{concatkdf, hkdf, hmac, pbkdf2, sha1, sha2, sha3, x963kdf};
-    use bouncycastle_symmetric::{aes, ascon, tdes};
+    use bouncycastle_symmetric::{aes, ascon, kbkdf, tdes};
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
-    let all: [SelfTest; 14] = [
+    let all: [SelfTest; 15] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
         ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
         ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
@@ -928,6 +928,7 @@ fn self_tests() {
         ("Triple-DES", tdes::self_test, tdes::self_test_status),
         ("the Ascon hashes", ascon::hash_self_test, ascon::hash_self_test_status),
         ("Ascon-AEAD128", ascon::aead_self_test, ascon::aead_self_test_status),
+        ("KBKDF", kbkdf::self_test, kbkdf::self_test_status),
         ("Hash_DRBG", bouncycastle_rng::self_test, bouncycastle_rng::self_test_status),
     ];
     for (name, self_test, _) in all {

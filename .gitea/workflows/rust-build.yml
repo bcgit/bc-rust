@@ -195,6 +195,8 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="pbkdf2"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test pbkdf2_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="pbkdf2"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="kbkdf"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test kbkdf_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="kbkdf"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hash_drbg_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ecdsa_fips_corrupt_kat_tests

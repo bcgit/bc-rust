@@ -415,6 +415,10 @@ fn the_aliases_are_the_algorithm_crates_own() {
     use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
     use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
     use bouncycastle_digest::{hkdf, hmac, pbkdf2::PBKDF2};
+    use bouncycastle_symmetric::kbkdf::{
+        self, KDF_Counter, KDF_DoublePipeline, KDF_Feedback, PRF_CMAC_AES128, PRF_CMAC_AES192,
+        PRF_CMAC_AES256, PRF_HMAC,
+    };
 
     assert_eq!(TypeId::of::<HKDF_SHA256>(), TypeId::of::<hkdf::HKDF_SHA256>());
     assert_eq!(TypeId::of::<HKDF_SHA384>(), TypeId::of::<hkdf::HKDF_SHA384>());
@@ -429,6 +433,69 @@ fn the_aliases_are_the_algorithm_crates_own() {
     assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_256>(), TypeId::of::<PBKDF2<SHA3_256>>());
     assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_384>(), TypeId::of::<PBKDF2<SHA3_384>>());
     assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_512>(), TypeId::of::<PBKDF2<SHA3_512>>());
+
+    assert_eq!(
+        TypeId::of::<KDF_Counter_HMAC_SHA256>(),
+        TypeId::of::<KDF_Counter<PRF_HMAC<SHA256>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Counter_HMAC_SHA384>(),
+        TypeId::of::<KDF_Counter<PRF_HMAC<SHA384>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Counter_HMAC_SHA512>(),
+        TypeId::of::<KDF_Counter<PRF_HMAC<SHA512>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Counter_HMAC_SHA3_256>(),
+        TypeId::of::<KDF_Counter<PRF_HMAC<SHA3_256>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Counter_CMAC_AES128>(),
+        TypeId::of::<KDF_Counter<PRF_CMAC_AES128>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Counter_CMAC_AES192>(),
+        TypeId::of::<KDF_Counter<PRF_CMAC_AES192>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Counter_CMAC_AES256>(),
+        TypeId::of::<KDF_Counter<PRF_CMAC_AES256>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Feedback_HMAC_SHA256>(),
+        TypeId::of::<KDF_Feedback<PRF_HMAC<SHA256>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Feedback_HMAC_SHA512>(),
+        TypeId::of::<KDF_Feedback<PRF_HMAC<SHA512>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Feedback_HMAC_SHA3_512>(),
+        TypeId::of::<KDF_Feedback<PRF_HMAC<SHA3_512>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Feedback_CMAC_AES128>(),
+        TypeId::of::<KDF_Feedback<PRF_CMAC_AES128>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_Feedback_CMAC_AES256>(),
+        TypeId::of::<KDF_Feedback<PRF_CMAC_AES256>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_DoublePipeline_HMAC_SHA256>(),
+        TypeId::of::<KDF_DoublePipeline<PRF_HMAC<SHA256>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_DoublePipeline_HMAC_SHA512>(),
+        TypeId::of::<KDF_DoublePipeline<PRF_HMAC<SHA512>>>()
+    );
+    assert_eq!(
+        TypeId::of::<KDF_DoublePipeline_CMAC_AES128>(),
+        TypeId::of::<KDF_DoublePipeline<PRF_CMAC_AES128>>()
+    );
+    assert_eq!(TypeId::of::<KDF_KMAC128>(), TypeId::of::<kbkdf::KDF_KMAC128>());
+    assert_eq!(TypeId::of::<KDF_KMAC256>(), TypeId::of::<kbkdf::KDF_KMAC256>());
 
     assert_eq!(TypeId::of::<HMAC_SHA224_Key>(), TypeId::of::<HMACKey<SHA224>>());
     assert_eq!(TypeId::of::<HMAC_SHA256_Key>(), TypeId::of::<HMACKey<SHA256>>());

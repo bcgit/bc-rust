@@ -48,6 +48,7 @@ use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256, AsconXOF128};
 use bouncycastle_symmetric::chacha20::ChaCha20Key;
+use bouncycastle_symmetric::kbkdf::KDF_Counter_HMAC_SHA256;
 use bouncycastle_symmetric::modes::CTR;
 use bouncycastle_symmetric::modes::{CBC, GCM};
 use bouncycastle_symmetric::padding::PKCS7;
@@ -107,6 +108,7 @@ fn one_failure_stops_the_module_until_restart() {
     assert_eq!(X963KDF_SHA256::new().derive_key_out(&z, b"", 32, &mut out), kdf_refused);
     let one = core::num::NonZeroU32::MIN;
     assert_eq!(PBKDF2_HMAC_SHA256::derive_key_out(&z, &[0x5a; 16], one, 32, &mut out), kdf_refused);
+    assert_eq!(KDF_Counter_HMAC_SHA256::new().derive_key_out(&z, b"", 32, &mut out), kdf_refused);
     // Every Hash_DRBG constructor comes through `new_uninitialized`; `new_from_os` exists only
     // with `std`.
     assert!(std::panic::catch_unwind(HashDRBG_SHA512::new_uninitialized).is_err());

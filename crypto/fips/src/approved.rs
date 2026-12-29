@@ -2,7 +2,8 @@
 //! `approved-only` feature): type aliases that fix an approved choice, and wrapper functions that
 //! take only an approved DRBG.
 //!
-//! The algorithm crates stay generic: HMAC, HKDF, PBKDF2 and the one-step and X9.63 KDFs take any hash
+//! The algorithm crates stay generic: HMAC, HKDF, PBKDF2, the one-step and X9.63 KDFs and the SP
+//! 800-108 KDFs over HMAC take any hash
 //! that implements the crate's parameter trait, which any crate can implement, and key generation
 //! and random-`k` signing take any `&mut dyn RNG`. The module boundary holds non-approved services
 //! too (SM2, SM3, SM4, ...). A compile-time switch cannot remove a generic, so this module names
@@ -18,6 +19,14 @@
 //!   applications only, and with a salt, an iteration count, a password and a key length that are
 //!   the application's to choose and are not checked: `bouncycastle_digest::pbkdf2`, "Using PBKDF2
 //!   in approved mode", has the conditions.
+//! * The SP 800-108r1 KDFs, each mode over the PRFs that `bouncycastle-symmetric` has an alias for:
+//!   Counter Mode ([`KDF_Counter_HMAC_SHA256`] and siblings), Feedback Mode
+//!   ([`KDF_Feedback_HMAC_SHA256`] and siblings) and Double-Pipeline Mode
+//!   ([`KDF_DoublePipeline_HMAC_SHA256`] and siblings) over HMAC with SHA-2 or SHA-3 and over CMAC
+//!   with AES, and the KDFs Using KMAC ([`KDF_KMAC128`], [`KDF_KMAC256`]). A mode over another
+//!   approved PRF, `KDF_Feedback<PRF_HMAC<SHA384>>` say, is gated alike and only has no name here.
+//!   They derive from an approved key of at least 112 bits, not from a shared secret, which is not
+//!   checked: `bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode".
 //! * ECDSA key generation and signing with a random `k`, and ECC CDH key generation, drawing only
 //!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]): [`ApprovedDRBG`] is
 //!   sealed, so the wrappers take no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
@@ -61,6 +70,8 @@
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one.
+//! * The SP 800-108 KDFs take a key-derivation key of any type, length and strength: a derivation
+//!   from one under 112 bits, or from a shared secret, is not an approved one.
 //! * `HMACKey::from_key_material_allow_weak` builds an HMAC key under 112 bits.
 //! * The `hazmat` modules of the family crates, such as `bouncycastle_digest::hmac::hazmat`'s
 //!   `inner_state` and `finish_out`, and the curve arithmetic of `bouncycastle_ec::hazmat`.
@@ -169,6 +180,14 @@ pub use bouncycastle_ec::ed25519::{
     Ed25519phPublicKey,
 };
 pub use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
+pub use bouncycastle_symmetric::kbkdf::{
+    KDF_Counter_CMAC_AES128, KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256,
+    KDF_Counter_HMAC_SHA3_256, KDF_Counter_HMAC_SHA256, KDF_Counter_HMAC_SHA384,
+    KDF_Counter_HMAC_SHA512, KDF_DoublePipeline_CMAC_AES128, KDF_DoublePipeline_HMAC_SHA256,
+    KDF_DoublePipeline_HMAC_SHA512, KDF_Feedback_CMAC_AES128, KDF_Feedback_CMAC_AES256,
+    KDF_Feedback_HMAC_SHA3_512, KDF_Feedback_HMAC_SHA256, KDF_Feedback_HMAC_SHA512, KDF_KMAC128,
+    KDF_KMAC256,
+};
 
 /// An HMAC-SHA-224 key.
 #[allow(non_camel_case_types)]

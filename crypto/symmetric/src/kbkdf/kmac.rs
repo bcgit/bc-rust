@@ -1,6 +1,6 @@
 //! The KDF Using KMAC, SP 800-108r1 Section 4.4.
 
-use crate::kbkdf::prf::sealed;
+use crate::kbkdf::prf::{mac_key_refused, sealed};
 use crate::kbkdf::{k_in_into, k_in_len, k_in_strength, mac_key_in_place};
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -146,7 +146,8 @@ impl<'l, PARAMS: KMACKDFParams> KDF_KMAC<'l, PARAMS> {
         // squeezer's only read its final one, which is the fixed-length KMAC of SP 800-185
         // Section 4.3 at that length and not a prefix of the KMACXOF stream, as Section 4.4
         // requires: "KMAC128 or KMAC256 shall be used for the key-derivation function".
-        let mut kmac = KMACXOFInternal::<PARAMS>::new(&mac_key, self.label, true)?;
+        let mut kmac =
+            KMACXOFInternal::<PARAMS>::new(&mac_key, self.label, true).map_err(mac_key_refused)?;
         kmac.do_update(context);
         let filled = do_hazardous_operations(dkm, |dkm| {
             let out = dkm.ref_to_bytes_mut()?;

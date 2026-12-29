@@ -108,20 +108,60 @@
 //!
 //! # The `fips` feature
 //!
-//! These KDFs have no self-test of their own. With the crate's off-by-default `fips` cargo
-//! feature a derivation first passes the FIPS 140-3 module-wide gate
-//! (`bouncycastle_digest::integrity::module_gate`), before any check of the request, and then
-//! the gate of its PRF: the HMAC, AES (for CMAC) or KMAC self-test. A refusal by either is
-//! `KDFError::SelfTestNotPassed`, with the output zeroized: nothing is derived in the error
-//! state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before the software
-//! integrity test has passed. A derivation that is running when the module enters the error
-//! state panics in its next PRF call.
+//! With the crate's off-by-default `fips` cargo feature, these KDFs carry a FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`: one mode with one PRF, Counter Mode
+//! over HMAC-SHA-256, which is what IG 10.3.A Resolution 8 asks for however many modes and PRFs
+//! there are. This is a self-test, not a validated module; the `bouncycastle-fips` crate documents
+//! the requirements, and `self_test()` names the vector it embeds.
+//!
+//! * **The three iterated modes over HMAC with a SHA-2 or SHA-3 hash and over CMAC with AES** are
+//!   gated on it: none derives until it has passed. If it has not run, the first derivation runs it
+//!   (others made meanwhile wait for that run) and goes ahead only if it passes; otherwise the
+//!   derivation returns `KDFError::SelfTestNotPassed` with the status, before any check of the
+//!   request, and leaves the output zeroized.
+//! * **Over HMAC-SHA-1** they pass the same gate but are still a non-approved service, as SHA-1 is
+//!   (`bouncycastle_digest::sha1`, "The `fips` feature"): `bouncycastle_fips::approved` does not
+//!   offer them.
+//! * **Over HMAC with SM3, RIPEMD-160 or a hash from another crate** they are not approved and have
+//!   no self-test. They pass the module-wide gate (`bouncycastle_digest::integrity::module_gate`):
+//!   the same calls return the same error in the error state, and, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
+//! * **The KDF Using KMAC** rests on the SHA-3 self-test and does not run or wait for this one. IG
+//!   10.3.A GeneralNote3 has the case: a module that "self-tests the KBKDF using HMAC but not the
+//!   KBKDF using KMAC ... would still need to meet the underlying KMAC CAST requirements", which
+//!   the SHA-3 self-test does. [`KDF_KMAC128`] and [`KDF_KMAC256`] pass the module-wide gate and
+//!   then KMAC's, which runs that self-test on first use.
+//! * The PRF underneath has a gate of its own, asked after the KDF's when it is keyed: the HMAC and
+//!   hash self-tests, or the AES one. A refusal by it is the same error.
+//! * A failure of any self-test puts the module in the error state
+//!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: nothing is derived,
+//!   and a derivation that is running panics in its next PRF call.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first derivation, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
+//! ## Using these KDFs in approved mode
+//!
+//! What FIPS 140-3 IG D.M and SP 800-131A Rev. 2 ask for, for the module's Security Policy and its
+//! users. **The module enforces none of it**:
+//!
+//! * **The key-derivation key is an approved key.** IG D.M: the KDFs "are approved for use in an
+//!   approved mode if the Key Derivation Key ... has been generated, entered or established using a
+//!   method approved or allowed for keys in an approved mode". They derive from a key, and "not,
+//!   for example, from a shared secret": the output of a key agreement goes to a KDF of SP 800-56C.
+//! * **It is long enough.** SP 800-131A Rev. 2 Section 8: "The length of the key-derivation key
+//!   shall be at least 112 bits." A shorter one, or one with no
+//!   strength, derives here too, and the output's type and strength say so.
+//! * **The output is not an asymmetric key.** IG D.M: they "may not be used to generate asymmetric
+//!   keys directly".
 
 mod counter;
 mod double_pipeline;
 mod feedback;
 mod kmac;
 mod prf;
+#[cfg(feature = "fips")]
+mod self_test;
 
 pub use counter::{CounterPosition, KDF_Counter};
 pub use double_pipeline::KDF_DoublePipeline;
@@ -132,6 +172,8 @@ pub use kmac::{
 };
 use prf::MAX_PRF_OUTPUT_LEN;
 pub use prf::{PRF, PRF_CMAC, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::{do_hazardous_operations, label_kdf_output};
@@ -242,7 +284,7 @@ pub(in crate::kbkdf) fn max_len<P: PRF>(r: Option<CounterSize>) -> usize {
 }
 
 /// The checks the three iterated modes make of a request before any PRF call, in this order,
-/// with `dkm` zeroized first: the FIPS 140-3 module-wide gate (with the `fips` feature), `len`
+/// with `dkm` zeroized first: the FIPS 140-3 gate (with the `fips` feature), `len`
 /// is not zero, there is a key, `len` is at most `max_len`
 /// (step 2 of Sections 4.1 to 4.3, refused with `too_long`), and `dkm` can hold `len` bytes.
 pub(in crate::kbkdf) fn check_request<P: PRF, K: KeyMaterialTrait + ?Sized>(
@@ -258,8 +300,15 @@ pub(in crate::kbkdf) fn check_request<P: PRF, K: KeyMaterialTrait + ?Sized>(
     // The `_out` rule: nothing stale survives, whichever way this returns.
     dkm.zeroize();
 
-    // FIPS 140-3: the module-wide gate, before any check of the request.
-    crate::service_gate::admit_derivation()?;
+    // The FIPS 140-3 gate, before any check of the request. Over an approved PRF, or HMAC-SHA-1, it
+    // admits once the KBKDF self-test has passed, running it on first use; over any other it is the
+    // module-wide gate of a service with no self-test. The PRF's own comes when it is keyed.
+    #[cfg(feature = "fips")]
+    if P::FIPS_GATED {
+        self_test::require_passed().map_err(KDFError::SelfTestNotPassed)?;
+    } else {
+        crate::service_gate::admit_derivation()?;
+    }
 
     if len == 0 {
         return Err(KDFError::InvalidLength("a zero-length derivation is refused"));

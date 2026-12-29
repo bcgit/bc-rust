@@ -21,15 +21,16 @@ default = ["std", "asm"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
 # `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of AES (`aes::self_test`), three-key
-# Triple-DES (`tdes::self_test`), the Ascon hashes (`ascon::hash_self_test`) and Ascon-AEAD128
-# (`ascon::aead_self_test`), and gates every AES key, every three-key TDEA key, every Ascon hash
-# and XOF and every Ascon-AEAD128 key on its algorithm's self-test having passed; the first use
+# Triple-DES (`tdes::self_test`), the Ascon hashes (`ascon::hash_self_test`), Ascon-AEAD128
+# (`ascon::aead_self_test`) and the SP 800-108 KDFs (`kbkdf::self_test`), and gates every AES key,
+# every three-key TDEA key, every Ascon hash and XOF, every Ascon-AEAD128 key and every derivation
+# of those KDFs over an approved PRF on its algorithm's self-test having passed; the first use
 # runs the self-test if it has not run. Every other service of the crate (SM4, ARIA, Camellia,
-# two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs, TSS1) has no
-# self-test and passes the module-wide gate of `bouncycastle-digest` instead, which refuses in
+# two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, TSS1, an SP 800-108 KDF over an HMAC that is
+# not approved, and the one using KMAC, which rests on the SHA-3 self-test) has no self-test here and passes the module-wide gate of `bouncycastle-digest` instead, which refuses in
 # the FIPS 140-3 error state. Off by default, for `bouncycastle-fips` to turn on.
 # Additive: every test of the crate passes with it on (`cargo test --all-features`); the
-# `aes_fips_*`, `tdes_fips_*`, `ascon_fips_*` and `module_gate_fips_*` tests, one binary per
+# `aes_fips_*`, `tdes_fips_*`, `ascon_fips_*`, `kbkdf_fips_*` and `module_gate_fips_*` tests, one binary per
 # process-global scenario, test the self-tests and the gates. It turns on `bouncycastle-digest`'s `fips` too, whose software
 # integrity test every self-test here runs first in a program built with
 # `--cfg bouncycastle_fips_integrity`.
@@ -268,8 +269,26 @@ required-features = ["fips"]
 name = "ascon_fips_failure_before_power_on_tests"
 required-features = ["fips"]
 
+[[test]]
+name = "kbkdf_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "kbkdf_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "kbkdf_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# As `aes_fips_corrupt_kat_tests`: `--cfg 'bouncycastle_fips_corrupt_kat="kbkdf"'`.
+[[test]]
+name = "kbkdf_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
 # The FIPS 140-3 module-wide gate of the services with no self-test of their own: SM4, ARIA,
-# Camellia, two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs and TSS1.
+# Camellia, two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, TSS1, and the SP 800-108 KDFs over
+# an HMAC that is not approved and using KMAC.
 [[test]]
 name = "module_gate_fips_tests"
 required-features = ["fips"]

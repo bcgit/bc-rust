@@ -738,7 +738,7 @@ fn the_corrupt_kat_cfg_names_known_answer_tests_only() {
     assert_eq!(
         CORRUPTIBLE_KATS,
         [
-            "sha256", "sha512", "aes", "pbkdf2", "hash_drbg", "ecdsa", "ed25519", "ed448",
+            "sha256", "sha512", "aes", "pbkdf2", "kbkdf", "hash_drbg", "ecdsa", "ed25519", "ed448",
             "slhdsa", "mlkem", "mlkem_lowmemory", "mldsa", "mldsa_lowmemory"
         ]
     );

@@ -9,7 +9,8 @@
 mod module_gate_common;
 
 use bouncycastle_core::fips::{SelfTestStatus, error_state};
-use bouncycastle_symmetric::{aes, ascon, tdes};
+use bouncycastle_digest::sha3;
+use bouncycastle_symmetric::{aes, ascon, kbkdf, tdes};
 use module_gate_common::{assert_every_stateless_service_runs, make_every_service, make_workers};
 
 #[test]
@@ -30,9 +31,12 @@ fn services_with_no_self_test_run_no_self_test() {
     assert_eq!(ascon::hash_self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(ascon::aead_self_test_status(), SelfTestStatus::NotRun);
 
-    // The KDFs run their PRF's self-test, as before, and TSS1 none.
+    // The KDF Using KMAC runs SHA-3's self-test, the KDFs over HMAC-SM3 and TSS1 none.
+    assert_eq!(sha3::self_test_status(), SelfTestStatus::NotRun);
     assert_every_stateless_service_runs();
-    assert_eq!(aes::self_test_status(), SelfTestStatus::Passed);
+    assert_eq!(sha3::self_test_status(), SelfTestStatus::Passed);
+    assert_eq!(kbkdf::self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(aes::self_test_status(), ghash_tested);
     assert_eq!(tdes::self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(error_state(), None);
 }

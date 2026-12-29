@@ -4,7 +4,7 @@ The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in t
 (`src/lib.rs`); this page says why the code is laid out as it is. **This is not a validated
 module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm
 self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3, AES, three-key Triple-DES, the Ascon
-hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, PBKDF2, Hash_DRBG, ECDSA, Ed25519,
+hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, PBKDF2, the SP 800-108 KDFs, Hash_DRBG, ECDSA, Ed25519,
 Ed448, ECC CDH, SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on
 first use or at power-on, the gates that hold those algorithms back until the self-tests have passed, the
 pair-wise consistency test on every ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key
@@ -17,7 +17,7 @@ source pin (the module table and module HMAC).
    `static` live beside the algorithm (`bouncycastle_digest::sha1::self_test`,
    `::sha2::self_test`, `::hmac::self_test`, `::sha3::self_test`, `::hkdf::self_test`, `::concatkdf::self_test`,
    `::x963kdf::self_test`, `::pbkdf2::self_test`, `bouncycastle_symmetric::aes::self_test`, `::tdes::self_test`,
-   `::ascon::self_test`, `bouncycastle_rng::self_test`, `bouncycastle_ec::ecdsa::self_test`,
+   `::ascon::self_test`, `::kbkdf::self_test`, `bouncycastle_rng::self_test`, `bouncycastle_ec::ecdsa::self_test`,
    `::ed25519::self_test`, `::ed448::self_test`, `::eccdh::self_test`, `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
    `::mlkem_lowmemory::self_test`, `::mldsa::self_test`, `::mldsa_lowmemory::self_test`), so
    nothing outside that crate
@@ -41,7 +41,9 @@ source pin (the module table and module HMAC).
    the one KAT that cannot reach an ungated hash: `bouncycastle-rng` sees only
    `bouncycastle-digest`'s public, gated SHA-256. So it runs the SHA-256 self-test first, and a
    module entering the error state while it runs panics out of it rather than failing its
-   answer; the status is `Failed` either way. The ECDSA KAT is in the same position for its
+   answer; the status is `Failed` either way. The KBKDF KAT, over a private PRF marker that is
+   HMAC-SHA-256 without the KBKDF gate, runs the SHA-256 and HMAC self-tests first for the same
+   reason. The ECDSA KAT is in the same position for its
    SHA-256 and RFC 6979's HMAC-SHA-256, and runs the SHA-256 and HMAC self-tests first; its
    signers and verifiers come from crate-private ungated constructors (`with_k_ungated`,
    `new_ungated`). The Ed25519 KAT likewise runs the SHA-512 self-test first, and decodes, signs
@@ -82,7 +84,8 @@ source pin (the module table and module HMAC).
    life of the process.** The self-tested services stop at their own gates. Those with no
    self-test (in `bouncycastle-digest`: SM3, RIPEMD, BLAKE2, BLAKE3, HMAC and the
    KDFs over them or over a foreign hash, and scrypt, at PBKDF2's gate; in `bouncycastle-symmetric`: SM4, ARIA, Camellia,
-   two-key Triple-DES, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs, TSS1, and the
+   two-key Triple-DES, ChaCha20, Poly1305, ChaCha20-Poly1305, TSS1, the SP 800-108 KDFs over
+   an HMAC of those and the one using KMAC, ahead of KMAC's gate, and the
    block cipher modes and the stream cipher over a foreign permutation or keystream; in
    `bouncycastle-ec`: X25519, X448, SM2, ECDSA over SM3 or RIPEMD-160, ECC CDH on
    secp256k1 and the SM2 curve, the DHKEM, and the key generation and scalar multiplications of
@@ -277,7 +280,9 @@ source pin (the module table and module HMAC).
   `MACError::SelfTestNotPassed(status)`, and leave the output buffer zeroized. Each gate is
   keyed on a trait flag (`HMACParams::FIPS_GATED` for HKDF and PBKDF2), so HKDF or PBKDF2 over SM3
   or RIPEMD-160 passes the module-wide gate instead. scrypt asks PBKDF2's gate before it
-  allocates or derives.
+  allocates or derives. The SP 800-108 KDFs ask theirs in `check_request`, which every iterated
+  mode calls before anything else, keyed on a constant of the sealed PRF trait
+  (`PRFInternal::FIPS_GATED`, HMAC's flag for an HMAC); the PRF's gate follows when it is keyed.
 * **New hashes** go through the gate in `SHA1::new`, `SHA256Internal::new` and
   `SHA512Internal::new` (so
   `Default`, the one-shots and every construction over a hash) and `from_suspended`; SHA-3's in
@@ -411,6 +416,13 @@ $M -p bouncycastle-digest -f crypto/digest/src/hkdf/mod.rs -F 'require_self_test
    -- --lib --test 'hkdf_fips_*'
 $M -p bouncycastle-digest -f crypto/digest/src/pbkdf2/mod.rs -F 'require_self_test_passed' \
    -- --lib --test 'pbkdf2_fips_*'
+# the KBKDF CAST, and what a refusal by the PRF's gate becomes (the KDFs' gate is an inline `if` on a
+# trait constant)
+$M -p bouncycastle-symmetric -f crypto/symmetric/src/kbkdf/self_test.rs \
+   -- --lib --test 'kbkdf_fips_*'
+$M -p bouncycastle-symmetric -f crypto/symmetric/src/kbkdf/prf.rs \
+   -F 'mac_key_refused|cipher_key_refused' \
+   -- --lib --test 'kbkdf_fips_*'
 # the Hash_DRBG CAST, and its constructor's gate
 $M -p bouncycastle-rng -f crypto/rng/src/self_test.rs -- --lib --test 'hash_drbg_fips_*'
 $M -p bouncycastle-rng -f crypto/rng/src/hash_drbg80090a.rs -F 'new_uninitialized' \
@@ -533,6 +545,17 @@ Reading the results:
   (`bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode"). scrypt, whose first and last
   steps are PBKDF2-HMAC-SHA256, passes the same gate; it has no CAST of its own and is not offered
   as approved.
+* **KBKDF** (SP 800-108r1): one CAST, Counter Mode over HMAC-SHA-256. Resolution 8 asks for "at
+  least one mode (Counter, Feedback, or Double Pipeline) with at least one PRF", so it gates all
+  three modes over HMAC with every SHA-2 and SHA-3 hash and over CMAC with AES, each of which then
+  passes its PRF's own gate. Over HMAC-SHA-1 it is a non-approved service behind the same gate; over
+  HMAC with SM3, RIPEMD-160 or a foreign hash, one behind the module-wide gate. The KDF Using KMAC
+  rests on the SHA-3 CAST and does not wait for this one: GeneralNote3 has that very case, a module
+  that self-tests KBKDF with HMAC and not with KMAC, and asks for the KMAC requirements to be met
+  "under the SP 800-185 section", which is Resolution 3. The `approved` module names the
+  instantiations `bouncycastle-symmetric` has an alias for. The key-derivation key is the caller's,
+  and nothing enforces that it is an approved key (IG D.M) of at least 112 bits
+  (`bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode").
 * **Hash_DRBG**: one CAST, over SHA-256 (Resolution 6): instantiate, reseed and generate in one
   sweep, from a CAVP record without prediction resistance, which is not implemented. It gates
   every Hash_DRBG, over SHA-256 and SHA-512.
@@ -818,9 +841,9 @@ error state refuses, not that a mismatch sets it. These drive a real known-answe
 through a gate.
 
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
-  compiled-in known answer: `sha256`, `sha512`, `aes`, `pbkdf2`, `hash_drbg`, `ecdsa`, `ed25519`, `ed448`,
-  `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, three
-  in `bouncycastle-digest`, three in `bouncycastle-ec`, and in `bouncycastle-pqc` one per status; `sha512` is there for the self-test
+  compiled-in known answer: `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `ecdsa`, `ed25519`,
+  `ed448`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, three
+  in `bouncycastle-digest`, two in `bouncycastle-symmetric`, three in `bouncycastle-ec`, and in `bouncycastle-pqc` one per status; `sha512` is there for the self-test
   the software integrity test runs first. For `aes` it is one bit in an answer of each check (the
   GCM tag, a CBC plaintext, the CTR plaintext, a block of the cipher's output), and a unit test of that build shows every check
   failing at every tier.
@@ -836,7 +859,7 @@ through a gate.
 * **Tests**, each its own binary and empty without the cfg: `sha2_fips_corrupt_kat_tests`,
   `pbkdf2_fips_corrupt_kat_tests`
   and, for `sha512` with `--cfg bouncycastle_fips_integrity`, `integrity_fips_corrupt_kat_tests`
-  (digest), `aes_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
+  (digest), `aes_fips_corrupt_kat_tests` and `kbkdf_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
   `ecdsa_fips_corrupt_kat_tests`, `ed25519_fips_corrupt_kat_tests`, `ed448_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
   `hpke_fips_corrupt_kat_tests` (fips-tests),
   `slhdsa_fips_corrupt_kat_tests`,
@@ -868,9 +891,12 @@ Not in this crate yet, and needed before a validation:
   crate has such a feature.
 * HKDF aliases over SHA-3 in `bouncycastle-digest`, for the `approved` module to name (SP 800-56C
   Rev. 2, Table 4 approves them, and their HKDF is gated).
+* Aliases for the SP 800-108 KDFs over the approved PRFs that have none in
+  `bouncycastle-symmetric` (Feedback Mode over HMAC-SHA-384 or CMAC-AES-192, say), for the
+  `approved` module to name. They are gated as the named ones are.
 * `bc-rust-fips` subcommands for three-key Triple-DES decryption (approved for legacy use), for PBKDF2,
   whose subcommand would have to hold SP 800-132's figures for the salt and the key length, and for
-  KBKDF once it has a self-test.
+  KBKDF, whose subcommands would have to refuse a key-derivation key under 112 bits.
 * The software integrity test on targets other than Linux and Android: a build with
   `--cfg bouncycastle_fips_integrity` for any other target, other ELF systems such as FreeBSD
   included, stops at a `compile_error!` in `bouncycastle-fips-image` (`program.rs`). Windows

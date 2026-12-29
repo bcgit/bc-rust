@@ -1,6 +1,6 @@
 //! The FIPS 140-3 module-wide gate, as the services of this crate that have no self-test of
 //! their own call it: SM4, ARIA, Camellia, two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305,
-//! the SP 800-108 KDFs, TSS1, a key of any mode over a permutation from outside the crate, each
+//! TSS1, the SP 800-108 KDFs over an HMAC that is not approved and the one using KMAC, a key of any mode over a permutation from outside the crate, each
 //! function of a mode that makes a worker or runs a one-shot, and the stream cipher over a
 //! keystream from outside the crate. (The steps of a worker stop through
 //! `BlockPermutation::assert_operational` and `KeyStream::assert_operational`, whose provided

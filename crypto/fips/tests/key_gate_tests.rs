@@ -33,6 +33,7 @@ use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{HashDRBG_SHA256, SP800_90A_DRBG};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256};
+use bouncycastle_symmetric::kbkdf::KDF_Counter_HMAC_SHA256;
 use bouncycastle_symmetric::modes::{CBC, GCM};
 use bouncycastle_symmetric::padding::PKCS7;
 use bouncycastle_symmetric::tdes::{KEY_LEN, TDES2Key, TDES3Key};
@@ -103,6 +104,7 @@ fn this_build_self_tests_the_hashes_then_hmac_then_the_ciphers() {
             SelfTestedAlgorithm::ConcatKDF,
             SelfTestedAlgorithm::X963KDF,
             SelfTestedAlgorithm::PBKDF2,
+            SelfTestedAlgorithm::KBKDF,
             SelfTestedAlgorithm::Hash_DRBG,
             SelfTestedAlgorithm::ECDSA,
             SelfTestedAlgorithm::Ed25519,
@@ -176,6 +178,9 @@ fn keys_on_first_use_then_power_on_runs_the_rest() {
         Ok(32)
     );
     assert_eq!(self_test_status(SelfTestedAlgorithm::PBKDF2), SelfTestStatus::Passed);
+    assert_eq!(self_test_status(SelfTestedAlgorithm::KBKDF), SelfTestStatus::NotRun);
+    assert_eq!(derive(&KDF_Counter_HMAC_SHA256::new()), Ok(32));
+    assert_eq!(self_test_status(SelfTestedAlgorithm::KBKDF), SelfTestStatus::Passed);
     assert_eq!(self_test_status(SelfTestedAlgorithm::Hash_DRBG), SelfTestStatus::NotRun);
     // Seeded here rather than by `new_from_os`, so that this test also runs without `std`, as
     // CI's `cargo test -p bouncycastle-fips --no-default-features` does.

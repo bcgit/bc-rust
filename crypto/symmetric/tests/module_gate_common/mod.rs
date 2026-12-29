@@ -6,7 +6,8 @@
 //!
 //! The services: SM4, ARIA, Camellia and two-key TDEA, as raw permutations and as keys of a mode;
 //! a key of a mode, and of XTS, over a permutation from outside the crate (`Toy`);
-//! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs; and TSS1.
+//! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over HMAC-SM3, and the one
+//! using KMAC, which passes the SHA-3 gate next; and TSS1.
 //!
 //! And the module's modes over a cipher from outside the crate
 //! ([`assert_modes_over_a_foreign_cipher_stop`]): its keys and workers made before a failure, the
@@ -30,6 +31,7 @@ use bouncycastle_core::traits::{
     StreamCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle_core_test_framework::FailingRNG;
+use bouncycastle_digest::sm3::SM3;
 use bouncycastle_symmetric::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
 use bouncycastle_symmetric::aria::{ARIA128Key, ARIA256Key};
 use bouncycastle_symmetric::camellia::hazmat::{
@@ -40,8 +42,7 @@ use bouncycastle_symmetric::chacha20::hazmat::{ChaCha20KeyStream, keystream_at};
 use bouncycastle_symmetric::chacha20::{ChaCha20, ChaCha20Key};
 use bouncycastle_symmetric::chacha20_poly1305_aead::{ChaCha20_Poly1305, ChaCha20Poly1305Key};
 use bouncycastle_symmetric::kbkdf::{
-    KDF_Counter_CMAC_AES128, KDF_Counter_HMAC_SHA256, KDF_DoublePipeline_HMAC_SHA256,
-    KDF_Feedback_HMAC_SHA256, KDF_KMAC128,
+    KDF_Counter, KDF_DoublePipeline, KDF_Feedback, KDF_KMAC128, PRF_HMAC,
 };
 use bouncycastle_symmetric::modes::hazmat::xts::XTSPermutation;
 use bouncycastle_symmetric::modes::{
@@ -225,19 +226,15 @@ pub fn make_workers(made: &Made) -> Workers<'_> {
 pub fn assert_every_stateless_service_runs() {
     let mut out = KeyMaterial::<64>::new();
     assert_eq!(
-        KDF_Counter_HMAC_SHA256::new().derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
+        KDF_Counter::<PRF_HMAC<SM3>>::new().derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
         Ok(32)
     );
     assert_eq!(
-        KDF_Counter_CMAC_AES128::new().derive_key_out(&kdk::<16>(), b"f", 32, &mut out),
+        KDF_Feedback::<PRF_HMAC<SM3>>::new(b"iv").derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
         Ok(32)
     );
     assert_eq!(
-        KDF_Feedback_HMAC_SHA256::new(b"iv").derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
-        Ok(32)
-    );
-    assert_eq!(
-        KDF_DoublePipeline_HMAC_SHA256::new().derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
+        KDF_DoublePipeline::<PRF_HMAC<SM3>>::new().derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
         Ok(32)
     );
     assert_eq!(KDF_KMAC128::new(b"label").derive_key_out(&kdk::<32>(), b"c", 32, &mut out), Ok(32));
@@ -321,25 +318,29 @@ pub fn assert_no_service_is_made() {
     for len in [32, 0] {
         let mut out = material::<64>(KeyType::CryptographicRandom);
         assert_eq!(
-            KDF_Counter_HMAC_SHA256::new().derive_key_out(&kdk::<32>(), b"f", len, &mut out),
+            KDF_Counter::<PRF_HMAC<SM3>>::new().derive_key_out(&kdk::<32>(), b"f", len, &mut out),
             refused
         );
         assert_eq!(out.key_len(), 0);
         let mut out = material::<64>(KeyType::CryptographicRandom);
         assert_eq!(
-            KDF_Counter_CMAC_AES128::new().derive_key_out(&kdk::<16>(), b"f", len, &mut out),
+            KDF_Feedback::<PRF_HMAC<SM3>>::new(b"iv").derive_key_out(
+                &kdk::<32>(),
+                b"f",
+                len,
+                &mut out
+            ),
             refused
         );
         assert_eq!(out.key_len(), 0);
         let mut out = material::<64>(KeyType::CryptographicRandom);
         assert_eq!(
-            KDF_Feedback_HMAC_SHA256::new(b"iv").derive_key_out(&kdk::<32>(), b"f", len, &mut out),
-            refused
-        );
-        assert_eq!(out.key_len(), 0);
-        let mut out = material::<64>(KeyType::CryptographicRandom);
-        assert_eq!(
-            KDF_DoublePipeline_HMAC_SHA256::new().derive_key_out(&kdk::<32>(), b"f", len, &mut out),
+            KDF_DoublePipeline::<PRF_HMAC<SM3>>::new().derive_key_out(
+                &kdk::<32>(),
+                b"f",
+                len,
+                &mut out
+            ),
             refused
         );
         assert_eq!(out.key_len(), 0);

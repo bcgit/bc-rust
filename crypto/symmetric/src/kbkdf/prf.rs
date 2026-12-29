@@ -8,7 +8,7 @@ use crate::BlockCipherKey;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use crate::kbkdf::{k_in_into, k_in_len, k_in_strength, mac_key_in_place};
 use crate::modes::CMAC;
-use bouncycastle_core::errors::KDFError;
+use bouncycastle_core::errors::{KDFError, MACError, SymmetricCipherError};
 use bouncycastle_core::hazmat::KeyExpansion;
 use bouncycastle_core::hazmat::Mode;
 use bouncycastle_core::hazmat::finish_token;
@@ -52,6 +52,11 @@ pub(in crate::kbkdf) mod sealed {
         const SEED_LEN: usize;
         /// The PRF's name, as it appears in the KDFs' algorithm names.
         const NAME: &'static str;
+        /// With the `fips` feature, whether a derivation over this PRF is gated on the KBKDF
+        /// FIPS 140-3 self-test (see "The `fips` feature" in the module docs). One that is not
+        /// passes the module-wide gate of a service with no self-test of its own.
+        #[cfg(feature = "fips")]
+        const FIPS_GATED: bool;
 
         /// The PRF keyed with a key-derivation key.
         type Key;
@@ -79,6 +84,26 @@ pub trait PRF: sealed::PRFInternal {
     const H_LEN: usize;
 }
 
+/// The error of a derivation whose HMAC or KMAC key was refused. With the `fips` feature a refusal
+/// by the FIPS 140-3 gate of the MAC, or of its hash, is the derivation's own, with its status.
+pub(in crate::kbkdf) fn mac_key_refused(e: MACError) -> KDFError {
+    match e {
+        #[cfg(feature = "fips")]
+        MACError::SelfTestNotPassed(status) => KDFError::SelfTestNotPassed(status),
+        e => KDFError::MACError(e),
+    }
+}
+
+/// As [`mac_key_refused`], for a CMAC key and the gate of its block cipher. Nothing else in the
+/// key is left to refuse.
+fn cipher_key_refused(e: SymmetricCipherError) -> KDFError {
+    match e {
+        #[cfg(feature = "fips")]
+        SymmetricCipherError::SelfTestNotPassed(status) => KDFError::SelfTestNotPassed(status),
+        _ => KDFError::GenericError("the block cipher refused the key-derivation key"),
+    }
+}
+
 /// HMAC over the hash `H` as the PRF: "When HMAC is used as the PRF, K_IN is used as the HMAC
 /// key, and the other input data is used as the value of text" (SP 800-108r1 Section 4).
 #[allow(non_camel_case_types)]
@@ -95,6 +120,9 @@ impl<H: HMACParams> sealed::PRFInternal for PRF_HMAC<H> {
     /// The library's rule for a hash-based KDF, HKDF's: half a hash output.
     const SEED_LEN: usize = H::OUTPUT_LEN / 2;
     const NAME: &'static str = H::HMAC_ALG_NAME;
+    /// Over the hashes whose HMAC is self-tested: SHA-1, SHA-2 and SHA-3.
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = H::FIPS_GATED;
 
     type Key = HMACKey<H>;
 
@@ -123,7 +151,7 @@ impl<H: HMACParams> sealed::PRFInternal for PRF_HMAC<H> {
         })?;
         // A key-derivation key of any strength derives; what the output may claim is settled
         // by the KDF from the keys' own types, not here.
-        Ok(HMACKey::<H>::from_key_material_allow_weak(&mac_key)?)
+        HMACKey::<H>::from_key_material_allow_weak(&mac_key).map_err(mac_key_refused)
     }
 
     fn prf_into(key: &Self::Key, parts: &[&[u8]], out: &mut [u8], _: &sealed::Token) -> usize {
@@ -175,8 +203,7 @@ where
     mac_key_in_place(&mut mac_key, k_in_strength(keys), |buf| k_in_into(keys, buf))?;
     // A key-derivation key of any strength derives, so the key object is asked for no
     // strength; with the type and the length settled above it has nothing left to refuse.
-    BlockCipherKey::<P, CMAC>::from_key_material_allow_weak(&mac_key)
-        .map_err(|_| KDFError::GenericError("the block cipher refused the key-derivation key"))
+    BlockCipherKey::<P, CMAC>::from_key_material_allow_weak(&mac_key).map_err(cipher_key_refused)
 }
 
 /// CMAC under `key` over the concatenation of `parts`, into the front of `out`.
@@ -221,6 +248,8 @@ impl sealed::PRFInternal for PRF_CMAC_AES128 {
     /// The whole key.
     const SEED_LEN: usize = 16;
     const NAME: &'static str = "CMAC-AES128";
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
 
     type Key = BlockCipherKey<AES128Internal, CMAC>;
 
@@ -241,6 +270,8 @@ impl sealed::PRFInternal for PRF_CMAC_AES192 {
     /// The whole key.
     const SEED_LEN: usize = 24;
     const NAME: &'static str = "CMAC-AES192";
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
 
     type Key = BlockCipherKey<AES192Internal, CMAC>;
 
@@ -261,6 +292,8 @@ impl sealed::PRFInternal for PRF_CMAC_AES256 {
     /// The whole key.
     const SEED_LEN: usize = 32;
     const NAME: &'static str = "CMAC-AES256";
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
 
     type Key = BlockCipherKey<AES256Internal, CMAC>;
 
@@ -273,5 +306,25 @@ impl sealed::PRFInternal for PRF_CMAC_AES256 {
 
     fn prf_into(key: &Self::Key, parts: &[&[u8]], out: &mut [u8], _: &sealed::Token) -> usize {
         cmac_into(key, parts, out)
+    }
+}
+
+#[cfg(all(test, feature = "fips"))]
+mod tests {
+    use super::*;
+    use bouncycastle_core::fips::SelfTestStatus;
+
+    /// A refusal by the PRF's own FIPS 140-3 gate reaches the caller as the derivation's, with
+    /// the status it had.
+    #[test]
+    fn a_refusal_by_the_prf_gate_is_the_derivations() {
+        for status in [SelfTestStatus::Failed, SelfTestStatus::NotRun] {
+            let refused = KDFError::SelfTestNotPassed(status);
+            assert_eq!(mac_key_refused(MACError::SelfTestNotPassed(status)), refused);
+            assert_eq!(
+                cipher_key_refused(SymmetricCipherError::SelfTestNotPassed(status)),
+                refused
+            );
+        }
     }
 }

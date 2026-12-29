@@ -66,6 +66,7 @@
 //! | one-step KDF | `bouncycastle_digest::concatkdf::self_test` | every derivation of the concatenation KDF over SHA-2 or SHA-3 |
 //! | ANSI X9.63 KDF | `bouncycastle_digest::x963kdf::self_test` | every derivation of the X9.63 KDF over SHA-2 |
 //! | PBKDF2 | `bouncycastle_digest::pbkdf2::self_test` | every derivation of PBKDF2 over SHA-1, SHA-2 or SHA-3, and of scrypt, whose first and last steps are PBKDF2 |
+//! | KBKDF | `bouncycastle_symmetric::kbkdf::self_test` | every derivation of the SP 800-108 counter, feedback and double-pipeline KDFs over HMAC with SHA-1, SHA-2 or SHA-3, or over CMAC with AES |
 //! | Hash_DRBG | `bouncycastle_rng::self_test` | every Hash_DRBG, over SHA-256 or SHA-512 |
 //! | ECDSA | `bouncycastle_ec::ecdsa::self_test` | every ECDSA key generation, public key, signer and verifier with SHA-1 or a SHA-2 or SHA-3 hash, on the NIST and Brainpool curves and secp256k1 |
 //! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
@@ -85,12 +86,14 @@
 //! and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every
 //! generated ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
-//! of its CASTs, so every build of this crate runs all twenty-three.
+//! of its CASTs, so every build of this crate runs all twenty-four.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
 //! BLAKE2 and BLAKE3, HMAC and the KDFs over them or over a hash from another crate; SM4, ARIA, Camellia, and two-key Triple-DES, offered for legacy decryption only;
-//! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs, ahead of their PRF's gate;
+//! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over an HMAC with SM3, RIPEMD-160
+//! or a hash from another crate, and the one using KMAC, which rests on the SHA-3 self-test, ahead
+//! of KMAC's gate;
 //! TSS1 secret sharing; the block cipher modes over a permutation from another crate, and the
 //! stream cipher over a keystream from one; and in `bouncycastle-ec`, ECDSA over SM3 or
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
@@ -267,7 +270,7 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
 //! algorithm's compiled-in known answer wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
-//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature), `slhdsa`
+//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
 //! signature that implementation is to make). The
@@ -395,6 +398,16 @@
 //!   those supported by the module in the approved mode", and the iteration count "shall be at least
 //!   two". What IG D.N has the Security Policy say is in `bouncycastle_digest::pbkdf2`'s docs,
 //!   "Using PBKDF2 in approved mode".
+//! * IG 10.3.A Resolution 8: "if the module implements an approved KBKDF (SP 800-108), the module
+//!   shall perform a CAST for this algorithm covering at least one KDF option, even if the module
+//!   supports multiple KBKDF options. That is, at least one mode (Counter, Feedback, or Double
+//!   Pipeline) with at least one PRF shall be tested to cover a single KDF option." GeneralNote3
+//!   has the KDF Using KMAC (SP 800-108r1 Section 4.4): a module that "self-tests the KBKDF using
+//!   HMAC but not the KBKDF using KMAC ... would still need to meet the underlying KMAC CAST
+//!   requirements per the requirements of this IG (i.e., under the SP 800-185 section)", which are
+//!   Resolution 3's, met by the SHA-3 CAST. So that KDF is gated on SHA-3's self-test, and the
+//!   others on KBKDF's and then on their PRF's. When the KDFs may be used, by IG D.M, is in
+//!   `bouncycastle_symmetric::kbkdf`'s docs, "Using these KDFs in approved mode".
 //! * IG 10.3.A Resolution 9: a CVL is "an algorithm “component” ..., and no CAST is required for
 //!   the approved CVL. This is a general rule. However, this Implementation Guidance document may
 //!   specifically require self-testing CVLs (such as in IGs D.F and D.G)." IG D.F Additional
@@ -628,6 +641,7 @@
 //! | one-step KDF | the concatenation KDF over SHA-512, 128 bytes out | 8 | ACVP-Server v1.1.0.43 `KDA-OneStep-Sp800-56Cr2`, `tgId = 26`, `tcId = 126` |
 //! | ANSI X9.63 KDF | the X9.63 KDF over SHA-512 of a P-521 shared secret, 128 bytes out, two hash values | 9, D.F AC11 | ACVP-Server v1.1.0.43 `kdf-components-ansix9.63-1.0`, `tgId = 20` (`fieldSize = 521`), `tcId = 381` |
 //! | PBKDF2 | PBKDF2-HMAC-SHA256, 634 iterations: an 87-byte Master Key, three blocks | 8 | ACVP demo server `PBKDF-1.0`, vector set 4241509, `tgId = 2`, `tcId = 20` (bc-test-data `PBKDF-1.0-live`) |
+//! | KBKDF | SP 800-108 Counter Mode over HMAC-SHA-256, a 32-bit counter before the fixed input data, 40 bytes out, two iterations | 8 | CAVP `KDFCTR_gen.rsp` (CAVS 14.4), `[PRF=HMAC_SHA256]`, `[CTRLOCATION=BEFORE_FIXED]`, `[RLEN=32_BITS]`, `COUNT=30` |
 //! | Hash_DRBG | Hash_DRBG over SHA-256: instantiate, reseed, generate twice | 6 | CAVP `drbgvectors_pr_false/Hash_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` |
 //! | ECDSA | ECDSA P-256 SHA-256 signature generation with a fixed `k` | 10, Note16, Note17 | ACVP-Server v1.1.0.39 `ECDSA-SigGen-FIPS186-5`, `tgId = 14`, `tcId = 131` |
 //! | | deterministic ECDSA P-256 SHA-256 signature generation | 10, Note10 | ACVP-Server v1.1.0.39 `DetECDSA-SigGen-FIPS186-5`, `tgId = 12`, `tcId = 111` |
@@ -661,7 +675,7 @@
 //! AES-128 and three-key TDEA are the smallest key lengths ([10.29]); the HMAC key, 160 bits, is
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
 //! `bouncycastle_digest::sha1`, `::sha2`, `::hmac`, `::sha3`, `::hkdf`, `::concatkdf`, `::x963kdf`, `::pbkdf2`,
-//! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `bouncycastle_rng`,
+//! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `::kbkdf`, `bouncycastle_rng`,
 //! `bouncycastle_ec::ecdsa`, `::ed25519`, `::ed448`, `::eccdh`, `bouncycastle_pqc::slhdsa`,
 //! `bouncycastle_pqc::mlkem_common::self_test_kat` and `::mldsa_common::self_test_kat` (private
 //! modules; read them in the source) give the download each vector came from.
@@ -776,6 +790,7 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::ConcatKDF,
     SelfTestedAlgorithm::X963KDF,
     SelfTestedAlgorithm::PBKDF2,
+    SelfTestedAlgorithm::KBKDF,
     SelfTestedAlgorithm::Hash_DRBG,
     SelfTestedAlgorithm::ECDSA,
     SelfTestedAlgorithm::Ed25519,
@@ -893,6 +908,12 @@ const SELF_TESTS: &[SelfTest] = &[
         algorithm: SelfTestedAlgorithm::PBKDF2,
         run: bouncycastle_digest::pbkdf2::self_test,
         status: bouncycastle_digest::pbkdf2::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::KBKDF,
+        run: bouncycastle_symmetric::kbkdf::self_test,
+        status: bouncycastle_symmetric::kbkdf::self_test_status,
         pre_operational: false,
     },
     SelfTest {
