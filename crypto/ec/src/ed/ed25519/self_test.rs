@@ -55,6 +55,7 @@ use bouncycastle_core::fips::{
 };
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_digest::sha2::{sha512_self_test, sha512_self_test_status};
+use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 
 use super::keys::{Ed25519PrivateKey, Ed25519PublicKey};
 use super::scheme::{PK_LEN, SIG_LEN, SK_LEN};
@@ -320,10 +321,21 @@ pub(super) fn pairwise_consistency_test(
     }
 }
 
-/// Whether a signature of [`PCT_MESSAGE`] under `sk` is made and verifies under `pk`.
+/// What the stack wipe overwrites, in 64-bit words, after the pair-wise consistency test: 9216
+/// bytes. Unwiped, key generation with the test writes to at most 6800 bytes below its call
+/// (x86-64, rustc 1.88 to 1.101, `dev_scripts/ecdsa_stack_harness` with its `fips` feature; arm64
+/// is still to be measured).
+const PCT_STACK_WORDS: usize = 1152;
+
+/// Whether a signature of [`PCT_MESSAGE`] under `sk` is made and verifies under `pk`. All of it
+/// in a frame whose stack is overwritten afterwards: the signature is made from the private key
+/// and goes to no one, so neither it nor what verification computes from it is left behind.
 fn signs_and_verifies(sk: &Ed25519PrivateKey, pk: &Ed25519PublicKey) -> bool {
-    let mut sig = [0u8; SIG_LEN];
-    sk.sign_ungated(PCT_MESSAGE, &mut sig).is_ok() && pk.verify_ungated(PCT_MESSAGE, &sig).is_ok()
+    in_wiped_frame_scaled::<u64, 0, PCT_STACK_WORDS, _>(|| {
+        let mut sig = [0u8; SIG_LEN];
+        sk.sign_ungated(PCT_MESSAGE, &mut sig).is_ok()
+            && pk.verify_ungated(PCT_MESSAGE, &sig).is_ok()
+    })
 }
 
 /// [`self_test`]'s known-answer test over the given answers: `true` only if every check produces

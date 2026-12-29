@@ -160,6 +160,13 @@ pub(crate) fn keygen_out(
     rng: &mut dyn RNG,
     sk: &mut Ed448PrivateKey,
 ) -> Result<(), SignatureError> {
+    // The public key the pair-wise consistency test checked is dropped here: its point is no
+    // output of this, and is not left on the stack.
+    #[cfg(feature = "fips")]
+    return in_wiped_frame_scaled::<u64, 0, KEYGEN_STACK_WORDS, _>(|| {
+        keygen_tested(rng, sk).map(|_| ())
+    });
+    #[cfg(not(feature = "fips"))]
     keygen_tested(rng, sk).map(|_| ())
 }
 

@@ -159,7 +159,7 @@
 //! fixed-base multiplication. The key generation figures leave out the RNG. The Ed448ph figures are
 //! for the streaming signer and verifier, and include the worker: a SHAKE256 state and the context.
 //! They were taken without the `fips` feature, whose pair-wise consistency test takes key generation
-//! as deep as signing and verifying.
+//! as deep as signing and verifying, and wipes 15 KiB of stack after it.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
