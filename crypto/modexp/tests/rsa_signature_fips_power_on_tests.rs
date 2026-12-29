@@ -1,7 +1,7 @@
 //! With the `fips` feature: the first RSA signature made or verified runs the SHA-256 and RSA
 //! self-tests, and is admitted once they have passed; several threads at once, by different
 //! services, all wait for the one run; on-demand re-runs pass again while RSA stays usable. What
-//! is not a signature does not run it. One test in its own binary, as the self-test status is
+//! has no self-test does not run it. One test in its own binary, as the self-test status is
 //! process-global.
 
 mod rsa_module_gate_common;
@@ -35,7 +35,7 @@ type Pss = RSA2048_PSS_SHA256;
 #[test]
 fn rsa_signatures_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
-    // The making, encoding and decoding of the keys, and key establishment, run no RSA self-test.
+    // The making, encoding and decoding of the keys, and RSASVE, run no RSA self-test.
     let sk = RSAPrivateKey::<Pkcs1>::from_primes(&P, &Q, E).unwrap();
     assert!(RSAPrivateKey::<Pkcs1>::from_bytes(&PrivateKey::encode(&sk)).unwrap() == sk);
     let pk = sk.pub_key().unwrap();

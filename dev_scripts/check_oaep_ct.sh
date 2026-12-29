@@ -13,6 +13,11 @@
 #    is noticed. The decode's loops branch on lengths, so branches are not grepped for; the
 #    memcheck run is what covers them.
 #
+# One run serves the crate with its `fips` feature and without it: eme_oaep.rs compiles to the same
+# code in both, as the feature's gates are asked above it (`rsaes_oaep`), before a ciphertext is
+# decrypted. The gate of the hash under MGF1, which is in the hash, reads the module's status and
+# not the message; the harness has a hash of its own.
+#
 #   sudo apt-get install valgrind
 #   rustup toolchain install nightly --profile minimal --component rust-src
 #   ./dev_scripts/check_oaep_ct.sh                    # thumbv6m-none-eabi riscv32i-unknown-none-elf

@@ -5,17 +5,21 @@
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
 //! refusal. For `AnyStrength`, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
-//! doctests of `ApprovedSignature`, `ApprovedKEM`, `ApprovedRSAPSS` and `ApprovedRSAKey`.
+//! doctests of `ApprovedSignature`, `ApprovedKEM`, `ApprovedRSAPSS`, `ApprovedRSAKey` and
+//! `ApprovedOAEPHash`.
 
 use std::any::TypeId;
 use std::fmt::Debug;
 
-use bouncycastle_core::errors::{KEMError, KeyAgreementError, RNGError, SignatureError};
+use bouncycastle_core::errors::{
+    KEMError, KeyAgreementError, KeyTransportError, RNGError, SignatureError,
+};
 use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{
-    KeyMaterial0, KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
+    KeyMaterial, KeyMaterial0, KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
 };
+use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SigningKey,
@@ -511,6 +515,121 @@ fn rsa_key_generation_refuses_a_weaker_drbg() {
     let mut d = drbg_sha256(13);
     refused(RSAPrivateKey::<RSA8192_PKCS1_v1_5_SHA512>::generate_approved(&mut d).err());
     refused(RSAPrivateKey::<RSA8192_PSS_SHA512>::generate_approved(&mut d).err());
+}
+
+fn rsa_2048_kem_key() -> RSA2048KEMPrivateKey {
+    let [p, q] = [RSA_P, RSA_Q].map(|hex| bouncycastle_core::hex::decode(hex).unwrap());
+    RSA2048KEMPrivateKey::from_be_primes(&p, &q, &[0x26, 0x04, 0x45]).unwrap()
+}
+
+/// RSAES-OAEP under one pair of hashes through the facade against the same calls made directly on
+/// `bouncycastle-modexp`, each side with its own identically seeded DRBG: the same ciphertexts and
+/// keys, which the private key takes back out.
+fn rsa_oaep_same_as_direct<H: ApprovedOAEPHash, M: ApprovedOAEPHash>() {
+    let sk = rsa_2048_kem_key();
+    let pk = sk.pub_key().unwrap();
+    let (mut facade, mut direct) = (drbg_sha256(14), drbg_sha256(14));
+    let params = OAEPParams::<H, M>::new(b"approved-only facade");
+
+    let (ct, key) = rsa_oaep_encaps(&pk, params, &mut facade).unwrap();
+    let (direct_ct, direct_key) = pk.encaps(&mut direct, params).unwrap();
+    assert_eq!(ct, direct_ct);
+    assert_eq!(key.ref_to_bytes(), direct_key.ref_to_bytes());
+    assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), key.ref_to_bytes());
+
+    let (mut ct_out, mut key_out) = ([0xffu8; 256], KeyMaterial256::new());
+    let written = rsa_oaep_encaps_out(&pk, params, &mut facade, &mut ct_out, &mut key_out).unwrap();
+    assert_eq!(written, 256);
+    let (direct_ct, direct_key) = pk.encaps(&mut direct, params).unwrap();
+    assert_eq!(ct_out, direct_ct);
+    assert_eq!(key_out.ref_to_bytes(), direct_key.ref_to_bytes());
+    assert_ne!(ct, ct_out);
+
+    let held = KeyMaterial::<16>::from_bytes(&[0xA5; 16]).unwrap();
+    let ct = rsa_oaep_transport(&pk, params, &held, &mut facade).unwrap();
+    assert_eq!(ct, pk.transport(&mut direct, params, &held).unwrap());
+    assert_eq!(*sk.recover::<16>(&ct, params).unwrap(), [0xA5; 16]);
+    let mut ct_out = [0xffu8; 256];
+    let written = rsa_oaep_transport_out(&pk, params, &held, &mut facade, &mut ct_out).unwrap();
+    assert_eq!(written, 256);
+    assert_eq!(ct_out, pk.transport(&mut direct, params, &held).unwrap());
+    assert_ne!(ct, ct_out);
+}
+
+#[test]
+fn rsa_oaep_wrappers_match_bouncycastle_modexp() {
+    rsa_oaep_same_as_direct::<SHA256, SHA256>();
+    rsa_oaep_same_as_direct::<SHA512, SHA224>();
+    rsa_oaep_same_as_direct::<SHA512_224, SHA512_256>();
+    rsa_oaep_same_as_direct::<SHA384, SHA384>();
+}
+
+/// The strength checks still apply: a 128-bit DRBG is refused at 8192 bits, before anything is
+/// drawn, by key generation, encapsulation and transport.
+#[test]
+fn rsa_oaep_refuses_a_weaker_drbg() {
+    const WEAK: RNGError = RNGError::SecurityStrengthInsufficientForAlgorithm;
+    let mut d = drbg_sha256(15);
+    assert_eq!(
+        RSA8192KEMPrivateKey::generate_approved(&mut d).err(),
+        Some(KEMError::RNGError(WEAK))
+    );
+    let pk = RSA8192KEMPublicKey::new(&[u64::MAX; 128], 65_537).unwrap();
+    let params = OAEPParams::<SHA256>::new(b"");
+    assert_eq!(rsa_oaep_encaps(&pk, params, &mut d).err(), Some(KEMError::RNGError(WEAK)));
+    let key = KeyMaterial256::from_bytes(&[0xA5; 32]).unwrap();
+    assert_eq!(
+        rsa_oaep_transport(&pk, params, &key, &mut d).err(),
+        Some(KeyTransportError::RNGError(WEAK))
+    );
+}
+
+/// Generation gives the pair `bouncycastle-modexp`'s gives from the same DRBG state, and validates
+/// it: the DRBG has moved on by exactly what a validation draws.
+#[test]
+fn rsa_kem_key_generation_validates_the_pair() {
+    let (mut facade, mut direct) = (drbg_sha256(16), drbg_sha256(16));
+    let (pk, sk) = RSA2048KEMPrivateKey::generate_approved(&mut facade).unwrap();
+    let (direct_pk, direct_sk) = RSA2048KEMPrivateKey::generate(&mut direct).unwrap();
+    assert!(pk == direct_pk && sk == direct_sk);
+    let params = OAEPParams::<SHA256>::new(b"");
+    direct_sk.validate(&mut direct).unwrap();
+    let (ct, _) = rsa_oaep_encaps(&pk, params, &mut facade).unwrap();
+    assert_eq!(ct, pk.encaps(&mut direct, params).unwrap().0);
+}
+
+/// Validation of a key from elsewhere: a sound one passes, and one with a composite factor, which
+/// its constructor takes, does not.
+#[test]
+fn rsa_kem_keys_are_validated() {
+    let mut d = drbg_sha256(17);
+    rsa_2048_kem_key().validate_approved(&mut d).unwrap();
+    // The factor `q` of the key, less 2 until `e` has an inverse: odd, of full length, not prime.
+    let [p, mut q] = [RSA_P, RSA_Q].map(|hex| bouncycastle_core::hex::decode(hex).unwrap());
+    let composite = loop {
+        *q.last_mut().unwrap() -= 2;
+        if let Ok(sk) = RSA2048KEMPrivateKey::from_be_primes(&p, &q, &[1, 0, 1]) {
+            break sk;
+        }
+    };
+    assert!(matches!(composite.validate_approved(&mut d), Err(KEMError::DecodingError(_))));
+}
+
+/// The key-establishment keys of every signing size, and every SHA-2 hash; a compile-time property.
+#[test]
+fn every_signing_size_has_approved_rsa_oaep() {
+    fn key<K: ApprovedRSAKEMKey>() {}
+    key::<RSA2048KEMPrivateKey>();
+    key::<RSA3072KEMPrivateKey>();
+    key::<RSA4096KEMPrivateKey>();
+    key::<RSA8192KEMPrivateKey>();
+    fn hash<H: ApprovedOAEPHash>() {}
+    hash::<SHA224>();
+    hash::<SHA256>();
+    hash::<SHA384>();
+    hash::<SHA512>();
+    hash::<SHA512_224>();
+    hash::<SHA512_256>();
 }
 
 /// Every size that signs generates keys for both schemes over the approved hashes; a compile-time

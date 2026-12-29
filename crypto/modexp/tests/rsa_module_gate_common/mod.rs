@@ -1,5 +1,5 @@
-//! What the `rsa_module_gate_fips_*`, `rsa_signature_fips_*`, `rsa_keygen_fips_*` and
-//! `rsa_integrity_fips_*` binaries share: every RSA service,
+//! What the `rsa_module_gate_fips_*`, `rsa_signature_fips_*`, `rsa_keygen_fips_*`,
+//! `rsa_oaep_fips_*` and `rsa_integrity_fips_*` binaries share: every RSA service,
 //! run once end to end ([`generate_keys`], [`make_every_service`]), and the assertions about them in the FIPS 140-3
 //! error state: none is made ([`assert_no_service_is_made`]), a worker made before it has stopped
 //! ([`assert_every_worker_stops`]), and so has a key ([`assert_every_made_key_has_stopped`]).
@@ -398,16 +398,36 @@ pub fn assert_verifying_refused(pss: &RSAPublicKey<Pss>, pkcs1: &RSAPublicKey<Pk
     assert_eq!(verify_from_hash(pkcs1, &[0; 5], &[0; SIG_LEN]), Err(SIGNATURE));
 }
 
+/// No RSAES-OAEP worker is made, and nothing is encrypted or decrypted, with a public key that was
+/// only decoded and a private key that was never filled.
+pub fn assert_no_oaep_service_is_made() {
+    let mut pk = [0xFFu8; PK_LEN];
+    pk[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
+    assert_oaep_encryption_refused(&RSA2048KEMPublicKey::from_bytes(&pk).unwrap());
+    assert_oaep_decryption_refused(&RSA2048KEMPrivateKey::zeroized(), &[0; SIG_LEN]);
+}
+
 fn assert_encapsulation_refused(pk: &RSA2048KEMPublicKey) {
     let hkdf = HKDFDescription::<SHA256>::new();
     let params = KDFParams::new(&hkdf, INFO, KeyLen::<32>);
     assert_eq!(pk.create_encapsulator(RawSharedSecret).err(), Some(KEM));
     assert_eq!(pk.create_encapsulator(params).err(), Some(KEM));
-    assert_eq!(pk.create_encapsulator(oaep()).err(), Some(KEM));
     assert_eq!(pk.encaps(&mut weak_rng(), RawSharedSecret).err(), Some(KEM));
     assert_eq!(pk.encaps(&mut weak_rng(), params).err(), Some(KEM));
+    assert_oaep_encryption_refused(pk);
+}
+
+fn assert_oaep_encryption_refused(pk: &RSA2048KEMPublicKey) {
+    assert_eq!(pk.create_encapsulator(oaep()).err(), Some(KEM));
     assert_eq!(pk.encaps(&mut weak_rng(), oaep()).err(), Some(KEM));
+    let (mut ct, mut ss) = ([0xA5u8; SIG_LEN], secret::<32>());
+    assert_eq!(pk.encaps_out(&mut weak_rng(), oaep(), &mut ct, &mut ss), Err(KEM));
+    assert_eq!((ct, ss.key_len()), ([0; SIG_LEN], 0));
     // A key that was never filled.
+    assert_eq!(
+        pk.transport(&mut weak_rng(), oaep(), &KeyMaterial::<32>::new()).err(),
+        Some(TRANSPORT)
+    );
     let mut ct = [0xA5u8; SIG_LEN];
     assert_eq!(
         pk.transport_out(&mut weak_rng(), oaep(), &KeyMaterial::<32>::new(), &mut ct),
@@ -426,10 +446,17 @@ fn assert_decapsulation_refused(
     let params = KDFParams::new(&hkdf, INFO, KeyLen::<32>);
     assert_eq!(sk.create_decapsulator(RawSharedSecret).err(), Some(KEM));
     assert_eq!(sk.create_decapsulator(params).err(), Some(KEM));
-    assert_eq!(sk.create_decapsulator(oaep()).err(), Some(KEM));
     assert_eq!(sk.decaps(sve_ct, RawSharedSecret).err(), Some(KEM));
     assert_eq!(sk.decaps(hkdf_ct, params).err(), Some(KEM));
+    assert_oaep_decryption_refused(sk, oaep_ct);
+}
+
+fn assert_oaep_decryption_refused(sk: &RSA2048KEMPrivateKey, oaep_ct: &[u8; SIG_LEN]) {
+    assert_eq!(sk.create_decapsulator(oaep()).err(), Some(KEM));
     assert_eq!(sk.decaps(oaep_ct, oaep()).err(), Some(KEM));
+    let mut ss = secret::<32>();
+    assert_eq!(sk.decaps_out(oaep_ct, oaep(), &mut ss), Err(KEM));
+    assert_eq!(ss.key_len(), 0);
     let mut key = Secret::<[u8; 32]>::new();
     *key = [0xA5; 32];
     assert_eq!(sk.recover_out(oaep_ct, oaep(), &mut key), Err(TRANSPORT));

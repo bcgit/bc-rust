@@ -346,7 +346,8 @@ pub enum SelfTestedAlgorithm {
     /// RSA signatures (FIPS 186-5, RFC 8017): signature generation and verification with
     /// RSASSA-PKCS1-v1_5 at RSA-2048 (IG 10.3.A Resolution 10, Note13, Note14), which cover
     /// RSASSA-PSS and every modulus size. RSA key generation waits for it, and its pair-wise
-    /// consistency test reports a failure under this name.
+    /// consistency test reports a failure under this name. RSAES-OAEP waits for it too, running the
+    /// same exponentiations (IG D.G).
     RSA,
     /// SLH-DSA (FIPS 205): key generation, signature generation and verification, on a SHA2 and
     /// on a SHAKE parameter set (IG 10.3.A Resolution 16, Note29), which cover every parameter

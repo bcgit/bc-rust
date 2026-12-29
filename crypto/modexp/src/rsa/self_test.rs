@@ -1,5 +1,5 @@
 //! The FIPS 140-3 cryptographic algorithm self-test (CAST) for RSA signatures, and the status that
-//! gates the module's RSA signature services and key generation on it, and the pair-wise consistency
+//! gates the module's RSA signatures, key generation and RSAES-OAEP on it, and the pair-wise consistency
 //! test on every key pair they generate. Only compiled with the `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
@@ -56,6 +56,25 @@
 //! Key generation waits for it too, since it signs and verifies with each new pair. IG 10.3.A asks
 //! for no known-answer test of RSA key generation itself.
 //!
+//! # RSAES-OAEP
+//!
+//! OAEP waits for this self-test and has no known answer of its own. FIPS 140-3 IG D.G, "The SP
+//! 800-56Brev2 Self-Tests": "If an RSA signature generation algorithm and an approved RSA-based key
+//! un-encapsulation scheme are both supported by the module using the same implementation (same
+//! hardware, same code for the RSA primitive computations) and the module is performing the
+//! signature generation self-test then it is not necessary to also perform a self-test for the key
+//! un-encapsulation scheme, as long as the signature generation CAST is performed prior to the
+//! first use of the signature generation or key un-encapsulation functions", and the same of
+//! signature verification and encapsulation. The code is the same:
+//!
+//! * RSADP in OAEP's decryption and RSASP1 (`rsa_core::rsasp1`) are both the size's `crt_exp`,
+//!   which is `rsa_core::crt_exp_checked`, the result check with the public exponent included;
+//! * RSAEP in OAEP's encryption and RSAVP1 (`rsa_core::rsavp1`) are both the size's `public_exp`,
+//!   which is `rsa_core::public_exp`.
+//!
+//! The hash of the label and the one under MGF1 are self-tested as hashes and pass their own gates
+//! (IG 10.3.A GeneralNote3, whose example is RSA-OAEP over other hashes).
+//!
 //! # The pair-wise consistency test
 //!
 //! IG 10.3.A Additional Comment 1: "a pairwise consistency test (PCT) shall be conducted for every
@@ -77,7 +96,8 @@
 //!   them.
 //!
 //! That is step 2 of Section 6.4.1.1 alone. Its step 3, the validation of the pair, is
-//! `RSAPrivateComponents::validate`. "PCT is not required by AS10.35 when importing a key or key
+//! `RSAPrivateComponents::validate`, which `bouncycastle_fips::approved` runs on each
+//! key-establishment pair it generates. "PCT is not required by AS10.35 when importing a key or key
 //! pair from outside of the module's cryptographic boundary", so a key made from its numbers or
 //! decoded is not tested.
 
@@ -497,7 +517,7 @@ const SELF_TEST_KAT: Kat = {
 /// signature made under the public key of the key that made it, and the verification of a
 /// compiled-in signature that must be rejected, after the SHA-256 self-test if that has not
 /// passed. It covers RSASSA-PSS and every size too. If it has not run when an RSA signature is
-/// first made or verified, or a key pair generated, that use runs it. It may be run again at any
+/// first made or verified, a key pair generated or RSAES-OAEP used, that use runs it. It may be run again at any
 /// time; once it has passed, those services stay available while it runs again.
 ///
 /// An application that wants every self-test run up front, rather than on first use, calls this
@@ -544,16 +564,16 @@ pub fn self_test() -> Result<(), SelfTestError> {
     STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
-/// Where the RSA self-test stands. RSA signatures are made and verified, and key pairs generated, only in
-/// [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
+/// Where the RSA self-test stands. RSA signatures are made and verified, key pairs generated and
+/// keys encapsulated and transported under RSAES-OAEP only in [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
 /// [`SelfTestStatus::Failed`] once any self-tested algorithm has failed, not only RSA.
 pub fn self_test_status() -> SelfTestStatus {
     STATUS.get()
 }
 
 /// The gate of every RSA signature service (making a signer or a verifier, the functions of a
-/// message hash, and PSS's encodings) and of key generation. It admits only in `Passed`, and otherwise gives the status
-/// it refuses with. On first use (`NotRun`) it runs the self-test itself, and while another
+/// message hash, and PSS's encodings), of key generation and of RSAES-OAEP. It admits only in
+/// `Passed`, and otherwise gives the status it refuses with. On first use (`NotRun`) it runs the self-test itself, and while another
 /// thread's first run is in progress (`Running`) it waits for that run; either way it then
 /// admits or refuses on the result. `Failed`, and the module error state, refuse without
 /// running anything. The KAT does not come through here, so the run this starts never re-enters

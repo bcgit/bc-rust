@@ -32,7 +32,10 @@ What remains is:
    and RSASSA-PSS over SHA-256, SHA-384 and SHA-512 and PSS over SHAKE, at the
    same sizes. `rsa_pss_sign` and its siblings draw the salt from a Hash_DRBG, for the algorithms of a sealed trait (`ApprovedRSAPSS`: the conventional mask and salt
    length, over SHA-2, SHA-3 or SHAKE). RSA-1024 and RSA-1536 it names to verify only, as legacy use,
-   and no signature over SHA-1. It does the same
+   and no signature over SHA-1. It names RSAES-OAEP at the four larger sizes over the SHA-2 hashes
+   (`ApprovedOAEPHash`), and not over SHA-1: `rsa_oaep_encaps`, `rsa_oaep_transport` and their `_out`
+   forms draw from a Hash_DRBG, and `ApprovedRSAKEMKey` generates a key pair and validates it
+   (SP 800-56B Rev. 2 Section 6.4.1.1). It does the same
    for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
    SLH-DSA signing, through traits sealed to those algorithms and, for the pre-hash forms, to
    SHA-256, SHA-512, SHAKE128 and SHAKE256 under their own names, which `AnyStrength` is not. It
@@ -111,8 +114,8 @@ decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an app
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
 approved services with their self-tests, but whose subcommands have not been added to the
-reviewed surface; and RSA, whose signatures and key generation are approved services with their self-test,
-but whose OAEP is not, and whose subcommands have not been added either.
+reviewed surface; and RSA, whose signatures, key generation and OAEP are approved services with their self-test,
+but whose subcommands have not been added either (`rsa-oaep-*` also takes SHA-1).
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
 verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM

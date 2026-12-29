@@ -454,8 +454,8 @@ where
     where
         Self: 'k;
 
-    /// Fails only where the `fips` feature's module-wide gate refuses: the key length is checked
-    /// against the modulus at compile time.
+    /// Fails only where the `fips` feature's gate, the RSA self-test, refuses: the key length is
+    /// checked against the modulus at compile time.
     fn create_encapsulator<'k>(
         &'k self,
         params: OAEPParams<'l, H, M, LEN>,
@@ -464,7 +464,7 @@ where
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
-        service_gate::admit_kem()?;
+        service_gate::admit_oaep()?;
         Ok(RSAOAEPEncapsulator { pk: self, params })
     }
 }
@@ -491,7 +491,7 @@ where
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
-        service_gate::admit_kem()?;
+        service_gate::admit_oaep()?;
         self.check_filled()?;
         Ok(RSAOAEPDecapsulator { sk: self, params })
     }

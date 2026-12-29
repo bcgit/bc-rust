@@ -132,9 +132,9 @@ pub enum KeyTransportError {
     /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
     /// The FIPS 140-3 module the algorithm belongs to is not operational, so it may not be used;
-    /// the status says where the refusing self-test stands. RSAES-OAEP has no self-test of its
-    /// own and reports the module-wide gate's refusal: `Failed` in the error state or after a
-    /// failed software integrity test.
+    /// the status says where the refusing self-test stands. For RSAES-OAEP that is
+    /// the RSA self-test: `Failed` if it failed, in the error state or after a failed software
+    /// integrity test.
     #[cfg(feature = "fips")]
     SelfTestNotPassed(crate::fips::SelfTestStatus),
 }

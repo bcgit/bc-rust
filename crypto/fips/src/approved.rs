@@ -58,6 +58,13 @@
 //!   included, with an alias or not. RSASSA-PKCS1-v1_5 with another SHA-2 hash or with SHA-3 is
 //!   approved too, and only has no name here. **CAVP tests no RSA signature at 8192 bits**, so the Security Policy has to say that size
 //!   is untested (IG C.F).
+//! * RSAES-OAEP (SP 800-56B Rev. 2 Section 7.2.2; FIPS 140-3 IG D.G) at 2048, 3072, 4096 and 8192
+//!   bits, over the SHA-2 hashes for the label and under MGF1 ([`ApprovedOAEPHash`]), which may
+//!   differ: encapsulating a key drawn from an [`ApprovedDRBG`] ([`rsa_oaep_encaps`]) and
+//!   transporting one the caller holds ([`rsa_oaep_transport`]), under the parameters
+//!   [`OAEPParams`]. Decapsulation and recovery draw nothing, and are the methods of
+//!   [`RSAKEMPrivateKey`]. Its key pairs are generated and validated through
+//!   [`ApprovedRSAKEMKey`]; what else SP 800-56B asks of a key is in that trait's docs.
 //! * RSA verification at 1024 and 1536 bits, for legacy use only: signatures that already exist
 //!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings). There is no
 //!   private key of either size.
@@ -88,8 +95,8 @@
 //!   included, whose signing is a non-approved service (behind the module-wide gate, not ECDSA's).
 //! * `KeyPairGenerator::generate` on the ECDSA, EdDSA, ECC CDH and RSA key types, and
 //!   `SigningKey::create_signer` and `OneShotSigningKey::sign` on the ECDSA ones, take any
-//!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`], [`ApprovedECCDHKey`] and
-//!   [`ApprovedRSAKey`] have
+//!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`], [`ApprovedECCDHKey`],
+//!   [`ApprovedRSAKey`] and [`ApprovedRSAKEMKey`] have
 //!   `KeyPairGenerator` as a supertrait, so `generate` sits beside `generate_approved`.
 //! * `RSASigningSize::keygen` and `bouncycastle_modexp::rsa::keygen::keygen_from_rng`, which take any
 //!   `&mut dyn RNG`, and the second any count of Miller-Rabin rounds.
@@ -107,8 +114,11 @@
 //!   generation uses 65537; verification under a smaller one, 3 or 17 say, is of signatures that
 //!   exist, and whether it is legacy use is a question for the laboratory. Until it is answered
 //!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
-//! * RSA's key establishment, RSAES-OAEP and RSASVE, which has no self-test yet, and so its key
-//!   type, `RSAKEMPrivateKey`, whose pairs come from the same generator and pass the same test.
+//! * RSASVE, alone and with HKDF, which has no self-test yet: the same [`RSAKEMPublicKey`] and
+//!   [`RSAKEMPrivateKey`] run it, under `RawSharedSecret` or `KDFParams` in place of [`OAEPParams`].
+//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps` and `transport` on the public
+//!   key, which take any `&mut dyn RNG`; and `generate` on the private key, which does not validate
+//!   the pair.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
@@ -155,7 +165,7 @@
 //! # Self-test errors
 //!
 //! Besides the errors each function lists, every function here returns `SelfTestNotPassed`
-//! (`SignatureError::SelfTestNotPassed`, `KeyAgreementError::SelfTestNotPassed`) if its
+//! (of `SignatureError`, `KeyAgreementError`, `KEMError` or `KeyTransportError`) if its
 //! algorithm's self-test fails on first use, and once the module is in the error state. Key
 //! generation returns `ConsistencyCheckFailed` if the new pair fails its pair-wise consistency
 //! test, which puts the module in the error state; the pair is not returned.
@@ -181,9 +191,10 @@
 //! # fn main() {}
 //! ```
 
-use bouncycastle_core::errors::{KEMError, KeyAgreementError, SignatureError};
+use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyTransportError, SignatureError};
 use bouncycastle_core::kem_key::{EncapsulatingKey, KEMAlgorithm};
-use bouncycastle_core::key_material::KeyMaterial;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
+use bouncycastle_core::key_transport_key::KeyTransportEncryptingKey;
 use bouncycastle_core::signature_key::{
     OneShotSigningKey, PreHash, SignatureAlgorithm, SigningKey,
 };
@@ -197,8 +208,8 @@ use bouncycastle_ec::ecdsa::{
 };
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_modexp::rsa::{
-    RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASigner, RSASigningSize,
-    RSASize,
+    OAEPHash, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASigner,
+    RSASigningSize, RSASize,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
@@ -236,20 +247,26 @@ pub use bouncycastle_modexp::rsa::rsa_1536::{
 pub use bouncycastle_modexp::rsa::rsa_2048::{
     RSA2048_PKCS1_v1_5_SHA256, RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512,
     RSA2048_PSS_SHA256, RSA2048_PSS_SHA384, RSA2048_PSS_SHA512, RSA2048_PSS_SHAKE128,
+    RSA2048KEMPrivateKey, RSA2048KEMPublicKey,
 };
 pub use bouncycastle_modexp::rsa::rsa_3072::{
     RSA3072_PKCS1_v1_5_SHA256, RSA3072_PKCS1_v1_5_SHA384, RSA3072_PKCS1_v1_5_SHA512,
     RSA3072_PSS_SHA256, RSA3072_PSS_SHA384, RSA3072_PSS_SHA512, RSA3072_PSS_SHAKE128,
+    RSA3072KEMPrivateKey, RSA3072KEMPublicKey,
 };
 pub use bouncycastle_modexp::rsa::rsa_4096::{
     RSA4096_PKCS1_v1_5_SHA256, RSA4096_PKCS1_v1_5_SHA384, RSA4096_PKCS1_v1_5_SHA512,
     RSA4096_PSS_SHA256, RSA4096_PSS_SHA384, RSA4096_PSS_SHA512, RSA4096_PSS_SHAKE256,
+    RSA4096KEMPrivateKey, RSA4096KEMPublicKey,
 };
 pub use bouncycastle_modexp::rsa::rsa_8192::{
     RSA8192_PKCS1_v1_5_SHA256, RSA8192_PKCS1_v1_5_SHA384, RSA8192_PKCS1_v1_5_SHA512,
-    RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512,
+    RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, RSA8192KEMPrivateKey,
+    RSA8192KEMPublicKey,
 };
-pub use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
+pub use bouncycastle_modexp::rsa::{
+    OAEPParams, RSAKEMPrivateKey, RSAKEMPublicKey, RSAPrivateKey, RSAPublicKey,
+};
 pub use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
 pub use bouncycastle_symmetric::kbkdf::{
     KDF_Counter_CMAC_AES128, KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256,
@@ -681,6 +698,188 @@ where
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
     OneShotSigningKey::<A, K_LEN>::sign_out(sk, msg, (), drbg, output)
+}
+
+/// An RSA key-establishment private key, [`RSAKEMPrivateKey`], of a signing size: 2048, 3072, 4096
+/// or 8192 bits. Sealed.
+///
+/// SP 800-56B Rev. 2 Section 6.4.1.1 has the owner of a key pair obtain assurance that it is valid
+/// "prior to the first use of the key pair in a key-establishment transaction", in three steps:
+/// generation as Section 6.3 specifies, a pair-wise consistency test, and validation.
+/// [`generate_approved`](Self::generate_approved) does all three. For a pair that comes from
+/// elsewhere, [`validate_approved`](Self::validate_approved) is the third step; the second is a key
+/// encapsulated to the public key and decapsulated; and that a party the owner trusts generated
+/// it, the first, only the owner can know.
+///
+/// The sender needs assurance too, that the public key is valid (Section 6.4.2.1) and that its
+/// claimed owner has the private key (Section 6.4.2.3). [`RSAKEMPublicKey`]'s docs, under
+/// "Key validation", say which of the first one's checks it makes; the rest, and the second, are
+/// the application's.
+///
+/// ```no_run
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), bouncycastle_core::errors::KEMError> {
+/// use bouncycastle_core::kem_key::DecapsulatingKey;
+/// use bouncycastle_core::key_material::KeyMaterialTrait;
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::{
+///     ApprovedRSAKEMKey, HashDRBG_SHA512, OAEPParams, RSA3072KEMPrivateKey, rsa_oaep_encaps,
+/// };
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let (pk, sk) = RSA3072KEMPrivateKey::generate_approved(&mut drbg)?;
+/// let params = OAEPParams::<SHA256>::new(b"label");
+/// let (ct, key) = rsa_oaep_encaps(&pk, params, &mut drbg)?;
+/// assert_eq!(sk.decaps(&ct, params)?.ref_to_bytes(), key.ref_to_bytes());
+/// # Ok(())
+/// # }
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// ```
+pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError> {
+    /// A new key pair, `(pk, sk)`, drawn from `drbg` and validated: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG, and then
+    /// [`validate_approved`](Self::validate_approved), which draws from `drbg` too.
+    ///
+    /// # Errors
+    /// Those of `generate`: [`KEMError::RNGError`] if `drbg` offers less security strength than the
+    /// modulus size (so [`HashDRBG_SHA256`] is refused for RSA-8192) or fails, and
+    /// [`KEMError::GenericError`] if FIPS 186-5's limit on candidates is reached, which a working
+    /// DRBG does not do. Those of the validation, which a new pair passes. Also the
+    /// [self-test errors](self#self-test-errors).
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::PublicKey, Self), KEMError> {
+        let (pk, sk) = Self::generate(drbg)?;
+        sk.validate_approved(drbg)?;
+        Ok((pk, sk))
+    }
+
+    /// Validates the key pair as SP 800-56B Rev. 2 Section 6.4.1.4.3 does, with the Miller-Rabin
+    /// bases drawn from `drbg`: [`RSAKEMPrivateKey::validate`].
+    ///
+    /// # Errors
+    /// Those of that function: [`KEMError::DecodingError`] for a pair that is not valid, and
+    /// [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus size or
+    /// fails. [`KEMError::SelfTestNotPassed`] in the module's error state.
+    fn validate_approved(&self, drbg: &mut impl ApprovedDRBG) -> Result<(), KEMError>;
+}
+
+impl<K: RSASigningSize> sealed::Sealed for RSAKEMPrivateKey<K> {}
+impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
+    fn validate_approved(&self, drbg: &mut impl ApprovedDRBG) -> Result<(), KEMError> {
+        self.validate(drbg)
+    }
+}
+
+/// An approved hash of RSAES-OAEP, for the label or under MGF1: SHA-224, SHA-256, SHA-384, SHA-512,
+/// SHA-512/224 or SHA-512/256. Sealed. [`OAEPHash`] has SHA-1 besides, which is not offered as
+/// approved:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha1::SHA1;
+/// use bouncycastle_fips::approved::ApprovedOAEPHash;
+///
+/// fn approved<H: ApprovedOAEPHash>() {}
+/// approved::<SHA1>();
+/// ```
+pub trait ApprovedOAEPHash: OAEPHash + sealed::Sealed {}
+
+/// [`ApprovedOAEPHash`] for these hashes.
+macro_rules! approved_oaep_hash {
+    ($($hash:ty),+) => {$(
+        impl ApprovedOAEPHash for $hash {}
+    )+};
+}
+
+// SHA-256 and SHA-512 are sealed with `ApprovedPreHash` below.
+impl sealed::Sealed for SHA224 {}
+impl sealed::Sealed for SHA384 {}
+impl sealed::Sealed for SHA512_224 {}
+impl sealed::Sealed for SHA512_256 {}
+approved_oaep_hash!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
+
+/// A new key of `LEN` bytes drawn from `drbg`, and its ciphertext for `pk` under RSAES-OAEP: the
+/// key's `EncapsulatingKey::encaps` under [`OAEPParams`]. An example is at [`ApprovedRSAKEMKey`].
+///
+/// # Errors
+/// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the algorithm
+/// or fails. Also the [self-test errors](self#self-test-errors).
+pub fn rsa_oaep_encaps<K, H, M, const K_LEN: usize, const LEN: usize>(
+    pk: &RSAKEMPublicKey<K>,
+    params: OAEPParams<'_, H, M, LEN>,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<([u8; K_LEN], KeyMaterial<LEN>), KEMError>
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+    H: ApprovedOAEPHash,
+    M: ApprovedOAEPHash,
+{
+    pk.encaps(drbg, params)
+}
+
+/// As [`rsa_oaep_encaps`], into `ct` and `key`, both zeroized first; returns the number of
+/// ciphertext bytes written, always `K_LEN`.
+///
+/// # Errors
+/// As [`rsa_oaep_encaps`].
+pub fn rsa_oaep_encaps_out<K, H, M, const K_LEN: usize, const LEN: usize>(
+    pk: &RSAKEMPublicKey<K>,
+    params: OAEPParams<'_, H, M, LEN>,
+    drbg: &mut impl ApprovedDRBG,
+    ct: &mut [u8; K_LEN],
+    key: &mut KeyMaterial<LEN>,
+) -> Result<usize, KEMError>
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+    H: ApprovedOAEPHash,
+    M: ApprovedOAEPHash,
+{
+    pk.encaps_out(drbg, params, ct, key)
+}
+
+/// The ciphertext of `key`, which the caller holds, for `pk` under RSAES-OAEP, with the seed drawn
+/// from `drbg`: the key's `KeyTransportEncryptingKey::transport`. The private key's `recover` takes
+/// it back out.
+///
+/// # Errors
+/// As `transport`: [`KeyTransportError::KeyTooLong`] for a key longer than the modulus and the
+/// label's hash leave room for, [`KeyTransportError::KeyMaterialError`] for a zeroized one, and
+/// [`KeyTransportError::RNGError`] if `drbg` offers less security strength than the algorithm or
+/// fails. Also the [self-test errors](self#self-test-errors).
+pub fn rsa_oaep_transport<K, H, M, const K_LEN: usize>(
+    pk: &RSAKEMPublicKey<K>,
+    params: OAEPParams<'_, H, M>,
+    key: &dyn KeyMaterialTrait,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<[u8; K_LEN], KeyTransportError>
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+    H: ApprovedOAEPHash,
+    M: ApprovedOAEPHash,
+{
+    pk.transport(drbg, params, key)
+}
+
+/// As [`rsa_oaep_transport`], into `ct`, which is zeroized first; returns the number of bytes
+/// written, always `K_LEN`.
+///
+/// # Errors
+/// As [`rsa_oaep_transport`].
+pub fn rsa_oaep_transport_out<K, H, M, const K_LEN: usize>(
+    pk: &RSAKEMPublicKey<K>,
+    params: OAEPParams<'_, H, M>,
+    key: &dyn KeyMaterialTrait,
+    drbg: &mut impl ApprovedDRBG,
+    ct: &mut [u8; K_LEN],
+) -> Result<usize, KeyTransportError>
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+    H: ApprovedOAEPHash,
+    M: ApprovedOAEPHash,
+{
+    pk.transport_out(drbg, params, key, ct)
 }
 
 /// An ML-KEM private key of either form, `bouncycastle_pqc::mlkem`'s or `mlkem_lowmemory`'s, of

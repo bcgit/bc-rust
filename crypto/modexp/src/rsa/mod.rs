@@ -334,7 +334,15 @@
 //!   zeroized, the call returns `SignatureError::ConsistencyCheckFailed`
 //!   (`KEMError::ConsistencyCheckFailed` for a KEM key), and the module enters the error state. A
 //!   key decoded or made from its numbers is not tested.
-//! * **The rest passes the module-wide gate** (`bouncycastle_digest::integrity::module_gate`): the making, validating and encoding of a private key, OAEP, RSASVE and the bare
+//! * **RSAES-OAEP waits for it too**: the making of an encapsulator or a decapsulator, and so their
+//!   one-shots, and the transport and recovery of a key. It needs no known answer of its own, as its
+//!   encryption and decryption run the exponentiations that signatures verify and sign with (IG D.G,
+//!   "The SP 800-56Brev2 Self-Tests"); the hash of the label and the one under MGF1 pass their own
+//!   gates. It is an approved service over the SHA-2 hashes and not over SHA-1. SP 800-56B Rev. 2
+//!   §6.4.1.1 step 3 asks the owner of a key pair to have it validated before its first use, which
+//!   is [`RSAKEMPrivateKey::validate`]: `bouncycastle_fips::approved` runs it on each pair it generates.
+//! * **The rest passes the module-wide gate** (`bouncycastle_digest::integrity::module_gate`): the
+//!   making, validating and encoding of a private key, RSASVE and the bare
 //!   exponentiations. They have no self-test of their own yet and are not approved services.
 //!
 //! With the feature **a key signs only with a public exponent above 2^16** (FIPS 186-5 Section 5.4
