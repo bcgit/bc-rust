@@ -11,6 +11,11 @@
 # forms that return the secret by value, which must leave no copy of it where they built it,
 # `keygen::is_probable_prime`, and the validation of a key pair.
 #
+# The harness is built and run twice: as the crate is by default, and with its `fips` feature,
+# under which every operation asks the FIPS 140-3 module-wide gate, whose frames the wipes must
+# cover as well. The `fips` run makes every self-test pass first, so that none runs inside a
+# measured operation.
+#
 # Two controls: nothing run must leave nothing, and a copy of p left in a frame must be found,
 # so that a search that finds nothing is noticed.
 #
@@ -29,12 +34,20 @@ SIZES=${*:-"2048"}
 status=0
 
 rm -rf target
-cargo build --release
-# Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
-# list_stack_wipe_instances.py.
-python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
-for size in $SIZES; do
-    echo "RSA-$size"
-    target/release/rsa_stack_harness "$size" || status=1
+for features in "" "--features fips"; do
+    if [ -z "$features" ]; then
+        echo "== without the fips feature =="
+    else
+        echo "== with the fips feature =="
+    fi
+    # shellcheck disable=SC2086 # no argument at all when there is no feature
+    cargo build --release $features --target-dir target
+    # Every stack wipe this program holds must be one check_stack_wipe.sh checks: see
+    # list_stack_wipe_instances.py.
+    python3 -I ../list_stack_wipe_instances.py --check --skip-legacy target/release
+    for size in $SIZES; do
+        echo "RSA-$size"
+        target/release/rsa_stack_harness "$size" || status=1
+    done
 done
 exit $status

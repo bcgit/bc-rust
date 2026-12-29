@@ -7,6 +7,11 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
+# `fips` builds the crate with its FIPS 140-3 module-wide gate; `../check_rsa_ct.sh` runs both
+# builds.
+[features]
+fips = ["bouncycastle-modexp/fips"]
+
 [dependencies]
 bouncycastle-modexp = { path = "../../crypto/modexp" }
 

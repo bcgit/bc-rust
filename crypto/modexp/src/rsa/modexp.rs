@@ -24,6 +24,11 @@
 //! the bit's value. [`mod_pow_public_exponent`] is for the public exponent `e` alone: it runs
 //! over that exponent's own bits and branches on them.
 //!
+//! With the `fips` feature the two exponentiations, which are the RSA primitive, pass the FIPS
+//! 140-3 module-wide gate; the arithmetic they are made of ([`mul_mod`], [`sub_mod`],
+//! [`reduce_wide`], the contexts) does not (the `rsa` module's
+//! ["The `fips` feature"](crate::rsa#the-fips-feature)).
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! [`mod_pow`] is constant-time in the *exponent*, which is what RSA signing needs (`d` is
@@ -34,10 +39,14 @@
 //! runs, applies message blinding on top of it -- see the `rsa` module's
 //! own `# Security Considerations` for what that means for this module's signing operation.
 
+use crate::rsa::service_gate;
 use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::montgomery;
 use bouncycastle_utils::nat;
 use bouncycastle_utils::secret::{ZeroizablePrimitive, zeroize_in_place};
+
+/// The name of the exponentiations in the panic of a refusal.
+const SERVICE: &str = "RSA modular exponentiation";
 
 /// The relations between a width and its companions that every function here generic over
 /// `L`, `L2` and `L21` needs: a product is `L2 = 2 * L` limbs and REDC's accumulator
@@ -378,7 +387,22 @@ impl<const L: usize> MontgomeryContext<L> {
 /// let ctx = MontgomeryContext::<2>::for_public_modulus(&[7, 0]).unwrap();
 /// assert_eq!(mod_pow::<2, 4, 5>(&[3, 0], &[5, 0], &ctx), [5, 0]); // 3^5 = 243 = 5 mod 7
 /// ```
+///
+/// # Panics
+/// With the `fips` feature, if the module-wide gate refuses ([the `rsa` module's "The `fips`
+/// feature"](crate::rsa#the-fips-feature)).
 pub fn mod_pow<const L: usize, const L2: usize, const L21: usize>(
+    base: &[u64; L],
+    exponent: &[u64; L],
+    ctx: &MontgomeryContext<L>,
+) -> [u64; L] {
+    service_gate::require(SERVICE);
+    mod_pow_ungated::<L, L2, L21>(base, exponent, ctx)
+}
+
+/// [`mod_pow`] for the operations of this module, which have passed the gate themselves and
+/// report its refusal as an error.
+pub(in crate::rsa) fn mod_pow_ungated<const L: usize, const L2: usize, const L21: usize>(
     base: &[u64; L],
     exponent: &[u64; L],
     ctx: &MontgomeryContext<L>,
@@ -438,7 +462,24 @@ pub fn mod_pow<const L: usize, const L2: usize, const L21: usize>(
 /// let ctx = MontgomeryContext::<2>::for_public_modulus(&[7, 0]).unwrap();
 /// assert_eq!(mod_pow_public_exponent::<2, 4, 5>(&[3, 0], 5, &ctx), [5, 0]);
 /// ```
+///
+/// # Panics
+/// As [`mod_pow`].
 pub fn mod_pow_public_exponent<const L: usize, const L2: usize, const L21: usize>(
+    base: &[u64; L],
+    exponent: u64,
+    ctx: &MontgomeryContext<L>,
+) -> [u64; L] {
+    service_gate::require(SERVICE);
+    mod_pow_public_exponent_ungated::<L, L2, L21>(base, exponent, ctx)
+}
+
+/// [`mod_pow_public_exponent`] for the operations of this module, as [`mod_pow_ungated`] is.
+pub(in crate::rsa) fn mod_pow_public_exponent_ungated<
+    const L: usize,
+    const L2: usize,
+    const L21: usize,
+>(
     base: &[u64; L],
     exponent: u64,
     ctx: &MontgomeryContext<L>,

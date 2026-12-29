@@ -474,7 +474,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   bouncycastle_fips_integrity`, `bouncycastle-fips-image`'s tests, the unwritten-slot tests of
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's
   wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and
-  `-symmetric`'s test of the modes over a foreign cipher and `-ec`'s of a private key's encoding and
+  `-symmetric`'s test of the modes over a foreign cipher, `-ec`'s of a private key's encoding,
+  `-modexp`'s two of RSA's gate and
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
@@ -508,7 +509,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
   `BC_WYCHEPROOF_DIR`, and the stack wipe harness's list checked against the programs that built
-  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, and again with `--features fips`, the optimised run:
+  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, and again with `--features fips`, and `-p bouncycastle-modexp` without it, the optimised runs:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
   `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key
@@ -555,7 +556,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `dev_scripts/oaep_ct_harness` (the EME-OAEP decode, included by path) under memcheck with the encoded
   message undefined, with a variable-time control, and greps its thumbv6m and riscv32i assembly for a
   multiply, divide or unexpected call.
-- `rsa-ct-stack.yml`: two checks of `crypto/modexp`'s `rsa` module, on the runner's stable toolchain. `dev_scripts/check_rsa_ct.sh`
+- `rsa-ct-stack.yml`: two checks of `crypto/modexp`'s `rsa` module, on the runner's stable toolchain, each over a build without the crate's `fips`
+  feature and one with it. `dev_scripts/check_rsa_ct.sh`
   with valgrind runs `dev_scripts/rsa_ct_harness` (the Montgomery setup over a secret modulus, the checked
   CRT, a key constructor's congruences and the check of a private exponent `d` against the key; the last three
   through the module's `ct_harness`, which exists only under `--cfg bouncycastle_rsa_ct_harness`) under

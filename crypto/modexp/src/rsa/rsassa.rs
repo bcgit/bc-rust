@@ -5,6 +5,7 @@ use crate::rsa::keygen::fill_bytes;
 use crate::rsa::keys::{RSAPrivateComponents, RSAPrivateKey, RSAPublicKey};
 use crate::rsa::mgf1::MAX_HASH_LEN;
 use crate::rsa::rsa_core::{rsasp1, rsavp1};
+use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -115,8 +116,12 @@ impl<A: RSARandomizedSignatureAlgorithm> RSASigner<'_, A> {
     /// Replaces the drawn salt with `salt`, the algorithm's salt length (a compile-time check),
     /// for a known-answer test: the signature is then a function of the key and the message
     /// alone.
+    ///
+    /// # Panics
+    /// With the `fips` feature, in the FIPS 140-3 error state.
     pub fn set_salt<const N: usize>(&mut self, salt: [u8; N]) {
         const { assert!(N == A::SALT_LEN, "the salt is the algorithm's salt length") };
+        service_gate::assert_operational(A::ALG_NAME);
         self.salt[..N].copy_from_slice(&salt);
     }
 }
@@ -201,6 +206,7 @@ impl<A: RSASignatureAlgorithm> RSAPrivateKey<A> {
         A::Size: RSASigningSize,
     {
         const { assert!(A2::SALT_LEN <= MAX_HASH_LEN, "the salt fits the signer's buffer") };
+        service_gate::admit_signature()?;
         self.check_filled()?;
         let mut salt = [0u8; MAX_HASH_LEN];
         fill_bytes(rng, &mut salt[..A2::SALT_LEN]).map_err(SignatureError::RNGError)?;
@@ -222,6 +228,7 @@ impl<A: RSASignatureAlgorithm> RSAPrivateKey<A> {
         A2: RSADeterministicSignatureAlgorithm<Size = A::Size>,
         A::Size: RSASigningSize,
     {
+        service_gate::admit_signature()?;
         self.check_filled()?;
         Ok(RSADeterministicSigner { components: self.components(), hash: A2::Hash::default() })
     }
@@ -297,8 +304,9 @@ where
     /// RSA has no context, so `ctx` is `()`.
     ///
     /// # Errors
-    /// None.
+    /// None, but with the `fips` feature the module-wide gate's refusal.
     fn create_verifier<'k>(&'k self, _ctx: ()) -> Result<Self::Verifier<'k>, SignatureError> {
+        service_gate::admit_signature()?;
         Ok(RSAVerifier { pk: self, hash: A::Hash::default() })
     }
 }
@@ -330,6 +338,7 @@ where
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.hash.do_update(msg_chunk);
     }
 
@@ -339,6 +348,7 @@ where
         output: &mut [u8; K_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        service_gate::check_signature()?;
         let h_len = A::Hash::OUTPUT_LEN;
         let mut m_hash = [0u8; MAX_HASH_LEN];
         self.hash.finish_into(token, &mut m_hash[..h_len]);
@@ -367,6 +377,7 @@ where
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.hash.do_update(msg_chunk);
     }
 
@@ -376,6 +387,7 @@ where
         output: &mut [u8; K_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
+        service_gate::check_signature()?;
         let h_len = A::Hash::OUTPUT_LEN;
         let mut m_hash = [0u8; MAX_HASH_LEN];
         self.hash.finish_into(token, &mut m_hash[..h_len]);
@@ -401,6 +413,7 @@ where
     A::Size: RSASize<Modulus = [u8; K_LEN]>,
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.hash.do_update(msg_chunk);
     }
 
@@ -409,6 +422,7 @@ where
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        service_gate::check_signature()?;
         // RFC 8017 §8.1.2 / §8.2.2 step 1: a signature of the wrong length is rejected for its
         // length.
         let sig: &[u8; K_LEN] = sig.try_into().map_err(|_| {
@@ -419,7 +433,7 @@ where
         self.hash.finish_into(token, &mut m_hash[..h_len]);
         // Step 2.b: RSAVP1's "signature representative out of range" is "invalid signature" here;
         // one answer for every way a signature can fail.
-        verify_from_hash::<A, K_LEN>(self.pk, &m_hash[..h_len], sig)
+        verify_from_hash_ungated::<A, K_LEN>(self.pk, &m_hash[..h_len], sig)
             .map_err(|_| SignatureError::SignatureVerificationFailed)
     }
 }
@@ -431,7 +445,8 @@ where
 /// [`SignatureError::LengthError`] if `m_hash` is not `A::Hash::OUTPUT_LEN` bytes or `salt` is
 /// not `A::SALT_LEN` bytes; [`SignatureError::ComputationFault`] if the result fails RSASP1's
 /// check; [`SignatureError::DecodingError`] if the encoded message is not below `n` (RSASP1
-/// step 1), which a correct encoding never is.
+/// step 1), which a correct encoding never is; with the `fips` feature, `SelfTestNotPassed`,
+/// ahead of these, where the module-wide gate refuses.
 pub fn sign_from_hash_with_salt<A, const K_LEN: usize>(
     sk: &RSAPrivateKey<A>,
     m_hash: &[u8],
@@ -441,6 +456,7 @@ where
     A: RSARandomizedSignatureAlgorithm,
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
+    service_gate::admit_signature()?;
     components_sign_from_hash_with_salt::<A, K_LEN>(sk.components(), m_hash, salt)
 }
 
@@ -477,13 +493,14 @@ where
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
     const { assert!(A::SALT_LEN <= MAX_HASH_LEN, "the salt fits the buffer") };
+    service_gate::admit_signature()?;
     if m_hash.len() != A::Hash::OUTPUT_LEN {
         return Err(HASH_LEN_ERROR);
     }
     sk.check_filled()?;
     let mut salt = [0u8; MAX_HASH_LEN];
     fill_bytes(rng, &mut salt[..A::SALT_LEN]).map_err(SignatureError::RNGError)?;
-    sign_from_hash_with_salt::<A, K_LEN>(sk, m_hash, &salt[..A::SALT_LEN])
+    components_sign_from_hash_with_salt::<A, K_LEN>(sk.components(), m_hash, &salt[..A::SALT_LEN])
 }
 
 /// A deterministic algorithm's signature of the message hash `m_hash`: RFC 8017 §8.2.1, the
@@ -499,6 +516,7 @@ where
     A: RSADeterministicSignatureAlgorithm,
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
+    service_gate::admit_signature()?;
     components_sign_from_hash_deterministic::<A, K_LEN>(sk.components(), m_hash)
 }
 
@@ -525,8 +543,24 @@ where
 /// [`SignatureError::LengthError`] if `m_hash` is not `A::Hash::OUTPUT_LEN` bytes,
 /// [`SignatureError::DecodingError`] if the signature representative is not below `n`
 /// (RSAVP1 step 1), [`SignatureError::SignatureVerificationFailed`] if the encoding does not
-/// verify.
+/// verify; with the `fips` feature, `SelfTestNotPassed`, ahead of these, where the module-wide
+/// gate refuses.
 pub fn verify_from_hash<A, const K_LEN: usize>(
+    pk: &RSAPublicKey<A>,
+    m_hash: &[u8],
+    signature: &[u8; K_LEN],
+) -> Result<(), SignatureError>
+where
+    A: RSASignatureAlgorithm,
+    A::Size: RSASize<Modulus = [u8; K_LEN]>,
+{
+    service_gate::admit_signature()?;
+    verify_from_hash_ungated::<A, K_LEN>(pk, m_hash, signature)
+}
+
+/// [`verify_from_hash`] for the verifier, which has asked already and reads every error of this
+/// as an invalid signature.
+fn verify_from_hash_ungated<A, const K_LEN: usize>(
     pk: &RSAPublicKey<A>,
     m_hash: &[u8],
     signature: &[u8; K_LEN],

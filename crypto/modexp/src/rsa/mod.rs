@@ -315,6 +315,47 @@
 //! RSASP1/RSAVP1's modular exponentiation. A `SignatureSigner` / `SignatureVerifier` worker
 //! borrows its key for its lifetime and holds the hash state beside it.
 //!
+//! # The `fips` feature
+//!
+//! RSA is inside the boundary of the FIPS 140-3 module of `bouncycastle-fips`, as a service that is
+//! not an approved one: it has no self-test there yet. With the crate's off-by-default `fips`
+//! cargo feature its services are behind the module-wide gate
+//! (`bouncycastle_digest::integrity::module_gate`): none runs in the module's error state nor, in
+//! a program built with `--cfg bouncycastle_fips_integrity`, unless the software integrity test
+//! has passed, which the first use runs if nothing has. The gate's answer comes ahead of any
+//! error the arguments would get, and an output buffer is left zeroized. Without the feature none
+//! of this is compiled.
+//!
+//! * **Refused as an error**, `SelfTestNotPassed` of [`SignatureError`], [`KEMError`] or
+//!   [`KeyTransportError`]: key generation of both key types, [`keygen::keygen_from_rng`] and
+//!   [`keygen::is_probable_prime`]; the making of a private key from its components or primes,
+//!   [`validate`](RSAPrivateComponents::validate),
+//!   [`private_exponent_be_out`](RSAPrivateComponents::private_exponent_be_out) and
+//!   [`check_private_exponent_be`](RSAPrivateComponents::check_private_exponent_be); making a
+//!   signer, a verifier, an encapsulator or a decapsulator, and so every one-shot; the
+//!   `*_from_hash` functions; PSS's `emsa_encode`; and OAEP's `transport_out` and `recover`.
+//!   A private key's `from_bytes` refuses with a [`KeyDecodingError`] that says so.
+//! * **Refused by a panic** that names the service, there being no `Result`: a private key's
+//!   `encode` and `encode_out`, [`modexp::mod_pow`] and [`modexp::mod_pow_public_exponent`], and
+//!   PSS's `emsa_verify`.
+//! * **A worker made before the module failed** stops at its next step: `do_update` and
+//!   `set_salt` panic, and a signer's or verifier's final, `encaps_out` and `decaps_out` return
+//!   `SelfTestNotPassed`.
+//! * **The hashes have gates of their own**, SHA-1, SHA-2 and SHA-3 a self-test each. One that
+//!   fails its self-test when an RSA operation is the first to use it panics there, as the hash
+//!   does wherever it is used, or, under HKDF, is the KEM's `SelfTestNotPassed`. A program that
+//!   calls `bouncycastle_fips::power_on_self_tests()` at startup has that failure as an `Err`
+//!   first.
+//! * **Not gated**, since no cryptographic output comes of it: a public key made, decoded,
+//!   encoded or read from its private key; a key cloned, compared, formatted or given another
+//!   algorithm; a length or a name; EMSA-PKCS1-v1_5's encoding of a hash the caller computed; and
+//!   the rest of [`modexp`]'s arithmetic, over values that are not key objects.
+//!
+//! [`SignatureError`]: bouncycastle_core::errors::SignatureError
+//! [`KEMError`]: bouncycastle_core::errors::KEMError
+//! [`KeyTransportError`]: bouncycastle_core::errors::KeyTransportError
+//! [`KeyDecodingError`]: bouncycastle_core::errors::KeyDecodingError
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - **RSASP1 (private-key signing) is not blinded against its input.** [`modexp`]'s `mod_pow` is
@@ -438,6 +479,7 @@ pub(crate) mod rsassa_pkcs1_v1_5;
 pub(crate) mod rsassa_pss;
 pub(crate) mod rsasve;
 pub(crate) mod rsasve_kdf;
+mod service_gate;
 pub(crate) mod size;
 
 pub use keys::{

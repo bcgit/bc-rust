@@ -131,6 +131,12 @@ pub enum KeyTransportError {
     KeyMaterialError(KeyMaterialError),
     /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
+    /// The FIPS 140-3 module the algorithm belongs to is not operational, so it may not be used;
+    /// the status says where the refusing self-test stands. RSAES-OAEP has no self-test of its
+    /// own and reports the module-wide gate's refusal: `Failed` in the error state or after a
+    /// failed software integrity test.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of public-key message encryption: a scheme that encrypts a message the caller supplies
@@ -661,6 +667,8 @@ impl fmt::Display for KeyTransportError {
             Self::DecryptionFailed => f.write_str("decryption failed"),
             Self::KeyMaterialError(_) => f.write_str("key material error"),
             Self::RNGError(_) => f.write_str("RNG error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -671,6 +679,8 @@ impl Error for KeyTransportError {
             Self::KeyMaterialError(e) => Some(e),
             Self::RNGError(e) => Some(e),
             Self::KeyTooLong | Self::DecryptionFailed => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }

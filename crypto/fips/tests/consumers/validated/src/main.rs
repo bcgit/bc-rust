@@ -51,6 +51,8 @@ use bouncycastle_fips::{
     module_info, module_table, power_on_self_tests, pre_operational_self_tests, run_self_tests,
     self_test_status,
 };
+use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
+use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_SIG_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA44PublicKeyExpanded,
 };
@@ -152,7 +154,7 @@ fn resume<H: Suspendable<N> + Default, const N: usize>() -> Result<(), SelfTestS
 type Service = (&'static str, fn() -> Result<(), SelfTestStatus>);
 
 /// One service behind each gate of the module that returns its refusal: every self-tested
-/// algorithm with such a gate, and the module HMAC.
+/// algorithm with such a gate, RSA behind the module-wide one, and the module HMAC.
 const RETURNING: &[Service] = &[
     ("SHA-1", resume::<SHA1, 96>),
     ("SHA-2", resume::<SHA256, 108>),
@@ -239,13 +241,25 @@ const RETURNING: &[Service] = &[
             Err(e) => panic!("{e:?}"),
         }
     }),
+    // The module-wide gate, which RSA has in place of a self-test of its own.
+    ("RSA", || {
+        let mut n = [0xFFu8; 256 + 8];
+        n[256..].copy_from_slice(&65_537u64.to_be_bytes());
+        let key = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&n).expect("a public key");
+        // Not a signature of the key's, which a verification that was not refused says.
+        match key.verify(b"abc", (), &[0u8; 256]) {
+            Err(SignatureError::SignatureVerificationFailed) => Ok(()),
+            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
+            other => panic!("{other:?}"),
+        }
+    }),
     ("module HMAC", || match module_hmac() {
         Ok(_) => Ok(()),
         Err(e) => Err(e.status()),
     }),
 ];
 
-/// One service behind each gate that can only panic, SM3's module-wide one included.
+/// One service behind each gate that can only panic, RSA's and SM3's module-wide one included.
 const PANICKING: &[Service] = &[
     ("SHA-1", || Ok(drop(SHA1::hash(b"abc")))),
     ("SHA-2", || Ok(drop(SHA256::hash(b"abc")))),
@@ -283,6 +297,9 @@ const PANICKING: &[Service] = &[
     }),
     ("ML-DSA (low-memory)", || {
         Ok(drop(PrivateKey::<32>::encode(&MLDSA44SeedPrivateKey::zeroized())))
+    }),
+    ("RSA", || {
+        Ok(drop(PrivateKey::<648>::encode(&RSAPrivateKey::<RSA2048_PSS_SHA256>::zeroized())))
     }),
     ("SM3", || Ok(drop(SM3::hash(b"abc")))),
     ("The binary HMAC", || {

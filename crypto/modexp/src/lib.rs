@@ -22,6 +22,11 @@
 //! in `bouncycastle-core` and `bouncycastle-digest`: the allocating one-shots and `_boxed` finals
 //! of the core traits. The crate has nothing of its own behind either, and without them needs no
 //! allocator.
+//!
+//! `fips`, off by default and for `bouncycastle-fips` to turn on, puts every service of the crate
+//! behind the module-wide gate of the FIPS 140-3 module; see [the `rsa` module's "The `fips`
+//! feature"](rsa#the-fips-feature). RSA has no self-test in the module yet and is not an approved
+//! service of it.
 
 #![no_std]
 #![forbid(unsafe_code)]

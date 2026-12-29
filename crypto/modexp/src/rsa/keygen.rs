@@ -26,7 +26,8 @@
 
 use crate::rsa::codec::be_bytes_from_limbs;
 use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents};
-use crate::rsa::modexp::{MontgomeryContext, check_widths, mod_pow, mul_mod, reduce_wide};
+use crate::rsa::modexp::{MontgomeryContext, check_widths, mod_pow_ungated, mul_mod, reduce_wide};
+use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -200,7 +201,7 @@ pub(in crate::rsa) fn crt_from_primes<
     let mut p_minus_2 = sub_u64(p, 2);
     let mut ctx_p = Secret::<MontgomeryContext<HALF>>::new();
     *ctx_p = MontgomeryContext::for_secret_modulus(p);
-    *q_inv = mod_pow::<HALF, HALF2, HALF21>(&q_mod_p, &p_minus_2, &ctx_p);
+    *q_inv = mod_pow_ungated::<HALF, HALF2, HALF21>(&q_mod_p, &p_minus_2, &ctx_p);
     zeroize_in_place(&mut q_mod_p);
     zeroize_in_place(&mut p_minus_2);
     Ok(())
@@ -412,7 +413,8 @@ fn has_small_factor<const N: usize>(w: &[u64; N]) -> bool {
 /// are tested at that bound by `RSAPrivateComponents::validate`. The type rules out zero
 /// rounds at compile time. Bases that fall outside `[2, w - 2]` are
 /// redrawn (step 4.2); an RNG that cannot produce one in 128 draws is reported as
-/// `Err(GenericError)`, so a broken RNG cannot hang the test.
+/// `Err(GenericError)`, so a broken RNG cannot hang the test. With the `fips` feature it is
+/// `Err(SelfTestNotPassed)` where the module-wide gate refuses.
 ///
 /// `N2` is `2 * N` and `N21` is `2 * N + 1`, checked when the function is instantiated:
 ///
@@ -439,6 +441,7 @@ pub fn is_probable_prime<const N: usize, const N2: usize, const N21: usize>(
     rng: &mut dyn RNG,
 ) -> Result<bool, SignatureError> {
     const { check_widths::<N, N2, N21>() };
+    service_gate::admit_signature()?;
     let verdict = is_probable_prime_in_own_frame::<N, N2, N21>(w, rounds, rng);
     // `w` may be a prime of a private key: the context over it and the powers of the bases
     // pass through frames that no `Secret` names, as in the CRT.
@@ -517,7 +520,7 @@ fn is_probable_prime_in_own_frame<const N: usize, const N2: usize, const N21: us
         }
         // Step 4.3.
         let mut z = Secret::<[u64; N]>::new();
-        *z = mod_pow::<N, N2, N21>(&b, &m, &ctx);
+        *z = mod_pow_ungated::<N, N2, N21>(&b, &m, &ctx);
         // Step 4.4.
         if *z == one || *z == *w_minus_1 {
             continue;
@@ -826,7 +829,8 @@ where
 /// Errors: `RNGError(SecurityStrengthInsufficientForAlgorithm)` if `rng` is weaker than
 /// `required_strength`; `RNGError` for an RNG failure; `GenericError` if the candidate limits of
 /// steps 4.7/5.8 (`5 * nlen` for `p`, `10 * nlen` for `q`) are exhausted, which a working RNG
-/// does not do.
+/// does not do; with the `fips` feature, `SelfTestNotPassed`, ahead of these, where the
+/// module-wide gate refuses.
 ///
 /// `HALF2` is `2 * HALF` and `HALF21` is `2 * HALF + 1`, checked when the function is
 /// instantiated:
@@ -917,6 +921,8 @@ fn keygen_in_own_frame<K, const HALF: usize, const HALF2: usize, const HALF21: u
 where
     K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
 {
+    // FIPS 140-3: here, below the wipe, for every way a key pair is generated.
+    service_gate::admit_signature()?;
     // Step 3 (and A.1.3's preamble): the DRBG's strength must meet the modulus's.
     if rng.security_strength() < required_strength {
         return Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));

@@ -4,6 +4,7 @@
 use crate::rsa::eme_oaep::{self, HashBuf};
 use crate::rsa::keygen::fill_bytes;
 use crate::rsa::rsasve::{RSAKEMPrivateKey, RSAKEMPublicKey, in_open_range};
+use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, KeyTransportError, RNGError};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
@@ -387,6 +388,7 @@ where
     ) -> Result<usize, KEMError> {
         ct.fill(0);
         ss.zeroize();
+        service_gate::check_kem()?;
         if rng.security_strength() < RSAES_OAEP::<K, H, M>::STRENGTH {
             return Err(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
         }
@@ -430,6 +432,7 @@ where
     /// [`KEMError::DecapsulationFailed`] for a decryption error of any kind.
     fn decaps_out(&self, ct: &[u8; N], ss: &mut KeyMaterial<LEN>) -> Result<usize, KEMError> {
         ss.zeroize();
+        service_gate::check_kem()?;
         let mut key = Secret::<[u8; LEN]>::new();
         decrypt::<K, H, M, N>(self.sk, self.params.label, ct, Some(LEN), &mut *key)
             .ok_or(KEMError::DecapsulationFailed)?;
@@ -451,7 +454,8 @@ where
     where
         Self: 'k;
 
-    /// Cannot fail: the key length is checked against the modulus at compile time.
+    /// Fails only where the `fips` feature's module-wide gate refuses: the key length is checked
+    /// against the modulus at compile time.
     fn create_encapsulator<'k>(
         &'k self,
         params: OAEPParams<'l, H, M, LEN>,
@@ -460,6 +464,7 @@ where
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
+        service_gate::admit_kem()?;
         Ok(RSAOAEPEncapsulator { pk: self, params })
     }
 }
@@ -477,7 +482,7 @@ where
     where
         Self: 'k;
 
-    /// As [`EncapsulatingKey::create_encapsulator`]: cannot fail.
+    /// As [`EncapsulatingKey::create_encapsulator`], and fails for a key that was never filled.
     fn create_decapsulator<'k>(
         &'k self,
         params: OAEPParams<'l, H, M, LEN>,
@@ -486,6 +491,7 @@ where
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
+        service_gate::admit_kem()?;
         self.check_filled()?;
         Ok(RSAOAEPDecapsulator { sk: self, params })
     }
@@ -515,6 +521,7 @@ where
         ct: &mut [u8; N],
     ) -> Result<usize, KeyTransportError> {
         ct.fill(0);
+        service_gate::admit_transport()?;
         if key.key_type() == KeyType::Zeroized {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -549,6 +556,7 @@ where
         key: &mut Secret<[u8; KEY_LEN]>,
     ) -> Result<usize, KeyTransportError> {
         key.zeroize();
+        service_gate::admit_transport()?;
         self.check_filled()?;
         decrypt::<K, H, M, N>(self, params.label, ct, None, &mut **key)
             .ok_or(KeyTransportError::DecryptionFailed)
@@ -561,6 +569,7 @@ where
         ct: &[u8; N],
         params: OAEPParams<'l, H, M, LEN>,
     ) -> Result<Secret<[u8; KEY_LEN]>, KeyTransportError> {
+        service_gate::admit_transport()?;
         self.check_filled()?;
         let mut key = Secret::<[u8; KEY_LEN]>::new();
         decrypt::<K, H, M, N>(self, params.label, ct, Some(KEY_LEN), &mut *key)

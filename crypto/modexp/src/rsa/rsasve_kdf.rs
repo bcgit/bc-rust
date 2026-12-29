@@ -1,10 +1,15 @@
 //! RSASVE with its secret value derived through HKDF, over [`KDFParams`]; described on
 //! [`RSASVE_HKDF`].
 
-use crate::rsa::rsasve::{RSAKEMPrivateKey, RSAKEMPublicKey};
+use crate::rsa::rsasve::{
+    RSAKEMPrivateKey, RSAKEMPublicKey, RSASVEDecapsulator, RSASVEEncapsulator,
+};
+use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize, min_strength};
-use bouncycastle_core::errors::KEMError;
-use bouncycastle_core::kdf_params::{KDFDescription, KDFParams, RawSharedSecret};
+#[cfg(feature = "fips")]
+use bouncycastle_core::errors::MACError;
+use bouncycastle_core::errors::{KDFError, KEMError};
+use bouncycastle_core::kdf_params::{KDFDescription, KDFParams};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -90,13 +95,28 @@ const fn len_check<H: HKDFParams, const SS_LEN: usize>() {
     );
 }
 
+/// HKDF's error as the KEM's: a refusal of the FIPS 140-3 module, its own or that of the HMAC it
+/// runs, is this KEM's refusal, and anything else is [`KEMError::KDFError`].
+fn kdf_error(error: KDFError) -> KEMError {
+    match error {
+        #[cfg(feature = "fips")]
+        KDFError::SelfTestNotPassed(status)
+        | KDFError::MACError(MACError::SelfTestNotPassed(status)) => {
+            KEMError::SelfTestNotPassed(status)
+        }
+        error => KEMError::KDFError(error),
+    }
+}
+
 /// HKDF(Z, info) into `out`, zeroized first: a key of `SS_LEN` bytes, labelled at no more than
 /// the algorithm's strength. The engine is built from the description for this derivation, an
 /// HKDF keyed with the salt.
 ///
 /// # Errors
 /// [`KEMError::KDFError`] with what HKDF refused, building the engine or deriving;
-/// [`KEMError::GenericError`] if it writes anything but `SS_LEN` bytes. `out` is left zeroized.
+/// [`KEMError::GenericError`] if it writes anything but `SS_LEN` bytes; with the `fips` feature,
+/// `KEMError::SelfTestNotPassed` if the self-test HKDF rests on has failed. `out` is left
+/// zeroized.
 #[allow(non_snake_case)]
 fn derive<K: RSASize, H: HKDFParams, const N: usize, const SS_LEN: usize>(
     params: KDFParams<'_, HKDFDescription<'_, H>, SS_LEN>,
@@ -105,9 +125,9 @@ fn derive<K: RSASize, H: HKDFParams, const N: usize, const SS_LEN: usize>(
 ) -> Result<(), KEMError> {
     const { len_check::<H, SS_LEN>() };
     out.zeroize();
-    let kdf = params.kdf().engine().map_err(KEMError::KDFError)?;
+    let kdf = params.kdf().engine().map_err(kdf_error)?;
     // `derive_key_out` zeroizes `out` first and leaves it so on its errors.
-    let written = kdf.derive_key_out(Z, params.info(), SS_LEN, out).map_err(KEMError::KDFError)?;
+    let written = kdf.derive_key_out(Z, params.info(), SS_LEN, out).map_err(kdf_error)?;
     if written != SS_LEN || out.key_len() != SS_LEN {
         out.zeroize();
         return Err(KEMError::GenericError("the KDF derived a key of the wrong length"));
@@ -185,8 +205,11 @@ impl<K: RSASigningSize, H: HKDFParams, const SS_LEN: usize>
         K: RSASize<Modulus = [u8; N]>,
     {
         ss.zeroize();
+        ct.fill(0);
+        service_gate::check_kem()?;
         let mut Z = KeyMaterial::<N>::new();
-        self.pk.create_encapsulator(RawSharedSecret)?.encaps_out(rng, ct, &mut Z)?;
+        // Made without its gate, which this worker passed when it was made.
+        RSASVEEncapsulator { pk: self.pk }.encaps_out(rng, ct, &mut Z)?;
         if let Err(e) = derive::<K, H, N, SS_LEN>(self.params, &Z, ss) {
             ct.fill(0);
             return Err(e);
@@ -250,8 +273,10 @@ impl<K: RSASigningSize, H: HKDFParams, const SS_LEN: usize>
         K: RSASize<Modulus = [u8; N]>,
     {
         ss.zeroize();
+        service_gate::check_kem()?;
         let mut Z = KeyMaterial::<N>::new();
-        self.sk.create_decapsulator(RawSharedSecret)?.decaps_out(ct, &mut Z)?;
+        // Made without its gate, which this worker passed when it was made.
+        RSASVEDecapsulator { sk: self.sk }.decaps_out(ct, &mut Z)?;
         derive::<K, H, N, SS_LEN>(self.params, &Z, ss)?;
         Ok(SS_LEN)
     }
@@ -271,12 +296,13 @@ where
         Self: 'k;
 
     /// The length is checked at compile time; the description validated its salt when it was
-    /// made, so this cannot fail.
+    /// made, so this fails only where the `fips` feature's module-wide gate refuses.
     fn create_encapsulator<'k>(
         &'k self,
         params: KDFParams<'p, HKDFDescription<'s, H>, SS_LEN>,
     ) -> Result<Self::Encapsulator<'k>, KEMError> {
         const { len_check::<H, SS_LEN>() };
+        service_gate::admit_kem()?;
         Ok(RSASVEKDFEncapsulator { pk: self, params })
     }
 }
@@ -294,12 +320,13 @@ where
     where
         Self: 'k;
 
-    /// As [`EncapsulatingKey::create_encapsulator`]: cannot fail.
+    /// As [`EncapsulatingKey::create_encapsulator`], and fails for a key that was never filled.
     fn create_decapsulator<'k>(
         &'k self,
         params: KDFParams<'p, HKDFDescription<'s, H>, SS_LEN>,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
         const { len_check::<H, SS_LEN>() };
+        service_gate::admit_kem()?;
         self.check_filled()?;
         Ok(RSASVEKDFDecapsulator { sk: self, params })
     }

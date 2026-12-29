@@ -21,7 +21,8 @@ alloc = []
 # `fips` adds the FIPS 140-3 self-test types and the module error state (the `fips` module,
 # `SymmetricCipherError::SelfTestNotPassed`, `MACError::SelfTestNotPassed`,
 # `KDFError::SelfTestNotPassed`, `SignatureError::SelfTestNotPassed`,
-# `KeyAgreementError::SelfTestNotPassed`, `HashError::SelfTestNotPassed`, and, through
+# `KeyAgreementError::SelfTestNotPassed`, `KeyTransportError::SelfTestNotPassed`,
+# `HashError::SelfTestNotPassed`, and, through
 # `bouncycastle-utils/fips`, `SuspendableError::SelfTestNotPassed`) and nothing else.
 # Off by default; `bouncycastle-fips` turns it on.
 fips = ["bouncycastle-utils/fips"]

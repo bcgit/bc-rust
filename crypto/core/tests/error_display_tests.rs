@@ -157,12 +157,22 @@ fn kem_error() {
 
 #[test]
 fn key_transport_error() {
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         leaf(KeyTransportError::KeyTooLong),
         leaf(KeyTransportError::DecryptionFailed),
         wrapping(KeyTransportError::KeyMaterialError(km()), km()),
         wrapping(KeyTransportError::RNGError(rng()), rng()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(KeyTransportError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(KeyTransportError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]

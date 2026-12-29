@@ -14,6 +14,7 @@
 //!   `SymmetricCipherError::SelfTestNotPassed`, `MACError::SelfTestNotPassed`,
 //!   `KDFError::SelfTestNotPassed`, `SignatureError::SelfTestNotPassed`,
 //!   `KeyAgreementError::SelfTestNotPassed`, `KEMError::SelfTestNotPassed`,
+//!   `KeyTransportError::SelfTestNotPassed`,
 //!   `PublicKeyEncryptionError::SelfTestNotPassed` and `RNGError::SelfTestNotPassed`.
 //!   `bouncycastle-fips` turns it on.
 //!

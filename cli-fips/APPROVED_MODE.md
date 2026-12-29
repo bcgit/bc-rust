@@ -76,8 +76,9 @@ without embed the same module table and module HMAC. `tests/approved_mode_tests.
 `cli-fips/` builds `bc-rust-fips` from `cli/src`: its `main.rs` compiles the command modules and
 `cli/src/commands.rs` (the one clap `Subcommands` enum and its dispatch) in by `#[path]`, against
 `cli-fips/facade`, which it depends on under the name `bouncycastle` and which re-exports only
-the crates of the module boundary that offer an approved service through it: not `-hybrid` or
-`-modexp`, outside the boundary, and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
+the crates of the module boundary that offer an approved service through it: not `-hybrid`,
+outside the boundary, or `-modexp`, inside it with no approved service yet (RSA has no
+self-test), and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
 their three `hazmat` paths, so neither FrodoKEM nor the low-memory forms (its doctests are that
 those paths do not resolve). That is all the facade removes: `core` is re-exported whole, with
 `core::hazmat` (`AnyStrength`, `FixedSeedRNG`), and the generic methods take any hash or RNG, so

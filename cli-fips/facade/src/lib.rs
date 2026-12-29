@@ -4,8 +4,8 @@
 //! The `bouncycastle` umbrella crate restricted to the crates of the FIPS module boundary, for
 //! the approved-mode `bc-rust-fips` in `cli-fips`.
 //!
-//! The full umbrella crate also re-exports `bouncycastle-hybrid` and `-modexp`, neither of which
-//! is in the boundary, and all of `bouncycastle-pqc`. Here the first two do not exist, and of
+//! The full umbrella crate also re-exports `bouncycastle-hybrid`, which is not in the boundary,
+//! `-modexp`, which is in it and offers no approved service yet, and all of `bouncycastle-pqc`. Here the first two do not exist, and of
 //! the third [`pqc`] has ML-KEM, ML-DSA and SLH-DSA without the three `pqc::*::hazmat` paths, so
 //! a command that names anything else of those crates fails to compile instead of being offered
 //! by the approved-mode CLI.

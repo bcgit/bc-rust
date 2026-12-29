@@ -7,6 +7,17 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
+# `fips` builds the crate with its FIPS 140-3 module-wide gate, whose frames the wipes must cover
+# as well, and the hashes and the DRBG below it with their self-tests; `../check_rsa_stack.sh`
+# runs both builds.
+[features]
+fips = [
+    "bouncycastle-core/fips",
+    "bouncycastle-digest/fips",
+    "bouncycastle-modexp/fips",
+    "bouncycastle-rng/fips",
+]
+
 [dependencies]
 bouncycastle-core = { path = "../../crypto/core" }
 bouncycastle-digest = { path = "../../crypto/digest" }

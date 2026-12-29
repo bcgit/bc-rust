@@ -15,7 +15,8 @@
 
 use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents};
 use crate::rsa::modexp::{
-    MontgomeryContext, mod_pow, mod_pow_public_exponent, mul_mod, mul_u64_mod, reduce_wide, sub_mod,
+    MontgomeryContext, mod_pow_public_exponent_ungated, mod_pow_ungated, mul_mod, mul_u64_mod,
+    reduce_wide, sub_mod,
 };
 use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
@@ -51,7 +52,7 @@ pub(in crate::rsa) fn public_exp<const L: usize, const L2: usize, const L21: usi
 ) -> [u64; L] {
     let ctx = MontgomeryContext::<L>::for_public_modulus(n)
         .expect("the modulus is odd: a key's is, by its constructor");
-    mod_pow_public_exponent::<L, L2, L21>(x, e, &ctx)
+    mod_pow_public_exponent_ungated::<L, L2, L21>(x, e, &ctx)
 }
 
 /// RSASP1 (RFC 8017 §5.2.1): `s = m^d mod n` by the CRT, released only if `s^e mod n` is `m`
@@ -286,8 +287,8 @@ pub(in crate::rsa) fn crt_exp<
     // Step 2.b.1: s_1 = m^dP mod p, s_2 = m^dQ mod q, each on m reduced to the prime's width.
     let mut m_mod_p = reduce_wide::<L, HALF>(m, p);
     let mut m_mod_q = reduce_wide::<L, HALF>(m, q);
-    let mut s1 = mod_pow::<HALF, HALF2, HALF21>(&m_mod_p, d_p, &ctx_p);
-    let mut s2 = mod_pow::<HALF, HALF2, HALF21>(&m_mod_q, d_q, &ctx_q);
+    let mut s1 = mod_pow_ungated::<HALF, HALF2, HALF21>(&m_mod_p, d_p, &ctx_p);
+    let mut s2 = mod_pow_ungated::<HALF, HALF2, HALF21>(&m_mod_q, d_q, &ctx_q);
     // Step 2.b.3: h = (s_1 - s_2) * qInv mod p, with s_2 reduced mod p first (q can be the
     // larger prime).
     let mut s2_mod_p = reduce_wide::<HALF, HALF>(&s2, p);

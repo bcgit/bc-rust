@@ -589,7 +589,35 @@ scan_size!(scan_3072, RSA3072, 24);
 scan_size!(scan_4096, RSA4096, 32);
 scan_size!(scan_8192, RSA8192, 64);
 
+/// Runs every self-test an operation here could be the first to need, so that none runs inside a
+/// measured one: its frames are deeper than the operation's and hold no key.
+#[cfg(feature = "fips")]
+fn self_tests() {
+    use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
+    use bouncycastle_digest::{hkdf, hmac, sha1, sha2, sha3};
+    use bouncycastle_rng as hash_drbg;
+    type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
+    let all: [SelfTest; 7] = [
+        ("SHA-1", sha1::self_test, sha1::self_test_status),
+        ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
+        ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
+        ("HMAC", hmac::self_test, hmac::self_test_status),
+        ("SHA-3", sha3::self_test, sha3::self_test_status),
+        ("HKDF", hkdf::self_test, hkdf::self_test_status),
+        ("Hash_DRBG", hash_drbg::self_test, hash_drbg::self_test_status),
+    ];
+    for (name, self_test, _) in all {
+        self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));
+    }
+    // After all of them, since one self-test runs others: none may be left for a measured call.
+    for (name, _, status) in all {
+        assert_eq!(status(), SelfTestStatus::Passed, "the self-test of {name} has not passed");
+    }
+}
+
 fn main() {
+    #[cfg(feature = "fips")]
+    self_tests();
     let size = std::env::args().nth(1).unwrap_or_else(|| "2048".into());
     let failures = match size.as_str() {
         "2048" => scan_2048(),

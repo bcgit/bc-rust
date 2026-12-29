@@ -98,7 +98,7 @@ source pin (the module table and module HMAC).
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
    `bouncycastle-rng` offers Hash_DRBG alone, which is self-tested. `bouncycastle-pqc`'s
-   FrodoKEM passes the module-wide gate (Scope). What has no gate produces no cryptographic
+   FrodoKEM and all of `bouncycastle-modexp`'s RSA pass the module-wide gate (Scope). What has no gate produces no cryptographic
    output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -130,15 +130,14 @@ source pin (the module table and module HMAC).
    and the module HMAC is of the table of source HMACs, not of the code that runs.
 9. **The module boundary is the family crates, whole**: the
    normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`,
-   `-fips-image`, `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
+   `-fips-image`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
    (`getrandom` and what it needs), pinned with `=`, and this crate itself. `bouncycastle-pqc`
-   is in it for SLH-DSA, ML-KEM and ML-DSA (Scope). The AES and GHASH kernels on the CPU's
+   is in it for SLH-DSA, ML-KEM and ML-DSA, and `bouncycastle-modexp` for RSA (Scope). The AES and GHASH kernels on the CPU's
    instructions are `bouncycastle-symmetric`'s private `asm` module, under its `asm` feature:
    that crate's row hashes them in every build, and they are in the program when the feature is
-   on, which the toolchain record's `crate_features` show. `bouncycastle-modexp` and
-   `-hybrid` are outside it: their own argument checks, key codecs and arithmetic are not
-   services of the module, and whatever they hash, encipher or do with one of the module's keys
-   goes through its gates. Each family crate's `links` key and
+   on, which the toolchain record's `crate_features` show. `bouncycastle-hybrid`
+   is outside it: its own argument checks and key codecs are not services of the module, and
+   whatever it hashes, enciphers or does with one of the module's keys goes through its gates. Each family crate's `links` key and
    `build.rs` hand its source directory and enabled features to this crate's `build.rs`, which
    builds the module table from them and from this crate's own directory
    (`bouncycastle-fips-build`). This crate's row covers `Cargo.toml`, `build.rs` and every
@@ -311,15 +310,17 @@ source pin (the module table and module HMAC).
   works because
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
   `cargo test -p bouncycastle-digest`, `-p bouncycastle-symmetric`, `-p bouncycastle-rng` and
-  `-p bouncycastle-ec` to test those crates without the feature (`bouncycastle-pqc` is, by
-  `rust-test.yml`'s optimised `-p` run), `approved_tests` and the doctests with
+  `-p bouncycastle-ec` to test those crates without the feature (`bouncycastle-pqc` and
+  `bouncycastle-modexp` are, by `rust-test.yml`'s optimised `-p` runs), `approved_tests` and the doctests with
   `approved-only`, `cargo test -p cli --features fips` and again with `fips-failure-hook`, the
   tests that pass with `--cfg bouncycastle_fips_integrity` (`bouncycastle-fips-image`'s, the two
   `integrity_*unwritten_slot_tests`, `bouncycastle-digest`'s `integrity_fips_sha1_gate_tests`,
   `integrity_fips_sha3_gate_tests` and `integrity_fips_concatkdf_gate_tests`, and
   the `integrity_fips_module_gate_tests` of `bouncycastle-digest`, `bouncycastle-symmetric` and
   `bouncycastle-ec`, `bouncycastle-symmetric`'s `integrity_fips_foreign_cipher_tests`,
-  `bouncycastle-ec`'s `integrity_fips_encode_gate_tests` and `bouncycastle-pqc`'s
+  `bouncycastle-ec`'s `integrity_fips_encode_gate_tests`, `bouncycastle-modexp`'s
+  `rsa_integrity_fips_module_gate_tests` and `rsa_integrity_fips_encode_gate_tests`, and
+  `bouncycastle-pqc`'s
   `slhdsa_`, `mlkem_`, `mlkem_lowmemory_`, `mldsa_`, `mldsa_lowmemory_` and
   `frodokem_integrity_fips_gate_tests`), the
   `*corrupt_kat_tests` with each value of
@@ -469,6 +470,9 @@ $M -p bouncycastle-pqc -f crypto/pqc/src/mldsa/mldsa.rs -f crypto/pqc/src/mldsa/
 # FrodoKEM's module-wide gate, as both forms ask it
 $M -p bouncycastle-pqc -f crypto/pqc/src/frodokem_common/service_gate.rs \
    -- --lib --test 'frodokem_fips_*'
+# RSA's module-wide gate; the services that ask it are in the crate's other files
+$M -p bouncycastle-modexp -f crypto/modexp/src/rsa/service_gate.rs \
+   -- --test 'rsa_module_gate_fips_*'
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
@@ -721,6 +725,22 @@ Reading the results:
   self-test where that has not run. A public key's encoding, the standard key's `pk` and
   `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
   that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
+* **RSA is in the boundary as a non-approved service, behind the module-wide gate.** It is all
+  `bouncycastle-modexp` holds. It has no CAST and no pair-wise consistency test yet, so
+  nothing of it is offered as approved, in the `approved` module or in `bc-rust-fips`. The gate
+  is asked by key generation and the primality test; by a private key's construction from its
+  components or primes and its decoding, which compute the modulus, by its validation, and by
+  its private exponent's computation and check; by the making of every signer, verifier,
+  encapsulator and decapsulator, the `*_from_hash` functions, PSS's encodings and OAEP's key
+  transport and recovery; by a private key's `encode` and `encode_out`; and by the two
+  modular exponentiations of `rsa::modexp`. A signer, verifier or KEM worker made before a
+  failure asks for the error state at each later step. Every one of them that returns a
+  `Result` refuses through it, with `SelfTestNotPassed` (a decoding with a `KeyDecodingError`),
+  a worker's final step included; `encode`, `do_update`, `set_salt`, PSS's `emsa_verify` and the
+  exponentiations panic. A hash or HKDF under RSA waits for its own self-test besides. A
+  public key's construction and codec, a key's copy, comparison and `Debug` (a fold of the
+  modulus), EMSA-PKCS1-v1_5's encoding of a hash and the arithmetic below an exponentiation
+  have no gate.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
   module-wide gate**: X25519 and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
   (RFC 9180; on P-256, P-384 and P-521 it runs ECC CDH, through ECC CDH's gate and pair-wise
@@ -946,10 +966,11 @@ Not in this crate yet, and needed before a validation:
   not operational, and the hybrid and composite keys made of one with it. An SLH-DSA public
   key holds no hash. Decoding any other public key passes no gate and runs in
   every state of the module: for the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
-  Ed448, X25519 and X448 public keys it parses the encoding and, where the key type has such a
-  check, checks the range and that the point is on its curve: arithmetic on public values,
+  Ed448, X25519, X448 and RSA public keys it parses the encoding and, where the key type has such a
+  check, checks the range and that the point is on its curve (for RSA, the modulus's length and
+  parity and the exponent): arithmetic on public values,
   with no CSP in or out, and not a service. Decoding a private key is not the same: the
-  X25519, X448 and SM2 signing private keys, whose decoding computes the public key, pass
+  X25519, X448, SM2 signing and RSA private keys, whose decoding computes the public key, pass
   the module-wide gate, an Ed25519 or Ed448 one that algorithm's own, and the ECDSA, ECC CDH and SM2
   encryption private keys are range-checked and loaded without one.
 * How a module leaves the error state other than by a restart (AS10.08 to AS10.11, which no

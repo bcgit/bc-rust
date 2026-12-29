@@ -1,6 +1,7 @@
 //! RSA key material and the signature keys over it; the overview is on [`RSAPrivateComponents`].
 
 use crate::rsa::rsassa::RSASignatureAlgorithm;
+use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -308,7 +309,10 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
         e: u64,
         finish: impl FnOnce(Result<Self, SignatureError>) -> Result<T, E>,
     ) -> Result<T, E> {
-        finish(Self::validated(p, q, d_p, d_q, q_inv, e))
+        finish(
+            service_gate::admit_signature()
+                .and_then(|()| Self::validated(p, q, d_p, d_q, q_inv, e)),
+        )
     }
 
     /// Builds a private key from its primes and public exponent, deriving `dP`, `dQ` and
@@ -353,7 +357,7 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
         e: u64,
         finish: impl FnOnce(Result<Self, SignatureError>) -> Result<T, E>,
     ) -> Result<T, E> {
-        finish(Self::from_primes_validated(p, q, e))
+        finish(service_gate::admit_signature().and_then(|()| Self::from_primes_validated(p, q, e)))
     }
 
     /// The derivation and checks of [`Self::from_primes`], for a caller that runs under a wipe
@@ -431,7 +435,10 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
         e: &[u8],
         finish: impl FnOnce(Result<Self, SignatureError>) -> Result<T, E>,
     ) -> Result<T, E> {
-        finish(Self::from_be_crt_validated(p, q, d_p, d_q, q_inv, e))
+        finish(
+            service_gate::admit_signature()
+                .and_then(|()| Self::from_be_crt_validated(p, q, d_p, d_q, q_inv, e)),
+        )
     }
 
     fn from_be_crt_validated(
@@ -486,7 +493,9 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
         e: &[u8],
         finish: impl FnOnce(Result<Self, SignatureError>) -> Result<T, E>,
     ) -> Result<T, E> {
-        finish(Self::from_be_primes_validated(p, q, e))
+        finish(
+            service_gate::admit_signature().and_then(|()| Self::from_be_primes_validated(p, q, e)),
+        )
     }
 
     fn from_be_primes_validated(p: &[u8], q: &[u8], e: &[u8]) -> Result<Self, SignatureError> {
@@ -596,6 +605,7 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     ///
     /// Not constant time in the key, as key generation is not.
     pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), SignatureError> {
+        service_gate::admit_signature()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -622,6 +632,7 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// [`Secret`](bouncycastle_utils::secret::Secret).
     pub fn private_exponent_be_out(&self, out: &mut K::Modulus) -> Result<usize, SignatureError> {
         out.as_mut().fill(0);
+        service_gate::admit_signature()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -650,6 +661,7 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// reduced modulo `p - 1` and `q - 1` bit-serially, as the constructor reduces to check `dP`
     /// and `dQ`, and the stack the check used is wiped.
     pub fn check_private_exponent_be(&self, d: &K::Modulus) -> Result<(), SignatureError> {
+        service_gate::admit_signature()?;
         if !self.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
@@ -768,6 +780,9 @@ impl<K: RSASize> RSAPrivateComponents<K> {
 
 impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// The `# Encoding` layout.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the module-wide gate refuses.
     pub(in crate::rsa) fn encode_raw(&self) -> K::PrivateKeyEncoded {
         let _wipe =
             WipeStackBelowScaledOnDrop::<K::Limbs, COPY_STACK_PER_LIMB, COPY_STACK_FIXED>::new();
@@ -775,6 +790,9 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     }
 
     /// The `# Encoding` layout into `out`.
+    ///
+    /// # Panics
+    /// As [`Self::encode_raw`], with `out` zeroized.
     pub(in crate::rsa) fn encode_raw_out(&self, out: &mut K::PrivateKeyEncoded) {
         self.encode_raw_out_in_own_frame(out);
         wipe_stack_below_scaled::<K::Limbs, COPY_STACK_PER_LIMB, COPY_STACK_FIXED>();
@@ -784,6 +802,7 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// [`Self::from_crt_components_in_own_frame`].
     #[inline(never)]
     fn encode_raw_in_own_frame(&self) -> K::PrivateKeyEncoded {
+        service_gate::require(service_gate::RSA);
         self.encoded()
     }
 
@@ -791,6 +810,7 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// [`Self::from_crt_components_in_own_frame`].
     #[inline(never)]
     fn encode_raw_out_in_own_frame(&self, out: &mut K::PrivateKeyEncoded) {
+        service_gate::require_or_clear(out.as_mut());
         *out = self.encoded();
     }
 
@@ -1153,6 +1173,7 @@ where
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        service_gate::admit_decoding()?;
         let bytes: &[u8; SK_LEN] = bytes.try_into().map_err(|_| {
             KeyDecodingError(
                 "an RSA private key is five components of half the modulus length and eight bytes",

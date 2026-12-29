@@ -196,7 +196,7 @@ parameters, and in brackets a 20-byte identifier of the public key in hex,
 filled. The identifier is an XOR fold to 20 bytes: of the public key's encoding, for RSA of the modulus, and for
 ML-KEM, ML-DSA and FrodoKEM of the public-key hash the key holds and for SLH-DSA of PK.root, each of those four taken
 as its running XOR, since the private encoding holds the hash and a plain fold would show a run of it. A key of a crate in the
-FIPS 140-3 module boundary (`ec`, Ed25519, Ed448 and SM2 with the rest, and `pqc`) takes the fold and runs no hash, so
+FIPS 140-3 module boundary (`ec`, Ed25519, Ed448 and SM2 with the rest, `modexp` and `pqc`) takes the fold and runs no hash, so
 that with the `fips` feature it can be printed in every state of the module: a hash is gated, and a `Debug` that panicked in the error state would abort a process that is unwinding. A key made of two component keys
 (`hybrid`'s) shows the XOR of the identifiers the two show. A public key of `pqc` implements `Debug` in the same form
 and shows the identifier its private key shows, from the hash it holds (for SLH-DSA, from PK.root), so that it too

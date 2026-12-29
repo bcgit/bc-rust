@@ -3,6 +3,7 @@
 
 use crate::rsa::keygen::{fill_bytes, keygen_as};
 use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents, decoding_error};
+use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{
     KEMError, KeyDecodingError, KeyMaterialError, RNGError, SignatureError,
@@ -39,6 +40,8 @@ fn kem_error(e: SignatureError) -> KEMError {
         SignatureError::DecodingError(msg) => KEMError::DecodingError(msg),
         SignatureError::RNGError(e) => KEMError::RNGError(e),
         SignatureError::GenericError(s) => KEMError::GenericError(s),
+        #[cfg(feature = "fips")]
+        SignatureError::SelfTestNotPassed(status) => KEMError::SelfTestNotPassed(status),
         _ => KEMError::GenericError("unexpected error from the RSA key layer"),
     }
 }
@@ -329,7 +332,7 @@ impl<K: RSASize> KEMAlgorithm for RSASVE<K> {}
 
 /// The worker [`EncapsulatingKey::create_encapsulator`] hands out: the public key, borrowed.
 pub struct RSASVEEncapsulator<'k, K: RSASize> {
-    pk: &'k RSAKEMPublicKey<K>,
+    pub(in crate::rsa) pk: &'k RSAKEMPublicKey<K>,
 }
 
 impl<K: RSASize> Algorithm for RSASVEEncapsulator<'_, K> {
@@ -355,6 +358,7 @@ where
     ) -> Result<usize, KEMError> {
         ct.fill(0);
         ss.zeroize();
+        service_gate::check_kem()?;
         if rng.security_strength() < K::STRENGTH {
             return Err(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
         }
@@ -410,7 +414,7 @@ fn secret_value_into<K: RSASize, const N: usize>(
 
 /// The worker [`DecapsulatingKey::create_decapsulator`] hands out: the private key, borrowed.
 pub struct RSASVEDecapsulator<'k, K: RSASize> {
-    sk: &'k RSAKEMPrivateKey<K>,
+    pub(in crate::rsa) sk: &'k RSAKEMPrivateKey<K>,
 }
 
 impl<K: RSASize> Algorithm for RSASVEDecapsulator<'_, K> {
@@ -459,6 +463,7 @@ impl<K: RSASigningSize> RSASVEDecapsulator<'_, K> {
         K: RSASize<Modulus = [u8; N]>,
     {
         ss.zeroize();
+        service_gate::check_kem()?;
         let c = K::limbs_from_be_bytes(ct);
         if !in_open_range::<K>(&c, self.sk.n()) {
             return Err(KEMError::DecapsulationFailed);
@@ -483,11 +488,13 @@ where
     type Algorithm = RSASVE<K>;
     type Encapsulator<'k> = RSASVEEncapsulator<'k, K>;
 
-    /// Cannot fail: RSASVE takes no parameters beyond the key.
+    /// Fails only where the `fips` feature's module-wide gate refuses: RSASVE takes no
+    /// parameters beyond the key.
     fn create_encapsulator<'k>(
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Encapsulator<'k>, KEMError> {
+        service_gate::admit_kem()?;
         Ok(RSASVEEncapsulator { pk: self })
     }
 }
@@ -499,11 +506,13 @@ where
     type Algorithm = RSASVE<K>;
     type Decapsulator<'k> = RSASVEDecapsulator<'k, K>;
 
-    /// Cannot fail: RSASVE takes no parameters beyond the key.
+    /// Fails for a key that was never filled and, first, where the `fips` feature's module-wide
+    /// gate refuses: RSASVE takes no parameters beyond the key.
     fn create_decapsulator<'k>(
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
+        service_gate::admit_kem()?;
         self.check_filled()?;
         Ok(RSASVEDecapsulator { sk: self })
     }
@@ -546,6 +555,7 @@ where
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        service_gate::admit_decoding()?;
         let bytes: &[u8; SK_LEN] = bytes.try_into().map_err(|_| {
             KeyDecodingError(
                 "an RSA private key is five components of half the modulus length and eight bytes",

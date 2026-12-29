@@ -88,17 +88,18 @@ pub fn module_hmac(table: &[TableRow]) -> [u8; HMAC_LEN] {
 }
 
 /// The module boundary: this crate's own package, [`MODULE_CRATE`], and the normal-dependency
-/// closure of the family crates whose algorithms the module self-tests (`bouncycastle-digest`,
-/// `-symmetric`, `-rng`, `-ec` and `-pqc`, with their `fips` feature; `cargo tree -e normal`), in
-/// table order. Each family crate is in it whole, its non-approved algorithms included. Every
+/// closure of its family crates (`bouncycastle-digest`, `-symmetric`, `-rng`, `-ec` and `-pqc`,
+/// whose algorithms it self-tests, and `-modexp`, with their `fips` feature; `cargo tree -e
+/// normal`), in table order. Each family crate is in it whole, its non-approved algorithms included. Every
 /// one but [`MODULE_CRATE`] is a direct dependency of `bouncycastle-fips`, in its `Cargo.toml`,
 /// and has a `links` key; [`check_closure`] holds the two lists and the closure to each other.
-pub const BOUNDARY: [&str; 9] = [
+pub const BOUNDARY: [&str; 10] = [
     "bouncycastle-core",
     "bouncycastle-digest",
     "bouncycastle-ec",
     "bouncycastle-fips",
     "bouncycastle-fips-image",
+    "bouncycastle-modexp",
     "bouncycastle-pqc",
     "bouncycastle-rng",
     "bouncycastle-symmetric",

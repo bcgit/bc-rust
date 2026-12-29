@@ -99,7 +99,9 @@
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
 //! DHKEM (which over P-256, P-384 and P-521 runs ECC CDH, and goes through its gate and pair-wise
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
-//! `hazmat` module. None of them is made in the error state, nor, in a program built with
+//! `hazmat` module; and all of RSA, in `bouncycastle-modexp`: key generation, signatures, OAEP,
+//! RSASVE and RSASVE-HKDF, the making, validating and encoding of a private key, and the bare
+//! modular exponentiation. None of them is made in the error state, nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed (nor, in a
 //! validated build, before the module integrity check has), and what
 //! was made before a failure stops at its next step. For a mode over a permutation from another
@@ -121,7 +123,7 @@
 //!   `Debug`; a key or a worker's state cloned, compared or given another type parameter;
 //! * a public value decoded or encoded, `ecdsa::der` included (an ML-KEM, ML-DSA or FrodoKEM
 //!   public key's decoding excepted, which computes the hash the key holds), and a private key
-//!   decoded (the Ed25519, Ed448, X25519, X448 and SM2 signing private keys excepted, which
+//!   decoded (the Ed25519, Ed448, X25519, X448, SM2 signing and RSA private keys excepted, which
 //!   compute the public key); `KeyMaterial`, hex and base64 in `bouncycastle-core` and `bouncycastle-utils`;
 //! * a KDF engine made with no key (`new`, a description's `engine` and the builder steps
 //!   `with_counter` and `with_key_control_guard`; its every step that takes data asks),
@@ -131,12 +133,15 @@
 //! * `integrity::image_hmac`'s search of an image for its slot, which comes before its HMAC;
 //! * `bouncycastle-ec`'s arithmetic and codecs over values that are not key objects: `curve`,
 //!   `barrett`, `inverse_vartime`, `sm2::extra_bits`, and the field, scalar and point arithmetic
-//!   of `hazmat`;
+//!   of `hazmat`; `bouncycastle-modexp`'s modular arithmetic below an exponentiation, and
+//!   EMSA-PKCS1-v1_5's encoding of a hash the caller computed;
 //! * `core::hazmat::FixedSeedRNG`, which is for tests.
 //!
 //! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
 //! have no self-test and are not approved services of this module: their services pass the
-//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do.
+//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. `bouncycastle-modexp` is in it
+//! for RSA, which has no self-test yet, so none of it is an approved service of this module: all
+//! of it passes the module-wide gate.
 //!
 //! # Usage Examples
 //!
@@ -236,8 +241,8 @@
 //! program that links the module or how it was built, so it is the value a validated version
 //! publishes in its Security Policy; `dev_scripts/fips_module_hmac.py` recomputes it from a
 //! checkout. The boundary is this crate and the normal-dependency closure of the family crates
-//! it self-tests, each crate whole: `bouncycastle-core`, `-digest`, `-ec`, `-fips-image`,
-//! `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...)
+//! it self-tests and of `bouncycastle-modexp`, each crate whole: `bouncycastle-core`, `-digest`,
+//! `-ec`, `-fips-image`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...) and RSA
 //! are inside it, as non-approved services. A row covers the crate's `Cargo.toml`, `build.rs`
 //! and every `.rs` file under `src/`. One file compiled into the module is in no row:
 //! `expected_module_hmac.hex`, beside `bouncycastle-digest`'s `Cargo.toml`, which holds the
