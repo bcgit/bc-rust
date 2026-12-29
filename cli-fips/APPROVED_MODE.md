@@ -26,11 +26,11 @@ What remains is:
    to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names scrypt
    beside PBKDF2, as the augmentation of it that waits for its self-test. It names Ed25519,
    Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way
-   (`ApprovedEdDSAKey`) and whose signing draws nothing. It names RSA signatures, RSASSA-PKCS1-v1_5
-   and RSASSA-PSS over SHA-256, SHA-384 and SHA-512 and PSS over SHAKE, at 2048, 3072, 4096 and 8192
-   bits, under a key the application already has: RSA key generation has no pair-wise consistency
-   test yet and is not an approved service. `rsa_pss_sign` and its siblings draw the salt from a
-   Hash_DRBG, for the algorithms of a sealed trait (`ApprovedRSAPSS`: the conventional mask and salt
+   (`ApprovedEdDSAKey`) and whose signing draws nothing. It names RSA key generation, at 2048, 3072,
+   4096 and 8192 bits, wrapped in the same way (`ApprovedRSAKey`, for the keys of both signature
+   schemes over SHA-2, SHA-3 and, for PSS, SHAKE), and RSA signatures, RSASSA-PKCS1-v1_5
+   and RSASSA-PSS over SHA-256, SHA-384 and SHA-512 and PSS over SHAKE, at the
+   same sizes. `rsa_pss_sign` and its siblings draw the salt from a Hash_DRBG, for the algorithms of a sealed trait (`ApprovedRSAPSS`: the conventional mask and salt
    length, over SHA-2, SHA-3 or SHAKE). RSA-1024 and RSA-1536 it names to verify only, as legacy use,
    and no signature over SHA-1. It does the same
    for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
@@ -111,8 +111,8 @@ decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an app
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
 approved services with their self-tests, but whose subcommands have not been added to the
-reviewed surface; and RSA, whose signatures are approved services with their self-test, but whose
-key generation and OAEP are not, and whose subcommands have not been added either.
+reviewed surface; and RSA, whose signatures and key generation are approved services with their self-test,
+but whose OAEP is not, and whose subcommands have not been added either.
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
 verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM

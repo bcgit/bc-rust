@@ -72,7 +72,7 @@
 //! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | Ed448 | `bouncycastle_ec::ed448::self_test` | every Ed448 and Ed448ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
-//! | RSA | `bouncycastle_modexp::rsa::self_test` | every RSA signer, verifier, signature, verification and EMSA-PSS encoding, RSASSA-PKCS1-v1_5 and RSASSA-PSS, of every modulus size and hash |
+//! | RSA | `bouncycastle_modexp::rsa::self_test` | every RSA key generation, signer, verifier, signature, verification and EMSA-PSS encoding, RSASSA-PKCS1-v1_5 and RSASSA-PSS, of every modulus size and hash |
 //! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
 //! | ML-KEM | `bouncycastle_pqc::mlkem::self_test` | every key generation, key-pair check, private-key decoding, key expansion, worker, encapsulation and decapsulation of `pqc::mlkem`, on all three parameter sets |
 //! | ML-KEM (low-memory) | `bouncycastle_pqc::mlkem_lowmemory::self_test` | the same of `pqc::mlkem_lowmemory`, with the deriving of a public key or of the FIPS 203 encoding from a private key |
@@ -85,7 +85,7 @@
 //! hashes with SHA-512, Ed448, which hashes with SHAKE256, ECC CDH, RSA, whose KAT hashes with
 //! SHA-256, and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two
 //! implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every generated
-//! ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
+//! ECDSA, Ed25519, Ed448, ECC CDH, RSA, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
 //! of its CASTs, so every build of this crate runs all twenty-five.
 //!
@@ -99,7 +99,7 @@
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
 //! DHKEM (which over P-256, P-384 and P-521 runs ECC CDH, and goes through its gate and pair-wise
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
-//! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures: key generation,
+//! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures and key generation:
 //! OAEP, RSASVE and RSASVE-HKDF, the making, validating and encoding of a private key, and the bare
 //! modular exponentiation. None of them is made in the error state, nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed (nor, in a
@@ -140,9 +140,10 @@
 //! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
 //! have no self-test and are not approved services of this module: their services pass the
 //! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. `bouncycastle-modexp` is in it
-//! for RSA. Its signatures have a self-test, and those over the approved hashes are approved
-//! services; its key generation and its key establishment (OAEP, RSASVE, RSASVE-HKDF) have none
-//! yet, so they are not approved services of this module and pass the module-wide gate.
+//! for RSA. Its signatures have a self-test, which its key generation waits for too, and the
+//! signatures over the approved hashes and the key generation are approved
+//! services; its key establishment (OAEP, RSASVE, RSASVE-HKDF) has none yet, so it and the handling
+//! of a private key are not approved services of this module and pass the module-wide gate.
 //!
 //! # Usage Examples
 //!
@@ -150,7 +151,7 @@
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
 //! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA, Ed25519, Ed448 or ECC CDH key
-//! pair, signer, verifier or agreement, an RSA signer, verifier, signature or verification, an
+//! pair, signer, verifier or agreement, an RSA key pair, signer, verifier, signature or verification, an
 //! SLH-DSA key pair, signature or verification, an
 //! ML-KEM key pair, encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
 //! self-test,
@@ -201,7 +202,7 @@
 //! crates are generic over hashes and RNGs that need not be approved. With the `approved-only`
 //! feature, the `approved` module names some approved services: HMAC and the KDFs over the
 //! approved hashes as type aliases, Ed25519, Ed25519ph, Ed448 and Ed448ph with their key
-//! generation, RSA signatures under a key the application has, their PSS salts drawn through
+//! generation, RSA key generation and signatures, the pairs and the PSS salts drawn through
 //! wrappers that take only a Hash_DRBG, and ECDSA and ECC CDH key generation and signing, and
 //! ML-KEM, ML-DSA and SLH-DSA key generation, encapsulation and hedged signing, through
 //! wrappers of the same kind. The aliased types keep every method they have, so it
@@ -455,7 +456,7 @@
 //!   SP 800-56Arev3 Section 5.6.2.1.4 option 'b' ...)", and "consistent with the intended use of
 //!   the keys" when that is known. An ECDSA pair is a signing pair: a deterministic signature under
 //!   the new private key is verified under the new public key. An ECC CDH pair gets option b: `dG`
-//!   is recomputed and compared with `Q`. A failed PCT enters the error state like a failed CAST.
+//!   is recomputed and compared with `Q`. An RSA pair is below. A failed PCT enters the error state like a failed CAST.
 //!
 //! What, for EdDSA:
 //! * IG 10.3.A Resolution 10: "if the module implements digital signature generation, the module
@@ -470,7 +471,7 @@
 //! * IG 10.3.A Additional Comment 1, quoted above: an Ed25519 or Ed448 pair is a signing pair, so a
 //!   signature under every new private key is verified under the new public key.
 //!
-//! What, for RSA signatures:
+//! What, for RSA signatures and key generation:
 //! * IG 10.3.A Resolution 10, quoted above: a CAST for signature generation and one for
 //!   verification. "a CAST shall be performed using at least one of the schemes approved for use in
 //!   the approved mode. For example, if an RSA signature algorithm is self-tested using an
@@ -492,6 +493,16 @@
 //!   (FIPS 186-5) at 2048, 3072 and 4096 bits, so **RSA-8192 signatures are untested, and the
 //!   Security Policy has to say so**. Verification at 1024 and 1536 bits is legacy use; at 1536 it
 //!   is testable under FIPS 186-2 only.
+//! * IG 10.3.A asks for no known-answer test of RSA key generation, but Additional Comment 1, quoted
+//!   above, for a PCT on every pair. Each new pair signs and verifies (TE10.35.02), whatever it is
+//!   for. The comment's footnote 1: "a RSA PCT which satisfies TE10.35.02 (for signatures) also
+//!   satisfies TE10.35.01 (for key transport), even if the intended usage is known". It is also the
+//!   PCT the comment names for SP 800-56B Rev. 2, "Section 6.4.1.1 option '2.'": "verifying that
+//!   m = (m^e)^d mod n for some integer m satisfying 1 < m < (n - 1)", where the signature is the
+//!   `m` (the docs of `bouncycastle-modexp`'s `rsa/self_test.rs` have the argument).
+//! * IG C.F "strongly recommends, but does not require" one of two choices for the primality of
+//!   `p` and `q`, the second to "Perform at least 25 Miller-Rabin tests with the randomly chosen
+//!   Miller-Rabin bases": key generation runs 25 at every size.
 //!
 //! What, for SLH-DSA:
 //! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,

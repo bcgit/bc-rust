@@ -327,8 +327,14 @@
 //!   whatever the size and the hash. Waiting for it does not make a signature an approved service:
 //!   those are the ones over SHA-2, SHA-3 and, for PSS, SHAKE, which `bouncycastle_fips::approved`
 //!   names, and RSA-1024 and RSA-1536 are approved only to verify, as legacy use.
-//! * **The rest passes the module-wide gate** (`bouncycastle_digest::integrity::module_gate`): key
-//!   generation, the making, validating and encoding of a private key, OAEP, RSASVE and the bare
+//! * **Key generation waits for it too**, by every route and for both key types, and each new pair
+//!   passes a pair-wise consistency test (IG 10.3.A Additional Comment 1) before it is returned: a
+//!   signature under the new private key that verifies under the new public key, which serves a
+//!   signature pair and a key-establishment one alike. If it fails, the private key is
+//!   zeroized, the call returns `SignatureError::ConsistencyCheckFailed`
+//!   (`KEMError::ConsistencyCheckFailed` for a KEM key), and the module enters the error state. A
+//!   key decoded or made from its numbers is not tested.
+//! * **The rest passes the module-wide gate** (`bouncycastle_digest::integrity::module_gate`): the making, validating and encoding of a private key, OAEP, RSASVE and the bare
 //!   exponentiations. They have no self-test of their own yet and are not approved services.
 //!
 //! With the feature **a key signs only with a public exponent above 2^16** (FIPS 186-5 Section 5.4
@@ -420,7 +426,8 @@
 //!   check above on some inputs. [`keys::RSAPrivateComponents::validate`] is SP 800-56B Rev. 2
 //!   §6.4.1.4.3's validation of a key pair, primality included, for a key from elsewhere; its
 //!   cost is that of some tens of private-key operations, so it is the caller's to ask for. Keys
-//!   from this module's own `keygen` meet FIPS 186-5 Appendix A.1.1's criteria by construction.
+//!   from this module's own `keygen` meet FIPS 186-5 Appendix A.1.1's criteria by construction,
+//!   their primes tested with 25 Miller-Rabin rounds (see [`keygen`]).
 //! - **PKCS#1 v1.5 verification accepts the `DigestInfo` with or without `NULL` parameters.**
 //!   Signing always writes the `AlgorithmIdentifier` with `parameters NULL`; verification also
 //!   accepts it with `parameters` absent, which some implementations produce for a hash OID,

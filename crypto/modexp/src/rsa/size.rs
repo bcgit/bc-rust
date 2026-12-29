@@ -182,7 +182,10 @@ pub trait RSASigningSize: RSASize + sealed::PrivateKeyEngine {
     /// # Errors
     /// [`SignatureError::RNGError`] if the RNG is weaker than the size or fails to deliver;
     /// [`SignatureError::GenericError`] if no prime was found within the candidate budget, or
-    /// no usable Miller-Rabin base in 128 draws.
+    /// no usable Miller-Rabin base in 128 draws. With the `fips` feature,
+    /// `SignatureError::SelfTestNotPassed` if the RSA self-test, which this runs if it has not
+    /// run, has not passed; and [`SignatureError::ConsistencyCheckFailed`] if the new pair fails
+    /// its pair-wise consistency test, which puts the module in the error state.
     fn keygen(
         rng: &mut dyn RNG,
     ) -> Result<(RSAPublicComponents<Self>, RSAPrivateComponents<Self>), SignatureError>;
@@ -461,6 +464,15 @@ impl RSASigningSize for RSA2048 {
 }
 
 impl sealed::PrivateKeyEngine for RSA2048 {
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        sk: &RSAPrivateComponents<Self>,
+        pk: &RSAPublicComponents<Self>,
+        _: sealed::EngineToken,
+    ) -> bool {
+        crate::rsa::self_test::signs_and_verifies::<Self, 256>(sk, pk)
+    }
+
     fn crt_congruences(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -600,6 +612,15 @@ impl RSASigningSize for RSA3072 {
 }
 
 impl sealed::PrivateKeyEngine for RSA3072 {
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        sk: &RSAPrivateComponents<Self>,
+        pk: &RSAPublicComponents<Self>,
+        _: sealed::EngineToken,
+    ) -> bool {
+        crate::rsa::self_test::signs_and_verifies::<Self, 384>(sk, pk)
+    }
+
     fn crt_congruences(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -739,6 +760,15 @@ impl RSASigningSize for RSA4096 {
 }
 
 impl sealed::PrivateKeyEngine for RSA4096 {
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        sk: &RSAPrivateComponents<Self>,
+        pk: &RSAPublicComponents<Self>,
+        _: sealed::EngineToken,
+    ) -> bool {
+        crate::rsa::self_test::signs_and_verifies::<Self, 512>(sk, pk)
+    }
+
     fn crt_congruences(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -878,6 +908,15 @@ impl RSASigningSize for RSA8192 {
 }
 
 impl sealed::PrivateKeyEngine for RSA8192 {
+    #[cfg(feature = "fips")]
+    fn signs_and_verifies(
+        sk: &RSAPrivateComponents<Self>,
+        pk: &RSAPublicComponents<Self>,
+        _: sealed::EngineToken,
+    ) -> bool {
+        crate::rsa::self_test::signs_and_verifies::<Self, 1024>(sk, pk)
+    }
+
     fn crt_congruences(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -949,6 +988,8 @@ impl sealed::PrivateKeyEngine for RSA8192 {
 pub(in crate::rsa) mod sealed {
     use super::{RSASize, SignatureError};
     use crate::rsa::keys::RSAPrivateComponents;
+    #[cfg(feature = "fips")]
+    use crate::rsa::keys::RSAPublicComponents;
     use bouncycastle_core::traits::RNG;
     use bouncycastle_utils::ct::Condition;
 
@@ -1000,6 +1041,14 @@ pub(in crate::rsa) mod sealed {
             rng: &mut dyn RNG,
             token: EngineToken,
         ) -> Result<(), SignatureError>;
+        /// Whether a signature made with `sk` verifies under `pk`: the pair-wise consistency test
+        /// of a generated key pair, which `self_test::pairwise_consistency_test` runs.
+        #[cfg(feature = "fips")]
+        fn signs_and_verifies(
+            sk: &RSAPrivateComponents<Self>,
+            pk: &RSAPublicComponents<Self>,
+            token: EngineToken,
+        ) -> bool;
         /// `d = e^-1 mod LCM(p - 1, q - 1)` of the key pair `sk` holds, big-endian into `out`;
         /// [`RSAPrivateComponents::private_exponent_be_out`] is the way to it. Not constant time
         /// in the key, as key generation is not.

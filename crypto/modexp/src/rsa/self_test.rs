@@ -1,5 +1,6 @@
 //! The FIPS 140-3 cryptographic algorithm self-test (CAST) for RSA signatures, and the status that
-//! gates the module's RSA signature services on it. Only compiled with the `fips` cargo feature.
+//! gates the module's RSA signature services and key generation on it, and the pair-wise consistency
+//! test on every key pair they generate. Only compiled with the `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
 //! implements the RSA one and nothing else. FIPS 140-3 IG 10.3.A Resolution 10 asks for a CAST of
@@ -44,24 +45,56 @@
 //! # The status and the gate
 //!
 //! [`STATUS`] is private to this module: only [`self_test`] can move it to `Passed`, and only by
-//! producing the known answers. A failure puts the whole module in the error state through
+//! producing the known answers. A failure, of the self-test or of a pair-wise consistency test, puts the whole module in the error state through
 //! `bouncycastle_core::fips::enter_error_state`, for the life of the process.
 //!
 //! Every RSA signature waits for it, whatever the size, the scheme, the hash and the mask: they
 //! run the one RSASP1 and RSAVP1 tested here, and a gate with no exception cannot let an approved
 //! pairing past. Waiting for it does not make a service an approved one: a signature over SM3, or
 //! the verification of one over RIPEMD-160 or SHA-1, passes the same gate, and `bouncycastle_fips::approved` does not name it.
+//!
+//! Key generation waits for it too, since it signs and verifies with each new pair. IG 10.3.A asks
+//! for no known-answer test of RSA key generation itself.
+//!
+//! # The pair-wise consistency test
+//!
+//! IG 10.3.A Additional Comment 1: "a pairwise consistency test (PCT) shall be conducted for every
+//! generated public and private key pair for the applicable approved algorithm". So the one
+//! generator under every route, `keygen::keygen_from_rng`, signs a fixed message with the new
+//! private key and verifies the signature under the new public key ([`pairwise_consistency_test`])
+//! before it returns the pair, with RSASSA-PKCS1-v1_5 over SHA-256 at the size of the key, which
+//! draws no salt. The generator does not know what the pair is for, and need not:
+//!
+//! * the comment's footnote 1: "a RSA PCT which satisfies TE10.35.02 (for signatures) also
+//!   satisfies TE10.35.01 (for key transport), even if the intended usage is known". The reverse
+//!   does not hold, so the test is the signature one;
+//! * for a key-establishment pair, SP 800-56B Rev. 2 Section 6.4.1.1 step 2 (and Section 6.3.1.3
+//!   step 6, of key generation) asks for "a pair-wise consistency test by verifying that
+//!   m = (m^e)^d mod n for some integer m satisfying 1 < m < (n - 1)". The signature `s` is such an
+//!   `m`: signing computed `s = EM^d mod n` from the encoded message `EM`, and verification finds
+//!   that `s^e mod n` is `EM`, so `(s^e)^d = EM^d = s`. And `s` is not 0, 1 or `n - 1`: their
+//!   `e`-th powers, `e` being odd, are themselves, and `EM`, which begins `00 01 FF`, is none of
+//!   them.
+//!
+//! That is step 2 of Section 6.4.1.1 alone. Its step 3, the validation of the pair, is
+//! `RSAPrivateComponents::validate`. "PCT is not required by AS10.35 when importing a key or key
+//! pair from outside of the module's cryptographic boundary", so a key made from its numbers or
+//! decoded is not tested.
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, enter_error_state,
+    error_state,
 };
 use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
-use bouncycastle_digest::sha2::{sha256_self_test, sha256_self_test_status};
+use bouncycastle_digest::sha2::{SHA256, sha256_self_test, sha256_self_test_status};
 
-use crate::rsa::keys::{RSAPrivateKey, RSAPublicKey};
+use crate::rsa::keys::{RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey};
 use crate::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, SIG_LEN};
 use crate::rsa::rsassa::{RSADeterministicSigner, RSAVerifier};
+use crate::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
+use crate::rsa::size::sealed::EngineToken;
+use crate::rsa::size::{RSASigningSize, RSASize};
 
 /// The RSA self-test status. Only [`self_test`] runs it, so only the RSA KAT can make it
 /// `Passed`.
@@ -69,6 +102,9 @@ static STATUS: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm:
 
 /// The algorithm the KAT tests.
 type Alg = RSA2048_PKCS1_v1_5_SHA256;
+
+/// The message the pair-wise consistency test signs; any message would do.
+const PCT_MESSAGE: &[u8] = b"bouncycastle-modexp RSA pair-wise consistency test";
 
 /// The signature of a message under a private key, given as the library holds one, with the
 /// modulus of its public key. Integers are big-endian.
@@ -461,8 +497,8 @@ const SELF_TEST_KAT: Kat = {
 /// signature made under the public key of the key that made it, and the verification of a
 /// compiled-in signature that must be rejected, after the SHA-256 self-test if that has not
 /// passed. It covers RSASSA-PSS and every size too. If it has not run when an RSA signature is
-/// first made or verified, that use runs it. It may be run again at any time; once it has
-/// passed, RSA signatures stay available while it runs again.
+/// first made or verified, or a key pair generated, that use runs it. It may be run again at any
+/// time; once it has passed, those services stay available while it runs again.
 ///
 /// An application that wants every self-test run up front, rather than on first use, calls this
 /// through `bouncycastle_fips::power_on_self_tests()`, which also runs the other algorithms'
@@ -508,7 +544,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
-/// Where the RSA self-test stands. RSA signatures are made and verified only in
+/// Where the RSA self-test stands. RSA signatures are made and verified, and key pairs generated, only in
 /// [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
 /// [`SelfTestStatus::Failed`] once any self-tested algorithm has failed, not only RSA.
 pub fn self_test_status() -> SelfTestStatus {
@@ -516,7 +552,7 @@ pub fn self_test_status() -> SelfTestStatus {
 }
 
 /// The gate of every RSA signature service (making a signer or a verifier, the functions of a
-/// message hash, and PSS's encodings). It admits only in `Passed`, and otherwise gives the status
+/// message hash, and PSS's encodings) and of key generation. It admits only in `Passed`, and otherwise gives the status
 /// it refuses with. On first use (`NotRun`) it runs the self-test itself, and while another
 /// thread's first run is in progress (`Running`) it waits for that run; either way it then
 /// admits or refuses on the result. `Failed`, and the module error state, refuse without
@@ -534,6 +570,46 @@ pub(in crate::rsa) fn require_passed() -> Result<(), SelfTestStatus> {
     // Its own self-test has passed: the module-wide gate holds the call while the software
     // integrity test runs again.
     bouncycastle_digest::integrity::module_gate()
+}
+
+/// The pair-wise consistency test on a key pair key generation has just made: `Ok` if a signature
+/// of [`PCT_MESSAGE`] under `sk` verifies under `pk`. Otherwise the module enters the error state,
+/// naming RSA, and the pair must not be used.
+///
+/// # Panics
+/// If another thread puts the module in the error state while it runs.
+pub(in crate::rsa) fn pairwise_consistency_test<K: RSASigningSize>(
+    sk: &RSAPrivateComponents<K>,
+    pk: &RSAPublicComponents<K>,
+) -> Result<(), SignatureError> {
+    if K::signs_and_verifies(sk, pk, EngineToken::new()) {
+        Ok(())
+    } else {
+        enter_error_state(SelfTestedAlgorithm::RSA);
+        Err(SignatureError::ConsistencyCheckFailed)
+    }
+}
+
+/// Whether the signature of [`PCT_MESSAGE`] under `sk` verifies under `pk`, with the workers an
+/// application's keys hand out. `K_LEN` is the size's modulus length, which code generic over the
+/// size cannot name: the size markers call this.
+pub(in crate::rsa) fn signs_and_verifies<K, const K_LEN: usize>(
+    sk: &RSAPrivateComponents<K>,
+    pk: &RSAPublicComponents<K>,
+) -> bool
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+{
+    let mut signer = RSADeterministicSigner::<RSASSA_PKCS1_v1_5<K, SHA256>>::new_ungated(sk);
+    signer.do_update(PCT_MESSAGE);
+    let mut sig = [0u8; K_LEN];
+    if signer.do_final_out(&mut sig).is_err() {
+        return false;
+    }
+    let pk = pk.key::<RSASSA_PKCS1_v1_5<K, SHA256>>();
+    let mut verifier = RSAVerifier::new_ungated(&pk);
+    verifier.do_update(PCT_MESSAGE);
+    verifier.do_verify_final(&sig).is_ok()
 }
 
 /// [`self_test`]'s known-answer test over the given answers: `true` only if every check produces
@@ -587,11 +663,20 @@ fn sigver(kat: &SigVerKat) -> Option<Result<(), SignatureError>> {
 }
 
 // None of these tests fails STATUS or enters the module error state, which are process-global and
-// shared with every other unit test of the crate. The status, the gate and the error state are
-// tested by the `rsa_signature_fips_*` integration tests, one binary per scenario.
+// shared with every other unit test of the crate, except in a child process: a failed pair-wise
+// consistency test enters the error state, and only the crate can hand key generation's last step
+// a pair that does not belong together, so the last test re-runs this test binary for the
+// `#[ignore]`d one after it. The status, the gate and the error state are otherwise tested by the
+// `rsa_signature_fips_*` and `rsa_keygen_fips_*` integration tests, one binary per scenario.
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+    use crate::rsa::RSA2048;
+    use crate::rsa::keygen::accept_generated;
+    use bouncycastle_rng::DefaultRNG;
+    use std::string::String;
 
     #[test]
     fn the_known_answers_pass() {
@@ -669,6 +754,76 @@ mod tests {
         assert_eq!(sigver(&bad.sigver_reject), None);
         assert!(!sigver_rejects(&bad.sigver_reject));
         assert!(!kat_matches(&bad));
+    }
+
+    fn kat_private_key() -> RSAPrivateComponents<RSA2048> {
+        let k = &KAT.siggen;
+        RSAPrivateComponents::from_be_crt(&k.p, &k.q, &k.d_p, &k.d_q, &k.q_inv, &k.e).unwrap()
+    }
+
+    // The pair-wise consistency test accepts a pair that belongs together and rejects one that
+    // does not: another modulus, another exponent, and a private key that signs nothing.
+    #[test]
+    fn the_consistency_check_tells_pairs_apart() {
+        let check = signs_and_verifies::<RSA2048, SIG_LEN>;
+        let sk = kat_private_key();
+        let pk = RSAPublicComponents::new(sk.n(), sk.e()).unwrap();
+        assert!(check(&sk, &pk));
+        let other = RSAPublicComponents::from_be(&KAT.sigver.n, &KAT.sigver.e).unwrap();
+        assert!(!check(&sk, &other));
+        assert!(!check(&sk, &RSAPublicComponents::new(sk.n(), 65_537).unwrap()));
+        assert!(!check(&RSAPrivateComponents::zeroized(), &pk));
+    }
+
+    // A key-establishment key reports the failure as such too.
+    #[test]
+    fn a_kem_key_reports_a_failed_pct() {
+        let failed = Err(SignatureError::ConsistencyCheckFailed);
+        assert!(matches!(
+            crate::rsa::rsasve::keygen_from::<RSA2048>(failed),
+            Err(bouncycastle_core::errors::KEMError::ConsistencyCheckFailed(_))
+        ));
+    }
+
+    #[test]
+    fn a_failed_pct_in_key_generation_enters_the_error_state() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args([
+                "--ignored",
+                "--exact",
+                "rsa::self_test::tests::child_a_failed_pct_enters_the_error_state",
+            ])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
+    /// Run by [`a_failed_pct_in_key_generation_enters_the_error_state`] in a process of its own.
+    #[test]
+    #[ignore = "enters the process-wide error state; run in its own process by the test above"]
+    fn child_a_failed_pct_enters_the_error_state() {
+        // Made before the failure, after which no DRBG is.
+        let mut rng = DefaultRNG::default();
+        assert_eq!(self_test(), Ok(()));
+        // Key generation's last step: it keeps a pair that belongs together, and refuses the
+        // private key with another key's public key.
+        let mut sk = kat_private_key();
+        let pk = RSAPublicComponents::new(sk.n(), sk.e()).unwrap();
+        assert_eq!(accept_generated(&mut sk, &pk), Ok(()));
+        assert!(sk == kat_private_key());
+        assert_eq!(error_state(), None);
+        let other = RSAPublicComponents::from_be(&KAT.sigver.n, &KAT.sigver.e).unwrap();
+        assert_eq!(accept_generated(&mut sk, &other), Err(SignatureError::ConsistencyCheckFailed));
+        assert!(sk == RSAPrivateComponents::zeroized(), "the refused key is zeroized");
+        assert_eq!(error_state(), Some(SelfTestedAlgorithm::RSA));
+        assert_eq!(self_test_status(), SelfTestStatus::Failed);
+        assert_eq!(
+            RSA2048::keygen(&mut rng).err(),
+            Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
+        );
     }
 
     /// Flips the low bit of byte `i` of the fields taken end to end.

@@ -11,6 +11,14 @@
 //! [`PUBLIC_EXPONENT`], the Miller-Rabin round count by `RSASigningSize::MR_ROUNDS` and the required
 //! RNG strength by each size's row of SP 800-57 Part 1 Table 2.
 //!
+//! # Miller-Rabin rounds
+//!
+//! Every size runs 25 rounds with random bases on each prime. FIPS 140-3 IG C.F "strongly
+//! recommends, but does not require" one of two choices for a module that claims FIPS 186-5: Table
+//! B.1's count followed by a Lucas test, or "(2) Perform at least 25 Miller-Rabin tests with the
+//! randomly chosen Miller-Rabin bases". This is the second. [`keygen_from_rng`] takes the count as
+//! an argument, and a caller of its own that passes fewer does not follow that recommendation.
+//!
 //! # What is and is not constant-time here
 //!
 //! Key generation is rejection sampling: how many candidates are drawn, and where each one is
@@ -832,8 +840,13 @@ where
 /// Errors: `RNGError(SecurityStrengthInsufficientForAlgorithm)` if `rng` is weaker than
 /// `required_strength`; `RNGError` for an RNG failure; `GenericError` if the candidate limits of
 /// steps 4.7/5.8 (`5 * nlen` for `p`, `10 * nlen` for `q`) are exhausted, which a working RNG
-/// does not do; with the `fips` feature, `SelfTestNotPassed`, ahead of these, where the
-/// module-wide gate refuses.
+/// does not do; with the `fips` feature, `SelfTestNotPassed`, ahead of these, where the RSA
+/// self-test has not passed, and `ConsistencyCheckFailed` if the new pair fails its test.
+///
+/// With the `fips` feature the RSA self-test runs first if nothing has run it, and every pair
+/// passes the pair-wise consistency test of FIPS 140-3 IG 10.3.A Additional Comment 1 before it is
+/// returned: a signature under the private key that verifies under the public key. A pair that
+/// fails is zeroized and puts the module in the error state.
 ///
 /// `HALF2` is `2 * HALF` and `HALF21` is `2 * HALF + 1`, checked when the function is
 /// instantiated:
@@ -910,6 +923,11 @@ fn keygen_as_in_own_frame<K: RSASigningSize, T, E>(
 /// generation uses 11480 bytes at RSA-2048, 16600 at RSA-3072, 21976 at RSA-4096 and 41144 at
 /// RSA-8192; these cover 13568, 19328, 25088 and 48128, the difference being room for a
 /// compiler that lays the frames out less tightly.
+///
+/// With the `fips` feature the pair-wise consistency test takes key generation deeper than this:
+/// to 16024 bytes at RSA-2048, 22744 at RSA-3072 and 29288 at RSA-4096, wipes included, as
+/// `dev_scripts/check_rsa_stack.sh` prints them (rustc 1.101 nightly). What it leaves below these is a
+/// signature, which is no secret, its private-key exponentiation wiping its own stack.
 const KEYGEN_STACK_PER_LIMB: usize = 45;
 const KEYGEN_STACK_FIXED: usize = 256;
 
@@ -924,8 +942,9 @@ fn keygen_in_own_frame<K, const HALF: usize, const HALF2: usize, const HALF21: u
 where
     K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
 {
-    // FIPS 140-3: here, below the wipe, for every way a key pair is generated.
-    service_gate::admit_signature()?;
+    // FIPS 140-3: here, below the wipe, for every way a key pair is generated. The RSA self-test,
+    // not the module-wide gate: the pair-wise consistency test below signs and verifies.
+    service_gate::admit_signing()?;
     // Step 3 (and A.1.3's preamble): the DRBG's strength must meet the modulus's.
     if rng.security_strength() < required_strength {
         return Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
@@ -968,12 +987,32 @@ where
             &p, &q, PUBLIC_EXPONENT, &mut d_p, &mut d_q, &mut q_inv,
         )?;
 
-        let sk = RSAPrivateComponents::<K>::from_crt_components(
+        let mut sk = RSAPrivateComponents::<K>::from_crt_components(
             &p, &q, &d_p, &d_q, &q_inv, PUBLIC_EXPONENT,
         )?;
         let pk = RSAPublicComponents::<K>::new(sk.n(), PUBLIC_EXPONENT)?;
+        accept_generated(&mut sk, &pk)?;
         return Ok((pk, sk));
     }
+}
+
+/// The last step of key generation: with the `fips` feature, the pair-wise consistency test on the
+/// pair it made. Apart from it so that a test can hand it a pair that does not belong together,
+/// which key generation never makes, and see its failure path: the pair refused, `sk` zeroized,
+/// and the module in the error state. Without the feature it accepts every pair.
+#[inline(always)]
+pub(in crate::rsa) fn accept_generated<K: RSASigningSize>(
+    sk: &mut RSAPrivateComponents<K>,
+    pk: &RSAPublicComponents<K>,
+) -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    if let Err(e) = crate::rsa::self_test::pairwise_consistency_test(sk, pk) {
+        *sk = RSAPrivateComponents::zeroized();
+        return Err(e);
+    }
+    #[cfg(not(feature = "fips"))]
+    let _ = (sk, pk);
+    Ok(())
 }
 
 // `primes_too_close` is private and, through `keygen_from_rng`, only ever reached on two

@@ -5,7 +5,7 @@
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
 //! refusal. For `AnyStrength`, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
-//! doctests of `ApprovedSignature`, `ApprovedKEM` and `ApprovedRSAPSS`.
+//! doctests of `ApprovedSignature`, `ApprovedKEM`, `ApprovedRSAPSS` and `ApprovedRSAKey`.
 
 use std::any::TypeId;
 use std::fmt::Debug;
@@ -483,6 +483,59 @@ fn rsa_pkcs1_v1_5_signs_through_the_named_keys() {
     let sig: [u8; 256] = sk.sign_deterministic(b"m", ()).unwrap();
     let pk: RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256> = sk.pub_key().unwrap();
     pk.verify(b"m", (), &sig).unwrap();
+}
+
+/// RSA key generation through the facade gives the pair `bouncycastle-modexp`'s gives from the same
+/// DRBG state, and the pair signs under its algorithm.
+#[test]
+fn rsa_key_generation_matches_bouncycastle_modexp() {
+    type Pkcs1Key = RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>;
+    let (pk, sk) = Pkcs1Key::generate_approved(&mut drbg_sha256(12)).unwrap();
+    let (direct_pk, direct_sk) = Pkcs1Key::generate(&mut drbg_sha256(12)).unwrap();
+    assert_eq!(pk, direct_pk);
+    assert_eq!(sk, direct_sk);
+    let sig: [u8; 256] = sk.sign_deterministic(b"m", ()).unwrap();
+    pk.verify(b"m", (), &sig).unwrap();
+}
+
+/// The strength check still applies: a 128-bit DRBG is refused at 8192 bits, before anything is
+/// drawn. (At 2048 bits it is accepted: the test above.)
+#[test]
+fn rsa_key_generation_refuses_a_weaker_drbg() {
+    let refused = |result: Option<SignatureError>| {
+        assert_eq!(
+            result,
+            Some(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+        );
+    };
+    let mut d = drbg_sha256(13);
+    refused(RSAPrivateKey::<RSA8192_PKCS1_v1_5_SHA512>::generate_approved(&mut d).err());
+    refused(RSAPrivateKey::<RSA8192_PSS_SHA512>::generate_approved(&mut d).err());
+}
+
+/// Every size that signs generates keys for both schemes over the approved hashes; a compile-time
+/// property.
+#[test]
+fn every_signing_size_has_approved_rsa_keys() {
+    fn approved<K: ApprovedRSAKey>() {}
+    macro_rules! both_schemes {
+        ($($size:ty),+) => {$(
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA224>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA256>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA384>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA512>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA512_224>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA512_256>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA3_224>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA3_256>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA3_384>>>();
+            approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<$size, SHA3_512>>>();
+            approved::<RSAPrivateKey<RSASSA_PSS<$size, SHA256>>>();
+            approved::<RSAPrivateKey<RSASSA_PSS<$size, SHA3_512>>>();
+            approved::<RSAPrivateKey<RSASSA_PSS<$size, SHAKE256>>>();
+        )+};
+    }
+    both_schemes!(RSA2048, RSA3072, RSA4096, RSA8192);
 }
 
 /// Every size that signs has RSASSA-PSS over every approved hash; a compile-time property.

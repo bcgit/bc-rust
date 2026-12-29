@@ -1,6 +1,6 @@
-//! The FIPS 140-3 gates, as the RSA services ask them. Signatures wait for the RSA self-test
-//! (`self_test::require_passed`): [`admit_signing`] and [`require_signing`]. The rest, key
-//! generation, the making of a private key and the key establishment, has no self-test of its
+//! The FIPS 140-3 gates, as the RSA services ask them. Signatures and key generation wait for the
+//! RSA self-test (`self_test::require_passed`): [`admit_signing`] and [`require_signing`]. The
+//! rest, the making of a private key and the key establishment, has no self-test of its
 //! own, so what holds it back is `bouncycastle_digest::integrity::module_gate`, where a key, a
 //! worker or an output is made. At each later step of a worker both make the error-state check of
 //! `bouncycastle_core::fips`; the rule for which is used where is in that module's docs, "The
@@ -22,7 +22,7 @@ use crate::rsa::size::RSASigningSize;
 pub(in crate::rsa) const RSA: &str = "RSA";
 
 /// The gate of a function that makes a signer, a verifier, a signature or its encoding, or
-/// verifies one: it admits once the RSA self-test has passed, and runs it if nothing has.
+/// verifies one, and of key generation, which signs and verifies with each new pair: it admits once the RSA self-test has passed, and runs it if nothing has.
 ///
 /// # Errors
 /// With the `fips` feature, `SignatureError::SelfTestNotPassed` if the gate refuses.

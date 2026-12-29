@@ -14,13 +14,14 @@ edition.workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
-# `fips` puts RSA signing and verifying behind the RSA self-test (FIPS 140-3; `rsa::self_test`), and
+# `fips` puts RSA signing, verifying and key generation behind the RSA self-test (FIPS 140-3;
+# `rsa::self_test`), with a pair-wise consistency test on every generated key pair, and
 # the rest behind the module-wide gate of `bouncycastle-digest` (crypto/fips/README.md, "Scope"):
-# key generation, RSAES-OAEP, RSASVE and RSASVE-HKDF, and the making, validating and encoding of a
+# RSAES-OAEP, RSASVE and RSASVE-HKDF, and the making, validating and encoding of a
 # private key, which have no self-test yet and are not approved services of the module. It turns on the `fips` features of
 # `bouncycastle-core` and `bouncycastle-digest`.
 # Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes
-# with it on; the `rsa_signature_fips_*` and `rsa_module_gate_fips_*` tests, one binary per
+# with it on; the `rsa_signature_fips_*`, `rsa_keygen_fips_*` and `rsa_module_gate_fips_*` tests, one binary per
 # process-global scenario, test the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
@@ -53,6 +54,11 @@ required-features = ["fips"]
 
 [[test]]
 name = "rsa_signature_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# Key generation behind the same self-test, and its pair-wise consistency test.
+[[test]]
+name = "rsa_keygen_fips_power_on_tests"
 required-features = ["fips"]
 
 # In a build with `--cfg 'bouncycastle_fips_corrupt_kat="rsa"'`; empty without.

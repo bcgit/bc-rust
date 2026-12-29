@@ -1,5 +1,5 @@
 //! With the `fips` feature and no failure: every RSA service is made and used, with nothing run
-//! first, which is what keeps the feature additive. The signatures run the RSA
+//! first, which is what keeps the feature additive. The signatures and key generation run the RSA
 //! self-test, and the module-wide gate that the rest are behind refuses only in the error state,
 //! and, in a program built with `--cfg bouncycastle_fips_integrity`, when the software integrity
 //! test fails. Its own test

@@ -1,5 +1,5 @@
-//! What the `rsa_module_gate_fips_*`, `rsa_signature_fips_*` and `rsa_integrity_fips_*` binaries
-//! share: every RSA service,
+//! What the `rsa_module_gate_fips_*`, `rsa_signature_fips_*`, `rsa_keygen_fips_*` and
+//! `rsa_integrity_fips_*` binaries share: every RSA service,
 //! run once end to end ([`generate_keys`], [`make_every_service`]), and the assertions about them in the FIPS 140-3
 //! error state: none is made ([`assert_no_service_is_made`]), a worker made before it has stopped
 //! ([`assert_every_worker_stops`]), and so has a key ([`assert_every_made_key_has_stopped`]).
@@ -253,25 +253,6 @@ pub fn assert_no_service_is_made() {
         Some(SignatureError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     );
 
-    // Key generation, the RNG being too weak for it.
-    assert_eq!(RSAPrivateKey::<Pss>::generate(&mut weak_rng()).err(), Some(SIGNATURE));
-    assert_eq!(RSA2048KEMPrivateKey::generate(&mut weak_rng()).err(), Some(KEM));
-    assert_eq!(RSA2048::keygen(&mut weak_rng()).err(), Some(SIGNATURE));
-    assert_eq!(
-        keygen_from_rng::<RSA2048, 16, 32, 33>(
-            &mut weak_rng(),
-            RSA2048::MR_ROUNDS,
-            RSA2048::STRENGTH
-        )
-        .err(),
-        Some(SIGNATURE)
-    );
-    let mut held = RSAPrivateKey::<Pss>::zeroized();
-    assert_eq!(RSAPrivateKey::<Pss>::generate_out(&mut weak_rng(), &mut held), Err(SIGNATURE));
-    assert!(held == pss);
-    let mut held = RSA2048KEMPrivateKey::zeroized();
-    assert_eq!(RSA2048KEMPrivateKey::generate_out(&mut weak_rng(), &mut held), Err(KEM));
-    assert!(held == kem);
     // Even numbers, which trial division refuses without a draw.
     assert_eq!(
         is_probable_prime::<2, 4, 5>(&[4, 0], RSA2048::MR_ROUNDS, &mut weak_rng()),
@@ -330,7 +311,8 @@ pub fn assert_no_service_is_made() {
     );
 }
 
-/// No RSA signature is made or verified, nor encoded: the services behind the RSA self-test.
+/// No RSA signature is made or verified, nor encoded, and no key pair is generated: the services
+/// behind the RSA self-test.
 pub fn assert_no_signature_service_is_made() {
     let pss_pk = RSAPublicKey::<Pss>::new(&N, E).unwrap();
     let pkcs1_pk = RSAPublicKey::<Pkcs1>::new(&N, E).unwrap();
@@ -351,6 +333,31 @@ pub fn assert_no_signature_service_is_made() {
         panic_message(|| Pss::emsa_verify::<SIG_LEN>(&[0; 5], &[0; SIG_LEN])),
         stopped("RSASSA-PSS-SHA256")
     );
+
+    assert_no_key_is_generated();
+}
+
+/// No route generates a key pair, and a held key is left zeroized.
+fn assert_no_key_is_generated() {
+    // Key generation, the RNG being too weak for it.
+    assert_eq!(RSAPrivateKey::<Pss>::generate(&mut weak_rng()).err(), Some(SIGNATURE));
+    assert_eq!(RSA2048KEMPrivateKey::generate(&mut weak_rng()).err(), Some(KEM));
+    assert_eq!(RSA2048::keygen(&mut weak_rng()).err(), Some(SIGNATURE));
+    assert_eq!(
+        keygen_from_rng::<RSA2048, 16, 32, 33>(
+            &mut weak_rng(),
+            RSA2048::MR_ROUNDS,
+            RSA2048::STRENGTH
+        )
+        .err(),
+        Some(SIGNATURE)
+    );
+    let mut held = RSAPrivateKey::<Pss>::zeroized();
+    assert_eq!(RSAPrivateKey::<Pss>::generate_out(&mut weak_rng(), &mut held), Err(SIGNATURE));
+    assert!(held == RSAPrivateKey::<Pss>::zeroized());
+    let mut held = RSA2048KEMPrivateKey::zeroized();
+    assert_eq!(RSA2048KEMPrivateKey::generate_out(&mut weak_rng(), &mut held), Err(KEM));
+    assert!(held == RSA2048KEMPrivateKey::zeroized());
 }
 
 /// Neither form of a private key's encoding writes anything.

@@ -137,6 +137,10 @@ fn one_failure_stops_the_module_until_restart() {
         ECCDHPrivateKey::<P256>::generate(&mut rng).err(),
         Some(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+    assert_eq!(
+        RSAPrivateKey::<RSA2048_PSS_SHA256>::generate(&mut rng).err(),
+        Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
+    );
     let mut rsa = [0xFFu8; 256 + 8];
     rsa[256..].copy_from_slice(&65_537u64.to_be_bytes());
     let rsa = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&rsa).expect("a public key");
@@ -160,8 +164,6 @@ fn one_failure_stops_the_module_until_restart() {
     assert_eq!(X25519PrivateKey::generate(&mut rng).err(), dh_refused);
     assert_eq!(X448PrivateKey::generate(&mut rng).err(), dh_refused);
     assert_eq!(ECCDHPrivateKey::<Secp256K1>::generate(&mut rng).err(), dh_refused);
-    // RSA's key generation, which its signatures' self-test does not gate.
-    assert_eq!(RSAPrivateKey::<RSA2048_PSS_SHA256>::generate(&mut rng).err(), sig_refused);
     assert_eq!(
         SM2EncryptionPrivateKey::generate(&mut rng).err(),
         Some(PublicKeyEncryptionError::SelfTestNotPassed(SelfTestStatus::Failed))

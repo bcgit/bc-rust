@@ -40,6 +40,9 @@ fn kem_error(e: SignatureError) -> KEMError {
         SignatureError::DecodingError(msg) => KEMError::DecodingError(msg),
         SignatureError::RNGError(e) => KEMError::RNGError(e),
         SignatureError::GenericError(s) => KEMError::GenericError(s),
+        SignatureError::ConsistencyCheckFailed => {
+            KEMError::ConsistencyCheckFailed("the generated key pair failed its consistency test")
+        }
         #[cfg(feature = "fips")]
         SignatureError::SelfTestNotPassed(status) => KEMError::SelfTestNotPassed(status),
         _ => KEMError::GenericError("unexpected error from the RSA key layer"),

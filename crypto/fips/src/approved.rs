@@ -42,8 +42,13 @@
 //!   their key types. Key generation draws only from an [`ApprovedDRBG`], through
 //!   [`ApprovedEdDSAKey`]. Signing and verifying draw nothing, and are the keys' own methods, those
 //!   of the pre-hash forms on the views `as_prehash()` gives.
+//! * RSA key generation (FIPS 186-5 Appendix A.1.3, probable primes) at 2048, 3072, 4096 and 8192
+//!   bits, drawing only from an [`ApprovedDRBG`], through [`ApprovedRSAKey`], for the keys of the
+//!   signature algorithms below. Each prime passes 25 Miller-Rabin rounds with random bases, the
+//!   second of the two choices FIPS 140-3 IG C.F "strongly recommends": "Perform at least 25
+//!   Miller-Rabin tests with the randomly chosen Miller-Rabin bases".
 //! * RSA signatures (FIPS 186-5 Section 5) at 2048, 3072, 4096 and 8192 bits, signing and
-//!   verifying, under a key the application has: [`RSAPrivateKey`] and [`RSAPublicKey`] over
+//!   verifying: [`RSAPrivateKey`] and [`RSAPublicKey`] over
 //!   RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512 ([`RSA2048_PKCS1_v1_5_SHA256`] and
 //!   siblings) and RSASSA-PSS with those or, at the three smaller sizes, the SHAKE the size has
 //!   an alias for ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 and verification draw
@@ -81,12 +86,13 @@
 //!
 //! * `ECDSAPrivateKey::with_hash` re-pairs an approved key with any hash, SM3 and RIPEMD-160
 //!   included, whose signing is a non-approved service (behind the module-wide gate, not ECDSA's).
-//! * `KeyPairGenerator::generate` on the ECDSA, EdDSA and ECC CDH key types, and
+//! * `KeyPairGenerator::generate` on the ECDSA, EdDSA, ECC CDH and RSA key types, and
 //!   `SigningKey::create_signer` and `OneShotSigningKey::sign` on the ECDSA ones, take any
-//!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`] and [`ApprovedECCDHKey`] have
+//!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`], [`ApprovedECCDHKey`] and
+//!   [`ApprovedRSAKey`] have
 //!   `KeyPairGenerator` as a supertrait, so `generate` sits beside `generate_approved`.
-//! * RSA key generation (`KeyPairGenerator::generate` on [`RSAPrivateKey`]), which has no
-//!   pair-wise consistency test yet and is not an approved service.
+//! * `RSASigningSize::keygen` and `bouncycastle_modexp::rsa::keygen::keygen_from_rng`, which take any
+//!   `&mut dyn RNG`, and the second any count of Miller-Rabin rounds.
 //! * `SigningKey::create_signer` and `OneShotSigningKey::sign` on an RSASSA-PSS key, which take any
 //!   `&mut dyn RNG`; the signer's `set_salt` and `sign_from_hash_with_salt`, whose salt is the
 //!   caller's; and `create_signer_with_algorithm`, `create_signer_deterministic_with_algorithm` and
@@ -101,7 +107,8 @@
 //!   generation uses 65537; verification under a smaller one, 3 or 17 say, is of signatures that
 //!   exist, and whether it is legacy use is a question for the laboratory. Until it is answered
 //!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
-//! * RSA's key establishment, RSAES-OAEP and RSASVE, which has no self-test yet.
+//! * RSA's key establishment, RSAES-OAEP and RSASVE, which has no self-test yet, and so its key
+//!   type, `RSAKEMPrivateKey`, whose pairs come from the same generator and pass the same test.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
@@ -190,7 +197,8 @@ use bouncycastle_ec::ecdsa::{
 };
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_modexp::rsa::{
-    RSARandomizedSignatureAlgorithm, RSASSA_PSS, RSASigner, RSASigningSize, RSASize,
+    RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASigner, RSASigningSize,
+    RSASize,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
@@ -533,6 +541,74 @@ macro_rules! approved_rsa_pss {
 
 approved_rsa_pss!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
 approved_rsa_pss!(SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256);
+
+/// An RSA private key of a signing size, 2048, 3072, 4096 or 8192 bits, for RSASSA-PKCS1-v1_5 over
+/// SHA-2 or SHA-3 or for an [`ApprovedRSAPSS`]. Sealed.
+///
+/// ```no_run
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), bouncycastle_core::errors::SignatureError> {
+/// use bouncycastle_core::signature_key::OneShotVerifyingKey;
+/// use bouncycastle_fips::approved::{
+///     ApprovedRSAKey, HashDRBG_SHA512, RSA3072_PSS_SHA256, RSAPrivateKey, rsa_pss_sign,
+/// };
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let (pk, sk) = RSAPrivateKey::<RSA3072_PSS_SHA256>::generate_approved(&mut drbg)?;
+/// let sig = rsa_pss_sign(&sk, b"message", &mut drbg)?;
+/// pk.verify(b"message", (), &sig)?;
+/// # Ok(())
+/// # }
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// ```
+///
+/// A key over a hash that is not approved is not one:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sm3::SM3;
+/// use bouncycastle_fips::approved::{ApprovedRSAKey, RSAPrivateKey};
+/// use bouncycastle_modexp::rsa::{RSA3072, RSASSA_PKCS1_v1_5};
+///
+/// fn approved<K: ApprovedRSAKey>() {}
+/// approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<RSA3072, SM3>>>();
+/// ```
+pub trait ApprovedRSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureError> {
+    /// A new key pair, `(pk, sk)`, drawn from `drbg`: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// As that function: [`SignatureError::RNGError`] if `drbg` offers less security strength
+    /// than the modulus size (so [`HashDRBG_SHA256`] is refused for RSA-8192) or fails, and
+    /// [`SignatureError::GenericError`] if FIPS 186-5's limit on candidates is reached, which a
+    /// working DRBG does not do. Also the [self-test errors](self#self-test-errors).
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::PublicKey, Self), SignatureError> {
+        Self::generate(drbg)
+    }
+}
+
+/// [`ApprovedRSAKey`] for RSASSA-PKCS1-v1_5 over these hashes, at every size that signs.
+macro_rules! approved_rsa_pkcs1_v1_5_key {
+    ($($hash:ty),+) => {$(
+        impl<K: RSASigningSize> sealed::Sealed for RSAPrivateKey<RSASSA_PKCS1_v1_5<K, $hash>> {}
+        impl<K: RSASigningSize> ApprovedRSAKey for RSAPrivateKey<RSASSA_PKCS1_v1_5<K, $hash>> {}
+    )+};
+}
+
+approved_rsa_pkcs1_v1_5_key!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
+approved_rsa_pkcs1_v1_5_key!(SHA3_224, SHA3_256, SHA3_384, SHA3_512);
+
+impl<K: RSASigningSize, H, P> sealed::Sealed for RSAPrivateKey<RSASSA_PSS<K, H, P>> where
+    RSASSA_PSS<K, H, P>: ApprovedRSAPSS
+{
+}
+impl<K: RSASigningSize, H, P> ApprovedRSAKey for RSAPrivateKey<RSASSA_PSS<K, H, P>> where
+    RSASSA_PSS<K, H, P>: ApprovedRSAPSS<Size = K>
+{
+}
 
 /// Begins an RSASSA-PSS signature with `sk`, drawing the salt from `drbg`: the key's
 /// `SigningKey::create_signer`.
