@@ -14,7 +14,7 @@
 //! bear.
 //!
 //! Where `bouncycastle-digest` is built with its `fips` feature, what protects (the encryptors
-//! and key wrappers here, and [`PBMAC1Calculator`](super::mac::PBMAC1Calculator)) refuses a
+//! and key wrappers here, and the MAC calculators of [`mac`](super::mac)) refuses a
 //! password of fewer than 14 octets with [`PKIXError::KDF`]; what reads (the decryptor, the
 //! unwrapper and the MAC verifier) takes one of any length, since the data exists.
 //!

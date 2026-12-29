@@ -17,6 +17,12 @@
 //! high entropy where the protocol allows one, a salt drawn afresh from an RNG, and as high
 //! a count as the peer will bear.
 //!
+//! Where `bouncycastle-digest` is built with its `fips` feature, both calculators refuse a
+//! password of fewer than 14 octets with [`PKIXError::KDF`], and the verifier takes one of any
+//! length, since the message exists. `id-PasswordBasedMac` is not an approved algorithm in
+//! any build. A CMP or CRMF party whose shared secret is shorter can therefore verify there and
+//! cannot protect, with either MAC.
+//!
 //! The parameters a verifier works from are the message's own, and so are an attacker's to
 //! choose: [`PasswordMACVerifierProvider`] refuses an iteration count above its limit, which
 //! bounds the work one message can ask for, and below 100.
@@ -30,8 +36,8 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_core::traits::Hash;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
-use bouncycastle_digest::pbkdf2::PBKDF2;
 use bouncycastle_digest::pbkdf2::hazmat::derive_key_allow_weak_out;
+use bouncycastle_digest::pbkdf2::{PBKDF2, admit_password};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -367,6 +373,13 @@ fn password_based_key<H: MACHash>(
     dk
 }
 
+/// [`pbkdf2_key`]'s rule for its password, asked of one that will key a new MAC by a
+/// derivation that is not PBKDF2: `id-PasswordBasedMac`'s, and RFC 7292 Appendix B's of a
+/// password given as UTF-8. What verifies does not ask.
+pub(crate) fn admit_protecting_password(password: &Password) -> Result<(), PKIXError> {
+    Ok(admit_password(password.octets().key_len())?)
+}
+
 /// RFC 8018 Section 7.1.1 step 3: `DK = KDF (P, S, c, dkLen)` with PBKDF2 under HMAC over
 /// `H`, for a key that will encrypt, wrap or authenticate: where `bouncycastle-digest` is built
 /// with its `fips` feature, a password under 14 octets is refused
@@ -496,8 +509,9 @@ impl<'s, H: MACHash> PasswordBasedMACCalculator<'s, H> {
     /// which must hold them: [`params_scratch_len`] of the salt's length serves.
     ///
     /// # Errors
-    /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], and
-    /// [`PKIXError::ASN1`] if `scratch` is too small.
+    /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`],
+    /// [`PKIXError::ASN1`] if `scratch` is too small, and [`PKIXError::KDF`] for a password
+    /// the build refuses to protect under (the module docs).
     pub fn new(
         password: &Password,
         salt: &[u8],
@@ -516,6 +530,7 @@ impl<'s, H: MACHash> PasswordBasedMACCalculator<'s, H> {
             mac: with_null(H::HMAC_ID),
         };
         let algorithm = identifier_in(ID_PASSWORD_BASED_MAC, &parameters, scratch)?;
+        admit_protecting_password(password)?;
         let mut dk = password_based_key::<H>(password, salt, iterations);
         Ok(PasswordBasedMACCalculator {
             algorithm,

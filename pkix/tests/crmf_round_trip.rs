@@ -273,7 +273,7 @@ fn what_the_template_lacks_decides_the_form() {
     );
     assert!(refused(full.sign_as_sender_out(sender, signer(), &mut out)));
     assert!(zeroized(&mut out));
-    let password = secret(b"shared");
+    let password = secret(b"a shared secret");
     let mut scratch = [0u8; 128];
     let mac =
         PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();

@@ -160,10 +160,12 @@ X25519MLKEM768 and of a Composite ML-DSA key's `Debug`, public and private, of C
 ML-DSA's errors and of a TLS server's ML-KEM key share, in the error state, and of an HPKE setup whose
 KDF fails its self-test, and of `pkix`'s PBES2 and PBMAC1 operators under the 14-byte password
 minimum (the decryptor, the unwrapper and the MAC verifier take a shorter one; the encryptors,
-the key wrappers and `PBMAC1Calculator` refuse it): `bouncycastle-hybrid`, `tls` and
+the key wrappers and `PBMAC1Calculator` refuse it), and of `PasswordBasedMACCalculator` and
+`PKCS12_MAC`, which are not PBKDF2's and ask `pbkdf2::admit_password` for the same:
+`bouncycastle-hybrid`, `tls` and
 `pkix` have no `fips` feature to dev-depend on themselves with. A `pkix` or CLI test that
-protects under a password uses one of 14 bytes or more, or asks PBKDF2 first whether a shorter
-one is refused, since a workspace run builds it over the digest crate with `fips` on.
+protects under a password uses one of 14 bytes or more, or asks PBKDF2 or `admit_password` first
+whether a shorter one is refused, since a workspace run builds it over the digest crate with `fips` on.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
 tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under

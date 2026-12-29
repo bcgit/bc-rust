@@ -161,12 +161,15 @@ pub(in crate::pbkdf2) const MAX_HMAC_OUTPUT_LEN: usize = 64;
 const FIPS_MIN_PASSWORD_LEN: usize = 14;
 
 /// The password rule of an ordinary derivation, PBKDF2's or scrypt's, for a password of `len`
-/// bytes. It refuses nothing without the `fips` feature.
+/// bytes. It refuses nothing without the `fips` feature. It is public for a crate that keys
+/// what protects from a password by another derivation and has no `fips` feature of its own to
+/// ask, as `bouncycastle-pkix` does; what reads existing data does not call it.
 ///
 /// # Errors
-/// With the `fips` feature, `KeyMaterialError::SecurityStrength` for a password under 14 bytes.
+/// With the `fips` feature, [`KDFError::KeyMaterialError`] with
+/// `KeyMaterialError::SecurityStrength` for a password under 14 bytes.
 #[inline(always)]
-pub(crate) fn admit_password(len: usize) -> Result<(), KDFError> {
+pub fn admit_password(len: usize) -> Result<(), KDFError> {
     #[cfg(feature = "fips")]
     if len < FIPS_MIN_PASSWORD_LEN {
         return Err(KeyMaterialError::SecurityStrength(

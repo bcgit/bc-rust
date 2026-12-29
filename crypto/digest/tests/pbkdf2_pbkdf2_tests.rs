@@ -246,6 +246,10 @@ fn no_minimum_is_enforced_for_the_password_without_fips() {
         assert_eq!(pbkdf2_into::<SHA256>(&[&password(p)], b"salt", c(1), &mut out), Ok(32));
         assert_eq!(&out[..], strict.ref_to_bytes());
     }
+    // Nor does the rule, asked alone.
+    for len in [0, 1, 13, 14] {
+        assert_eq!(bouncycastle_digest::pbkdf2::admit_password(len), Ok(()));
+    }
 }
 
 #[test]

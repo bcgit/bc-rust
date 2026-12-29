@@ -17,7 +17,8 @@ use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
 use crate::cms::{CMSError, ContentInfo, EncryptedData};
 use crate::operator::PasswordEncryptor;
 use crate::operator::mac::{
-    MACCalculator, MACHash, MAX_MAC_LEN, MIN_ITERATIONS, PBMAC1Calculator, with_null,
+    MACCalculator, MACHash, MAX_MAC_LEN, MIN_ITERATIONS, PBMAC1Calculator,
+    admit_protecting_password, with_null,
 };
 use crate::pkcs::{EncryptedPrivateKeyInfo, PrivateKeyInfo};
 use crate::scratch::Scratch;
@@ -93,7 +94,8 @@ impl<'s, H: MACHash> PKCS12_MAC<'s, H> {
     /// # Errors
     /// [`PKCS12Error::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`] iterations,
     /// zero included,
-    /// or a salt that is empty or longer than [`MAX_SALT_LEN`].
+    /// or a salt that is empty or longer than [`MAX_SALT_LEN`], and as [`PKCS12Error::PKIX`],
+    /// [`PKIXError::KDF`] for a password the build refuses to protect under (the module docs).
     pub fn new(
         password: &'s PKCS12Password,
         salt: &'s [u8],
@@ -105,6 +107,7 @@ impl<'s, H: MACHash> PKCS12_MAC<'s, H> {
         if salt.is_empty() || salt.len() > MAX_SALT_LEN {
             return Err(PKCS12Error::InvalidForCreation("a salt of this length"));
         }
+        admit_protecting_password(password.as_utf8())?;
         Ok(PKCS12_MAC { password, salt, iterations, _hash: PhantomData })
     }
 }

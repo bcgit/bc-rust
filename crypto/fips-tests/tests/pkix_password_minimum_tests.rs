@@ -5,8 +5,12 @@
 //!
 //! The fixtures are those of `pkix`'s own tests: OpenSSL's `EncryptedPrivateKeyInfo` under
 //! PBKDF2 and under scrypt (password "pw"), its CMS password recipient and the hand-assembled
-//! AES key wrap one (password "secret"), and RFC 9879 Appendix A.1's PKCS #12 file under
-//! PBMAC1 (password "1234").
+//! AES key wrap one (password "secret"), RFC 9879 Appendix A.1's PKCS #12 file under
+//! PBMAC1 (password "1234"), OpenSSL's PKCS #12 files under the MAC of RFC 7292 (password "pw")
+//! and the known answer of `id-PasswordBasedMac` (password "password").
+//!
+//! The two MACs that are not PBKDF2's, `id-PasswordBasedMac` and RFC 7292's, are held to the
+//! same minimum when they are computed, through `bouncycastle_digest::pbkdf2::admit_password`.
 
 use bouncycastle_core::errors::{KDFError, KeyMaterialError};
 use bouncycastle_digest::scrypt::ScryptParams;
@@ -14,7 +18,8 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::cms::{CMSError, ContentInfo};
 use bouncycastle_pkix::operator::mac::{
-    MACCalculator, MACVerifierProvider, PBMAC1Calculator, PasswordMACVerifierProvider,
+    MACCalculator, MACVerifierProvider, PBMAC1Calculator, PasswordBasedMACCalculator,
+    PasswordMACVerifierProvider,
 };
 use bouncycastle_pkix::operator::pbe::{
     PBES2Decryptor, PBES2Encryptor, PBES2ScryptEncryptor, PBKDF2_AESKeyWrapper,
@@ -23,7 +28,10 @@ use bouncycastle_pkix::operator::pbe::{
 use bouncycastle_pkix::operator::{ContentVerifier, Password, PasswordEncryptor};
 use bouncycastle_pkix::pem;
 use bouncycastle_pkix::pkcs::{EncryptedPrivateKeyInfo, PrivateKeyInfo};
-use bouncycastle_pkix::pkcs12::{PFX, PKCS12_PBMAC1, PKCS12Error, PKCS12Password};
+use bouncycastle_pkix::pkcs12::{
+    BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_MAC, PKCS12_PBMAC1, PKCS12Error,
+    PKCS12Password, SafeContents, SafeContentsBuilder, SafeContentsInfo,
+};
 use bouncycastle_rng::DefaultRNG;
 
 /// `openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA256 -iter 2048`, password "pw", of
@@ -247,4 +255,134 @@ fn pbmac1_verifies_under_a_short_password_and_is_computed_under_none() {
         &mut scratch,
     )
     .unwrap();
+}
+
+fn verified(
+    pw: &Password,
+    algorithm: &bouncycastle_pkix::x509::AlgorithmIdentifier<'_>,
+    mac: &[u8],
+) -> Result<(), PKIXError> {
+    let provider = PasswordMACVerifierProvider::new(pw);
+    let mut verifier = provider.verifier(algorithm, mac)?;
+    verifier.do_update(b"to be authenticated");
+    verifier.do_verify_final()
+}
+
+/// `id-PasswordBasedMac` (RFC 4211 Section 4.4): the known answer of `pkix`'s
+/// `operator_password` tests under "password" verifies; a calculator refuses "password" and 13
+/// octets, and what it gives under 14 verifies.
+#[test]
+fn password_based_mac_verifies_under_a_short_password_and_is_computed_under_none() {
+    // HMAC with SHA-256 of the message under SHA-256 applied 100 times to "password" and
+    // sixteen octets of 7.
+    const MAC: [u8; 32] = [
+        0xAA, 0x75, 0x6D, 0x9C, 0xBC, 0x9B, 0xBB, 0x10, 0x32, 0x4E, 0x2C, 0x85, 0x77, 0xD5, 0x6B,
+        0x3A, 0x2C, 0x48, 0x24, 0x29, 0x37, 0x8E, 0x60, 0x2E, 0x3E, 0xFF, 0x37, 0xF4, 0x93, 0xAA,
+        0xBC, 0x7D,
+    ];
+    let long = password(FOURTEEN);
+    let mut scratch = [0u8; 128];
+    let mut calculator =
+        PasswordBasedMACCalculator::<SHA256>::new(&long, &[7; 16], 100, &mut scratch).unwrap();
+    let algorithm = calculator.algorithm_identifier();
+    calculator.do_update(b"to be authenticated");
+    let mut mac = [0u8; 32];
+    assert_eq!(calculator.do_final_out(&mut mac).unwrap(), 32);
+    assert_eq!(verified(&long, &algorithm, &mac), Ok(()));
+    assert_ne!(mac, MAC);
+
+    assert_eq!(verified(&password(b"password"), &algorithm, &MAC), Ok(()));
+    assert!(matches!(verified(&password(b"passwore"), &algorithm, &MAC), Err(PKIXError::MAC(_))));
+    // A verifier takes 13 octets too, and finds the MAC to be another password's.
+    assert!(matches!(verified(&password(THIRTEEN), &algorithm, &mac), Err(PKIXError::MAC(_))));
+
+    for short in [&b""[..], b"password", THIRTEEN] {
+        let pw = password(short);
+        let (mut scratch, mut vec) = ([0u8; 128], Vec::new());
+        assert!(refused(
+            PasswordBasedMACCalculator::<SHA256>::new(&pw, &[7; 16], 100, &mut scratch).map(|_| ())
+        ));
+        assert!(refused(
+            PasswordBasedMACCalculator::<SHA256>::new_vec_backed(&pw, &[7; 16], 100, &mut vec)
+                .map(|_| ())
+        ));
+    }
+}
+
+/// Whether `made` is the refusal of a password under the minimum, as the PKCS #12 module
+/// reports an operator's.
+fn pkcs12_refused<T>(made: Result<T, PKCS12Error>) -> bool {
+    match made {
+        Err(PKCS12Error::PKIX(e)) => refused::<()>(Err(e)),
+        _ => false,
+    }
+}
+
+/// The MAC of RFC 7292, keyed by Appendix B's derivation: OpenSSL's files under "pw" verify,
+/// over SHA-256 and over SHA-1, and the second, whose parts are under
+/// `pbeWithSHAAnd3-KeyTripleDES-CBC` and the same derivation, is decrypted; a calculator
+/// refuses "pw" and 13 octets, and the file it writes under 14 verifies.
+#[test]
+fn the_pkcs12_mac_verifies_under_a_short_password_and_is_computed_under_none() {
+    let pw = PKCS12Password::new("pw").unwrap();
+    let default = include_bytes!("../../../pkix/tests/pkcs12_data/openssl_default.p12");
+    let pfx = PFX::from_ber(default, &mut []).unwrap();
+    pfx.verify_mac(&pw).unwrap();
+    assert!(pfx.verify_mac(&PKCS12Password::new("pW").unwrap()).is_err());
+
+    let legacy = include_bytes!("../../../pkix/tests/pkcs12_data/openssl_legacy.p12");
+    let pfx = PFX::from_ber(legacy, &mut []).unwrap();
+    pfx.verify_mac(&pw).unwrap();
+    let (mut encrypted_parts, mut keys) = (0, 0);
+    for info in pfx.authenticated_safe().unwrap().iter() {
+        let mut opened = vec![0u8; legacy.len()];
+        let safe = match info.unwrap() {
+            SafeContentsInfo::Plain(safe) => safe,
+            SafeContentsInfo::Encrypted(encrypted) => {
+                encrypted_parts += 1;
+                let len =
+                    SafeContents::decrypt_out(&encrypted, &pw.decryptor(), &mut opened).unwrap();
+                SafeContents::from_ber(&opened[..len], &mut []).unwrap()
+            }
+            SafeContentsInfo::Other(info) => panic!("{info:?}"),
+        };
+        for bag in safe.iter() {
+            if let BagValue::ShroudedKey(encrypted) = bag.unwrap().value().unwrap() {
+                let mut out = [0u8; 512];
+                let len = encrypted.decrypt_out(&pw.decryptor(), &mut out).unwrap();
+                PrivateKeyInfo::from_der(&out[..len]).unwrap();
+                keys += 1;
+            }
+        }
+    }
+    assert_eq!((encrypted_parts, keys), (1, 1));
+
+    // The minimum is of the password's octets of UTF-8, as PBMAC1's is: "pässwörd" is 10 of
+    // those, and 18 as the BMPString the derivation takes.
+    for short in ["", "pw", "a password 13", "p\u{E4}ssw\u{F6}rd"] {
+        let short = PKCS12Password::new(short).unwrap();
+        assert!(pkcs12_refused(PKCS12_MAC::<SHA256>::new(&short, &[7; 16], 1000)));
+    }
+
+    let fourteen = PKCS12Password::new("a password: 14").unwrap();
+    let (mut safe, mut scratch) = (Vec::new(), Vec::new());
+    let safe = SafeContentsBuilder::new_vec_backed(&mut safe)
+        .with_secret(
+            bouncycastle_pkix::cms::oid::ID_DATA,
+            &[0x04, 0x02, 0xAB, 0xCD],
+            &BagAttributes::none(),
+        )
+        .finish()
+        .unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&fourteen, &[7; 16], 1000).unwrap();
+    let der =
+        PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap();
+    let pfx = PFX::from_ber(&der, &mut []).unwrap();
+    pfx.verify_mac(&fourteen).unwrap();
+    // 13 octets verify nothing, and are not refused as a password.
+    let thirteen = PKCS12Password::new("a password 13").unwrap();
+    assert_eq!(
+        pfx.verify_mac(&thirteen).unwrap_err(),
+        PKCS12Error::PKIX(PKIXError::MAC(bouncycastle_core::errors::MACError::VerificationFailed))
+    );
 }

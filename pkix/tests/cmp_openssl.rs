@@ -26,7 +26,7 @@ use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{GeneralName, NameBuilder};
 use bouncycastle_rng::DefaultRNG;
 
-const PASSWORD: &str = "shared secret";
+const PASSWORD: &str = "a shared secret";
 
 /// The requests the test sends.
 const REQUESTS: usize = 3;

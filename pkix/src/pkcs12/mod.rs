@@ -130,6 +130,11 @@
 //!   salts from an RNG and as many iterations as its readers will bear; the calculators
 //!   and the PBES2 encryptor refuse fewer than
 //!   [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS).
+//! * **Under `fips`, a file is written under 14 octets or more.** Where `bouncycastle-digest`
+//!   is built with its `fips` feature, [`PKCS12_MAC`], [`PKCS12_PBMAC1`] and the PBES2
+//!   encryptors refuse a password of fewer than 14 octets of UTF-8 (`PKIXError::KDF`, in
+//!   [`PKCS12Error::PKIX`]); [`PFX::verify_mac`] and the decryptor take one of any length.
+//!   The derivation of Appendix B is not an approved algorithm in any build.
 //! * **A file chooses the work its reader does.** The counts are the file's own: the
 //!   reader refuses one above
 //!   [`DEFAULT_MAX_ITERATIONS`](crate::operator::mac::DEFAULT_MAX_ITERATIONS) unless told

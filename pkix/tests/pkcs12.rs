@@ -287,18 +287,13 @@ fn one_parameter_buffer_serves_several_shrouded_keys() {
 
 /// Whether a key that protects is refused a password under 14 octets: `bouncycastle-digest`
 /// built with its `fips` feature, which another crate of the build turns on and this one
-/// cannot name, so PBKDF2 itself is asked.
+/// cannot name, so the digest crate's rule is asked.
 fn short_passwords_are_refused() -> bool {
     use bouncycastle_core::errors::{KDFError, KeyMaterialError};
-    use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-    use bouncycastle_digest::pbkdf2::PBKDF2;
-    let short = KeyMaterial::<13>::from_bytes_as_type(&[b'p'; 13], KeyType::Unknown).unwrap();
-    let mut dk = KeyMaterial::<32>::new();
-    let one = core::num::NonZeroU32::MIN;
-    match PBKDF2::<SHA256>::derive_key_out(&short, &[7; 16], one, 32, &mut dk) {
-        Ok(32) => false,
+    match bouncycastle_digest::pbkdf2::admit_password(13) {
+        Ok(()) => false,
         Err(KDFError::KeyMaterialError(KeyMaterialError::SecurityStrength(_))) => true,
-        other => panic!("neither a key nor the refusal of the password: {other:?}"),
+        Err(other) => panic!("not the refusal of the password: {other:?}"),
     }
 }
 
@@ -306,7 +301,7 @@ fn short_passwords_are_refused() -> bool {
 fn what_the_builders_write_reads_back() {
     // A character outside the Basic Multilingual Plane goes through both password forms.
     for text in ["pw", "", "pässwörd \u{1F511}", "correct horse battery staple"] {
-        // The builders' encryptors and PBMAC1 derive a key that protects, which a password
+        // The builders' encryptors and MACs derive a key that protects, which a password
         // under 14 octets gives only where `bouncycastle-digest` is built without `fips`.
         if text.len() < 14 && short_passwords_are_refused() {
             continue;
@@ -384,23 +379,30 @@ fn under_mac<H: MACHash>(password: &PKCS12Password) -> Vec<u8> {
 /// the path.
 #[test]
 fn the_mac_over_each_hash() {
-    let password = PKCS12Password::new("pw").unwrap();
-    let files = [
-        under_mac::<SHA224>(&password),
-        under_mac::<SHA256>(&password),
-        under_mac::<SHA384>(&password),
-        under_mac::<SHA512>(&password),
-        under_mac::<SHA3_512>(&password),
-    ];
     let have_openssl = Command::new("openssl").arg("version").output().is_ok();
-    for (der, mac_len) in files.iter().zip([28, 32, 48, 64, 64]) {
-        let pfx = PFX::from_ber(der, &mut []).unwrap();
-        assert_eq!(pfx.mac_data.as_ref().unwrap().mac.digest.as_bytes().len(), mac_len);
-        assert_eq!(read(der, "pw").unwrap().certificates.len(), 1);
-        assert_eq!(read(der, "pW").unwrap_err(), operator(MAC_FAILED));
-        if have_openssl {
-            let (ok, out) = openssl(&["pkcs12", "-nokeys", "-passin", "pass:pw"], der);
-            assert!(ok && String::from_utf8_lossy(&out).contains("BEGIN CERTIFICATE"));
+    for text in ["pw", "correct horse battery staple"] {
+        // As in `what_the_builders_write_reads_back`.
+        if text.len() < 14 && short_passwords_are_refused() {
+            continue;
+        }
+        let password = PKCS12Password::new(text).unwrap();
+        let files = [
+            under_mac::<SHA224>(&password),
+            under_mac::<SHA256>(&password),
+            under_mac::<SHA384>(&password),
+            under_mac::<SHA512>(&password),
+            under_mac::<SHA3_512>(&password),
+        ];
+        for (der, mac_len) in files.iter().zip([28, 32, 48, 64, 64]) {
+            let pfx = PFX::from_ber(der, &mut []).unwrap();
+            assert_eq!(pfx.mac_data.as_ref().unwrap().mac.digest.as_bytes().len(), mac_len);
+            assert_eq!(read(der, text).unwrap().certificates.len(), 1);
+            assert_eq!(read(der, "pW").unwrap_err(), operator(MAC_FAILED));
+            if have_openssl {
+                let pass = format!("pass:{text}");
+                let (ok, out) = openssl(&["pkcs12", "-nokeys", "-passin", &pass], der);
+                assert!(ok && String::from_utf8_lossy(&out).contains("BEGIN CERTIFICATE"));
+            }
         }
     }
 }
@@ -1250,10 +1252,14 @@ fn a_file_is_built_from_one_that_was_read() {
     let mut read_scratch = Vec::new();
     let pfx = PFX::from_ber_vec_backed(&ber, &mut read_scratch).unwrap();
     let mut scratch = Vec::new();
-    let mac = PKCS12_MAC::<SHA256>::new(&password, &[9; 16], 1000).unwrap();
+    // The new MAC is under a password of its own, of 14 octets or more, which a calculator
+    // takes in every build; the bags stay encrypted under the file's.
+    let mac_password = PKCS12Password::new("pässwörd pässwörd").unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&mac_password, &[9; 16], 1000).unwrap();
     let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).finish(mac).unwrap();
     let again = PFX::from_ber(&rebuilt, &mut []).unwrap();
-    again.verify_mac(&password).unwrap();
+    again.verify_mac(&mac_password).unwrap();
+    assert_eq!(again.verify_mac(&password).unwrap_err(), operator(MAC_FAILED));
     assert_eq!(again.authenticated_safe().unwrap().iter().count(), 2);
     let key_der = hex(include_str!("pkcs12_data/bc_java_ber_key.hex"));
     let key = PrivateKeyInfo::from_der(&key_der);

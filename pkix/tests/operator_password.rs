@@ -1,10 +1,11 @@
 //! [`Password`]: which octets it holds, shown by the MAC values they give against known
 //! answers computed with Python's `hashlib` and `hmac`, its length limit and its `Debug`.
 //!
-//! The known answers of PBMAC1 are under passwords of fewer than 14 octets, which a
-//! `PBMAC1Calculator` refuses where `bouncycastle-digest` is built with its `fips` feature, so
-//! each is checked by verifying it ([`is_mac`]), which takes a password of any length in every
-//! build and accepts the one value a calculator would have given.
+//! The known answers are under passwords of fewer than 14 octets, which a `PBMAC1Calculator`
+//! and a `PasswordBasedMACCalculator` refuse where `bouncycastle-digest` is built with its
+//! `fips` feature, so each is checked by verifying it ([`is_mac`], [`is_hashed_mac`]), which
+//! takes a password of any length in every build and accepts the one value a calculator would
+//! have given.
 #![cfg(feature = "mac")]
 
 use bouncycastle_core::errors::{KDFError, KeyMaterialError};
@@ -70,6 +71,21 @@ fn hashed_mac(password: &Password) -> [u8; 32] {
     mac
 }
 
+/// Whether `value` is [`hashed_mac`]'s for `password`, of any length, as [`is_mac`] asks it.
+fn is_hashed_mac(password: &Password, value: &[u8; 32]) -> bool {
+    let long = Password::from_bytes(&[0x70; 32]).unwrap();
+    let mut scratch = [0u8; 128];
+    let algorithm = PasswordBasedMACCalculator::<SHA256>::new(&long, &[7; 16], 100, &mut scratch)
+        .unwrap()
+        .algorithm_identifier();
+    assert_eq!(verified(&long, &algorithm, &hashed_mac(&long)), Ok(()));
+    match verified(password, &algorithm, value) {
+        Ok(()) => true,
+        Err(PKIXError::MAC(_)) => false,
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
 const TOO_LONG: PKIXError =
     PKIXError::KDF(KDFError::KeyMaterialError(KeyMaterialError::InputDataLongerThanKeyCapacity));
 
@@ -90,8 +106,8 @@ fn an_ascii_password_is_its_octets() {
         0x3A, 0x2C, 0x48, 0x24, 0x29, 0x37, 0x8E, 0x60, 0x2E, 0x3E, 0xFF, 0x37, 0xF4, 0x93, 0xAA,
         0xBC, 0x7D,
     ];
-    assert_eq!(hashed_mac(&Password::new("password").unwrap()), HASHED_MAC);
-    assert_ne!(hashed_mac(&Password::new("password\0").unwrap()), HASHED_MAC);
+    assert!(is_hashed_mac(&Password::new("password").unwrap(), &HASHED_MAC));
+    assert!(!is_hashed_mac(&Password::new("password\0").unwrap(), &HASHED_MAC));
 }
 
 #[test]
@@ -136,9 +152,9 @@ fn the_empty_string_is_the_empty_password() {
         0x66, 0x91, 0x6A, 0xDD, 0x89, 0x3D, 0x61, 0xEC, 0x4C, 0x0C, 0x02, 0xAB, 0x85, 0x32, 0x49,
         0x7F, 0x52,
     ];
-    assert_eq!(hashed_mac(&Password::new("").unwrap()), HASHED_MAC);
+    assert!(is_hashed_mac(&Password::new("").unwrap(), &HASHED_MAC));
     // A NUL is an octet of the password like any other.
-    assert_ne!(hashed_mac(&Password::from_bytes(&[0]).unwrap()), HASHED_MAC);
+    assert!(!is_hashed_mac(&Password::from_bytes(&[0]).unwrap(), &HASHED_MAC));
 }
 
 #[test]

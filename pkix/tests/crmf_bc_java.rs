@@ -19,7 +19,13 @@ use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{GeneralName, NameBuilder};
 use bouncycastle_rng::DefaultRNG;
 
+/// The password `CrmfInterop.java` makes its `publicKeyMAC` under: 13 octets, which verify
+/// in every build.
 const PASSWORD: &str = "shared secret";
+
+/// The password of the `publicKeyMAC` made here: where `bouncycastle-digest` is built with its
+/// `fips` feature, a calculator refuses one under 14 octets.
+const OUR_PASSWORD: &str = "our shared secret";
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -76,7 +82,7 @@ fn requests_made_here_verify_with_bc_java() {
         .unwrap();
     let with_sender = out[..len].to_vec();
 
-    let password = password();
+    let password = Password::from_bytes(OUR_PASSWORD.as_bytes()).unwrap();
     let mut scratch = [0u8; 128];
     let mac =
         PasswordBasedMACCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
@@ -96,7 +102,7 @@ fn requests_made_here_verify_with_bc_java() {
     assert_eq!(first, "valid");
     assert_eq!(verdict(&with_reg_info, None).unwrap(), "valid");
     assert_eq!(verdict(&with_sender, None).unwrap(), "valid");
-    assert_eq!(verdict(&with_mac, Some(PASSWORD)).unwrap(), "valid");
+    assert_eq!(verdict(&with_mac, Some(OUR_PASSWORD)).unwrap(), "valid");
     assert_eq!(verdict(&with_mac, Some("another secret")).unwrap(), "invalid");
 
     // The last octet is the signature's.

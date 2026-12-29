@@ -1,13 +1,14 @@
 //! With the `fips` feature: `PBKDF2::derive_key_out` and `hazmat::pbkdf2_into` refuse a password
 //! under 14 bytes, over any hash, and `hazmat::derive_key_allow_weak_out` takes one of any
-//! length. Without the feature no length is refused (`pbkdf2_pbkdf2_tests`).
+//! length, and `admit_password` gives the rule's answer for a length, with the derivation's own
+//! error. Without the feature no length is refused (`pbkdf2_pbkdf2_tests`).
 
 use bouncycastle_core::errors::{KDFError, KeyMaterialError};
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_digest::hmac::HMACParams;
 use bouncycastle_digest::pbkdf2::hazmat::{derive_key_allow_weak_out, pbkdf2_into};
-use bouncycastle_digest::pbkdf2::{PBKDF2, self_test};
+use bouncycastle_digest::pbkdf2::{PBKDF2, admit_password, self_test};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_digest::sm3::SM3;
@@ -122,4 +123,26 @@ fn the_allow_weak_form_takes_a_password_of_any_length() {
     }
     // The self-test, whose password is 68 bytes, passes.
     assert_eq!(self_test(), Ok(()));
+}
+
+/// What a caller with another derivation asks: the rule alone, with the error the ordinary
+/// derivation gives, and no derivation, so no wait for a self-test.
+#[test]
+fn admit_password_is_the_ordinary_derivations_rule() {
+    for len in [0, 1, 13] {
+        let refused = admit_password(len);
+        assert!(
+            matches!(
+                refused,
+                Err(KDFError::KeyMaterialError(KeyMaterialError::SecurityStrength(_)))
+            ),
+            "{len} bytes: {refused:?}"
+        );
+        let mut dk = stale();
+        let derived = PBKDF2::<SHA256>::derive_key_out(&password(len), b"salt", TWO, 32, &mut dk);
+        assert_eq!(derived.map(|_| ()), refused, "{len} bytes");
+    }
+    for len in [14, 15, 64, usize::MAX] {
+        assert_eq!(admit_password(len), Ok(()), "{len} bytes");
+    }
 }

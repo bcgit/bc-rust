@@ -565,8 +565,13 @@ Reading the results:
   (`KeyMaterialError::SecurityStrength`), except through the `_allow_weak` functions of their
   `hazmat` modules, which derive the key of what exists, to decrypt or verify it, and are not
   approved for a key that protects
-  (`bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode"). scrypt, whose first and last
-  steps are PBKDF2-HMAC-SHA256, is approved as an augmentation of PBKDF2, not as an algorithm of its
+  (`bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode"). `pbkdf2::admit_password` is
+  that rule alone, for a derivation outside the module: `bouncycastle-pkix` asks it before it
+  computes either of its two password-based MACs that are not PBKDF2's, the iterated-hash MAC of
+  RFC 4211 (`id-PasswordBasedMac`) and the MAC of a PKCS #12 file keyed by RFC 7292 Appendix B's
+  KDF. Neither is an approved algorithm; under `fips` computing one asks the same 14 bytes, and
+  verifying one, like decrypting under Appendix B's KDF, takes a password of any length. scrypt,
+  whose first and last steps are PBKDF2-HMAC-SHA256, is approved as an augmentation of PBKDF2, not as an algorithm of its
   own: it waits for this CAST at the same gate, has no other, and is named by the `approved` module
   under PBKDF2's conditions, except that its PBKDF2 steps have an iteration count of 1 and its cost
   is `N`, `r` and `p` (`bouncycastle_digest::scrypt`, "Using scrypt in approved mode").
