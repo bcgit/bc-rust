@@ -67,6 +67,7 @@
 //! | ANSI X9.63 KDF | `bouncycastle_digest::x963kdf::self_test` | every derivation of the X9.63 KDF over SHA-2 |
 //! | Hash_DRBG | `bouncycastle_rng::self_test` | every Hash_DRBG, over SHA-256 or SHA-512 |
 //! | ECDSA | `bouncycastle_ec::ecdsa::self_test` | every ECDSA key generation, public key, signer and verifier with SHA-1 or a SHA-2 or SHA-3 hash, on the NIST and Brainpool curves and secp256k1 |
+//! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
 //! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
 //! | ML-KEM | `bouncycastle_pqc::mlkem::self_test` | every key generation, key-pair check, private-key decoding, key expansion, worker, encapsulation and decapsulation of `pqc::mlkem`, on all three parameter sets |
@@ -76,12 +77,13 @@
 //!
 //! SHA-1 and the SHA-2 hashes come first, so that HMAC, and any later self-test built on a hash,
 //! runs over a hash that has passed; the KDFs and Hash_DRBG, built on the hashes and HMAC, come
-//! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, and ECC CDH,
-//! and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two
-//! implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every
-//! generated ECDSA, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
+//! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, Ed25519, which
+//! hashes with SHA-512, and ECC CDH, and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys
+//! an HMAC, and the two implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE,
+//! last. Every
+//! generated ECDSA, Ed25519, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
-//! of its CASTs, so every build of this crate runs all twenty.
+//! of its CASTs, so every build of this crate runs all twenty-one.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
@@ -90,7 +92,7 @@
 //! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs, ahead of their PRF's gate;
 //! TSS1 secret sharing; the block cipher modes over a permutation from another crate, and the
 //! stream cipher over a keystream from one; and in `bouncycastle-ec`, ECDSA over SM3 or
-//! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, Ed25519 and Ed448, X25519 and X448, SM2, the
+//! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, Ed448, X25519 and X448, SM2, the
 //! DHKEM (which over P-256, P-384 and P-521 runs ECC CDH, and goes through its gate and pair-wise
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
 //! `hazmat` module. None of them is made in the error state, nor, in a program built with
@@ -137,9 +139,9 @@
 //! Power on once, first thing in `main`, and stop if it fails (without it, a validated build
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
-//! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA or ECC CDH key pair, signer,
-//! verifier or agreement, an SLH-DSA key pair, signature or verification, an ML-KEM key pair,
-//! encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
+//! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA, Ed25519 or ECC CDH key
+//! pair, signer, verifier or agreement, an SLH-DSA key pair, signature or verification, an
+//! ML-KEM key pair, encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
 //! self-test,
 //! and a failure there refuses that use and every later one):
 //!
@@ -263,7 +265,7 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
 //! algorithm's compiled-in known answer wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
-//! AES-GCM tag, and an answer of each other check of that self-test), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `slhdsa`
+//! AES-GCM tag, and an answer of each other check of that self-test), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` (the signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
 //! signature that implementation is to make). The
@@ -421,9 +423,19 @@
 //!   the keys" when that is known. An ECDSA pair is a signing pair: a deterministic signature under
 //!   the new private key is verified under the new public key. An ECC CDH pair gets option b: `dG`
 //!   is recomputed and compared with `Q`. A failed PCT enters the error state like a failed CAST.
-//! * EdDSA, which FIPS 186-5 approves, would need a CAST of its own under Resolution 10 (Note12:
-//!   covering both Ed25519 and Ed448); it has none yet, so it is in the boundary as a
-//!   non-approved service, behind the module-wide gate.
+//!
+//! What, for EdDSA:
+//! * IG 10.3.A Resolution 10: "if the module implements digital signature generation, the module
+//!   shall have an EdDSA digital signature generation CAST", and "if the module implements digital
+//!   signature verification, the module shall have an EdDSA digital signature verification CAST".
+//!   Note11: "If both EdDSA and HashEdDSA are implemented, a CAST on either one of them is
+//!   sufficient to meeting the CAST requirements for both", so Ed25519's covers Ed25519ph.
+//! * Note12: "If both curves Ed25519 and Ed448 are supported (i.e., within EdDSA and/or
+//!   HashEdDSA), CAST(s) shall cover both curves." Ed448 has none yet: it is in the boundary as a
+//!   non-approved service, behind the module-wide gate, and until it has one the `approved` module
+//!   does not name Ed25519 either.
+//! * IG 10.3.A Additional Comment 1, quoted above: an Ed25519 pair is a signing pair, so a
+//!   signature under every new private key is verified under the new public key.
 //!
 //! What, for SLH-DSA:
 //! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,
@@ -609,6 +621,9 @@
 //! | | deterministic ECDSA P-256 SHA-256 signature generation | 10, Note10 | ACVP-Server v1.1.0.39 `DetECDSA-SigGen-FIPS186-5`, `tgId = 12`, `tcId = 111` |
 //! | | ECDSA P-256 SHA-256 signature verification: the signature is accepted | 10, Note9 | ACVP-Server v1.1.0.39 `ECDSA-SigVer-FIPS186-5`, `tgId = 8`, `tcId = 54` |
 //! | | ECDSA P-256 SHA-256 signature verification: a signature with a changed `s` is rejected | beyond 10 | ACVP-Server v1.1.0.44 `ECDSA-SigVer-FIPS186-5`, `tgId = 8`, `tcId = 53` |
+//! | Ed25519 | Ed25519 signature generation | 10, Note11, Note12 | ACVP-Server v1.1.0.43 `EDDSA-SigGen-1.0`, `tgId = 1`, `tcId = 1` |
+//! | | Ed25519 signature verification: the signature is accepted | 10, Note11, Note12 | ACVP-Server v1.1.0.43 `EDDSA-SigVer-1.0`, `tgId = 1`, `tcId = 1` |
+//! | | Ed25519 signature verification: a signature over a changed message is rejected | beyond 10 | the same set, `tgId = 1`, `tcId = 4` |
 //! | ECC CDH | the ECC CDH primitive on P-256: `Z` from `dIUT` and `QCAVS` | 11, D.F | CAVP `KAS_ECC_CDH_PrimitiveTest.txt` (CAVS 14.1), `[P-256]`, `COUNT = 0` |
 //! | SLH-DSA | SLH-DSA-SHA2-128f and SLH-DSA-SHAKE-128f key generation (FIPS 205, Algorithm 18): the whole private key | 16, Note29, Note30 | ACVP sample `SLH-DSA-keyGen`, `vsId` 2622840 and 2622846, `tgId = 1`, `tcId = 1` |
 //! | | deterministic signature generation on both (Algorithm 19): the SHA-256 of the signature | 16, Note29, Note30, GeneralNote7 | ACVP sample `SLH-DSA-sigGen`, `vsId` 2622824, `tgId = 1`, `tcId = 6`, and `vsId` 2622830, `tgId = 1`, `tcId = 7` |
@@ -632,7 +647,7 @@
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
 //! `bouncycastle_digest::sha1`, `::sha2`, `::hmac`, `::sha3`, `::hkdf`, `::concatkdf`, `::x963kdf`,
 //! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `bouncycastle_rng`,
-//! `bouncycastle_ec::ecdsa`, `::eccdh`, `bouncycastle_pqc::slhdsa`,
+//! `bouncycastle_ec::ecdsa`, `::ed25519`, `::eccdh`, `bouncycastle_pqc::slhdsa`,
 //! `bouncycastle_pqc::mlkem_common::self_test_kat` and `::mldsa_common::self_test_kat` (private
 //! modules; read them in the source) give the download each vector came from.
 //!
@@ -747,6 +762,7 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::X963KDF,
     SelfTestedAlgorithm::Hash_DRBG,
     SelfTestedAlgorithm::ECDSA,
+    SelfTestedAlgorithm::Ed25519,
     SelfTestedAlgorithm::ECC_CDH,
     SelfTestedAlgorithm::SLHDSA,
     SelfTestedAlgorithm::MLKEM,
@@ -866,6 +882,12 @@ const SELF_TESTS: &[SelfTest] = &[
         algorithm: SelfTestedAlgorithm::ECDSA,
         run: bouncycastle_ec::ecdsa::self_test,
         status: bouncycastle_ec::ecdsa::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::Ed25519,
+        run: bouncycastle_ec::ed25519::self_test,
+        status: bouncycastle_ec::ed25519::self_test_status,
         pre_operational: false,
     },
     SelfTest {

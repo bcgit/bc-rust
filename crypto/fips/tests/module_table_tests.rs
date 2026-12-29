@@ -57,6 +57,7 @@ fn the_fips_cfgs_and_the_rustflags_in_the_record() {
         ("aes", cfg!(bouncycastle_fips_corrupt_kat = "aes")),
         ("hash_drbg", cfg!(bouncycastle_fips_corrupt_kat = "hash_drbg")),
         ("ecdsa", cfg!(bouncycastle_fips_corrupt_kat = "ecdsa")),
+        ("ed25519", cfg!(bouncycastle_fips_corrupt_kat = "ed25519")),
         ("slhdsa", cfg!(bouncycastle_fips_corrupt_kat = "slhdsa")),
         ("mlkem", cfg!(bouncycastle_fips_corrupt_kat = "mlkem")),
         ("mlkem_lowmemory", cfg!(bouncycastle_fips_corrupt_kat = "mlkem_lowmemory")),

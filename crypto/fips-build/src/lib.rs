@@ -365,9 +365,9 @@ pub fn parse_encoded_rustflags(value: &str) -> Vec<String> {
 /// The values `--cfg bouncycastle_fips_corrupt_kat="<algorithm>"` may take: the algorithms whose
 /// self-test has a known answer that the cfg makes wrong. Each is the name in that algorithm's
 /// `self_test.rs`, and in the workspace's `check-cfg`.
-pub const CORRUPTIBLE_KATS: [&str; 10] = [
-    "sha256", "sha512", "aes", "hash_drbg", "ecdsa", "slhdsa", "mlkem", "mlkem_lowmemory", "mldsa",
-    "mldsa_lowmemory",
+pub const CORRUPTIBLE_KATS: [&str; 11] = [
+    "sha256", "sha512", "aes", "hash_drbg", "ecdsa", "ed25519", "slhdsa", "mlkem",
+    "mlkem_lowmemory", "mldsa", "mldsa_lowmemory",
 ];
 
 /// The algorithms `--cfg bouncycastle_fips_corrupt_kat` names, from Cargo's

@@ -43,7 +43,8 @@ fn an_empty_slot_fails_power_on_for_good() {
     assert_eq!(pre_operational_self_tests(), expected);
     assert_eq!(run_self_tests(), expected);
 
-    // Nor does a service with no self-test run, behind the module-wide gate.
+    // Nor does a service with no self-test run, behind the module-wide gate, nor Ed25519, whose own
+    // self-test waits for the integrity test.
     assert!(std::panic::catch_unwind(SM3::new).is_err());
     let mut rng = FixedSeedRNG::new([0x5a; 64]);
     rng.set_security_strength(SecurityStrength::_256bit);

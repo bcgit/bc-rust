@@ -56,7 +56,7 @@ Clone both beside this repository, or anywhere, and set the two variables:
 
 ```
 git clone https://github.com/bcgit/bc-test-data.git
-git -C bc-test-data checkout f2485428f97d8ef7b67a4a9d3315789bfe72b10b
+git -C bc-test-data checkout 58d71a914cdcb4bdc6d67f52d533cdf65d082c22
 git clone https://github.com/C2SP/wycheproof.git
 git -C wycheproof checkout 65ca494727a52944c204441c860b039e6786b99b
 export BC_TEST_DATA_DIR=$PWD/bc-test-data BC_WYCHEPROOF_DIR=$PWD/wycheproof

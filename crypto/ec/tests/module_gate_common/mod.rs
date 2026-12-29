@@ -1,13 +1,14 @@
-//! What the `module_gate_fips_*` binaries share: every service of this crate that has no
-//! self-test of its own, run once end to end ([`make_every_service`],
+//! What the `module_gate_fips_*` binaries share, and the `ed25519_fips_*` ones: every service of
+//! this crate that has no self-test of its own, run once end to end ([`make_every_service`],
 //! [`assert_every_curve_multiplies`]), and the assertions about them in the FIPS 140-3 error
 //! state: none is made ([`assert_no_service_is_made`]), a worker made before it has stopped
 //! ([`assert_every_worker_stops`]), and so has a key ([`assert_every_made_key_has_stopped`]).
 //!
-//! The services: X25519 and X448 with their DHKEMs, Ed25519 and Ed448 with their prehash forms,
+//! The services: X25519 and X448 with their DHKEMs, Ed448 with its prehash form,
 //! SM2 signatures and SM2 encryption, ECDSA over SM3 and RIPEMD-160, ECC CDH over secp256k1 and
 //! the SM2 curve, and the key generation and scalar multiplications of `hazmat` and of `Curve`
-//! on all eight curves.
+//! on all eight curves. Ed25519, which has a self-test of its own, is not among them: its module
+//! here, [`ed25519`], has the same checks for the `ed25519_fips_*` binaries.
 //!
 //! A refusal is asked for with arguments the function would refuse on their own account wherever
 //! it has such an argument (an RNG below the algorithm's strength, a key never filled, a wrong
@@ -78,17 +79,18 @@ pub fn panic_message<R>(f: impl FnOnce() -> R) -> String {
         .unwrap_or_default()
 }
 
-/// The panic of `service` in the state the binary put the module in: the error state `AES`
-/// entered, which is the failure the `module_gate_fips_*` binaries inject, or the failed
-/// software integrity test of the integrity binary.
+/// The panic of `service` in the state the binary put the module in: the error state another
+/// self-test's failure entered, `AES`'s in the binaries that inject one, or the failed software
+/// integrity test of the integrity binary.
 fn stopped(service: &str) -> String {
     match error_state() {
         Some(SelfTestedAlgorithm::SoftwareIntegrity) => {
             format!("{service} cannot be used: {}", integrity::FAILURE_HELP)
         }
-        _ => format!(
-            "{service} cannot be used: the module is in the FIPS 140-3 error state since the AES \
-             self-test failed"
+        failed => format!(
+            "{service} cannot be used: the module is in the FIPS 140-3 error state since the {} \
+             self-test failed",
+            failed.expect("the module is in the error state").name()
         ),
     }
 }
@@ -1330,7 +1332,6 @@ pub mod dhkem_nist {
 pub struct Made {
     x25519: x25519::Made,
     x448: x448::Made,
-    ed25519: ed25519::Made,
     ed448: ed448::Made,
     sm2: sm2::Made,
     ecdsa_sm3_sig: [u8; 64],
@@ -1345,7 +1346,6 @@ pub fn make_every_service() -> Made {
     Made {
         x25519: x25519::make(),
         x448: x448::make(),
-        ed25519: ed25519::make(),
         ed448: ed448::make(),
         sm2: sm2::make(),
         ecdsa_sm3_sig: ecdsa_outside::make::<SM3, SM3>(),
@@ -1366,7 +1366,6 @@ pub fn assert_every_curve_multiplies() {
 pub fn assert_no_service_is_made() {
     x25519::assert_nothing_is_made();
     x448::assert_nothing_is_made();
-    ed25519::assert_nothing_is_made();
     ed448::assert_nothing_is_made();
     sm2::assert_nothing_is_made();
     ecdsa_outside::assert_nothing_is_made::<SM3, SM3>();
@@ -1382,17 +1381,15 @@ pub fn assert_no_service_is_made() {
 pub fn assert_every_worker_stops(made: &Made, enter: impl FnOnce()) {
     x25519::assert_workers_stop(&made.x25519, || {
         x448::assert_workers_stop(&made.x448, || {
-            ed25519::assert_workers_stop(&made.ed25519, || {
-                ed448::assert_workers_stop(&made.ed448, || {
-                    sm2::assert_workers_stop(&made.sm2, || {
-                        ecdsa_outside::assert_workers_stop::<SM3, SM3>(&made.ecdsa_sm3_sig, || {
-                            ecdsa_outside::assert_workers_stop::<
-                                WithoutCollisionResistance<RIPEMD160>,
-                                RIPEMD160,
-                            >(&made.ecdsa_ripemd160_sig, || {
-                                eccdh_outside::assert_workers_stop(&made.secp256k1, || {
-                                    eccdh_outside::assert_workers_stop(&made.curve_sm2, enter)
-                                })
+            ed448::assert_workers_stop(&made.ed448, || {
+                sm2::assert_workers_stop(&made.sm2, || {
+                    ecdsa_outside::assert_workers_stop::<SM3, SM3>(&made.ecdsa_sm3_sig, || {
+                        ecdsa_outside::assert_workers_stop::<
+                            WithoutCollisionResistance<RIPEMD160>,
+                            RIPEMD160,
+                        >(&made.ecdsa_ripemd160_sig, || {
+                            eccdh_outside::assert_workers_stop(&made.secp256k1, || {
+                                eccdh_outside::assert_workers_stop(&made.curve_sm2, enter)
                             })
                         })
                     })
@@ -1406,7 +1403,6 @@ pub fn assert_every_worker_stops(made: &Made, enter: impl FnOnce()) {
 pub fn assert_every_made_key_has_stopped(made: &Made) {
     x25519::assert_made_keys_have_stopped(&made.x25519);
     x448::assert_made_keys_have_stopped(&made.x448);
-    ed25519::assert_made_keys_have_stopped(&made.ed25519);
     ed448::assert_made_keys_have_stopped(&made.ed448);
     sm2::assert_made_keys_have_stopped(&made.sm2);
     eccdh_outside::assert_made_keys_have_stopped(&made.secp256k1);

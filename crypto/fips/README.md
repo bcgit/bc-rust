@@ -4,11 +4,11 @@ The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in t
 (`src/lib.rs`); this page says why the code is laid out as it is. **This is not a validated
 module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm
 self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3, AES, three-key Triple-DES, the Ascon
-hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, Hash_DRBG, ECDSA, ECC CDH,
-SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on first use or at
+hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, Hash_DRBG, ECDSA, Ed25519,
+ECC CDH, SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on first use or at
 power-on, the gates that hold those algorithms back until the self-tests have passed, the
-pair-wise consistency test on every ECDSA, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair the
-module generates, the software integrity test over the program's own file, and the module
+pair-wise consistency test on every ECDSA, Ed25519, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key
+pair the module generates, the software integrity test over the program's own file, and the module
 source pin (the module table and module HMAC).
 
 ## Design decisions
@@ -18,7 +18,7 @@ source pin (the module table and module HMAC).
    `::sha2::self_test`, `::hmac::self_test`, `::sha3::self_test`, `::hkdf::self_test`, `::concatkdf::self_test`,
    `::x963kdf::self_test`, `bouncycastle_symmetric::aes::self_test`, `::tdes::self_test`,
    `::ascon::self_test`, `bouncycastle_rng::self_test`, `bouncycastle_ec::ecdsa::self_test`,
-   `::eccdh::self_test`, `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
+   `::ed25519::self_test`, `::eccdh::self_test`, `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
    `::mlkem_lowmemory::self_test`, `::mldsa::self_test`, `::mldsa_lowmemory::self_test`), so
    nothing outside that crate
    can record a pass. With the KATs here and the statuses in a table in `bouncycastle-core`,
@@ -44,7 +44,9 @@ source pin (the module table and module HMAC).
    answer; the status is `Failed` either way. The ECDSA KAT is in the same position for its
    SHA-256 and RFC 6979's HMAC-SHA-256, and runs the SHA-256 and HMAC self-tests first; its
    signers and verifiers come from crate-private ungated constructors (`with_k_ungated`,
-   `new_ungated`). The ECC CDH KAT calls the crate-private primitive every agreement worker
+   `new_ungated`). The Ed25519 KAT likewise runs the SHA-512 self-test first, and decodes, signs
+   and verifies through the key types' functions below the gates (`fill_from_bytes`,
+   `sign_ungated`, `verify_ungated`). The ECC CDH KAT calls the crate-private primitive every agreement worker
    calls, with no worker. The SLH-DSA KAT likewise calls the crate-private functions every
    key generation, signature and verification goes through, below the gates, and, their hashes
    being `bouncycastle-digest`'s public, gated ones, runs the SHA-256, SHA-512, HMAC and SHA-3
@@ -81,7 +83,7 @@ source pin (the module table and module HMAC).
    KDFs over them or over a foreign hash; in `bouncycastle-symmetric`: SM4, ARIA, Camellia,
    two-key Triple-DES, ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs, TSS1, and the
    block cipher modes and the stream cipher over a foreign permutation or keystream; in
-   `bouncycastle-ec`: Ed25519, Ed448, X25519, X448, SM2, ECDSA over SM3 or RIPEMD-160, ECC CDH on
+   `bouncycastle-ec`: Ed448, X25519, X448, SM2, ECDSA over SM3 or RIPEMD-160, ECC CDH on
    secp256k1 and the SM2 curve, the DHKEM, and the key generation and scalar multiplications of
    `Curve` and `hazmat`) pass a module-wide gate, `bouncycastle_digest::integrity::module_gate`,
    which refuses in the error state and, in a program built with the integrity `cfg`, until the
@@ -239,10 +241,16 @@ source pin (the module table and module HMAC).
   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed (it runs
   the test if nothing has). It does not wait for the ECDSA or ECC CDH self-test, as decoding
   the key did not. A plaintext private key is data output (AS03.07, quoted in the crate docs).
+* **Ed25519 and Ed25519ph** go through one gate, on Ed25519's self-test, in `ed25519/keys.rs`: key
+  generation, `pub_key`, `keypair_consistency_check`, the one-shots, `create_verifier_for`,
+  `create_signer_deterministic` and `create_verifier` refuse with
+  `SignatureError::SelfTestNotPassed(status)`, and the decoding of a private key, which hashes it
+  and computes the public key, with a `KeyDecodingError`. A private key's `encode` passes the
+  module-wide gate, as ECDSA's does.
 * **The rest of `bouncycastle-ec`** passes the module-wide gate in the same shape, through the
   crate's `service_gate`: what makes a key, a worker or an output and returns a `Result`
   refuses first (`SignatureError`, `KeyAgreementError`, `KEMError`, `PublicKeyEncryptionError`
-  or `RNGError::SelfTestNotPassed`; decoding an Ed25519, Ed448, X25519, X448 or SM2 signing
+  or `RNGError::SelfTestNotPassed`; decoding an Ed448, X25519, X448 or SM2 signing
   private key, which computes the public key, with a `KeyDecodingError`); `pub_key`, a step of an existing worker
   and the `hazmat` and `Curve` multipliers, which return no such `Result`, panic. A private
   key's `encode` and `encode_out`, on every key type of the crate, pass the whole module-wide
@@ -252,8 +260,8 @@ source pin (the module table and module HMAC).
   derives by an ungated route, and no hash.
 * **Every generated EC key pair passes a pair-wise consistency test** (IG 10.3.A Additional
   Comment 1) in `keygen_out`, under both `generate` and `generate_out`, before it is returned:
-  ECDSA signs deterministically and verifies, ECC CDH recomputes `dG` with the variable-base
-  multiplier (SP 800-56A Rev. 3 Section 5.6.2.1.4, method b). A failure zeroizes the pair,
+  ECDSA signs deterministically and verifies, Ed25519 signs and verifies, ECC CDH
+  recomputes `dG` with the variable-base multiplier (SP 800-56A Rev. 3 Section 5.6.2.1.4, method b). A failure zeroizes the pair,
   returns `ConsistencyCheckFailed` and enters the error state, as a failed CAST does. The public
   key `generate` returns is the one tested. ECDSA's test is keyed on the curve alone, so a pair
   generated over SM3 or RIPEMD-160, which `with_hash` can re-pair with an approved hash, passes
@@ -282,15 +290,15 @@ source pin (the module table and module HMAC).
   update, final and suspend; an HMAC worker before it takes data and before it finishes a tag;
   a SHA-3 or Ascon sponge before every absorb, squeeze and suspend; an Ascon-AEAD128 worker
   before it takes associated data or message data and before it computes a tag; a Hash_DRBG in
-  `generate_out`, under every output method, before it hashes anything; an ECDSA signer or
-  verifier on every update and final, and an ECC CDH agreement before it computes `Z`, leaving
-  the output buffer zeroized. A
+  `generate_out`, under every output method, before it hashes anything; an ECDSA or
+  Ed25519 signer or verifier on every update and final, and an ECC CDH
+  agreement before it computes `Z`, leaving the output buffer zeroized. A
   panic is the only refusal those calls can give, since they return no `Result`. A KDF holds no
   key or worker between calls, so every derivation goes through its gate; a streaming HKDF
   extract in progress stops at its next update or final, over any hash.
 * The feature is build-wide (Cargo unifies features), so `cargo test --workspace`, which builds
   this crate, runs every SHA-1, SHA-2, HMAC, SHA-3, KDF, AES, TDES, Ascon, Hash_DRBG, ECDSA,
-  ECC CDH, SLH-DSA, ML-KEM and ML-DSA test -- and every test of a crate built on them, Ed448
+  Ed25519, ECC CDH, SLH-DSA, ML-KEM and ML-DSA test -- and every test of a crate built on them, Ed448
   over SHA-3 and every test that draws from a Hash_DRBG included -- with the gates on. That
   works because
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
@@ -350,7 +358,7 @@ The pattern every CAST follows:
    in the one function every key generation goes through, and its last step (accept the pair,
    or zeroize it and enter the error state) is a crate-private function a unit test can hand a
    mismatched pair. That test enters the error state, so it re-runs the unit-test binary for an
-   `#[ignore]`d child test (`ecdsa/self_test.rs`, `eccdh/self_test.rs`,
+   `#[ignore]`d child test (`ecdsa/self_test.rs`, `ed25519/self_test.rs`, `eccdh/self_test.rs`,
    `slhdsa/self_test.rs`, `mlkem/self_test.rs`, `mlkem_lowmemory/self_test.rs`,
    `mldsa/self_test.rs`, `mldsa_lowmemory/self_test.rs`).
 
@@ -409,6 +417,9 @@ $M -p bouncycastle-ec -f crypto/ec/src/ecdsa/ecdsa.rs -f crypto/ec/src/ecdsa/key
    -f crypto/ec/src/eccdh/eccdh.rs -f crypto/ec/src/eccdh/keys.rs \
    -F 'require_self_test_passed|assert_operational|accept_generated|keygen_out|pub_key|_ungated|signs_and_verifies|draw_out|agree_out' \
    -- --lib --test 'ecdsa_fips_*' --test 'eccdh_fips_*'
+# the Ed25519 CAST and PCT, and its gates in the keys, signers and verifiers
+$M -p bouncycastle-ec -f crypto/ec/src/ed/ed25519/self_test.rs -f crypto/ec/src/ed/ed25519/keys.rs \
+   -- --lib --test 'ed25519_fips_*' --test ed_ed25519_tests --test ed_ed25519_key_tests
 # the SLH-DSA CAST and PCT, and its gates in key generation, the keys, signers and verifiers
 $M -p bouncycastle-pqc -f crypto/pqc/src/slhdsa/self_test.rs -- --lib --test 'slhdsa_fips_*'
 $M -p bouncycastle-pqc -f crypto/pqc/src/slhdsa/slhdsa.rs -f crypto/pqc/src/slhdsa/hash_slhdsa.rs \
@@ -516,6 +527,13 @@ Reading the results:
   Appendix H allow for stated purposes (the `approved` module docs give them). With SHA-1 only
   verification is approved, as legacy use (SP 800-131A Rev. 2 Section 9). ECDSA over SM3 or
   RIPEMD-160 is in the boundary as a non-approved service, behind the module-wide gate.
+* **Ed25519**: one status over two CASTs, signature generation and verification (Resolution 10); the
+  verification CAST also checks that a signature over a changed message is rejected, beyond the
+  IG, as ECDSA's does. It gates Ed25519 and Ed25519ph (Note11: one CAST covers both forms). The
+  rejected signature is ACVP's "modify message" case and not its "modify s" one, whose `S` is not
+  below the group order, so that it is refused before the verification equation is reached.
+  FIPS 186-5 approves EdDSA, but the `approved` module does not name Ed25519 yet, since Note12
+  asks for a CAST of both curves where both are supported, and Ed448 has none.
 * **ECC CDH**: one CAST, the primitive on P-256 (Resolution 11 and IG D.F: any one NIST curve).
   It gates ECC CDH on P-256, P-384, P-521 and the three Brainpool curves. **ECC CDH on
   secp256k1 is in the boundary as a non-approved service, behind the module-wide gate**: IG C.A 1.b allows that
@@ -661,7 +679,7 @@ Reading the results:
   `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
   that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
-  module-wide gate**: Ed25519 and Ed448 (approved by FIPS 186-5, but with no CAST yet), X25519
+  module-wide gate**: Ed448 (approved by FIPS 186-5, but with no CAST yet), X25519
   and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
   (RFC 9180; on P-256, P-384 and P-521 it runs ECC CDH, through ECC CDH's gate and pair-wise
   consistency test, as above), and the key generation, `public_point` and scalar
@@ -768,8 +786,8 @@ Reading the results:
   (see Deferred).
 * **One feature per crate.** `bouncycastle-symmetric` has a single `fips` feature that turns on
   the AES, Triple-DES and Ascon gates, `bouncycastle-digest` one for SHA-1, SHA-2, HMAC, SHA-3 and the
-  KDFs, `bouncycastle-rng` one for Hash_DRBG, and `bouncycastle-ec` one for ECDSA and ECC CDH,
-  so every build of this crate self-tests all of them. If a module ever needs one without
+  KDFs, `bouncycastle-rng` one for Hash_DRBG, and `bouncycastle-ec` one for ECDSA, Ed25519 and
+  ECC CDH, so every build of this crate self-tests all of them. If a module ever needs one without
   another, this can be swapped for per-algorithm features (`fips-aes` and `fips-tdes` in
   `bouncycastle-symmetric`, with `aes` and `tdes` features here). Each gate is in its own algorithm's module, so the split would only
   rename the `cfg` each one uses.
@@ -781,10 +799,10 @@ error state refuses, not that a mismatch sets it. These drive a real known-answe
 through a gate.
 
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
-  compiled-in known answer: `sha256`, `sha512`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem`,
-  `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, and in
-  `bouncycastle-pqc` one per status; `sha512` is there for the self-test the software integrity
-  test runs first. For `aes` it is one bit in an answer of each check (the
+  compiled-in known answer: `sha256`, `sha512`, `aes`, `hash_drbg`, `ecdsa`, `ed25519`, `slhdsa`,
+  `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, two in
+  `bouncycastle-ec`, and in `bouncycastle-pqc` one per status; `sha512` is there for the self-test
+  the software integrity test runs first. For `aes` it is one bit in an answer of each check (the
   GCM tag, a CBC plaintext, the CTR plaintext, a block of the cipher's output), and a unit test of that build shows every check
   failing at every tier.
   The implementation is untouched, so the self-test fails on its own comparison. The value
@@ -799,7 +817,7 @@ through a gate.
 * **Tests**, each its own binary and empty without the cfg: `sha2_fips_corrupt_kat_tests`
   and, for `sha512` with `--cfg bouncycastle_fips_integrity`, `integrity_fips_corrupt_kat_tests`
   (digest), `aes_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
-  `ecdsa_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
+  `ecdsa_fips_corrupt_kat_tests`, `ed25519_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
   `hpke_fips_corrupt_kat_tests` (fips-tests),
   `slhdsa_fips_corrupt_kat_tests`,
   `mlkem_fips_corrupt_kat_tests`, `mlkem_lowmemory_fips_corrupt_kat_tests`,
@@ -812,7 +830,7 @@ through a gate.
   with a wrong ML-KEM, ML-DSA and SLH-DSA one in turn: every command runs but those that use the
   algorithm. The other KATs (SHA-1, HMAC, SHA-3, TDES,
   Ascon, the KDFs, ECC CDH) take the same four lines each when a lab asks to see each one fail.
-* **`enter_error_state` stays `pub`**: the ECDSA and ECC CDH pair-wise consistency tests, in
+* **`enter_error_state` stays `pub`**: the ECDSA, Ed25519 and ECC CDH pair-wise consistency tests, in
   `bouncycastle-ec`, report their failure through it, and Rust has no visibility between a
   crate and everyone. Its docs say it is not an operator service.
 * **The full CLI's `--fips-simulate-failure`** is behind `cli`'s `fips-failure-hook` feature,
@@ -847,9 +865,10 @@ Not in this crate yet, and needed before a validation:
   (`dev_scripts/fips_module_hmac.py --write-expected`; its header has the lock to give it). Whether the HMAC of the published `.crate` files
   (which cargo rewrites `Cargo.toml` in) should replace that of the checkout is open.
 * CASTs for every other approved algorithm the module will offer; RSA
-  signatures and RSA-OAEP, with theirs; EdDSA
-  (Resolution 10: generation and verification, Note12: covering both Ed25519 and Ed448), a
-  non-approved service behind the module-wide gate until it has one; and
+  signatures and RSA-OAEP, with theirs; Ed448
+  (Resolution 10: generation and verification), a non-approved service behind the module-wide
+  gate until it has one, and with it EdDSA in the `approved` module (Note12: the CASTs cover both
+  Ed25519, which has its own, and Ed448); and
   PBKDF2, should it be offered as an approved service (IG 10.3.A Resolution 8 asks for a CAST of
   an approved PBKDF, on the derivation of the Master Key).
 * Hash_DRBG's self-test on demand, reseed included, is `run_self_tests()`; SP 800-90A Rev. 1
@@ -881,9 +900,9 @@ Not in this crate yet, and needed before a validation:
   Ed448, X25519 and X448 public keys it parses the encoding and, where the key type has such a
   check, checks the range and that the point is on its curve: arithmetic on public values,
   with no CSP in or out, and not a service. Decoding a private key is not the same: the
-  Ed25519, Ed448, X25519, X448 and SM2 signing private keys, whose decoding computes the public
-  key, pass the module-wide gate, and the ECDSA, ECC CDH and SM2 encryption private keys are
-  range-checked and loaded without one.
+  Ed448, X25519, X448 and SM2 signing private keys, whose decoding computes the public key, pass
+  the module-wide gate, an Ed25519 one Ed25519's own, and the ECDSA, ECC CDH and SM2
+  encryption private keys are range-checked and loaded without one.
 * How a module leaves the error state other than by a restart (AS10.08 to AS10.11, which no
   freely available document quotes).
 * The entropy source. Hash_DRBG is seeded from the operating system through `getrandom`; the

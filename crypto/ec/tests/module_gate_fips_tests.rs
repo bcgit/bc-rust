@@ -8,7 +8,7 @@
 mod module_gate_common;
 
 use bouncycastle_core::fips::{SelfTestStatus, error_state};
-use bouncycastle_ec::{eccdh, ecdsa};
+use bouncycastle_ec::{eccdh, ecdsa, ed25519};
 use module_gate_common::{assert_every_curve_multiplies, make_every_service};
 
 #[test]
@@ -16,9 +16,10 @@ fn services_with_no_self_test_run_no_self_test() {
     let _made = make_every_service();
     assert_every_curve_multiplies();
     assert_eq!(error_state(), None);
-    // X25519, X448, Ed25519, Ed448, SM2, ECDSA over SM3 and RIPEMD-160, ECC CDH on secp256k1
-    // and the SM2 curve, and the multipliers of the curves ECDSA and ECC CDH are tested on,
-    // started neither self-test.
+    // X25519, X448, Ed448, SM2, ECDSA over SM3 and RIPEMD-160, ECC CDH on secp256k1 and the SM2
+    // curve, and the multipliers of the curves ECDSA and ECC CDH are tested on, started none of
+    // the self-tests.
     assert_eq!(ecdsa::self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(eccdh::self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(ed25519::self_test_status(), SelfTestStatus::NotRun);
 }

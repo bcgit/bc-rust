@@ -30,7 +30,7 @@ jobs:
           path: .ci-data/bc-test-data
           # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
           # holds. Move it on purpose, in the same six files (frodokem-checks.yml as well).
-          ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
+          ref: 58d71a914cdcb4bdc6d67f52d533cdf65d082c22
 
       - name: Check out wycheproof
         uses: actions/checkout@v4
@@ -159,6 +159,8 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ecdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ed25519_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_fips_corrupt_kat_tests

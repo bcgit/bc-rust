@@ -60,7 +60,7 @@ jobs:
           repository: bcgit/bc-test-data
           path: .ci-data/bc-test-data
           # Pinned as in rust-test.yml: move it on purpose, in the same six files.
-          ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
+          ref: 58d71a914cdcb4bdc6d67f52d533cdf65d082c22
 
       - name: Symlink bc-test-data alongside the checkout
         run: ln -s "$GITHUB_WORKSPACE/.ci-data/bc-test-data" ../bc-test-data

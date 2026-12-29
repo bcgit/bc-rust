@@ -173,6 +173,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::X963KDF,
             SelfTestedAlgorithm::Hash_DRBG,
             SelfTestedAlgorithm::ECDSA,
+            SelfTestedAlgorithm::Ed25519,
             SelfTestedAlgorithm::ECC_CDH,
             SelfTestedAlgorithm::SLHDSA,
             SelfTestedAlgorithm::MLKEM,
@@ -197,6 +198,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::X963KDF.name(), "ANSI X9.63 KDF");
     assert_eq!(SelfTestedAlgorithm::Hash_DRBG.name(), "Hash_DRBG");
     assert_eq!(SelfTestedAlgorithm::ECDSA.name(), "ECDSA");
+    assert_eq!(SelfTestedAlgorithm::Ed25519.name(), "Ed25519");
     assert_eq!(SelfTestedAlgorithm::ECC_CDH.name(), "ECC CDH");
     assert_eq!(SelfTestedAlgorithm::SLHDSA.name(), "SLH-DSA");
     assert_eq!(SelfTestedAlgorithm::MLKEM.name(), "ML-KEM");

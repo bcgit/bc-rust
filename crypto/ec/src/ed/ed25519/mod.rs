@@ -87,26 +87,37 @@
 //!
 //! # The `fips` feature
 //!
-//! FIPS 186-5 approves Ed25519, but it has no FIPS 140-3 self-test here yet, so it is not an approved
-//! service of the module of `bouncycastle-fips`. It is inside the module's boundary all the
-//! same, so with the crate's off-by-default `fips` cargo feature it is behind the module-wide
-//! gate (`bouncycastle_digest::integrity::module_gate`): it does not run while the module is in
-//! the error state nor, in a program built with `--cfg bouncycastle_fips_integrity`, unless the
-//! software integrity test has passed, which the first call runs.
+//! With the crate's off-by-default `fips` cargo feature, Ed25519 carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`, which cover Ed25519ph as well (IG
+//! 10.3.A Note11). This is a self-test, not a validated module; the `bouncycastle-fips` crate
+//! documents the requirements, and `self_test()` names the ACVP vectors it embeds. FIPS 186-5
+//! approves EdDSA, but the `approved` module of `bouncycastle-fips` does not name Ed25519 yet:
+//! Note12 asks for a self-test of both curves where both are supported, and Ed448 has none here.
 //!
 //! * Key generation (`generate`, `generate_out`), `pub_key`, `keypair_consistency_check`, the
 //!   one-shot signing and verifying of both forms, `create_verifier_for`, and the pre-hash
-//!   form's `create_signer_deterministic` and `create_verifier` refuse with
-//!   `SignatureError::SelfTestNotPassed`, before anything is drawn or checked. Decoding a
-//!   private key, which runs SHA-512 to derive the public key, refuses with a
-//!   `KeyDecodingError`, the one error it has.
-//! * What returns no `Result`, or is a step of a worker made earlier, panics: the updates and
-//!   finals of a signer or verifier, and a private key's `encode` and `encode_out`.
-//!   `bouncycastle_fips::power_on_self_tests()` at startup reports the failure as an `Err`
+//!   form's `create_signer_deterministic` and `create_verifier` return
+//!   `SignatureError::SelfTestNotPassed` until the self-test has passed, before anything is drawn
+//!   or checked. Decoding a private key, which runs SHA-512 to derive the public key, refuses with
+//!   a `KeyDecodingError`, the one error it has. If the self-test has not run, the first of them
+//!   runs it, after the SHA-512 self-test; others called meanwhile wait for that run.
+//! * Every generated key pair passes a pair-wise consistency test, a signature under the new
+//!   private key verified under the new public key, before it is returned. A pair that fails is
+//!   zeroized, the call returns `SignatureError::ConsistencyCheckFailed`, and the module enters
+//!   the error state. The test adds a signature and a verification to the time and stack of key
+//!   generation; decoding a key runs none.
+//! * A private key's `encode` and `encode_out` pass the module-wide gate
+//!   (`bouncycastle_digest::integrity::module_gate`), and panic if it refuses: in the error state
+//!   or, in a program built with `--cfg bouncycastle_fips_integrity`, unless the software
+//!   integrity test has passed.
+//! * A failure of any self-test, Ed25519's or another algorithm's, puts the module in the error
+//!   state for the rest of the process: every service above is refused, and a signer or verifier
+//!   that already exists panics on its next update or final. So does a call its gate had admitted
+//!   before the module failed on another thread, at its next use of the hash.
+//!   `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure as an `Err`
 //!   instead.
 //! * Decoding and encoding a public key are not gated, and `Debug` shows a private key's
 //!   identifier, which is not a hash, in every state of the module.
-//! * SHA-512 keeps its own self-test and gate, which the first use runs.
 //!
 //! # Memory Usage
 //!
@@ -140,7 +151,8 @@
 //! Key generation, decoding a private key and signing peak in the 3 KiB stack wipe that follows the
 //! fixed-base multiplication. The key generation figures leave out the RNG. The Ed25519ph figures
 //! are for the streaming signer and verifier, and include the worker: a SHA-512 state and the
-//! context.
+//! context. They were taken without the `fips` feature, whose pair-wise consistency test takes key
+//! generation as deep as signing and verifying.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -210,6 +222,8 @@ mod point;
 mod precomp;
 mod scalar;
 mod scheme;
+#[cfg(feature = "fips")]
+mod self_test;
 
 pub use keys::{
     ED25519_NAME, ED25519PH_NAME, Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519Verifier,
@@ -217,3 +231,5 @@ pub use keys::{
     keypair_consistency_check,
 };
 pub use scheme::{CONTEXT_MAX_LEN, PK_LEN, SIG_LEN, SK_LEN};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
