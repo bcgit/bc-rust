@@ -14,14 +14,14 @@ edition.workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
-# `fips` puts every RSA service behind the FIPS 140-3 module-wide gate of `bouncycastle-digest`
-# (crypto/fips/README.md, "Scope"): key generation, signing and verifying, RSAES-OAEP, RSASVE and
-# RSASVE-HKDF, and the making, validating and encoding of a private key. RSA has no self-test yet
-# and is not an approved service of the module. It turns on the `fips` features of
+# `fips` puts RSA signing and verifying behind the RSA self-test (FIPS 140-3; `rsa::self_test`), and
+# the rest behind the module-wide gate of `bouncycastle-digest` (crypto/fips/README.md, "Scope"):
+# key generation, RSAES-OAEP, RSASVE and RSASVE-HKDF, and the making, validating and encoding of a
+# private key, which have no self-test yet and are not approved services of the module. It turns on the `fips` features of
 # `bouncycastle-core` and `bouncycastle-digest`.
 # Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes
-# with it on; the `rsa_module_gate_fips_*` tests, one binary per process-global scenario, test
-# the gates.
+# with it on; the `rsa_signature_fips_*` and `rsa_module_gate_fips_*` tests, one binary per
+# process-global scenario, test the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
@@ -40,6 +40,25 @@ bouncycastle-core-test-framework.workspace = true
 bouncycastle-rng = { workspace = true, features = ["std"] }
 criterion.workspace = true
 serde_json = "1.0"
+
+# The FIPS 140-3 RSA signature self-test and its gate. Each scenario is its own binary, since the
+# status and the module error state are process-global.
+[[test]]
+name = "rsa_signature_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "rsa_signature_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "rsa_signature_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# In a build with `--cfg 'bouncycastle_fips_corrupt_kat="rsa"'`; empty without.
+[[test]]
+name = "rsa_signature_fips_corrupt_kat_tests"
+required-features = ["fips"]
 
 # The FIPS 140-3 module-wide gate. Each scenario is its own binary, since the module error state
 # is process-global.

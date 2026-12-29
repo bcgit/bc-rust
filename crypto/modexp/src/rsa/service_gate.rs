@@ -1,9 +1,11 @@
-//! The FIPS 140-3 module-wide gate, as the RSA services ask it. RSA has no self-test of its own,
-//! so what holds its services back is `bouncycastle_digest::integrity::module_gate`, where a
-//! key, a worker or an output is made, and the error-state check of `bouncycastle_core::fips`,
-//! at each later step of a worker; the rule for which is used where is in that module's docs,
-//! "The module-wide gate". Every function here does nothing, and costs nothing, without the
-//! `fips` cargo feature, so the call sites carry no `cfg`.
+//! The FIPS 140-3 gates, as the RSA services ask them. Signatures wait for the RSA self-test
+//! (`self_test::require_passed`): [`admit_signing`] and [`require_signing`]. The rest, key
+//! generation, the making of a private key and the key establishment, has no self-test of its
+//! own, so what holds it back is `bouncycastle_digest::integrity::module_gate`, where a key, a
+//! worker or an output is made. At each later step of a worker both make the error-state check of
+//! `bouncycastle_core::fips`; the rule for which is used where is in that module's docs, "The
+//! module-wide gate". Every function here does nothing, and costs nothing, without the `fips`
+//! cargo feature, so the call sites carry no `cfg`.
 //!
 //! A gate is asked where its answer comes ahead of any error the arguments would get, and an
 //! output buffer is zeroized before it is asked. Under a stack wipe it is asked at the level
@@ -14,8 +16,36 @@ use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyTransportError, S
 /// The name of the service in the panic of a function no algorithm names.
 pub(in crate::rsa) const RSA: &str = "RSA";
 
-/// The gate of a function that makes a key, a signer, a verifier or a signature, or validates a
-/// key, and returns a [`SignatureError`].
+/// The gate of a function that makes a signer, a verifier, a signature or its encoding, or
+/// verifies one: it admits once the RSA self-test has passed, and runs it if nothing has.
+///
+/// # Errors
+/// With the `fips` feature, `SignatureError::SelfTestNotPassed` if the gate refuses.
+#[inline(always)]
+pub(in crate::rsa) fn admit_signing() -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    crate::rsa::self_test::require_passed().map_err(SignatureError::SelfTestNotPassed)?;
+    Ok(())
+}
+
+/// [`admit_signing`] for a function of `service` that returns no `Result`.
+///
+/// # Panics
+/// With the `fips` feature, if the gate refuses.
+#[inline(always)]
+pub(in crate::rsa) fn require_signing(service: &str) {
+    #[cfg(feature = "fips")]
+    if let Err(status) = crate::rsa::self_test::require_passed() {
+        // What refuses is the error state or a missing start-up call, which this names.
+        bouncycastle_digest::integrity::require_module_gate(service);
+        panic!("{service} cannot be used: the FIPS 140-3 RSA self-test is {status:?}");
+    }
+    #[cfg(not(feature = "fips"))]
+    let _ = service;
+}
+
+/// The module-wide gate of a function that makes or validates a key and returns a
+/// [`SignatureError`].
 ///
 /// # Errors
 /// With the `fips` feature, `SignatureError::SelfTestNotPassed` if the gate refuses.
@@ -101,8 +131,7 @@ pub(in crate::rsa) fn assert_operational(service: &str) {
     let _ = service;
 }
 
-/// The gate of a function of `service` that returns no `Result`: an exponentiation, the
-/// verification of an encoding, and the writing out of a private key, which is data output
+/// The gate of a function of `service` that returns no `Result`: an exponentiation, and the writing out of a private key, which is data output
 /// (AS03.07, quoted in the `bouncycastle-fips` crate docs).
 ///
 /// # Panics

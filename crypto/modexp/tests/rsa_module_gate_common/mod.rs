@@ -1,4 +1,5 @@
-//! What the `rsa_module_gate_fips_*` and `rsa_integrity_fips_*` binaries share: every RSA service,
+//! What the `rsa_module_gate_fips_*`, `rsa_signature_fips_*` and `rsa_integrity_fips_*` binaries
+//! share: every RSA service,
 //! run once end to end ([`generate_keys`], [`make_every_service`]), and the assertions about them in the FIPS 140-3
 //! error state: none is made ([`assert_no_service_is_made`]), a worker made before it has stopped
 //! ([`assert_every_worker_stops`]), and so has a key ([`assert_every_made_key_has_stopped`]).
@@ -62,16 +63,16 @@ const MSG: &[u8] = b"the module-wide gate";
 const LABEL: &[u8] = b"a label";
 const INFO: &[u8] = b"rsa module gate tests";
 const SALT: [u8; 32] = [0x5A; 32];
-const E: u64 = 65_537;
+pub const E: u64 = 65_537;
 
 // The key of the `rsa` module docs' example (Wycheproof's rsa_pkcs1_2048_sig_gen_test.json).
-const P: [u64; 16] = [
+pub const P: [u64; 16] = [
     0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9,
     0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788,
     0x978f6c35814f50ee, 0xe6a289ad4cfbf78f, 0x34d5681e5809d415, 0xbb028bda42eeb5d2,
     0x41c56e4de086b0d5, 0x58b8d1e24f3b55d0, 0xfb5248247d98cb7d, 0xdc431050f782e894,
 ];
-const Q: [u64; 16] = [
+pub const Q: [u64; 16] = [
     0x669f140cfbc20f25, 0xb97bb03677207d95, 0xfd4e06f3ed7299d4, 0x160f90536abc9492,
     0xf5b131f39098f7bc, 0xae8d72c57088d7ab, 0x89b94fbde542aba9, 0x3d3f9880ec47d5e0,
     0x1378a6868af3b7a0, 0x5544070beb057c94, 0x16611debc472fac4, 0xe500ffb79f5b8868,
@@ -243,10 +244,8 @@ pub fn assert_no_service_is_made() {
     pk_bytes[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
     let pss_pk = RSAPublicKey::<Pss>::from_bytes(&pk_bytes).unwrap();
     assert_eq!(PublicKey::encode(&pss_pk), pk_bytes);
-    let pkcs1_pk = RSAPublicKey::<Pkcs1>::new(&N, E).unwrap();
     let kem_pk = RSA2048KEMPublicKey::from_bytes(&pk_bytes).unwrap();
     let pss = RSAPrivateKey::<Pss>::zeroized();
-    let pkcs1 = RSAPrivateKey::<Pkcs1>::zeroized();
     let kem = RSA2048KEMPrivateKey::zeroized();
     assert!(format!("{pss:?}{kem:?}").contains("no key"));
     assert_eq!(
@@ -316,7 +315,26 @@ pub fn assert_no_service_is_made() {
     assert_encoding_refused(&pss);
     assert_encoding_refused(&kem);
 
-    // Signers and verifiers.
+    assert_no_signature_service_is_made();
+
+    assert_encapsulation_refused(&kem_pk);
+    assert_decapsulation_refused(&kem, &[0; SIG_LEN], &[0; SIG_LEN], &[0; SIG_LEN]);
+
+    // The exponentiations; a context is not one.
+    let ctx = MontgomeryContext::<2>::for_public_modulus(&[7, 0]).unwrap();
+    let service = "RSA modular exponentiation";
+    assert_eq!(panic_message(|| mod_pow::<2, 4, 5>(&[3, 0], &[5, 0], &ctx)), stopped(service));
+    assert_eq!(
+        panic_message(|| mod_pow_public_exponent::<2, 4, 5>(&[3, 0], 5, &ctx)),
+        stopped(service)
+    );
+}
+
+/// No RSA signature is made or verified, nor encoded: the services behind the RSA self-test.
+pub fn assert_no_signature_service_is_made() {
+    let pss_pk = RSAPublicKey::<Pss>::new(&N, E).unwrap();
+    let pkcs1_pk = RSAPublicKey::<Pkcs1>::new(&N, E).unwrap();
+    let (pss, pkcs1) = (RSAPrivateKey::<Pss>::zeroized(), RSAPrivateKey::<Pkcs1>::zeroized());
     assert_signing_refused(&pss, &pkcs1);
     assert_verifying_refused(&pss_pk, &pkcs1_pk);
 
@@ -333,18 +351,6 @@ pub fn assert_no_service_is_made() {
         panic_message(|| Pss::emsa_verify::<SIG_LEN>(&[0; 5], &[0; SIG_LEN])),
         stopped("RSASSA-PSS-SHA256")
     );
-
-    assert_encapsulation_refused(&kem_pk);
-    assert_decapsulation_refused(&kem, &[0; SIG_LEN], &[0; SIG_LEN], &[0; SIG_LEN]);
-
-    // The exponentiations; a context is not one.
-    let ctx = MontgomeryContext::<2>::for_public_modulus(&[7, 0]).unwrap();
-    let service = "RSA modular exponentiation";
-    assert_eq!(panic_message(|| mod_pow::<2, 4, 5>(&[3, 0], &[5, 0], &ctx)), stopped(service));
-    assert_eq!(
-        panic_message(|| mod_pow_public_exponent::<2, 4, 5>(&[3, 0], 5, &ctx)),
-        stopped(service)
-    );
 }
 
 /// Neither form of a private key's encoding writes anything.
@@ -355,7 +361,8 @@ pub fn assert_encoding_refused<K: PrivateKey<SK_LEN>>(sk: &K) {
     assert_eq!(out, [0u8; SK_LEN]);
 }
 
-fn assert_signing_refused(pss: &RSAPrivateKey<Pss>, pkcs1: &RSAPrivateKey<Pkcs1>) {
+/// No signer is made and nothing is signed, whatever is asked, and a signature's buffer is zeroized.
+pub fn assert_signing_refused(pss: &RSAPrivateKey<Pss>, pkcs1: &RSAPrivateKey<Pkcs1>) {
     let mut rng = strong_rng();
     assert_eq!(pss.create_signer((), &mut rng).err(), Some(SIGNATURE));
     assert_eq!(pkcs1.create_signer_with_algorithm::<Pss>(&mut rng).err(), Some(SIGNATURE));
@@ -373,8 +380,9 @@ fn assert_signing_refused(pss: &RSAPrivateKey<Pss>, pkcs1: &RSAPrivateKey<Pkcs1>
     assert_eq!(sign_from_hash_deterministic(pkcs1, &[0; 5]), Err(SIGNATURE));
 }
 
-/// A signature of the wrong length, and a hash of the wrong length.
-fn assert_verifying_refused(pss: &RSAPublicKey<Pss>, pkcs1: &RSAPublicKey<Pkcs1>) {
+/// No verifier is made and nothing is verified: a signature of the wrong length, and a hash of the
+/// wrong length.
+pub fn assert_verifying_refused(pss: &RSAPublicKey<Pss>, pkcs1: &RSAPublicKey<Pkcs1>) {
     assert_eq!(pss.create_verifier(()).err(), Some(SIGNATURE));
     assert_eq!(pkcs1.create_verifier(()).err(), Some(SIGNATURE));
     assert_eq!(pss.verify(MSG, (), &[0; 5]), Err(SIGNATURE));

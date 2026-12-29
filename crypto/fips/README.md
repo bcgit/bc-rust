@@ -5,7 +5,7 @@ The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in t
 module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm
 self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3, AES, three-key Triple-DES, the Ascon
 hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, PBKDF2, the SP 800-108 KDFs, Hash_DRBG, ECDSA, Ed25519,
-Ed448, ECC CDH, SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on
+Ed448, ECC CDH, RSA signatures, SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on
 first use or at power-on, the gates that hold those algorithms back until the self-tests have passed, the
 pair-wise consistency test on every ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key
 pair the module generates, the software integrity test over the program's own file, and the module
@@ -18,7 +18,8 @@ source pin (the module table and module HMAC).
    `::sha2::self_test`, `::hmac::self_test`, `::sha3::self_test`, `::hkdf::self_test`, `::concatkdf::self_test`,
    `::x963kdf::self_test`, `::pbkdf2::self_test`, `bouncycastle_symmetric::aes::self_test`, `::tdes::self_test`,
    `::ascon::self_test`, `::kbkdf::self_test`, `bouncycastle_rng::self_test`, `bouncycastle_ec::ecdsa::self_test`,
-   `::ed25519::self_test`, `::ed448::self_test`, `::eccdh::self_test`, `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
+   `::ed25519::self_test`, `::ed448::self_test`, `::eccdh::self_test`, `bouncycastle_modexp::rsa::self_test`,
+   `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
    `::mlkem_lowmemory::self_test`, `::mldsa::self_test`, `::mldsa_lowmemory::self_test`), so
    nothing outside that crate
    can record a pass. With the KATs here and the statuses in a table in `bouncycastle-core`,
@@ -50,7 +51,9 @@ source pin (the module table and module HMAC).
    and verifies through the key types' functions below the gates (`fill_from_bytes`,
    `sign_ungated`, `verify_ungated`), and the Ed448 KAT does the same
    after the SHA-3 self-test. The ECC CDH KAT calls the crate-private primitive every agreement worker
-   calls, with no worker. The SLH-DSA KAT likewise calls the crate-private functions every
+   calls, with no worker. The RSA KAT runs the SHA-256 self-test first, and signs and verifies
+   with the workers the keys hand out, made by crate-private ungated constructors
+   (`new_ungated`). The SLH-DSA KAT likewise calls the crate-private functions every
    key generation, signature and verification goes through, below the gates, and, their hashes
    being `bouncycastle-digest`'s public, gated ones, runs the SHA-256, SHA-512, HMAC and SHA-3
    self-tests first. Each ML-KEM KAT calls its implementation's `keygen`, `encaps` and `decaps`
@@ -98,7 +101,7 @@ source pin (the module table and module HMAC).
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
    `bouncycastle-rng` offers Hash_DRBG alone, which is self-tested. `bouncycastle-pqc`'s
-   FrodoKEM and all of `bouncycastle-modexp`'s RSA pass the module-wide gate (Scope). What has no gate produces no cryptographic
+   FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, pass the module-wide gate (Scope). What has no gate produces no cryptographic
    output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -470,9 +473,10 @@ $M -p bouncycastle-pqc -f crypto/pqc/src/mldsa/mldsa.rs -f crypto/pqc/src/mldsa/
 # FrodoKEM's module-wide gate, as both forms ask it
 $M -p bouncycastle-pqc -f crypto/pqc/src/frodokem_common/service_gate.rs \
    -- --lib --test 'frodokem_fips_*'
-# RSA's module-wide gate; the services that ask it are in the crate's other files
-$M -p bouncycastle-modexp -f crypto/modexp/src/rsa/service_gate.rs \
-   -- --test 'rsa_module_gate_fips_*'
+# the RSA signature CAST, and RSA's gates; the services that ask them are in the crate's other files
+$M -p bouncycastle-modexp -f crypto/modexp/src/rsa/self_test.rs \
+   -f crypto/modexp/src/rsa/service_gate.rs \
+   -- --lib --test 'rsa_signature_fips_*' --test 'rsa_module_gate_fips_*'
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
@@ -586,6 +590,23 @@ Reading the results:
   secp256k1 is in the boundary as a non-approved service, behind the module-wide gate**: IG C.A 1.b allows that
   curve within ECDSA only. So is ECC CDH on the SM2 curve (`CurveSM2`), which SP 800-186 does
   not have.
+* **RSA signatures**: one status over two CASTs, signature generation and verification
+  (Resolution 10), RSASSA-PKCS1-v1_5 at 2048 bits with SHA-256: one scheme covers both, and one
+  size and hash the others (Note14), and this scheme has no salt to fix. The signature is made with
+  a private key whose result check raises it to the matching `e` (Note13). The verification CAST
+  also checks that a signature over another message is rejected, beyond the IG. It gates **every**
+  RSA signature: signers, verifiers, one-shots, the `*_from_hash` functions and PSS's encodings, of
+  both schemes, every size and every hash, SM3, RIPEMD-160 and SHA-1 included. ECDSA sends the
+  hashes that are not approved to the module-wide gate instead; here they wait for the self-test as
+  well, which refuses no less and needs no list of exceptions that an approved pairing could fall
+  into. **Passing the gate does not make a signature an approved one.** The approved ones are
+  RSASSA-PKCS1-v1_5 and RSASSA-PSS over SHA-2 and SHA-3, and RSASSA-PSS over SHAKE128 and SHAKE256, at
+  2048, 3072, 4096 and 8192 bits (FIPS 186-5 Section 5; IG C.F: any size from 2048 bits); with SHA-1,
+  and at 1024 and 1536 bits, only verification, as legacy use, and the library signs with neither.
+  The `approved` module names the sizes, the RSASSA-PSS salt drawn from a Hash_DRBG, and leaves SHA-1
+  out. **CAVP has no signature test at 8192 bits** (see the Security Policy items below).
+  `bc-rust-fips` does not offer RSA yet (cli-fips/APPROVED_MODE.md). RSA key generation is not part of
+  this: see the next RSA item.
 * **SLH-DSA**: one status over the three CASTs of Resolution 16, each on SLH-DSA-SHA2-128f and
   on SLH-DSA-SHAKE-128f (Note29: a SHA2 and a SHAKE set; Note30: the smallest set; the crate
   docs quote both), through FIPS 205's internal functions: key
@@ -725,17 +746,17 @@ Reading the results:
   self-test where that has not run. A public key's encoding, the standard key's `pk` and
   `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
   that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
-* **RSA is in the boundary as a non-approved service, behind the module-wide gate.** It is all
-  `bouncycastle-modexp` holds. It has no CAST and no pair-wise consistency test yet, so
-  nothing of it is offered as approved, in the `approved` module or in `bc-rust-fips`. The gate
+* **The rest of RSA is in the boundary as non-approved services, behind the module-wide gate**:
+  all that `bouncycastle-modexp` holds but the signatures above. Key generation has no pair-wise
+  consistency test yet, and the key establishment (RSAES-OAEP, RSASVE and RSASVE-HKDF) no CAST, so
+  neither is offered as approved, in the `approved` module or in `bc-rust-fips`. The gate
   is asked by key generation and the primality test; by a private key's construction from its
   components or primes and its decoding, which compute the modulus, by its validation, and by
-  its private exponent's computation and check; by the making of every signer, verifier,
-  encapsulator and decapsulator, the `*_from_hash` functions, PSS's encodings and OAEP's key
-  transport and recovery; by a private key's `encode` and `encode_out`; and by the two
+  its private exponent's computation and check; by the making of every encapsulator and
+  decapsulator, and OAEP's key transport and recovery; by a private key's `encode` and `encode_out`; and by the two
   modular exponentiations of `rsa::modexp`. A signer, verifier or KEM worker made before a
-  failure asks for the error state at each later step. Every one of them that returns a
-  `Result` refuses through it, with `SelfTestNotPassed` (a decoding with a `KeyDecodingError`),
+  failure asks for the error state at each later step. Every RSA service, signatures included, that
+  returns a `Result` refuses through it, with `SelfTestNotPassed` (a decoding with a `KeyDecodingError`),
   a worker's final step included; `encode`, `do_update`, `set_salt`, PSS's `emsa_verify` and the
   exponentiations panic. A hash or HKDF under RSA waits for its own self-test besides. A
   public key's construction and codec, a key's copy, comparison and `Debug` (a fold of the
@@ -849,7 +870,7 @@ Reading the results:
 * **One feature per crate.** `bouncycastle-symmetric` has a single `fips` feature that turns on
   the AES, Triple-DES and Ascon gates, `bouncycastle-digest` one for SHA-1, SHA-2, HMAC, SHA-3 and the
   KDFs, `bouncycastle-rng` one for Hash_DRBG, and `bouncycastle-ec` one for ECDSA, Ed25519, Ed448
-  and ECC CDH, so every build of this crate self-tests all of them. If a module ever needs one without
+  and ECC CDH, and `bouncycastle-modexp` one for RSA, so every build of this crate self-tests all of them. If a module ever needs one without
   another, this can be swapped for per-algorithm features (`fips-aes` and `fips-tdes` in
   `bouncycastle-symmetric`, with `aes` and `tdes` features here). Each gate is in its own algorithm's module, so the split would only
   rename the `cfg` each one uses.
@@ -931,8 +952,14 @@ Not in this crate yet, and needed before a validation:
   the file, uncommitted, as CI does for its own
   (`dev_scripts/fips_module_hmac.py --write-expected`; its header has the lock to give it). Whether the HMAC of the published `.crate` files
   (which cargo rewrites `Cargo.toml` in) should replace that of the checkout is open.
-* CASTs for every other approved algorithm the module will offer; RSA
-  signatures and RSA-OAEP, with theirs.
+* CASTs for every other approved algorithm the module will offer: RSA's key establishment
+  (RSAES-OAEP and RSASVE), and the pair-wise consistency test of RSA key generation.
+* The security policy's statement on RSA modulus sizes (IG C.F, quoted in the crate docs: "the
+  untested status of these modulus sizes shall be documented in the Security Policy"). ACVP tests
+  RSA signature generation and verification of FIPS 186-5 at 2048, 3072 and 4096 bits, and only key
+  generation at 8192, so **RSA-8192 signatures and verification are approved and untested**.
+  Verification at 1024 and 1536 bits is legacy use; ACVP tests 1536 under FIPS 186-2 only, so a
+  validation needs that mode or the same statement for that size.
 * The security policy's statements on PBKDF2 (IG D.N): that its keys may be used in storage
   applications only; that Option 1a of SP 800-132 Section 5.4 is the one used; the minimum length
   of a password, with an upper bound on the probability of guessing it and an informal

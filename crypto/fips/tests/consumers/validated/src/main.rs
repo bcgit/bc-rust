@@ -154,7 +154,7 @@ fn resume<H: Suspendable<N> + Default, const N: usize>() -> Result<(), SelfTestS
 type Service = (&'static str, fn() -> Result<(), SelfTestStatus>);
 
 /// One service behind each gate of the module that returns its refusal: every self-tested
-/// algorithm with such a gate, RSA behind the module-wide one, and the module HMAC.
+/// algorithm with such a gate, and the module HMAC.
 const RETURNING: &[Service] = &[
     ("SHA-1", resume::<SHA1, 96>),
     ("SHA-2", resume::<SHA256, 108>),
@@ -241,7 +241,7 @@ const RETURNING: &[Service] = &[
             Err(e) => panic!("{e:?}"),
         }
     }),
-    // The module-wide gate, which RSA has in place of a self-test of its own.
+    // The verifier's gate, RSA's own.
     ("RSA", || {
         let mut n = [0xFFu8; 256 + 8];
         n[256..].copy_from_slice(&65_537u64.to_be_bytes());
@@ -259,7 +259,8 @@ const RETURNING: &[Service] = &[
     }),
 ];
 
-/// One service behind each gate that can only panic, RSA's and SM3's module-wide one included.
+/// One service behind each gate that can only panic, the module-wide one of SM3 and of a private RSA key's encoding
+/// included.
 const PANICKING: &[Service] = &[
     ("SHA-1", || Ok(drop(SHA1::hash(b"abc")))),
     ("SHA-2", || Ok(drop(SHA256::hash(b"abc")))),

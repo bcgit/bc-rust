@@ -68,7 +68,7 @@ compile_error!(
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"sha512\", \"aes\", \
-     \"pbkdf2\", \"kbkdf\", \"hash_drbg\", \"ecdsa\", \"ed25519\", \"ed448\", \"slhdsa\", \
+     \"pbkdf2\", \"kbkdf\", \"hash_drbg\", \"ecdsa\", \"ed25519\", \"ed448\", \"rsa\", \"slhdsa\", \
      \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \"mldsa_lowmemory\")"
 );
 
@@ -343,6 +343,10 @@ pub enum SelfTestedAlgorithm {
     /// in the module (IG 10.3.A Resolution 11, IG D.F).
     #[allow(non_camel_case_types)]
     ECC_CDH,
+    /// RSA signatures (FIPS 186-5, RFC 8017): signature generation and verification with
+    /// RSASSA-PKCS1-v1_5 at RSA-2048 (IG 10.3.A Resolution 10, Note13, Note14), which cover
+    /// RSASSA-PSS and every modulus size.
+    RSA,
     /// SLH-DSA (FIPS 205): key generation, signature generation and verification, on a SHA2 and
     /// on a SHAKE parameter set (IG 10.3.A Resolution 16, Note29), which cover every parameter
     /// set and HashSLH-DSA (Notes 27, 28 and 30).
@@ -374,9 +378,9 @@ impl SelfTestedAlgorithm {
     /// self-test, and which must pass before any other algorithm is offered. The
     /// KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which hashes and
     /// keys an HMAC, Ed25519, which hashes with SHA-512, Ed448, which hashes with SHAKE256,
-    /// ECC CDH, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and the two
+    /// ECC CDH, RSA, which hashes with SHA-256, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and the two
     /// implementations of ML-KEM and of ML-DSA, which hash with SHA-3.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -398,6 +402,7 @@ impl SelfTestedAlgorithm {
         Self::Ed25519,
         Self::Ed448,
         Self::ECC_CDH,
+        Self::RSA,
         Self::SLHDSA,
         Self::MLKEM,
         Self::MLKEMLowMemory,
@@ -429,11 +434,12 @@ impl SelfTestedAlgorithm {
             Self::Ed25519 => 18,
             Self::Ed448 => 19,
             Self::ECC_CDH => 20,
-            Self::SLHDSA => 21,
-            Self::MLKEM => 22,
-            Self::MLKEMLowMemory => 23,
-            Self::MLDSA => 24,
-            Self::MLDSALowMemory => 25,
+            Self::RSA => 21,
+            Self::SLHDSA => 22,
+            Self::MLKEM => 23,
+            Self::MLKEMLowMemory => 24,
+            Self::MLDSA => 25,
+            Self::MLDSALowMemory => 26,
         }
     }
 
@@ -461,6 +467,7 @@ impl SelfTestedAlgorithm {
             Self::Ed25519 => "Ed25519",
             Self::Ed448 => "Ed448",
             Self::ECC_CDH => "ECC CDH",
+            Self::RSA => "RSA",
             Self::SLHDSA => "SLH-DSA",
             Self::MLKEM => "ML-KEM",
             Self::MLKEMLowMemory => "ML-KEM (low-memory)",

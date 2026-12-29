@@ -1,19 +1,20 @@
 //! Through this crate, SHA-1, SHA-2 and SHA-3 hashes, HMAC keys, AES and three-key Triple-DES keys,
-//! Ascon hashes and keys, KDF derivations, Hash_DRBGs, and ECDSA and ECC CDH key pairs can be made
-//! without calling
+//! Ascon hashes and keys, KDF derivations, Hash_DRBGs, and ECDSA and ECC CDH key pairs can be made,
+//! and RSA signatures verified, without calling
 //! `power_on_self_tests` first: the first use of each algorithm runs that
 //! algorithm's self-test, and only that one. `power_on_self_tests` then runs only what has not passed, and keys stay
 //! available through an on-demand re-run; two-key Triple-DES, outside the self-tests, waits for
 //! none of them. One test, since the statuses are process-global.
 
-use bouncycastle_core::errors::{KDFError, MACError, SymmetricCipherError};
+use bouncycastle_core::errors::{KDFError, MACError, SignatureError, SymmetricCipherError};
 use bouncycastle_core::fips::error_state;
 use bouncycastle_core::key_material::{
     KeyMaterial, KeyMaterial0, KeyMaterial128, KeyMaterial256, KeyType,
 };
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
-use bouncycastle_core::traits::{KDF, KeyPairGenerator};
+use bouncycastle_core::traits::{KDF, KeyPairGenerator, PublicKey};
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
@@ -29,6 +30,8 @@ use bouncycastle_fips::{
     SELF_TESTED, SelfTestStatus, SelfTestedAlgorithm, power_on_self_tests, run_self_tests,
     self_test_status,
 };
+use bouncycastle_modexp::rsa::RSAPublicKey;
+use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{HashDRBG_SHA256, SP800_90A_DRBG};
 use bouncycastle_symmetric::aes::AES128Key;
@@ -50,6 +53,13 @@ fn tdes3_key() -> Result<TDES3Key<CBC<PKCS7>>, SymmetricCipherError> {
     let material = KeyMaterial::from_bytes_as_type(&bytes, KeyType::SymmetricCipherKey)
         .expect("a 24-byte symmetric cipher key");
     TDES3Key::<CBC<PKCS7>>::from_key_material(&material)
+}
+
+/// An RSA-2048 public key: an odd modulus of full length, whoever has its factors.
+fn rsa_public_key() -> RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256> {
+    let mut bytes = [0xFFu8; 256 + 8];
+    bytes[256..].copy_from_slice(&65_537u64.to_be_bytes());
+    RSAPublicKey::from_bytes(&bytes).expect("a public key")
 }
 
 /// An HMAC-SHA-256 key.
@@ -110,6 +120,7 @@ fn this_build_self_tests_the_hashes_then_hmac_then_the_ciphers() {
             SelfTestedAlgorithm::Ed25519,
             SelfTestedAlgorithm::Ed448,
             SelfTestedAlgorithm::ECC_CDH,
+            SelfTestedAlgorithm::RSA,
             SelfTestedAlgorithm::SLHDSA,
             SelfTestedAlgorithm::MLKEM,
             SelfTestedAlgorithm::MLKEMLowMemory,
@@ -205,6 +216,11 @@ fn keys_on_first_use_then_power_on_runs_the_rest() {
     assert_eq!(self_test_status(SelfTestedAlgorithm::ECC_CDH), SelfTestStatus::NotRun);
     assert!(ECCDHPrivateKey::<P256>::generate(&mut rng).is_ok());
     assert_eq!(self_test_status(SelfTestedAlgorithm::ECC_CDH), SelfTestStatus::Passed);
+    // The first RSA signature verified runs the RSA one; decoding the public key does not.
+    let rsa = rsa_public_key();
+    assert_eq!(self_test_status(SelfTestedAlgorithm::RSA), SelfTestStatus::NotRun);
+    assert_eq!(rsa.verify(b"abc", (), &[0; 256]), Err(SignatureError::SignatureVerificationFailed));
+    assert_eq!(self_test_status(SelfTestedAlgorithm::RSA), SelfTestStatus::Passed);
     assert_eq!(self_test_status(SelfTestedAlgorithm::SHA512), SelfTestStatus::NotRun);
 
     // Power-on runs what has not passed yet.

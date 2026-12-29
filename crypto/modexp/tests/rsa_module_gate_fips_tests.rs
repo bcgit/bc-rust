@@ -1,7 +1,8 @@
 //! With the `fips` feature and no failure: every RSA service is made and used, with nothing run
-//! first, which is what keeps the feature additive. The module-wide gate they are behind
-//! refuses only in the error state, and, in a program built with
-//! `--cfg bouncycastle_fips_integrity`, when the software integrity test fails. Its own test
+//! first, which is what keeps the feature additive. The signatures run the RSA
+//! self-test, and the module-wide gate that the rest are behind refuses only in the error state,
+//! and, in a program built with `--cfg bouncycastle_fips_integrity`, when the software integrity
+//! test fails. Its own test
 //! binary, as the module error state is process-global.
 
 mod rsa_module_gate_common;

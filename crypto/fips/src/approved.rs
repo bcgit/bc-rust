@@ -38,6 +38,19 @@
 //!   their key types. Key generation draws only from an [`ApprovedDRBG`], through
 //!   [`ApprovedEdDSAKey`]. Signing and verifying draw nothing, and are the keys' own methods, those
 //!   of the pre-hash forms on the views `as_prehash()` gives.
+//! * RSA signatures (FIPS 186-5 Section 5) at 2048, 3072, 4096 and 8192 bits, signing and
+//!   verifying, under a key the application has: [`RSAPrivateKey`] and [`RSAPublicKey`] over
+//!   RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512 ([`RSA2048_PKCS1_v1_5_SHA256`] and
+//!   siblings) and RSASSA-PSS with those or, at the three smaller sizes, a SHAKE
+//!   ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 and verification draw nothing, and are
+//!   the keys' own methods. RSASSA-PSS draws its salt from an [`ApprovedDRBG`] through
+//!   [`rsa_pss_sign`] and its siblings, for the algorithms of the sealed [`ApprovedRSAPSS`].
+//!   RSASSA-PKCS1-v1_5 with another SHA-2 hash or with SHA-3 is approved too, and only has no name
+//!   here. **CAVP tests no RSA signature at 8192 bits**, so the Security Policy has to say that size
+//!   is untested (IG C.F).
+//! * RSA verification at 1024 and 1536 bits, for legacy use only: signatures that already exist
+//!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings). There is no
+//!   private key of either size.
 //! * ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204 and 205), every parameter set, where they draw:
 //!   key generation ([`ApprovedMLKEMKey`], [`ApprovedMLDSAKey`], [`ApprovedSLHDSAKey`]),
 //!   encapsulation ([`mlkem_encaps`]) and hedged signing ([`pqc_sign`] and its siblings), each
@@ -67,6 +80,18 @@
 //!   `SigningKey::create_signer` and `OneShotSigningKey::sign` on the ECDSA ones, take any
 //!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`] and [`ApprovedECCDHKey`] have
 //!   `KeyPairGenerator` as a supertrait, so `generate` sits beside `generate_approved`.
+//! * RSA key generation (`KeyPairGenerator::generate` on [`RSAPrivateKey`]), which has no
+//!   pair-wise consistency test yet and is not an approved service.
+//! * `SigningKey::create_signer` and `OneShotSigningKey::sign` on an RSASSA-PSS key, which take any
+//!   `&mut dyn RNG`; the signer's `set_salt` and `sign_from_hash_with_salt`, whose salt is the
+//!   caller's; and `create_signer_with_algorithm`, `create_signer_deterministic_with_algorithm` and
+//!   the components' `key`, which re-pair an RSA key with any algorithm of its size.
+//! * [`RSAPrivateKey`] and [`RSAPublicKey`] over an algorithm not named here: over SM3, over
+//!   RIPEMD-160 or SHA-1, which only verify, or RSASSA-PSS with `MGF1` parameters of the
+//!   caller's, which may have a salt longer than the hash (FIPS 186-5 Section 5.4 allows none) or a
+//!   mask over a hash that is not approved. Each waits for the RSA self-test like the approved
+//!   ones, and passing it does not make it approved.
+//! * RSA's key establishment, RSAES-OAEP and RSASVE, which has no self-test yet.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one.
@@ -153,6 +178,9 @@ use bouncycastle_ec::ecdsa::{
     ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey, ECDSASigner,
 };
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle_modexp::rsa::{
+    RSARandomizedSignatureAlgorithm, RSASSA_PSS, RSASigner, RSASigningSize, RSASize,
+};
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
 pub use bouncycastle_digest::concatkdf::{
@@ -179,6 +207,29 @@ pub use bouncycastle_ec::ed25519::{
     Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519ph, Ed25519phPrivateKey,
     Ed25519phPublicKey,
 };
+pub use bouncycastle_modexp::rsa::rsa_1024::{
+    RSA1024_PKCS1_v1_5_SHA256, RSA1024_PKCS1_v1_5_SHA384,
+};
+pub use bouncycastle_modexp::rsa::rsa_1536::{
+    RSA1536_PKCS1_v1_5_SHA256, RSA1536_PKCS1_v1_5_SHA384, RSA1536_PKCS1_v1_5_SHA512,
+};
+pub use bouncycastle_modexp::rsa::rsa_2048::{
+    RSA2048_PKCS1_v1_5_SHA256, RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512,
+    RSA2048_PSS_SHA256, RSA2048_PSS_SHA384, RSA2048_PSS_SHA512, RSA2048_PSS_SHAKE128,
+};
+pub use bouncycastle_modexp::rsa::rsa_3072::{
+    RSA3072_PKCS1_v1_5_SHA256, RSA3072_PKCS1_v1_5_SHA384, RSA3072_PKCS1_v1_5_SHA512,
+    RSA3072_PSS_SHA256, RSA3072_PSS_SHA384, RSA3072_PSS_SHA512, RSA3072_PSS_SHAKE128,
+};
+pub use bouncycastle_modexp::rsa::rsa_4096::{
+    RSA4096_PKCS1_v1_5_SHA256, RSA4096_PKCS1_v1_5_SHA384, RSA4096_PKCS1_v1_5_SHA512,
+    RSA4096_PSS_SHA256, RSA4096_PSS_SHA384, RSA4096_PSS_SHA512, RSA4096_PSS_SHAKE256,
+};
+pub use bouncycastle_modexp::rsa::rsa_8192::{
+    RSA8192_PKCS1_v1_5_SHA256, RSA8192_PKCS1_v1_5_SHA384, RSA8192_PKCS1_v1_5_SHA512,
+    RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512,
+};
+pub use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 pub use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
 pub use bouncycastle_symmetric::kbkdf::{
     KDF_Counter_CMAC_AES128, KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256,
@@ -425,6 +476,121 @@ where
     H: ECDSAHash + CollisionResistantHash,
 {
     OneShotSigningKey::<ECDSA<C, H>, SIG_LEN>::sign_out(sk, msg, (), drbg, output)
+}
+
+/// RSASSA-PSS over an approved hash with its conventional parameters: MGF1 over the same hash, or
+/// for SHAKE128 and SHAKE256 the XOF itself, and a salt one hash output long, the most that FIPS
+/// 186-5 Section 5.4 allows. Implemented for each signing size, 2048, 3072, 4096 and 8192 bits,
+/// over SHA-2, SHA-3, SHAKE128 and SHAKE256. Sealed: other parameters name no approved algorithm.
+///
+/// ```
+/// use bouncycastle_digest::sha3::SHA3_256;
+/// use bouncycastle_fips::approved::ApprovedRSAPSS;
+/// use bouncycastle_modexp::rsa::{RSA3072, RSASSA_PSS};
+///
+/// fn approved<A: ApprovedRSAPSS>() {}
+/// approved::<RSASSA_PSS<RSA3072, SHA3_256>>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sm3::SM3;
+/// use bouncycastle_fips::approved::ApprovedRSAPSS;
+/// use bouncycastle_modexp::rsa::{MGF1, RSA3072, RSASSA_PSS};
+///
+/// fn approved<A: ApprovedRSAPSS>() {}
+/// approved::<RSASSA_PSS<RSA3072, SM3, MGF1<SM3, 32>>>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::ApprovedRSAPSS;
+/// use bouncycastle_modexp::rsa::{MGF1, RSA3072, RSASSA_PSS};
+///
+/// fn approved<A: ApprovedRSAPSS>() {}
+/// approved::<RSASSA_PSS<RSA3072, SHA256, MGF1<SHA256, 64>>>();
+/// ```
+pub trait ApprovedRSAPSS: RSARandomizedSignatureAlgorithm + sealed::Sealed {}
+
+/// [`ApprovedRSAPSS`] over these hashes, at every size that signs.
+macro_rules! approved_rsa_pss {
+    ($($hash:ty),+) => {$(
+        impl<K: RSASigningSize> sealed::Sealed for RSASSA_PSS<K, $hash> {}
+        impl<K: RSASigningSize> ApprovedRSAPSS for RSASSA_PSS<K, $hash> {}
+    )+};
+}
+
+approved_rsa_pss!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
+approved_rsa_pss!(SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256);
+
+/// Begins an RSASSA-PSS signature with `sk`, drawing the salt from `drbg`: the key's
+/// `SigningKey::create_signer`.
+///
+/// # Errors
+/// As `create_signer`: [`SignatureError::RNGError`] if `drbg` fails, whose strength is not
+/// compared with the key's, and `KeyMaterialError` for a key that was never filled. Also the
+/// [self-test errors](self#self-test-errors).
+pub fn rsa_pss_create_signer<'k, A, const K_LEN: usize>(
+    sk: &'k RSAPrivateKey<A>,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<RSASigner<'k, A>, SignatureError>
+where
+    A: ApprovedRSAPSS,
+    A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+{
+    SigningKey::<A, K_LEN>::create_signer(sk, (), drbg)
+}
+
+/// The RSASSA-PSS signature of `msg` under `sk`, with the salt drawn from `drbg`: the key's
+/// `OneShotSigningKey::sign`.
+///
+/// ```no_run
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn sign(
+/// #     sk: &bouncycastle_fips::approved::RSAPrivateKey<
+/// #         bouncycastle_fips::approved::RSA3072_PSS_SHA256,
+/// #     >,
+/// # ) -> Result<(), bouncycastle_core::errors::SignatureError> {
+/// use bouncycastle_core::signature_key::OneShotVerifyingKey;
+/// use bouncycastle_fips::approved::{HashDRBG_SHA512, rsa_pss_sign};
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// // `sk` is an `RSAPrivateKey<RSA3072_PSS_SHA256>`.
+/// let sig = rsa_pss_sign(sk, b"message", &mut drbg)?;
+/// sk.pub_key()?.verify(b"message", (), &sig)?;
+/// # Ok(())
+/// # }
+/// # fn main() {}
+/// ```
+///
+/// # Errors
+/// Those of [`rsa_pss_create_signer`], and those of the signer's final.
+pub fn rsa_pss_sign<A, const K_LEN: usize>(
+    sk: &RSAPrivateKey<A>,
+    msg: &[u8],
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<[u8; K_LEN], SignatureError>
+where
+    A: ApprovedRSAPSS,
+    A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+{
+    OneShotSigningKey::<A, K_LEN>::sign(sk, msg, (), drbg)
+}
+
+/// As [`rsa_pss_sign`], into `output`, which is zeroized first; returns the number of bytes
+/// written, always `K_LEN`.
+///
+/// # Errors
+/// As [`rsa_pss_sign`].
+pub fn rsa_pss_sign_out<A, const K_LEN: usize>(
+    sk: &RSAPrivateKey<A>,
+    msg: &[u8],
+    drbg: &mut impl ApprovedDRBG,
+    output: &mut [u8; K_LEN],
+) -> Result<usize, SignatureError>
+where
+    A: ApprovedRSAPSS,
+    A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+{
+    OneShotSigningKey::<A, K_LEN>::sign_out(sk, msg, (), drbg, output)
 }
 
 /// An ML-KEM private key of either form, `bouncycastle_pqc::mlkem`'s or `mlkem_lowmemory`'s, of

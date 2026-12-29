@@ -317,12 +317,23 @@
 //!
 //! # The `fips` feature
 //!
-//! RSA is inside the boundary of the FIPS 140-3 module of `bouncycastle-fips`, as a service that is
-//! not an approved one: it has no self-test there yet. With the crate's off-by-default `fips`
-//! cargo feature its services are behind the module-wide gate
-//! (`bouncycastle_digest::integrity::module_gate`): none runs in the module's error state nor, in
-//! a program built with `--cfg bouncycastle_fips_integrity`, unless the software integrity test
-//! has passed, which the first use runs if nothing has. The gate's answer comes ahead of any
+//! RSA is inside the boundary of the FIPS 140-3 module of `bouncycastle-fips`. With the crate's
+//! off-by-default `fips` cargo feature its services are behind one of two gates:
+//!
+//! * **Signatures wait for the RSA self-test**, `rsa::self_test`: a known-answer test of
+//!   RSASSA-PKCS1-v1_5 signing and verifying at 2048 bits with SHA-256 (FIPS 140-3 IG 10.3.A
+//!   Resolution 10), which the first signature made or verified runs if nothing has. That is every
+//!   signer, verifier, one-shot and `*_from_hash` function and PSS's encodings, of both schemes and
+//!   whatever the size and the hash. Waiting for it does not make a signature an approved service:
+//!   those are the ones over SHA-2, SHA-3 and, for PSS, SHAKE, which `bouncycastle_fips::approved`
+//!   names, and RSA-1024 and RSA-1536 are approved only to verify, as legacy use.
+//! * **The rest passes the module-wide gate** (`bouncycastle_digest::integrity::module_gate`): key
+//!   generation, the making, validating and encoding of a private key, OAEP, RSASVE and the bare
+//!   exponentiations. They have no self-test of their own yet and are not approved services.
+//!
+//! Neither lets anything run in the module's error state nor, in a program built with
+//! `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed, which the
+//! first use runs if nothing has. The gate's answer comes ahead of any
 //! error the arguments would get, and an output buffer is left zeroized. Without the feature none
 //! of this is compiled.
 //!
@@ -479,6 +490,8 @@ pub(crate) mod rsassa_pkcs1_v1_5;
 pub(crate) mod rsassa_pss;
 pub(crate) mod rsasve;
 pub(crate) mod rsasve_kdf;
+#[cfg(feature = "fips")]
+mod self_test;
 mod service_gate;
 pub(crate) mod size;
 
@@ -500,6 +513,8 @@ pub use rsasve::{
     RSASVEDecapsulator, RSASVEEncapsulator,
 };
 pub use rsasve_kdf::{RSASVE_HKDF, RSASVEKDFDecapsulator, RSASVEKDFEncapsulator};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 pub use size::{
     Array, RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASigningSize, RSASize,
     check_lengths, min_strength,

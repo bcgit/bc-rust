@@ -5,7 +5,8 @@
 //! the approved-mode `bc-rust-fips` in `cli-fips`.
 //!
 //! The full umbrella crate also re-exports `bouncycastle-hybrid`, which is not in the boundary,
-//! `-modexp`, which is in it and offers no approved service yet, and all of `bouncycastle-pqc`. Here the first two do not exist, and of
+//! `-modexp`, which is in it for RSA, which `bc-rust-fips` does not offer yet, and all of
+//! `bouncycastle-pqc`. Here the first two do not exist, and of
 //! the third [`pqc`] has ML-KEM, ML-DSA and SLH-DSA without the three `pqc::*::hazmat` paths, so
 //! a command that names anything else of those crates fails to compile instead of being offered
 //! by the approved-mode CLI.

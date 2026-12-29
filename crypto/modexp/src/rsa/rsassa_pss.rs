@@ -250,7 +250,7 @@ impl<K: RSASize, H: HashOneShot + HashAlgParams, P: PSSParams<H>> RSASignatureAl
         const { assert!(K_LEN == K::K_LEN, "K_LEN is the size's modulus length") };
         // Unlike PKCS#1 v1.5's, this encoding computes: a hash and a mask, whose hashes would
         // each refuse in their own name.
-        service_gate::require(Self::ALG_NAME);
+        service_gate::require_signing(Self::ALG_NAME);
         emsa_pss_verify_from_hash::<H, P, K_LEN>(m_hash, em)
     }
 }
@@ -268,7 +268,7 @@ impl<
         salt: &[u8],
     ) -> Result<[u8; K_LEN], SignatureError> {
         const { assert!(K_LEN == K::K_LEN, "K_LEN is the size's modulus length") };
-        service_gate::admit_signature()?;
+        service_gate::admit_signing()?;
         emsa_pss_encode_from_hash::<H, P, K_LEN>(m_hash, salt)
     }
 }
@@ -281,7 +281,7 @@ impl<
 {
     fn emsa_encode<const K_LEN: usize>(m_hash: &[u8]) -> Result<[u8; K_LEN], SignatureError> {
         const { assert!(K_LEN == K::K_LEN, "K_LEN is the size's modulus length") };
-        service_gate::admit_signature()?;
+        service_gate::admit_signing()?;
         emsa_pss_encode_from_hash::<H, P, K_LEN>(m_hash, &[])
     }
 }

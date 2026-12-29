@@ -4,8 +4,8 @@
 //!
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
-//! refusal. For `AnyStrength` and FrodoKEM that is the `compile_fail` doctests of
-//! `ApprovedSignature` and `ApprovedKEM`.
+//! refusal. For `AnyStrength`, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
+//! doctests of `ApprovedSignature`, `ApprovedKEM` and `ApprovedRSAPSS`.
 
 use std::any::TypeId;
 use std::fmt::Debug;
@@ -22,13 +22,17 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::{CollisionResistantHash, KeyPairGenerator, SignatureSigner};
 use bouncycastle_digest::hkdf::HKDFDescription;
-use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
+use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
+use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256};
 use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521};
 use bouncycastle_fips::approved::*;
+use bouncycastle_modexp::rsa::{
+    RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASSA_PKCS1_v1_5, RSASSA_PSS,
+    RSASignatureAlgorithm,
+};
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 use bouncycastle_rng::SP800_90A_DRBG;
 use bouncycastle_rng::hazmat::NewUninitialized;
@@ -409,11 +413,133 @@ fn the_pqc_strength_checks_still_apply() {
     assert!(insufficient(mlkem_encaps::<_, _, 1088, 32>(&pk, (), &mut d)));
 }
 
+/// The key of NIST CAVP's `SigGen15_186-3.txt` at 2048 bits, by its factors
+/// (`bouncycastle-modexp`'s `rsa_pkcs1_v1_5_cavp_tests` has where they come from).
+const RSA_P: &str = "f364e16ef12017ec95b192308c01e087cee619ab50a5d537cc01841dc92b30bcef0d9f2c6bbd5dc10bdf5b9f6c354a4f9f210520caa72b4f5c36b8d33f10324c55956141891e45b84b49f59ea5bfac6ffa38900aca5099afcd02f6a8257c41ce5bb2e4153832b5c22f91eb389fa2035c3cf9b3374531c483cb30ceb007259b1d";
+const RSA_Q: &str = "d95c0995fabdfcbccfe63e0f3262f806869ab571e1793e97234cbb9bd4b6872a7695389955cf6ce7245345a5df8021f7d9519563afbc2667f5311fad093de2c02cd069109b630d68e3bf767f8a788a6add7ab199f2d8f6a40b7c1910d9dab52ac80d0d333aacab321a9309dc884ddd4db637a0c1115ae3c08efa683f99eb7331";
+
+fn rsa_2048_key<A: RSASignatureAlgorithm<Size = RSA2048>>() -> RSAPrivateKey<A> {
+    let [p, q] = [RSA_P, RSA_Q].map(|hex| bouncycastle_core::hex::decode(hex).unwrap());
+    RSAPrivateKey::from_be_primes(&p, &q, &[0x26, 0x04, 0x45]).unwrap()
+}
+
+/// One RSASSA-PSS algorithm through the facade against the same calls made directly on
+/// `bouncycastle-modexp`, each side with its own identically seeded DRBG: the same signature from
+/// each signing form, and the signatures verify.
+fn rsa_pss_same_as_direct<A: ApprovedRSAPSS<Size = RSA2048>>() {
+    let sk = rsa_2048_key::<A>();
+    let pk = sk.pub_key().unwrap();
+    let (mut facade, mut direct) = (drbg_sha256(11), drbg_sha256(11));
+    let msg = b"approved-only facade";
+
+    let sig: [u8; 256] = rsa_pss_sign(&sk, msg, &mut facade).unwrap();
+    assert_eq!(sig, OneShotSigningKey::<A, 256>::sign(&sk, msg, (), &mut direct).unwrap());
+    pk.verify(msg, (), &sig).unwrap();
+
+    let (mut out, mut direct_out) = ([0xffu8; 256], [0u8; 256]);
+    assert_eq!(rsa_pss_sign_out(&sk, msg, &mut facade, &mut out).unwrap(), 256);
+    OneShotSigningKey::<A, 256>::sign_out(&sk, msg, (), &mut direct, &mut direct_out).unwrap();
+    assert_eq!(out, direct_out);
+    pk.verify(msg, (), &out).unwrap();
+
+    let mut signer = rsa_pss_create_signer::<A, 256>(&sk, &mut facade).unwrap();
+    signer.do_update(&msg[..5]);
+    signer.do_update(&msg[5..]);
+    let streamed: [u8; 256] = signer.do_final().unwrap();
+    assert_eq!(streamed, OneShotSigningKey::<A, 256>::sign(&sk, msg, (), &mut direct).unwrap());
+    pk.verify(msg, (), &streamed).unwrap();
+    // The salt is drawn afresh each time, so the three signatures differ.
+    assert_ne!(sig, out);
+    assert_ne!(out, streamed);
+}
+
+#[test]
+fn rsa_pss_wrappers_match_bouncycastle_modexp() {
+    rsa_pss_same_as_direct::<RSA2048_PSS_SHA256>();
+    rsa_pss_same_as_direct::<RSA2048_PSS_SHA512>();
+    rsa_pss_same_as_direct::<RSA2048_PSS_SHAKE128>();
+    rsa_pss_same_as_direct::<RSASSA_PSS<RSA2048, SHA3_256>>();
+}
+
+/// The keys the facade names sign RSASSA-PKCS1-v1_5 and verify it with their own methods.
+#[test]
+fn rsa_pkcs1_v1_5_signs_through_the_named_keys() {
+    let sk = rsa_2048_key::<RSA2048_PKCS1_v1_5_SHA256>();
+    let sig: [u8; 256] = sk.sign_deterministic(b"m", ()).unwrap();
+    let pk: RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256> = sk.pub_key().unwrap();
+    pk.verify(b"m", (), &sig).unwrap();
+}
+
+/// Every size that signs has RSASSA-PSS over every approved hash; a compile-time property.
+#[test]
+fn every_signing_size_is_an_approved_rsa_pss() {
+    fn approved<A: ApprovedRSAPSS>() {}
+    macro_rules! every_hash {
+        ($($size:ty),+) => {$(
+            approved::<RSASSA_PSS<$size, SHA224>>();
+            approved::<RSASSA_PSS<$size, SHA256>>();
+            approved::<RSASSA_PSS<$size, SHA384>>();
+            approved::<RSASSA_PSS<$size, SHA512>>();
+            approved::<RSASSA_PSS<$size, SHA512_224>>();
+            approved::<RSASSA_PSS<$size, SHA512_256>>();
+            approved::<RSASSA_PSS<$size, SHA3_224>>();
+            approved::<RSASSA_PSS<$size, SHA3_256>>();
+            approved::<RSASSA_PSS<$size, SHA3_384>>();
+            approved::<RSASSA_PSS<$size, SHA3_512>>();
+            approved::<RSASSA_PSS<$size, SHAKE128>>();
+            approved::<RSASSA_PSS<$size, SHAKE256>>();
+        )+};
+    }
+    every_hash!(RSA2048, RSA3072, RSA4096, RSA8192);
+}
+
+/// The RSA names are `bouncycastle-modexp`'s algorithms, each of the size and the hash it says.
+#[test]
+fn the_rsa_aliases_are_bouncycastle_modexps() {
+    macro_rules! same {
+        ($($alias:ty = $alg:ty;)+) => {$(
+            assert_eq!(TypeId::of::<$alias>(), TypeId::of::<$alg>());
+        )+};
+    }
+    same! {
+        RSA1024_PKCS1_v1_5_SHA256 = RSASSA_PKCS1_v1_5<RSA1024, SHA256>;
+        RSA1024_PKCS1_v1_5_SHA384 = RSASSA_PKCS1_v1_5<RSA1024, SHA384>;
+        RSA1536_PKCS1_v1_5_SHA256 = RSASSA_PKCS1_v1_5<RSA1536, SHA256>;
+        RSA1536_PKCS1_v1_5_SHA384 = RSASSA_PKCS1_v1_5<RSA1536, SHA384>;
+        RSA1536_PKCS1_v1_5_SHA512 = RSASSA_PKCS1_v1_5<RSA1536, SHA512>;
+        RSA2048_PKCS1_v1_5_SHA256 = RSASSA_PKCS1_v1_5<RSA2048, SHA256>;
+        RSA2048_PKCS1_v1_5_SHA384 = RSASSA_PKCS1_v1_5<RSA2048, SHA384>;
+        RSA2048_PKCS1_v1_5_SHA512 = RSASSA_PKCS1_v1_5<RSA2048, SHA512>;
+        RSA2048_PSS_SHA256 = RSASSA_PSS<RSA2048, SHA256>;
+        RSA2048_PSS_SHA384 = RSASSA_PSS<RSA2048, SHA384>;
+        RSA2048_PSS_SHA512 = RSASSA_PSS<RSA2048, SHA512>;
+        RSA2048_PSS_SHAKE128 = RSASSA_PSS<RSA2048, SHAKE128>;
+        RSA3072_PKCS1_v1_5_SHA256 = RSASSA_PKCS1_v1_5<RSA3072, SHA256>;
+        RSA3072_PKCS1_v1_5_SHA384 = RSASSA_PKCS1_v1_5<RSA3072, SHA384>;
+        RSA3072_PKCS1_v1_5_SHA512 = RSASSA_PKCS1_v1_5<RSA3072, SHA512>;
+        RSA3072_PSS_SHA256 = RSASSA_PSS<RSA3072, SHA256>;
+        RSA3072_PSS_SHA384 = RSASSA_PSS<RSA3072, SHA384>;
+        RSA3072_PSS_SHA512 = RSASSA_PSS<RSA3072, SHA512>;
+        RSA3072_PSS_SHAKE128 = RSASSA_PSS<RSA3072, SHAKE128>;
+        RSA4096_PKCS1_v1_5_SHA256 = RSASSA_PKCS1_v1_5<RSA4096, SHA256>;
+        RSA4096_PKCS1_v1_5_SHA384 = RSASSA_PKCS1_v1_5<RSA4096, SHA384>;
+        RSA4096_PKCS1_v1_5_SHA512 = RSASSA_PKCS1_v1_5<RSA4096, SHA512>;
+        RSA4096_PSS_SHA256 = RSASSA_PSS<RSA4096, SHA256>;
+        RSA4096_PSS_SHA384 = RSASSA_PSS<RSA4096, SHA384>;
+        RSA4096_PSS_SHA512 = RSASSA_PSS<RSA4096, SHA512>;
+        RSA4096_PSS_SHAKE256 = RSASSA_PSS<RSA4096, SHAKE256>;
+        RSA8192_PKCS1_v1_5_SHA256 = RSASSA_PKCS1_v1_5<RSA8192, SHA256>;
+        RSA8192_PKCS1_v1_5_SHA384 = RSASSA_PKCS1_v1_5<RSA8192, SHA384>;
+        RSA8192_PKCS1_v1_5_SHA512 = RSASSA_PKCS1_v1_5<RSA8192, SHA512>;
+        RSA8192_PSS_SHA256 = RSASSA_PSS<RSA8192, SHA256>;
+        RSA8192_PSS_SHA384 = RSASSA_PSS<RSA8192, SHA384>;
+        RSA8192_PSS_SHA512 = RSASSA_PSS<RSA8192, SHA512>;
+    }
+}
+
 #[test]
 fn the_aliases_are_the_algorithm_crates_own() {
     use bouncycastle_digest::hmac::HMACKey;
-    use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
-    use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
     use bouncycastle_digest::{hkdf, hmac, pbkdf2::PBKDF2};
     use bouncycastle_symmetric::kbkdf::{
         self, KDF_Counter, KDF_DoublePipeline, KDF_Feedback, PRF_CMAC_AES128, PRF_CMAC_AES192,

@@ -72,6 +72,7 @@
 //! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | Ed448 | `bouncycastle_ec::ed448::self_test` | every Ed448 and Ed448ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
+//! | RSA | `bouncycastle_modexp::rsa::self_test` | every RSA signer, verifier, signature, verification and EMSA-PSS encoding, RSASSA-PKCS1-v1_5 and RSASSA-PSS, of every modulus size and hash |
 //! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
 //! | ML-KEM | `bouncycastle_pqc::mlkem::self_test` | every key generation, key-pair check, private-key decoding, key expansion, worker, encapsulation and decapsulation of `pqc::mlkem`, on all three parameter sets |
 //! | ML-KEM (low-memory) | `bouncycastle_pqc::mlkem_lowmemory::self_test` | the same of `pqc::mlkem_lowmemory`, with the deriving of a public key or of the FIPS 203 encoding from a private key |
@@ -81,12 +82,12 @@
 //! SHA-1 and the SHA-2 hashes come first, so that HMAC, and any later self-test built on a hash,
 //! runs over a hash that has passed; the KDFs and Hash_DRBG, built on the hashes and HMAC, come
 //! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, Ed25519, which
-//! hashes with SHA-512, Ed448, which hashes with SHAKE256, and ECC CDH, and SLH-DSA,
+//! hashes with SHA-512, Ed448, which hashes with SHAKE256, ECC CDH, RSA, whose KAT hashes with SHA-256, and SLH-DSA,
 //! which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two implementations of ML-KEM
 //! and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every
 //! generated ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
-//! of its CASTs, so every build of this crate runs all twenty-four.
+//! of its CASTs, so every build of this crate runs all twenty-five.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
@@ -99,8 +100,8 @@
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
 //! DHKEM (which over P-256, P-384 and P-521 runs ECC CDH, and goes through its gate and pair-wise
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
-//! `hazmat` module; and all of RSA, in `bouncycastle-modexp`: key generation, signatures, OAEP,
-//! RSASVE and RSASVE-HKDF, the making, validating and encoding of a private key, and the bare
+//! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures: key generation,
+//! OAEP, RSASVE and RSASVE-HKDF, the making, validating and encoding of a private key, and the bare
 //! modular exponentiation. None of them is made in the error state, nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed (nor, in a
 //! validated build, before the module integrity check has), and what
@@ -140,8 +141,9 @@
 //! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
 //! have no self-test and are not approved services of this module: their services pass the
 //! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. `bouncycastle-modexp` is in it
-//! for RSA, which has no self-test yet, so none of it is an approved service of this module: all
-//! of it passes the module-wide gate.
+//! for RSA. Its signatures have a self-test, and those over the approved hashes are approved
+//! services; its key generation and its key establishment (OAEP, RSASVE, RSASVE-HKDF) have none
+//! yet, so they are not approved services of this module and pass the module-wide gate.
 //!
 //! # Usage Examples
 //!
@@ -149,7 +151,8 @@
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
 //! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA, Ed25519, Ed448 or ECC CDH key
-//! pair, signer, verifier or agreement, an SLH-DSA key pair, signature or verification, an
+//! pair, signer, verifier or agreement, an RSA signer, verifier, signature or verification, an
+//! SLH-DSA key pair, signature or verification, an
 //! ML-KEM key pair, encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
 //! self-test,
 //! and a failure there refuses that use and every later one):
@@ -199,9 +202,10 @@
 //! crates are generic over hashes and RNGs that need not be approved. With the `approved-only`
 //! feature, the `approved` module names some approved services: HMAC and the KDFs over the
 //! approved hashes as type aliases, Ed25519, Ed25519ph, Ed448 and Ed448ph with their key
-//! generation, and ECDSA and ECC CDH key generation and signing, and
+//! generation, RSA signatures under a key the application has, their PSS salts drawn through
+//! wrappers that take only a Hash_DRBG, and ECDSA and ECC CDH key generation and signing, and
 //! ML-KEM, ML-DSA and SLH-DSA key generation, encapsulation and hedged signing, through
-//! wrappers that take only a Hash_DRBG. The aliased types keep every method they have, so it
+//! wrappers of the same kind. The aliased types keep every method they have, so it
 //! narrows nothing for a caller who does not keep to those names; its docs list what stays
 //! reachable. The feature is recorded in [`toolchain`]; it adds no gate and removes nothing.
 //! cli-fips/APPROVED_MODE.md says why, and describes the approved-mode CLI,
@@ -241,8 +245,8 @@
 //! program that links the module or how it was built, so it is the value a validated version
 //! publishes in its Security Policy; `dev_scripts/fips_module_hmac.py` recomputes it from a
 //! checkout. The boundary is this crate and the normal-dependency closure of the family crates
-//! it self-tests and of `bouncycastle-modexp`, each crate whole: `bouncycastle-core`, `-digest`,
-//! `-ec`, `-fips-image`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...) and RSA
+//! it self-tests, each crate whole: `bouncycastle-core`, `-digest`,
+//! `-ec`, `-fips-image`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...)
 //! are inside it, as non-approved services. A row covers the crate's `Cargo.toml`, `build.rs`
 //! and every `.rs` file under `src/`. One file compiled into the module is in no row:
 //! `expected_module_hmac.hex`, beside `bouncycastle-digest`'s `Cargo.toml`, which holds the
@@ -275,7 +279,7 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
 //! algorithm's compiled-in known answer wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
-//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature), `slhdsa`
+//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519`, `ed448` or `rsa` (the signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
 //! signature that implementation is to make). The
@@ -465,6 +469,28 @@
 //!   services, and the `approved` module names Ed25519, Ed25519ph, Ed448 and Ed448ph.
 //! * IG 10.3.A Additional Comment 1, quoted above: an Ed25519 or Ed448 pair is a signing pair, so a
 //!   signature under every new private key is verified under the new public key.
+//!
+//! What, for RSA signatures:
+//! * IG 10.3.A Resolution 10, quoted above: a CAST for signature generation and one for
+//!   verification. "a CAST shall be performed using at least one of the schemes approved for use in
+//!   the approved mode. For example, if an RSA signature algorithm is self-tested using an
+//!   RSASSA-PSS-compliant scheme, it is not necessary to perform any additional CAST for the
+//!   implementation of the digital signature compliant with RSASSA-PKCS1-v1.5, even if this scheme
+//!   is also supported by the module." RSASSA-PKCS1-v1_5 is tested, which has no salt to fix, and
+//!   covers RSASSA-PSS.
+//! * Note13: "an RSA CAST shall be performed using both the public and private exponents (e and d)
+//!   and the two exponents shall correspond", and `e` "shall be chosen from the public exponent
+//!   values supported by the module". Note14: it "shall be performed at a minimum on any one
+//!   approved modulus size and hash size (if applicable) that is supported by the module": RSA-2048
+//!   with SHA-256.
+//! * IG C.F: signature generation "may use any modulus size greater than or equal to 2048 bits", of
+//!   which at least one "shall be 2048, 3072, or 4096 bits", and "If no CAVP testing is available
+//!   for the RSA signature generation with a particular approved RSA modulus size implemented in the
+//!   module (e.g., 2304, 2560 or 16384 bits), then the untested status of these modulus sizes shall
+//!   be documented in the Security Policy", and the same of verification. ACVP tests RSA signatures
+//!   (FIPS 186-5) at 2048, 3072 and 4096 bits, so **RSA-8192 signatures are untested, and the
+//!   Security Policy has to say so**. Verification at 1024 and 1536 bits is legacy use; at 1536 it
+//!   is testable under FIPS 186-2 only.
 //!
 //! What, for SLH-DSA:
 //! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,
@@ -659,6 +685,9 @@
 //! | | Ed448 signature verification: the signature is accepted | 10, Note11, Note12 | ACVP-Server v1.1.0.43 `EDDSA-SigVer-1.0`, `tgId = 3`, `tcId = 14` |
 //! | | Ed448 signature verification: a signature over a changed message is rejected | beyond 10 | the same set, `tgId = 3`, `tcId = 12` |
 //! | ECC CDH | the ECC CDH primitive on P-256: `Z` from `dIUT` and `QCAVS` | 11, D.F | CAVP `KAS_ECC_CDH_PrimitiveTest.txt` (CAVS 14.1), `[P-256]`, `COUNT = 0` |
+//! | RSA | RSASSA-PKCS1-v1_5 signature generation, RSA-2048 with SHA-256 | 10, Note13, Note14 | CAVP `SigGen15_186-3.txt` (CAVS 11.4), `[mod = 2048]`, the first `SHAAlg = SHA256` case |
+//! | | RSASSA-PKCS1-v1_5 signature verification, RSA-2048 with SHA-256: the signature is accepted | 10, Note14 | CAVP `SigVer15_186-3.rsp` (CAVS 11.0), `[mod = 2048]`, the second group of `SHAAlg = SHA256`, its first case |
+//! | | the same: a signature over another message is rejected | beyond 10 | the same group, its sixth case |
 //! | SLH-DSA | SLH-DSA-SHA2-128f and SLH-DSA-SHAKE-128f key generation (FIPS 205, Algorithm 18): the whole private key | 16, Note29, Note30 | ACVP sample `SLH-DSA-keyGen`, `vsId` 2622840 and 2622846, `tgId = 1`, `tcId = 1` |
 //! | | deterministic signature generation on both (Algorithm 19): the SHA-256 of the signature | 16, Note29, Note30, GeneralNote7 | ACVP sample `SLH-DSA-sigGen`, `vsId` 2622824, `tgId = 1`, `tcId = 6`, and `vsId` 2622830, `tgId = 1`, `tcId = 7` |
 //! | | signature verification on both (Algorithm 20): that signature is accepted | 16, Note29, Note30 | the same records |
@@ -681,7 +710,7 @@
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
 //! `bouncycastle_digest::sha1`, `::sha2`, `::hmac`, `::sha3`, `::hkdf`, `::concatkdf`, `::x963kdf`, `::pbkdf2`,
 //! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `::kbkdf`, `bouncycastle_rng`,
-//! `bouncycastle_ec::ecdsa`, `::ed25519`, `::ed448`, `::eccdh`, `bouncycastle_pqc::slhdsa`,
+//! `bouncycastle_ec::ecdsa`, `::ed25519`, `::ed448`, `::eccdh`, `bouncycastle_modexp::rsa`, `bouncycastle_pqc::slhdsa`,
 //! `bouncycastle_pqc::mlkem_common::self_test_kat` and `::mldsa_common::self_test_kat` (private
 //! modules; read them in the source) give the download each vector came from.
 //!
@@ -801,6 +830,7 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::Ed25519,
     SelfTestedAlgorithm::Ed448,
     SelfTestedAlgorithm::ECC_CDH,
+    SelfTestedAlgorithm::RSA,
     SelfTestedAlgorithm::SLHDSA,
     SelfTestedAlgorithm::MLKEM,
     SelfTestedAlgorithm::MLKEMLowMemory,
@@ -949,6 +979,12 @@ const SELF_TESTS: &[SelfTest] = &[
         algorithm: SelfTestedAlgorithm::ECC_CDH,
         run: bouncycastle_ec::eccdh::self_test,
         status: bouncycastle_ec::eccdh::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::RSA,
+        run: bouncycastle_modexp::rsa::self_test,
+        status: bouncycastle_modexp::rsa::self_test_status,
         pre_operational: false,
     },
     SelfTest {

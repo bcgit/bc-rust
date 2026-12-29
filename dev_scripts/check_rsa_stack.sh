@@ -12,7 +12,7 @@
 # `keygen::is_probable_prime`, and the validation of a key pair.
 #
 # The harness is built and run twice: as the crate is by default, and with its `fips` feature,
-# under which every operation asks the FIPS 140-3 module-wide gate, whose frames the wipes must
+# under which every operation asks a FIPS 140-3 gate, whose frames the wipes must
 # cover as well. The `fips` run makes every self-test pass first, so that none runs inside a
 # measured operation.
 #

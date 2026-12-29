@@ -25,7 +25,13 @@ What remains is:
    in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
    to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names Ed25519,
    Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way
-   (`ApprovedEdDSAKey`) and whose signing draws nothing. It does the same
+   (`ApprovedEdDSAKey`) and whose signing draws nothing. It names RSA signatures, RSASSA-PKCS1-v1_5
+   and RSASSA-PSS over SHA-256, SHA-384 and SHA-512 and PSS over SHAKE, at 2048, 3072, 4096 and 8192
+   bits, under a key the application already has: RSA key generation has no pair-wise consistency
+   test yet and is not an approved service. `rsa_pss_sign` and its siblings draw the salt from a
+   Hash_DRBG, for the algorithms of a sealed trait (`ApprovedRSAPSS`: the conventional mask and salt
+   length, over SHA-2, SHA-3 or SHAKE). RSA-1024 and RSA-1536 it names to verify only, as legacy use,
+   and no signature over SHA-1. It does the same
    for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
    SLH-DSA signing, through traits sealed to those algorithms and, for the pre-hash forms, to
    SHA-256, SHA-512, SHAKE128 and SHAKE256 under their own names, which `AnyStrength` is not. It
@@ -77,8 +83,8 @@ without embed the same module table and module HMAC. `tests/approved_mode_tests.
 `cli/src/commands.rs` (the one clap `Subcommands` enum and its dispatch) in by `#[path]`, against
 `cli-fips/facade`, which it depends on under the name `bouncycastle` and which re-exports only
 the crates of the module boundary that offer an approved service through it: not `-hybrid`,
-outside the boundary, or `-modexp`, inside it with no approved service yet (RSA has no
-self-test), and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
+outside the boundary, or `-modexp`, inside it for RSA, which `bc-rust-fips` does not offer yet
+(see below), and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
 their three `hazmat` paths, so neither FrodoKEM nor the low-memory forms (its doctests are that
 those paths do not resolve). That is all the facade removes: `core` is re-exported whole, with
 `core::hazmat` (`AnyStrength`, `FixedSeedRNG`), and the generic methods take any hash or RNG, so
@@ -102,9 +108,10 @@ the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved f
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; PBKDF2, an approved service for storage applications alone, whose
-subcommand takes any salt and key length; and Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
+subcommand takes any salt and key length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
 approved services with their self-tests, but whose subcommands have not been added to the
-reviewed surface.
+reviewed surface; and RSA, whose signatures are approved services with their self-test, but whose
+key generation and OAEP are not, and whose subcommands have not been added either.
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
 verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM

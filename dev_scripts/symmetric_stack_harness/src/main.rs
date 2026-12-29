@@ -904,7 +904,7 @@ fn named(name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
 /// With the `fips` feature: every self-test of `bouncycastle-digest`, `bouncycastle-symmetric`
 /// and `bouncycastle-rng`, run before anything is measured. A gate runs its self-test on first
 /// use, and that run would be measured as part of the operation that made it. The list is
-/// `SelfTestedAlgorithm::ALL` less ECDSA, Ed25519, Ed448 and ECC CDH, which are in a crate the
+/// `SelfTestedAlgorithm::ALL` less ECDSA, Ed25519, Ed448, ECC CDH and RSA, which are in crates the
 /// harness does not link, and less the two integrity tests: the software integrity test exists only in a build
 /// with `--cfg bouncycastle_fips_integrity`, which this is not, and the module source pin is
 /// `bouncycastle-fips`'s. A self-test added to one of the three crates is added here.

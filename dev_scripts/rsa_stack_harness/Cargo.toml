@@ -7,7 +7,7 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
-# `fips` builds the crate with its FIPS 140-3 module-wide gate, whose frames the wipes must cover
+# `fips` builds the crate with its FIPS 140-3 gates, whose frames the wipes must cover
 # as well, and the hashes and the DRBG below it with their self-tests; `../check_rsa_stack.sh`
 # runs both builds.
 [features]

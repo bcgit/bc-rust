@@ -84,8 +84,8 @@ fn self_test_command_reports_every_algorithm_passed() {
          Triple-DES: Passed\nAscon-Hash256: Passed\nAscon-AEAD128: Passed\nHKDF: Passed\n\
          one-step KDF: Passed\nANSI X9.63 KDF: Passed\nPBKDF2: Passed\nKBKDF: Passed\n\
          Hash_DRBG: Passed\nECDSA: Passed\n\
-         Ed25519: Passed\nEd448: Passed\nECC CDH: Passed\nSLH-DSA: Passed\nML-KEM: Passed\n\
-         ML-KEM (low-memory): Passed\nML-DSA: Passed\nML-DSA (low-memory): Passed\n"
+         Ed25519: Passed\nEd448: Passed\nECC CDH: Passed\nRSA: Passed\nSLH-DSA: Passed\n\
+         ML-KEM: Passed\nML-KEM (low-memory): Passed\nML-DSA: Passed\nML-DSA (low-memory): Passed\n"
     );
 }
 
@@ -851,7 +851,7 @@ fn no_self_test_runs_at_startup_without_the_integrity_test() {
         let used = ["self-test SHA-512: Passed", "self-test HMAC: Passed"];
         assert!(used.contains(&line) || line.ends_with(": NotRun"), "{line}");
     }
-    assert_eq!(statuses(&printed).len(), 24, "{printed}");
+    assert_eq!(statuses(&printed).len(), 25, "{printed}");
     assert_eq!(printed.matches(": Passed\n").count(), 2, "{printed}");
 }
 

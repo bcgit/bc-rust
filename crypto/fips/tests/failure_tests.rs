@@ -2,7 +2,7 @@
 //! the algorithm whose failure entered the error state, every self-tested algorithm reports
 //! `Failed`, and no SHA-1, SHA-2, SHA-3 or Ascon hash, no HMAC, KMAC, AES, three-key Triple-DES or
 //! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA, Ed25519, Ed448 or ECC CDH key pair is
-//! made. Nor is a service with no self-test, behind the module-wide gate: one of each crate's kinds is
+//! made, and no RSA signature verified. Nor is a service with no self-test, behind the module-wide gate: one of each crate's kinds is
 //! tried here, and each crate's `module_gate_fips_failure_tests` tries them all. A failing
 //! known-answer test enters the error state through `bouncycastle_core::fips`, as this test does
 //! directly, naming its algorithm.
@@ -15,8 +15,9 @@ use bouncycastle_core::fips::{enter_error_state, error_state};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
-use bouncycastle_core::traits::{KDF, KeyPairGenerator};
+use bouncycastle_core::traits::{KDF, KeyPairGenerator, PublicKey};
 use bouncycastle_digest::blake3::BLAKE3;
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
@@ -43,6 +44,8 @@ use bouncycastle_fips::{
     SELF_TESTED, SelfTestError, SelfTestStatus, SelfTestedAlgorithm, power_on_self_tests,
     pre_operational_self_tests, run_self_tests, self_test_status,
 };
+use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
+use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_symmetric::aes::AES128Key;
@@ -134,6 +137,13 @@ fn one_failure_stops_the_module_until_restart() {
         ECCDHPrivateKey::<P256>::generate(&mut rng).err(),
         Some(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+    let mut rsa = [0xFFu8; 256 + 8];
+    rsa[256..].copy_from_slice(&65_537u64.to_be_bytes());
+    let rsa = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&rsa).expect("a public key");
+    assert_eq!(
+        rsa.verify(b"abc", (), &[0; 256]),
+        Err(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
+    );
 
     // The services with no self-test, behind the module-wide gate.
     assert!(std::panic::catch_unwind(SM3::new).is_err());
@@ -150,6 +160,8 @@ fn one_failure_stops_the_module_until_restart() {
     assert_eq!(X25519PrivateKey::generate(&mut rng).err(), dh_refused);
     assert_eq!(X448PrivateKey::generate(&mut rng).err(), dh_refused);
     assert_eq!(ECCDHPrivateKey::<Secp256K1>::generate(&mut rng).err(), dh_refused);
+    // RSA's key generation, which its signatures' self-test does not gate.
+    assert_eq!(RSAPrivateKey::<RSA2048_PSS_SHA256>::generate(&mut rng).err(), sig_refused);
     assert_eq!(
         SM2EncryptionPrivateKey::generate(&mut rng).err(),
         Some(PublicKeyEncryptionError::SelfTestNotPassed(SelfTestStatus::Failed))

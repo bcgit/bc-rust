@@ -3,8 +3,8 @@
 //! `bouncycastle-ec`'s `tests/ecdsa_wycheproof_common/mod.rs` documents (symlink the clone at
 //! `/tmp/wycheproof` for `cargo mutants`).
 //!
-//! No CAVP SigGen15/SigVer15 vectors exist in this workspace's `bc-test-data` clone at the time
-//! of writing (only ECDSA/KDF material does), so Wycheproof alone carries both directions here:
+//! NIST CAVP's SigGen15 and SigVer15 vectors are in `rsa_pkcs1_v1_5_cavp_tests.rs`; here Wycheproof
+//! carries both directions:
 //! `rsa_pkcs1_2048_sig_gen_test.json` for signing (deterministic PKCS#1 v1.5 has exactly one
 //! correct signature per message, same as a CAVP SigGen KAT) and `rsa_signature_2048_sha256_test.json`
 //! for verification.

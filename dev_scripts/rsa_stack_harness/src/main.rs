@@ -595,9 +595,10 @@ scan_size!(scan_8192, RSA8192, 64);
 fn self_tests() {
     use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
     use bouncycastle_digest::{hkdf, hmac, sha1, sha2, sha3};
+    use bouncycastle_modexp::rsa;
     use bouncycastle_rng as hash_drbg;
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
-    let all: [SelfTest; 7] = [
+    let all: [SelfTest; 8] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
         ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
         ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
@@ -605,6 +606,7 @@ fn self_tests() {
         ("SHA-3", sha3::self_test, sha3::self_test_status),
         ("HKDF", hkdf::self_test, hkdf::self_test_status),
         ("Hash_DRBG", hash_drbg::self_test, hash_drbg::self_test_status),
+        ("RSA", rsa::self_test, rsa::self_test_status),
     ];
     for (name, self_test, _) in all {
         self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));

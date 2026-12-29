@@ -39,7 +39,7 @@ alloc = [
 approved-only = []
 
 # The module boundary: every crate of the module, which is the normal-dependency closure of the
-# family crates it self-tests and of bouncycastle-modexp. Each one is a direct dependency, whether or not this crate uses it,
+# family crates it self-tests. Each one is a direct dependency, whether or not this crate uses it,
 # because only a direct dependency's `links` metadata reaches build.rs, which hashes the sources
 # of each. `BOUNDARY` in crypto/fips-build keeps the same list, plus this crate, whose build.rs
 # hashes its own sources too, and the build fails if the two, or the closure, disagree.

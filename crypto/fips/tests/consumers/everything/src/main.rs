@@ -1,8 +1,8 @@
 //! One of the two programs of `two_consumers_tests.rs`: powers on, prints the module info, and
 //! uses a service of each family crate of the module: SHA-2, SHA-3 and HMAC from
 //! `bouncycastle-digest`, AES from `bouncycastle-symmetric`, a Hash_DRBG from
-//! `bouncycastle-rng`, and an ECDSA and an ECC CDH key from `bouncycastle-ec`. Exits 0 only if
-//! all of that succeeds.
+//! `bouncycastle-rng`, an ECDSA and an ECC CDH key from `bouncycastle-ec`, and an RSA verifier
+//! from `bouncycastle-modexp`. Exits 0 only if all of that succeeds.
 //!
 //! With the argument `rerun` it then runs the software integrity test again and again while
 //! other threads ask for services, and with `corrupt` it changes a byte of its own read-only
@@ -17,9 +17,11 @@ use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::fips::{SelfTestStatus, SelfTestedAlgorithm};
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial128, KeyMaterial256, KeyType};
-use bouncycastle_core::signature_key::DeterministicSigningKey;
+use bouncycastle_core::signature_key::{DeterministicSigningKey, VerifyingKey};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
-use bouncycastle_core::traits::{HashOneShot, KDF, KeyAgreement, PrivateKey, SignatureSigner};
+use bouncycastle_core::traits::{
+    HashOneShot, KDF, KeyAgreement, PrivateKey, PublicKey, SignatureSigner,
+};
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
@@ -33,6 +35,8 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_fips::{SelfTestError, module_info, power_on_self_tests};
+use bouncycastle_modexp::rsa::RSAPublicKey;
+use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_symmetric::aes::AES128Key;
@@ -71,6 +75,7 @@ fn main() -> ExitCode {
     held.ecdsa.create_signer_deterministic(()).expect("ECDSA has passed");
     AgreementKey::<RawSharedSecret, 32>::create_agreement(&held.eccdh, RawSharedSecret)
         .expect("ECC CDH has passed");
+    held.rsa.create_verifier(()).expect("RSA has passed");
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("rerun") => rerun(),
@@ -84,12 +89,13 @@ fn main() -> ExitCode {
 /// The threads that ask for services in [`rerun`] and [`corrupt`].
 const SERVICE_THREADS: usize = 4;
 
-/// The keys [`service`] signs and agrees with, made before any re-run: making one is a service
+/// The keys [`service`] signs, verifies and agrees with, made before any re-run: making one is a service
 /// of its own, and passes the module-wide gate before the algorithm's gate is asked.
 struct Held {
     ecdsa: ECDSAPrivateKey<P256, SHA256>,
     eccdh: ECCDHPrivateKey<P256>,
     eccdh_peer: ECCDHPublicKey<P256>,
+    rsa: RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>,
 }
 
 fn held() -> &'static Held {
@@ -97,7 +103,11 @@ fn held() -> &'static Held {
     HELD.get_or_init(|| {
         let eccdh = ECCDHPrivateKey::<P256>::from_bytes(&[0x11; 32]).expect("a P-256 scalar");
         let peer = ECCDHPrivateKey::<P256>::from_bytes(&[0x22; 32]).expect("a P-256 scalar");
+        // An odd modulus of full length, whoever has its factors, and e = 65537.
+        let mut rsa = [0xFFu8; 256 + 8];
+        rsa[256..].copy_from_slice(&65_537u64.to_be_bytes());
         Held {
+            rsa: RSAPublicKey::from_bytes(&rsa).expect("a public key"),
             ecdsa: ECDSAPrivateKey::from_bytes(&[0x11; 32]).expect("a P-256 scalar"),
             eccdh_peer: peer.pub_key().expect("ECC CDH has passed"),
             eccdh,
@@ -112,7 +122,7 @@ fn derives(kdf: &dyn KDF) -> bool {
 }
 
 /// The services [`service`] asks for.
-const SERVICES: usize = 18;
+const SERVICES: usize = 19;
 
 /// The `n`th service asked for, each through its gate. `true` if it was provided: a gate
 /// returns the refusal or panics on it, and a service already past its gate when the module
@@ -172,6 +182,7 @@ fn service(n: usize) -> bool {
             .is_ok()
         }
         16 => derives(&KDF_Counter_HMAC_SHA256::new()),
+        17 => held().rsa.create_verifier(()).is_ok(),
         // A key schedule on its own: the AES gate alone, where a key of a mode passes the
         // module-wide gate first.
         _ => AES128Internal::new_from_raw_key(&[0x42; 16]).is_ok(),
