@@ -90,24 +90,53 @@ const BY_VALUE_STACK_WORDS: usize = 96;
 /// with 768 bytes wiped and fails with 640 (640 and 512 with 1.88), measured the same way.
 const KEYGEN_STACK_WORDS: usize = 192;
 
+/// The gate of a function that makes a key, a signature or a verification: with the `fips`
+/// feature, the Ed448 self-test has passed, run here if it has not run. Ed448ph's too, which
+/// the same self-test covers.
+///
+/// # Errors
+/// With the `fips` feature, `SignatureError::SelfTestNotPassed` if the gate refuses.
+#[inline(always)]
+fn admit() -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    super::self_test::require_passed().map_err(SignatureError::SelfTestNotPassed)?;
+    Ok(())
+}
+
+/// [`admit`] for the decoding of a private key, whose error carries a message only.
+///
+/// # Errors
+/// With the `fips` feature, [`KeyDecodingError`] if the gate refuses.
+#[inline(always)]
+fn admit_decoding() -> Result<(), KeyDecodingError> {
+    #[cfg(feature = "fips")]
+    super::self_test::require_passed()
+        .map_err(|_| KeyDecodingError(crate::service_gate::NOT_OPERATIONAL))?;
+    Ok(())
+}
+
 /// Generates a key pair from `rng`, which must offer the 192 bits Ed448 is classed at: the 57
 /// octets it draws are the private key (RFC 8032 Section 5.2.5).
 ///
 /// [`keygen_out`] into a key you hold, moved out of this frame; a move wipes nothing (the
-/// module's Security Considerations).
+/// module's Security Considerations). With the `fips` feature, the public key returned is the one
+/// the pair-wise consistency test checked.
 ///
 /// # Errors
 /// [`SignatureError::RNGError`] if the RNG is weaker than the algorithm or fails to deliver;
 /// [`SignatureError::ComputationFault`] if the computed public key fails its check, which no input
 /// causes; [`SignatureError::KeyGenError`] if the octets drawn are a private key this module
 /// refuses ([`Ed448PrivateKey`]), which is not known to happen. The generation is not retried.
+/// With the `fips` feature, as [`keygen_out`].
 pub(crate) fn keygen(
     rng: &mut dyn RNG,
 ) -> Result<(Ed448PublicKey, Ed448PrivateKey), SignatureError> {
     in_wiped_frame_scaled::<u64, 0, KEYGEN_STACK_WORDS, _>(|| {
         let mut sk = Ed448PrivateKey::zeroized();
-        keygen_out(rng, &mut sk)?;
-        let pk = sk.pub_key()?;
+        let pk = match keygen_tested(rng, &mut sk)? {
+            Some(pk) => pk,
+            None => sk.pub_key_ungated()?,
+        };
         Ok((pk, sk))
     })
 }
@@ -118,15 +147,31 @@ pub(crate) fn keygen(
 /// [`sk.pub_key()`](Ed448PrivateKey::pub_key), which cannot fail once this has returned `Ok`. `sk`
 /// is zeroized first and left so on every error.
 ///
+/// With the `fips` feature, nothing is drawn until the Ed448 self-test has passed, and the new
+/// pair then passes the pair-wise consistency test of FIPS 140-3 IG 10.3.A Additional Comment 1,
+/// a signature under the private key that verifies under the public key, before this returns.
+///
 /// # Errors
-/// As [`keygen`].
+/// As [`keygen`], and with the `fips` feature, `SignatureError::SelfTestNotPassed` if the Ed448
+/// self-test, which this runs if it has not run, has not passed, or the module is in the error
+/// state; and [`SignatureError::ConsistencyCheckFailed`] if the new pair fails its pair-wise
+/// consistency test, which puts the module in the error state.
 pub(crate) fn keygen_out(
     rng: &mut dyn RNG,
     sk: &mut Ed448PrivateKey,
 ) -> Result<(), SignatureError> {
+    keygen_tested(rng, sk).map(|_| ())
+}
+
+/// [`keygen_out`], returning the public key the pair-wise consistency test checked if one ran,
+/// so that [`keygen`] returns that key rather than a second decoding of it.
+pub(super) fn keygen_tested(
+    rng: &mut dyn RNG,
+    sk: &mut Ed448PrivateKey,
+) -> Result<Option<Ed448PublicKey>, SignatureError> {
     sk.clear();
-    // The module-wide gate of the `fips` feature, before the strength check and the draw.
-    crate::service_gate::admit_signature()?;
+    // The gate of the `fips` feature, before the strength check and the draw.
+    admit()?;
     if rng.security_strength() < Ed448::MAX_SECURITY_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
     }
@@ -138,7 +183,31 @@ pub(crate) fn keygen_out(
         sk.clear();
         return Err(e);
     }
-    Ok(())
+    #[cfg(feature = "fips")]
+    {
+        // A key just expanded has a public key.
+        let pk = sk.pub_key_ungated()?;
+        accept_generated(sk, &pk)?;
+        Ok(Some(pk))
+    }
+    #[cfg(not(feature = "fips"))]
+    Ok(None)
+}
+
+/// The last step of [`keygen_out`] with the `fips` feature: the pair-wise consistency test on the
+/// pair it generated. Apart from it so that a test can hand it a pair that does not belong
+/// together, which `keygen_out` never makes, and see `keygen_out`'s own failure path: the pair
+/// refused, `sk` zeroized, and the module in the error state.
+#[cfg(feature = "fips")]
+pub(super) fn accept_generated(
+    sk: &mut Ed448PrivateKey,
+    pk: &Ed448PublicKey,
+) -> Result<(), SignatureError> {
+    let result = super::self_test::pairwise_consistency_test(sk, pk);
+    if result.is_err() {
+        sk.clear();
+    }
+    result
 }
 
 /// Checks that `pk` is the public key of `sk`.
@@ -147,12 +216,12 @@ pub(crate) fn keygen_out(
 /// [`SignatureError::ConsistencyCheckFailed`] if it is not;
 /// [`KeyMaterialError::ActingOnZeroizedKey`] for a private key that was never filled
 /// ([`Ed448PrivateKey::zeroized`]). With the `fips` feature,
-/// `SignatureError::SelfTestNotPassed` if the module-wide gate refuses.
+/// `SignatureError::SelfTestNotPassed` if the Ed448 self-test has not passed.
 pub fn keypair_consistency_check(
     pk: &Ed448PublicKey,
     sk: &Ed448PrivateKey,
 ) -> Result<(), SignatureError> {
-    crate::service_gate::admit_signature()?;
+    admit()?;
     sk.check_filled()?;
     // Both sides are public keys, so the comparison need not be constant time.
     if pk.encode() == *sk.expanded.public_key() {
@@ -236,14 +305,15 @@ impl Ed448PrivateKey {
     /// As [`from_bytes`](PrivateKey::from_bytes).
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
-        // The module-wide gate of the `fips` feature, before the length check: decoding runs
-        // the hash and derives the public key.
-        crate::service_gate::admit_decoding()?;
+        // The gate of the `fips` feature, before the length check: decoding runs the hash and
+        // derives the public key.
+        admit_decoding()?;
         Self::fill_from_bytes(bytes, sk)
     }
 
-    /// [`Self::from_bytes_out`] after its gate, into a key that is zeroized.
-    fn fill_from_bytes(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
+    /// [`Self::from_bytes_out`] after its gate, into a key that is zeroized. The self-test of the
+    /// `fips` feature decodes its key with it.
+    pub(super) fn fill_from_bytes(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("An Ed448 private key must be 57 bytes"));
         }
@@ -271,10 +341,30 @@ impl Ed448PrivateKey {
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled
     /// ([`zeroized`](Self::zeroized)).
     pub fn pub_key(&self) -> Result<Ed448PublicKey, SignatureError> {
-        crate::service_gate::admit_signature()?;
+        admit()?;
+        self.pub_key_ungated()
+    }
+
+    /// [`pub_key`](Self::pub_key) without the gate of the `fips` feature, for key generation,
+    /// which has passed it.
+    pub(super) fn pub_key_ungated(&self) -> Result<Ed448PublicKey, SignatureError> {
         // `None` is the unfilled key: the stored encoding of a filled one always decodes.
         let point = self.expanded.public_point().ok_or(KeyMaterialError::ActingOnZeroizedKey)?;
         Ok(Ed448PublicKey { point })
+    }
+
+    /// Signs `msg` under `ctx` into `output`, which the caller has cleared, without the gate of the
+    /// `fips` feature: for the signing roles, which have passed it, and that feature's self-test
+    /// and pair-wise consistency test.
+    pub(super) fn sign_ungated(
+        &self,
+        msg: &[u8],
+        ctx: &[u8],
+        output: &mut [u8; SIG_LEN],
+    ) -> Result<(), SignatureError> {
+        self.check_filled()?;
+        // `sign` checks the length of the context.
+        scheme::sign(&self.expanded, ctx, msg, output)
     }
 
     /// The pre-hash form of this key, an [`Ed448ph`] signing key. The view borrows the key; no
@@ -331,7 +421,7 @@ impl PrivateKey<SK_LEN> for Ed448PrivateKey {
     /// check, which no input causes.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
         // The gate of `from_bytes_out`, above the wiped frame.
-        crate::service_gate::admit_decoding()?;
+        admit_decoding()?;
         in_wiped_frame_scaled::<u64, 0, BY_VALUE_STACK_WORDS, _>(|| {
             let mut sk = Self::zeroized();
             Self::fill_from_bytes(bytes, &mut sk)?;
@@ -397,6 +487,19 @@ pub struct Ed448PublicKey {
 }
 
 impl Ed448PublicKey {
+    /// Verifies `sig` over `msg` under `ctx` without the gate of the `fips` feature, as
+    /// [`Ed448PrivateKey::sign_ungated`] signs.
+    pub(super) fn verify_ungated(
+        &self,
+        msg: &[u8],
+        ctx: &[u8],
+        sig: &[u8],
+    ) -> Result<(), SignatureError> {
+        // The context first, so that one that is too long is that error whatever the signature.
+        scheme::check_context(ctx)?;
+        scheme::verify(signature_octets(sig)?, &self.point, ctx, msg)
+    }
+
     /// The pre-hash form of this key, an [`Ed448ph`] verifying key. The view borrows the key and
     /// copies nothing.
     pub fn as_prehash(&self) -> Ed448phPublicKey<'_> {
@@ -479,10 +582,8 @@ impl DeterministicOneShotSigningKey<Ed448, SIG_LEN> for Ed448PrivateKey {
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
-        crate::service_gate::admit_signature()?;
-        self.check_filled()?;
-        // `sign` checks the length of the context.
-        scheme::sign(&self.expanded, ctx, msg, output)?;
+        admit()?;
+        self.sign_ungated(msg, ctx, output)?;
         Ok(SIG_LEN)
     }
 }
@@ -491,10 +592,8 @@ impl DeterministicOneShotSigningKey<Ed448, SIG_LEN> for Ed448PrivateKey {
 /// part of the signature before the message, so the message is taken whole.
 impl OneShotVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
     fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
-        crate::service_gate::admit_signature()?;
-        // The context first, so that one that is too long is that error whatever the signature.
-        scheme::check_context(ctx)?;
-        scheme::verify(signature_octets(sig)?, &self.point, ctx, msg)
+        admit()?;
+        self.verify_ungated(msg, ctx, sig)
     }
 }
 
@@ -508,7 +607,7 @@ impl SignatureFirstVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
         sig: &'k [u8],
         ctx: &[u8],
     ) -> Result<Ed448Verifier<'k>, SignatureError> {
-        crate::service_gate::admit_signature()?;
+        admit()?;
         // The context first, as the one-shot has it.
         scheme::check_context(ctx)?;
         let sig = *signature_octets(sig)?;
@@ -716,7 +815,7 @@ impl<'a> DeterministicSigningKey<Ed448ph, SIG_LEN> for Ed448phPrivateKey<'a> {
         &'k self,
         ctx: &[u8],
     ) -> Result<Self::Signer<'k>, SignatureError> {
-        crate::service_gate::admit_signature()?;
+        admit()?;
         self.sk.check_filled()?;
         Ok(Ed448phSigner { sk: self.sk, prehash: SHAKE256::new(), context: Context::new(ctx)? })
     }
@@ -742,7 +841,7 @@ impl<'a> VerifyingKey<Ed448ph, SIG_LEN> for Ed448phPublicKey<'a> {
         Self: 'k;
 
     fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
-        crate::service_gate::admit_signature()?;
+        admit()?;
         Ok(Ed448phVerifier { pk: self.pk, prehash: SHAKE256::new(), context: Context::new(ctx)? })
     }
 }

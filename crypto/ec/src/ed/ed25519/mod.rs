@@ -91,8 +91,9 @@
 //! self-test (CAST), `self_test()`, and `self_test_status()`, which cover Ed25519ph as well (IG
 //! 10.3.A Note11). This is a self-test, not a validated module; the `bouncycastle-fips` crate
 //! documents the requirements, and `self_test()` names the ACVP vectors it embeds. FIPS 186-5
-//! approves EdDSA, but the `approved` module of `bouncycastle-fips` does not name Ed25519 yet:
-//! Note12 asks for a self-test of both curves where both are supported, and Ed448 has none here.
+//! approves EdDSA, and with a self-test of both curves, which Note12 asks for where both are
+//! supported, the `approved` module of `bouncycastle-fips` names Ed25519, Ed25519ph, Ed448 and
+//! Ed448ph.
 //!
 //! * Key generation (`generate`, `generate_out`), `pub_key`, `keypair_consistency_check`, the
 //!   one-shot signing and verifying of both forms, `create_verifier_for`, and the pre-hash

@@ -1,7 +1,7 @@
 //! After a self-test failure: neither entry point runs anything or clears it, every call names
 //! the algorithm whose failure entered the error state, every self-tested algorithm reports
 //! `Failed`, and no SHA-1, SHA-2, SHA-3 or Ascon hash, no HMAC, KMAC, AES, three-key Triple-DES or
-//! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA, Ed25519 or ECC CDH key pair is
+//! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA, Ed25519, Ed448 or ECC CDH key pair is
 //! made. Nor is a service with no self-test, behind the module-wide gate: one of each crate's kinds is
 //! tried here, and each crate's `module_gate_fips_failure_tests` tries them all. A failing
 //! known-answer test enters the error state through `bouncycastle_core::fips`, as this test does
@@ -122,6 +122,10 @@ fn one_failure_stops_the_module_until_restart() {
         Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
     assert_eq!(
+        Ed448PrivateKey::generate(&mut rng).err(),
+        Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
+    );
+    assert_eq!(
         ECCDHPrivateKey::<P256>::generate(&mut rng).err(),
         Some(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
@@ -136,7 +140,6 @@ fn one_failure_stops_the_module_until_restart() {
 
     let sig_refused = Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed));
     let dh_refused = Some(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed));
-    assert_eq!(Ed448PrivateKey::generate(&mut rng).err(), sig_refused);
     assert_eq!(SM2PrivateKey::generate(&mut rng).err(), sig_refused);
     assert_eq!(ECDSAPrivateKey::<P256, SM3>::generate(&mut rng).err(), sig_refused);
     assert_eq!(X25519PrivateKey::generate(&mut rng).err(), dh_refused);

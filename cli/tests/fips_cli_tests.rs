@@ -97,7 +97,7 @@ mod fips {
              SHA-3: Passed\nAES: Passed\n\
              Triple-DES: Passed\nAscon-Hash256: Passed\nAscon-AEAD128: Passed\nHKDF: Passed\n\
              one-step KDF: Passed\nANSI X9.63 KDF: Passed\nHash_DRBG: Passed\nECDSA: Passed\n\
-             Ed25519: Passed\nECC CDH: Passed\nSLH-DSA: Passed\nML-KEM: Passed\n\
+             Ed25519: Passed\nEd448: Passed\nECC CDH: Passed\nSLH-DSA: Passed\nML-KEM: Passed\n\
              ML-KEM (low-memory): Passed\nML-DSA: Passed\nML-DSA (low-memory): Passed\n"
         );
     }
@@ -208,6 +208,7 @@ mod fips {
                 "self-test Hash_DRBG: NotRun",
                 "self-test ECDSA: NotRun",
                 "self-test Ed25519: NotRun",
+                "self-test Ed448: NotRun",
                 "self-test ECC CDH: NotRun",
                 "self-test SLH-DSA: NotRun",
                 "self-test ML-KEM: NotRun",

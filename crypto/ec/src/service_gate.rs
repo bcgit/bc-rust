@@ -1,5 +1,5 @@
 //! The FIPS 140-3 module-wide gate, as the services of this crate that have no self-test of
-//! their own call it: Ed448, X25519 and X448, SM2 signatures and encryption, ECDSA
+//! their own call it: X25519 and X448, SM2 signatures and encryption, ECDSA
 //! over SM3 or RIPEMD-160, ECC CDH over secp256k1 and the SM2 curve, the DHKEM over
 //! those, and the key generation and scalar multiplications of [`crate::hazmat`] and
 //! [`crate::curve::Curve`] on every curve. Every function here does nothing, and costs nothing,
@@ -101,7 +101,8 @@ pub(crate) fn admit_draw() -> Result<(), RNGError> {
 }
 
 /// The gate of the decoding of a private key that computes the public key as it is decoded:
-/// Ed448, which runs its hash for it, X25519, X448 and an SM2 signing key. A [`KeyDecodingError`] carries a message only, so the refusal is this one.
+/// X25519, X448 and an SM2 signing key. A [`KeyDecodingError`] carries a message only, so the
+/// refusal is this one.
 ///
 /// # Errors
 /// With the `fips` feature, [`KeyDecodingError`] with [`NOT_OPERATIONAL`] if the gate refuses.
@@ -112,8 +113,8 @@ pub(crate) fn admit_decoding() -> Result<(), KeyDecodingError> {
     Ok(())
 }
 
-/// What [`admit_decoding`] refuses with, and the decoding of an Ed25519 private key, which waits
-/// for Ed25519's own self-test.
+/// What [`admit_decoding`] refuses with, and the decoding of an Ed25519 or Ed448 private key,
+/// which waits for that algorithm's own self-test.
 #[cfg(feature = "fips")]
 pub(crate) const NOT_OPERATIONAL: &str = "the FIPS 140-3 module is not operational: it is in \
      the error state or its pre-operational self-tests have not passed";

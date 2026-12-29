@@ -20,6 +20,10 @@
 //!   SHA-2 hash of its strength ([`ECDSAP256PrivateKey`] is `ECDSAPrivateKey<P256, SHA256>`, and
 //!   so on); for ECC CDH the NIST and Brainpool curves. Deterministic ECDSA, verification and
 //!   agreement draw nothing, and are used on those key types through `bouncycastle-ec` directly.
+//! * EdDSA (FIPS 186-5 Section 7): [`Ed25519`], [`Ed25519ph`], [`Ed448`] and [`Ed448ph`], with
+//!   their key types. Key generation draws only from an [`ApprovedDRBG`], through
+//!   [`ApprovedEdDSAKey`]. Signing and verifying draw nothing, and are the keys' own methods, those
+//!   of the pre-hash forms on the views `as_prehash()` gives.
 //! * ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204 and 205), every parameter set, where they draw:
 //!   key generation ([`ApprovedMLKEMKey`], [`ApprovedMLDSAKey`], [`ApprovedSLHDSAKey`]),
 //!   encapsulation ([`mlkem_encaps`]) and hedged signing ([`pqc_sign`] and its siblings), each
@@ -45,10 +49,10 @@
 //!
 //! * `ECDSAPrivateKey::with_hash` re-pairs an approved key with any hash, SM3 and RIPEMD-160
 //!   included, whose signing is a non-approved service (behind the module-wide gate, not ECDSA's).
-//! * `KeyPairGenerator::generate` on the ECDSA and ECC CDH key types, and
+//! * `KeyPairGenerator::generate` on the ECDSA, EdDSA and ECC CDH key types, and
 //!   `SigningKey::create_signer` and `OneShotSigningKey::sign` on the ECDSA ones, take any
-//!   `&mut dyn RNG`. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] have `KeyPairGenerator` as a
-//!   supertrait, so `generate` sits beside `generate_approved`.
+//!   `&mut dyn RNG`. [`ApprovedECDSAKey`], [`ApprovedEdDSAKey`] and [`ApprovedECCDHKey`] have
+//!   `KeyPairGenerator` as a supertrait, so `generate` sits beside `generate_approved`.
 //! * `HMACKey::from_key_material_allow_weak` builds an HMAC key under 112 bits.
 //! * The `hazmat` modules of the family crates, such as `bouncycastle_digest::hmac::hazmat`'s
 //!   `inner_state` and `finish_out`, and the curve arithmetic of `bouncycastle_ec::hazmat`.
@@ -144,6 +148,13 @@ pub use bouncycastle_digest::hmac::{
 };
 pub use bouncycastle_digest::x963kdf::{
     X963KDF_SHA224, X963KDF_SHA256, X963KDF_SHA384, X963KDF_SHA512,
+};
+pub use bouncycastle_ec::ed448::{
+    Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph, Ed448phPrivateKey, Ed448phPublicKey,
+};
+pub use bouncycastle_ec::ed25519::{
+    Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519ph, Ed25519phPrivateKey,
+    Ed25519phPublicKey,
 };
 pub use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
 
@@ -257,6 +268,48 @@ impl sealed::Sealed for ECDSABp512r1PrivateKey {}
 impl ApprovedECDSAKey for ECDSABp512r1PrivateKey {}
 impl sealed::Sealed for ECDSASecp256K1PrivateKey {}
 impl ApprovedECDSAKey for ECDSASecp256K1PrivateKey {}
+
+/// An Ed25519 or Ed448 private key, which signs with the pre-hash form of its algorithm as well.
+/// Sealed; implemented only for [`Ed25519PrivateKey`] and [`Ed448PrivateKey`].
+///
+/// ```
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), bouncycastle_core::errors::SignatureError> {
+/// use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
+/// use bouncycastle_fips::approved::{ApprovedEdDSAKey, Ed448PrivateKey, HashDRBG_SHA512};
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let (pk, sk) = Ed448PrivateKey::generate_approved(&mut drbg)?;
+/// // Ed448, then Ed448ph, each under an optional context.
+/// let sig = sk.sign_deterministic(b"message", b"")?;
+/// pk.verify(b"message", b"", &sig)?;
+/// let sig = sk.as_prehash().sign_deterministic(b"message", b"")?;
+/// pk.as_prehash().verify(b"message", b"", &sig)?;
+/// # Ok(())
+/// # }
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// ```
+pub trait ApprovedEdDSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureError> {
+    /// A new key pair, `(pk, sk)`, drawn from `drbg`: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// As that function: [`SignatureError::RNGError`] if `drbg` offers less security strength
+    /// than the algorithm (so [`HashDRBG_SHA256`] is refused for Ed448) or fails. Also the
+    /// [self-test errors](self#self-test-errors).
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::PublicKey, Self), SignatureError> {
+        Self::generate(drbg)
+    }
+}
+
+impl sealed::Sealed for Ed25519PrivateKey {}
+impl ApprovedEdDSAKey for Ed25519PrivateKey {}
+impl sealed::Sealed for Ed448PrivateKey {}
+impl ApprovedEdDSAKey for Ed448PrivateKey {}
 
 /// An ECC CDH private key on a curve the module offers for ECC CDH: P-256, P-384, P-521,
 /// brainpoolP256r1, brainpoolP384r1 or brainpoolP512r1. Sealed. IG C.A 1.b allows secp256k1 for

@@ -17,7 +17,9 @@ use bouncycastle_core::key_material::{
     KeyMaterial0, KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
 };
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey, SigningKey};
+use bouncycastle_core::signature_key::{
+    DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SigningKey,
+};
 use bouncycastle_core::traits::{CollisionResistantHash, KeyPairGenerator, SignatureSigner};
 use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
@@ -122,6 +124,33 @@ fn ecdsa_wrappers_match_bouncycastle_ec() {
     ecdsa_same_as_direct::<bouncycastle_ec::Secp256K1, SHA256, 64>();
 }
 
+/// Ed25519 and Ed448 through the facade against `bouncycastle-ec` directly: the same key pair, which
+/// signs and verifies in both forms of its algorithm.
+macro_rules! eddsa_same_as_direct {
+    ($module:ident, $sk:ident, $alg:ident, $alg_ph:ident, $ctx:expr) => {{
+        let (pk, sk) = $sk::generate_approved(&mut drbg_sha512(10)).unwrap();
+        let (direct_pk, direct_sk) =
+            bouncycastle_ec::$module::$sk::generate(&mut drbg_sha512(10)).unwrap();
+        assert_eq!(pk, direct_pk);
+        assert_eq!(sk, direct_sk);
+        assert_eq!(TypeId::of::<$alg>(), TypeId::of::<bouncycastle_ec::$module::$alg>());
+        assert_eq!(TypeId::of::<$alg_ph>(), TypeId::of::<bouncycastle_ec::$module::$alg_ph>());
+
+        let msg = b"approved-only facade";
+        let sig = sk.sign_deterministic(msg, $ctx).unwrap();
+        assert_eq!(pk.verify(msg, $ctx, &sig), Ok(()));
+        let ph_sig = sk.as_prehash().sign_deterministic(msg, b"ctx").unwrap();
+        assert_eq!(pk.as_prehash().verify(msg, b"ctx", &ph_sig), Ok(()));
+        assert_ne!(sig, ph_sig);
+    }};
+}
+
+#[test]
+fn eddsa_wrappers_match_bouncycastle_ec() {
+    eddsa_same_as_direct!(ed25519, Ed25519PrivateKey, Ed25519, Ed25519ph, ());
+    eddsa_same_as_direct!(ed448, Ed448PrivateKey, Ed448, Ed448ph, b"ctx");
+}
+
 /// One ECC CDH curve through the facade against `bouncycastle-ec` directly: the same key pair.
 fn eccdh_same_as_direct<C: Curve>()
 where
@@ -149,8 +178,8 @@ fn insufficient<T, E: From<RNGError> + PartialEq + Debug>(result: Result<T, E>) 
     result.err() == Some(RNGError::SecurityStrengthInsufficientForAlgorithm.into())
 }
 
-/// Key generation with a 128-bit Hash_DRBG: the 256-bit curves accept it, the larger ones refuse
-/// it.
+/// Key generation with a 128-bit Hash_DRBG: the 256-bit curves and Ed25519 accept it, the larger
+/// ones refuse it.
 #[test]
 fn the_drbg_strength_check_still_applies() {
     let mut d = drbg_sha256(2);
@@ -162,6 +191,9 @@ fn the_drbg_strength_check_still_applies() {
     assert!(insufficient(ECDSAP521PrivateKey::generate_approved(&mut d)));
     assert!(insufficient(ECDSABp384r1PrivateKey::generate_approved(&mut d)));
     assert!(insufficient(ECDSABp512r1PrivateKey::generate_approved(&mut d)));
+
+    Ed25519PrivateKey::generate_approved(&mut d).unwrap();
+    assert!(insufficient(Ed448PrivateKey::generate_approved(&mut d)));
 
     <ECCDHPrivateKey<P256>>::generate_approved(&mut d).unwrap();
     assert!(insufficient(<ECCDHPrivateKey<P384>>::generate_approved(&mut d)));

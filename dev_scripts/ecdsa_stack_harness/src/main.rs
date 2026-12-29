@@ -485,7 +485,7 @@ fn self_tests() {
     use bouncycastle_digest::{concatkdf, hkdf, hmac, sha1, sha2, sha3, x963kdf};
     use bouncycastle_ec::{eccdh, ecdsa};
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
-    let all: [SelfTest; 10] = [
+    let all: [SelfTest; 12] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
         ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
         ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
@@ -495,6 +495,8 @@ fn self_tests() {
         ("the concatenation KDF", concatkdf::self_test, concatkdf::self_test_status),
         ("the X9.63 KDF", x963kdf::self_test, x963kdf::self_test_status),
         ("ECDSA", ecdsa::self_test, ecdsa::self_test_status),
+        ("Ed25519", ed25519::self_test, ed25519::self_test_status),
+        ("Ed448", ed448::self_test, ed448::self_test_status),
         ("ECC CDH", eccdh::self_test, eccdh::self_test_status),
     ];
     for (name, self_test, _) in all {

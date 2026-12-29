@@ -199,6 +199,8 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ed25519_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed448"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ed448_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed448"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_fips_corrupt_kat_tests

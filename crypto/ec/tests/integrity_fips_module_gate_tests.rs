@@ -19,7 +19,7 @@ use bouncycastle_ec::hazmat::p256_comb::comb_multiply_base_point;
 use bouncycastle_ec::hazmat::p256_scalar::P256Scalar;
 use bouncycastle_ec::x25519::X25519PrivateKey;
 use module_gate_common::{
-    assert_decoding_refused, assert_no_service_is_made, ed25519, panic_message, rng,
+    assert_decoding_refused, assert_no_service_is_made, ed448, ed25519, panic_message, rng,
 };
 
 #[test]
@@ -45,6 +45,7 @@ fn an_unwritten_slot_fails_before_any_service_without_a_self_test() {
     assert!(message.starts_with("P-256 scalar multiplication cannot be used: "), "{message}");
     assert!(message.contains("--example install_integrity_hmac -- <program>"), "{message}");
     assert_no_service_is_made();
-    // Nor Ed25519, whose own self-test waits for the integrity test.
+    // Nor Ed25519 or Ed448, whose own self-tests wait for the integrity test.
     ed25519::assert_nothing_is_made();
+    ed448::assert_nothing_is_made();
 }

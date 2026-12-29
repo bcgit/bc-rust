@@ -5,7 +5,7 @@ How an application, and the `bc-rust-fips` CLI, use only the module's approved s
 ## What the switch is
 
 The module boundary is the family crates, whole (design decision 9 in crypto/fips/README.md): SM2, SM3,
-SM4, ARIA, Camellia, ChaCha20, BLAKE, Ed25519, X25519, two-key Triple-DES and the rest are
+SM4, ARIA, Camellia, ChaCha20, BLAKE, X25519, two-key Triple-DES and the rest are
 compiled into every build as **non-approved services** inside the module. No family crate has a
 cargo feature that adds or removes one, so there is nothing for a build to leave out, and a
 build check (fail if a boundary crate has a non-approved feature on) would have nothing to
@@ -23,7 +23,9 @@ What remains is:
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
    in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
-   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It does the same
+   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names Ed25519,
+   Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way
+   (`ApprovedEdDSAKey`) and whose signing draws nothing. It does the same
    for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
    SLH-DSA signing, through traits sealed to those algorithms and, for the pre-hash forms, to
    SHA-256, SHA-512, SHAKE128 and SHAKE256 under their own names, which `AnyStrength` is not. It
@@ -97,7 +99,8 @@ Ascon-AEAD128, ECDSA and ECC CDH on the curves of their gates (ECC CDH without i
 actions), the Hash_DRBG, and ML-KEM, ML-DSA and SLH-DSA (see below). Not offered although inside
 the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; PBKDF2 and KBKDF, which have no
-self-test yet.
+self-test yet; and Ed25519, Ed25519ph, Ed448 and Ed448ph, which are approved services with their
+self-tests, but whose subcommands have not been added to the reviewed surface.
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
 verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM

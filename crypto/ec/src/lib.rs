@@ -224,16 +224,16 @@
 //! decryption; without it the crate needs no allocator.
 //!
 //! `fips`, off by default and for `bouncycastle-fips` to turn on, adds the FIPS 140-3 self-tests
-//! of ECDSA, Ed25519 and ECC CDH, gates those services of this crate on them, and puts everything
-//! else the crate offers behind the module-wide gate. It is a self-test, not a validated module.
+//! of ECDSA, Ed25519, Ed448 and ECC CDH, gates those services of this crate on them, and puts
+//! everything else the crate offers behind the module-wide gate. It is a self-test, not a validated module.
 //!
 //! **The self-tested services.** Under `fips`, these wait for their algorithm's self-test, carry a
 //! pair-wise consistency test on every generated key pair, and stop in the error state; see "The
-//! `fips` feature" in [`ecdsa`], in [`ed25519`] and in [`eccdh`]:
+//! `fips` feature" in [`ecdsa`], in [`ed25519`], in [`ed448`] and in [`eccdh`]:
 //!
 //! * [`ecdsa`] over P-256, P-384, P-521, the three Brainpool curves and secp256k1, with a SHA-2
 //!   or SHA-3 hash;
-//! * [`ed25519`], Ed25519 and Ed25519ph;
+//! * [`ed25519`], Ed25519 and Ed25519ph, and [`ed448`], Ed448 and Ed448ph;
 //! * [`eccdh`] over P-256, P-384, P-521 and the three Brainpool curves.
 //!
 //! Where a key reaches those services from outside them, it is tested too: ECDSA key generation
@@ -252,7 +252,6 @@
 //! * [`sm2`], signatures and encryption;
 //! * [`x25519`] and [`x448`], which SP 800-56A Rev. 3 does not include, and the [`dhkem`] over
 //!   them;
-//! * Ed448 ([`ed448`]), which FIPS 186-5 approves but which has no self-test here yet;
 //! * the key generation and the scalar multiplications of the [`curve::Curve`] trait and of
 //!   [`hazmat`], on every curve, whose key pairs and products are not the output of an approved
 //!   service.
@@ -271,7 +270,7 @@
 //! arithmetic on and encodings of values the caller already holds, and `Debug`, which shows a
 //! private key's identifier in every state of the module. Decoding an Ed25519, Ed448, X25519,
 //! X448 or SM2 signing private key is the exception, since it computes the public key: it is
-//! gated, an Ed25519 one on Ed25519's self-test.
+//! gated, an Ed25519 or Ed448 one on that algorithm's self-test.
 //!
 //! Generate keys and agree secrets in the module through [`ecdsa`] and [`eccdh`].
 

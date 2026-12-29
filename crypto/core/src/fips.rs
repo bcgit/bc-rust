@@ -68,8 +68,8 @@ compile_error!(
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"sha512\", \"aes\", \
-     \"hash_drbg\", \"ecdsa\", \"ed25519\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \
-     \"mldsa_lowmemory\")"
+     \"hash_drbg\", \"ecdsa\", \"ed25519\", \"ed448\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \
+     \"mldsa\", \"mldsa_lowmemory\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -330,6 +330,9 @@ pub enum SelfTestedAlgorithm {
     /// Ed25519 (FIPS 186-5, RFC 8032): signature generation and verification (IG 10.3.A Resolution
     /// 10), which cover Ed25519ph as well (Note11) and not Ed448 (Note12).
     Ed25519,
+    /// Ed448 (FIPS 186-5, RFC 8032): signature generation and verification (IG 10.3.A Resolution
+    /// 10), which cover Ed448ph as well (Note11) and not Ed25519 (Note12).
+    Ed448,
     /// The ECC CDH primitive (SP 800-56A Rev. 3 Section 5.7.1.2), on every curve the library offers
     /// in the module (IG 10.3.A Resolution 11, IG D.F).
     #[allow(non_camel_case_types)]
@@ -364,10 +367,10 @@ impl SelfTestedAlgorithm {
     /// passed; then the software integrity test, whose HMAC-SHA-512 must first pass its
     /// self-test, and which must pass before any other algorithm is offered. The
     /// KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which hashes and
-    /// keys an HMAC, Ed25519, which hashes with SHA-512, ECC CDH, SLH-DSA, which hashes with SHA-2
-    /// and SHAKE256 and keys an HMAC, and the two implementations of ML-KEM and of ML-DSA, which
-    /// hash with SHA-3.
-    pub const ALL: [Self; 23] = [
+    /// keys an HMAC, Ed25519, which hashes with SHA-512, Ed448, which hashes with SHAKE256,
+    /// ECC CDH, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and the two
+    /// implementations of ML-KEM and of ML-DSA, which hash with SHA-3.
+    pub const ALL: [Self; 24] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -385,6 +388,7 @@ impl SelfTestedAlgorithm {
         Self::Hash_DRBG,
         Self::ECDSA,
         Self::Ed25519,
+        Self::Ed448,
         Self::ECC_CDH,
         Self::SLHDSA,
         Self::MLKEM,
@@ -413,12 +417,13 @@ impl SelfTestedAlgorithm {
             Self::Hash_DRBG => 14,
             Self::ECDSA => 15,
             Self::Ed25519 => 16,
-            Self::ECC_CDH => 17,
-            Self::SLHDSA => 18,
-            Self::MLKEM => 19,
-            Self::MLKEMLowMemory => 20,
-            Self::MLDSA => 21,
-            Self::MLDSALowMemory => 22,
+            Self::Ed448 => 17,
+            Self::ECC_CDH => 18,
+            Self::SLHDSA => 19,
+            Self::MLKEM => 20,
+            Self::MLKEMLowMemory => 21,
+            Self::MLDSA => 22,
+            Self::MLDSALowMemory => 23,
         }
     }
 
@@ -442,6 +447,7 @@ impl SelfTestedAlgorithm {
             Self::Hash_DRBG => "Hash_DRBG",
             Self::ECDSA => "ECDSA",
             Self::Ed25519 => "Ed25519",
+            Self::Ed448 => "Ed448",
             Self::ECC_CDH => "ECC CDH",
             Self::SLHDSA => "SLH-DSA",
             Self::MLKEM => "ML-KEM",
