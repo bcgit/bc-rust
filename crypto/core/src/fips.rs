@@ -67,8 +67,9 @@ compile_error!(
 #[cfg(bouncycastle_fips_corrupt_kat)]
 compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
-     be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"aes\", \"hash_drbg\", \
-     \"ecdsa\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \"mldsa_lowmemory\")"
+     be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"sha512\", \"aes\", \
+     \"hash_drbg\", \"ecdsa\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \
+     \"mldsa_lowmemory\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.

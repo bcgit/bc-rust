@@ -184,6 +184,11 @@ required-features = ["fips"]
 name = "ecdsa_fips_corrupt_kat_tests"
 required-features = ["fips"]
 
+# As that one, for the DHKEM's KDF: `--cfg 'bouncycastle_fips_corrupt_kat="sha256"'`.
+[[test]]
+name = "dhkem_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
 [[test]]
 name = "ecdsa_fips_failure_tests"
 required-features = ["fips"]

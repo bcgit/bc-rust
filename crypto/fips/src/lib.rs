@@ -262,7 +262,7 @@
 //!
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
-//! algorithm's compiled-in known answer wrong: `sha256` (the SHA-256 digest), `aes` (the
+//! algorithm's compiled-in known answer wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
 //! AES-GCM tag, and an answer of each other check of that self-test), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the

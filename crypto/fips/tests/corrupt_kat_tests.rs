@@ -2,13 +2,14 @@
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` that algorithm's compiled-in known
 //! answer is wrong, so `power_on_self_tests()` reports the mismatch itself, naming the
 //! algorithm, and leaves the module in the error state. Nothing here calls `enter_error_state`.
-//! Empty without that `cfg`; run it, for each of `sha256`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`,
-//! `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, with
+//! Empty without that `cfg`; run it, for each of `sha256`, `sha512`, `aes`, `hash_drbg`, `ecdsa`,
+//! `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, with
 //! `RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' cargo test -p bouncycastle-fips --test
 //! corrupt_kat_tests`. Its own test binary, as the error state is process-global and permanent.
 
 #![cfg(any(
     bouncycastle_fips_corrupt_kat = "sha256",
+    bouncycastle_fips_corrupt_kat = "sha512",
     bouncycastle_fips_corrupt_kat = "aes",
     bouncycastle_fips_corrupt_kat = "hash_drbg",
     bouncycastle_fips_corrupt_kat = "ecdsa",
@@ -30,6 +31,8 @@ use bouncycastle_fips::{
 fn corrupted() -> (SelfTestedAlgorithm, &'static str) {
     if cfg!(bouncycastle_fips_corrupt_kat = "sha256") {
         (SelfTestedAlgorithm::SHA256, "sha256")
+    } else if cfg!(bouncycastle_fips_corrupt_kat = "sha512") {
+        (SelfTestedAlgorithm::SHA512, "sha512")
     } else if cfg!(bouncycastle_fips_corrupt_kat = "aes") {
         (SelfTestedAlgorithm::AES, "aes")
     } else if cfg!(bouncycastle_fips_corrupt_kat = "hash_drbg") {

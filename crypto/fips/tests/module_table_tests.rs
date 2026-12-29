@@ -53,6 +53,7 @@ fn the_fips_cfgs_and_the_rustflags_in_the_record() {
     let mut corrupted: Vec<&str> = Vec::new();
     for (name, on) in [
         ("sha256", cfg!(bouncycastle_fips_corrupt_kat = "sha256")),
+        ("sha512", cfg!(bouncycastle_fips_corrupt_kat = "sha512")),
         ("aes", cfg!(bouncycastle_fips_corrupt_kat = "aes")),
         ("hash_drbg", cfg!(bouncycastle_fips_corrupt_kat = "hash_drbg")),
         ("ecdsa", cfg!(bouncycastle_fips_corrupt_kat = "ecdsa")),

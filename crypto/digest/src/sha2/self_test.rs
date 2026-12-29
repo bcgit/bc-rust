@@ -41,6 +41,8 @@
 //! re-run reads `Passed` while it runs (IG 10.3.E Resolution 5 lets a repeated CAST run in the
 //! background), so hashes stay available through one.
 
+#[cfg(bouncycastle_fips_integrity)]
+use bouncycastle_core::fips::error_state;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
 };
@@ -106,6 +108,18 @@ const SHA512_KAT: HashKat<64> = HashKat {
     ],
 };
 
+/// The answers [`sha512_self_test`] runs against: [`SHA512_KAT`], except in a fault-induction
+/// build with `--cfg 'bouncycastle_fips_corrupt_kat="sha512"'`, as [`SHA256_SELF_TEST_KAT`] is
+/// for SHA-256.
+#[cfg(not(bouncycastle_fips_corrupt_kat = "sha512"))]
+const SHA512_SELF_TEST_KAT: HashKat<64> = SHA512_KAT;
+#[cfg(bouncycastle_fips_corrupt_kat = "sha512")]
+const SHA512_SELF_TEST_KAT: HashKat<64> = {
+    let mut kat = SHA512_KAT;
+    kat.md[0] ^= 0x01;
+    kat
+};
+
 /// Runs the SHA-256 self-test, which covers SHA-224 and SHA-256: SHA-256 of a CAVP message
 /// (`SHA256ShortMsg.rsp`, `Len = 24`) against its compiled-in digest. If it has not run when the
 /// first SHA-224 or SHA-256 hash is made, the hash's constructor runs it, and panics if it fails.
@@ -148,7 +162,7 @@ pub fn sha256_self_test() -> Result<(), SelfTestError> {
 /// # Errors
 /// As [`sha256_self_test`].
 pub fn sha512_self_test() -> Result<(), SelfTestError> {
-    SHA512_STATUS.run(|| sha512_matches(&SHA512_KAT))
+    SHA512_STATUS.run(|| sha512_matches(&SHA512_SELF_TEST_KAT))
 }
 
 /// Where the SHA-256 self-test, which gates SHA-224 and SHA-256, stands. The hashes can be
@@ -226,15 +240,17 @@ fn require_passed(cell: &SelfTestStatusCell, self_test: fn() -> Result<(), SelfT
     match passed(cell, self_test) {
         Ok(()) => {}
         Err(Refusal::SelfTest(status)) => crate::fips_gate::refuse("SHA-2", status),
-        // Nothing has failed: a validated build is waiting for its start-up call.
         #[cfg(bouncycastle_fips_integrity)]
-        Err(Refusal::Integrity(e)) if e.status() != SelfTestStatus::Failed => {
-            crate::fips_gate::refuse("SHA-2", e.status())
-        }
-        #[cfg(bouncycastle_fips_integrity)]
-        Err(Refusal::Integrity(e)) => {
+        Err(Refusal::Integrity(e))
+            if error_state() == Some(SelfTestedAlgorithm::SoftwareIntegrity) =>
+        {
             panic!("SHA-2 cannot be used ({e:?}): {}", crate::integrity::FAILURE_HELP)
         }
+        // The integrity test did not fail. Either a self-test it runs first did (SHA-512's or
+        // HMAC's), and the error state names it, or a validated build is waiting for its start-up
+        // call.
+        #[cfg(bouncycastle_fips_integrity)]
+        Err(Refusal::Integrity(e)) => crate::fips_gate::refuse("SHA-2", e.status()),
     }
 }
 

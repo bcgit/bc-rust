@@ -1089,10 +1089,10 @@ fn eae_prk<H: bouncycastle_digest::hkdf::HKDFParams>(
 ) -> (String, Vec<u8>) {
     let suite_id = [b"KEM".as_slice(), &kem_id.to_be_bytes()].concat();
     let mut prk = [0u8; MAX_NH];
-    let nh = labeled_extract_out::<H>(&suite_id, &[], b"eae_prk", dh, &mut prk);
+    let nh = labeled_extract_out::<H>(&suite_id, &[], b"eae_prk", dh, &mut prk).unwrap();
     let prk_key = KeyMaterial::<MAX_NH>::from_bytes_as_type(&prk[..nh], KeyType::MACKey).unwrap();
     let mut expanded = vec![0u8; ss.len()];
-    labeled_expand::<H>(&suite_id, &prk_key, b"shared_secret", kem_context, &mut expanded);
+    labeled_expand::<H>(&suite_id, &prk_key, b"shared_secret", kem_context, &mut expanded).unwrap();
     assert_eq!(expanded, ss, "not the PRK of the shared secret");
     ("eae_prk".to_string(), prk[..nh].to_vec())
 }
@@ -1560,7 +1560,7 @@ fn labeled<H: PadHash>(scan: &mut Scan, hash: &str) {
                 &mut prk,
             )
         });
-        assert_eq!(len, nh);
+        assert_eq!(len, Ok(nh));
         let mut values = pad_values::<H>("salt", &salt);
         values.push(("salt".to_string(), salt));
         values.push(("ikm".to_string(), ikm));
@@ -1576,7 +1576,7 @@ fn labeled<H: PadHash>(scan: &mut Scan, hash: &str) {
         scan.keep();
         assert_eq!(
             scan.run(|| labeled_expand::<H>(suite_id, &prk, b"key", &[b"context"], &mut okm[..])),
-            80
+            Ok(80)
         );
         let mut values = pad_values::<H>("prk", &prk_bytes);
         values.push(("prk".to_string(), prk_bytes));

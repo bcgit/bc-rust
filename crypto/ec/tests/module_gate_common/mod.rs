@@ -1307,31 +1307,21 @@ pub mod dhkem_nist {
         assert_auth_roles_refuse::<P521, 133, 64>();
         let prk = KeyMaterial::<64>::from_bytes(&[0x11; 32]).unwrap();
         for len in [0, 32] {
-            let mut out = [0u8; 32];
+            let mut out = [0xA5u8; 32];
             assert_eq!(
-                panic_message(|| labeled_expand::<SHA256>(
-                    b"KEM",
-                    &prk,
-                    b"x",
-                    &[],
-                    &mut out[..len]
-                )),
-                stopped("DHKEM LabeledExpand")
+                labeled_expand::<SHA256>(b"KEM", &prk, b"x", &[], &mut out[..len]),
+                Err(KEM)
             );
+            assert_zeroized(&out[..len]);
         }
         // Nor `LabeledExtract`, for a salt it takes or for one too long for it.
         for salt in [&[][..], &[0x22; 65]] {
-            let mut out = KeyMaterial::<64>::new();
+            let mut out = KeyMaterial::<64>::from_bytes(&[0xA5; 64]).unwrap();
             assert_eq!(
-                panic_message(|| labeled_extract_prk_into::<SHA256>(
-                    b"KEM",
-                    salt,
-                    b"x",
-                    &[b"ikm"],
-                    &mut out
-                )),
-                stopped("DHKEM LabeledExtract")
+                labeled_extract_prk_into::<SHA256>(b"KEM", salt, b"x", &[b"ikm"], &mut out),
+                Err(KEM)
             );
+            assert_eq!(out.key_len(), 0);
         }
     }
 }

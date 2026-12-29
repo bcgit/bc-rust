@@ -231,7 +231,8 @@ source pin (the module table and module HMAC).
   ECC CDH's are keyed on `Curve::FIPS_ECC_CDH`, and on secp256k1 and the SM2
   curve it passes the module-wide gate. The DHKEM over P-256, P-384 and P-521 runs ECC CDH and goes through its gate too:
   `create_encapsulator`, `create_decapsulator`, the `DHKEM` functions and `DHKEMParams::dh_into`
-  refuse (`KEMError::SelfTestNotPassed`, or `KeyAgreementError` for `dh_into`), and
+  refuse (`KEMError::SelfTestNotPassed`, or `KeyAgreementError` for `dh_into`), the `DHKEM` functions
+  with the KDF's refusal too, and
   `DHKEMParams::pk`, which returns no `Result`, panics. Decoding keys is not gated. Encoding a
   private key (`encode`, `encode_out`) passes the module-wide gate, on every curve and whatever
   the hash, and panics if it refuses: in the error state, and, in a program built with
@@ -780,9 +781,10 @@ error state refuses, not that a mismatch sets it. These drive a real known-answe
 through a gate.
 
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
-  compiled-in known answer: `sha256`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem`,
+  compiled-in known answer: `sha256`, `sha512`, `aes`, `hash_drbg`, `ecdsa`, `slhdsa`, `mlkem`,
   `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, and in
-  `bouncycastle-pqc` one per status. For `aes` it is one bit in an answer of each check (the
+  `bouncycastle-pqc` one per status; `sha512` is there for the self-test the software integrity
+  test runs first. For `aes` it is one bit in an answer of each check (the
   GCM tag, a CBC plaintext, the CTR plaintext, a block of the cipher's output), and a unit test of that build shows every check
   failing at every tier.
   The implementation is untouched, so the self-test fails on its own comparison. The value
@@ -795,8 +797,11 @@ through a gate.
   error state at its first use, so nothing is gained by also refusing it in a validated build:
   a lab can induce the fault in the very sources it validates.
 * **Tests**, each its own binary and empty without the cfg: `sha2_fips_corrupt_kat_tests`
+  and, for `sha512` with `--cfg bouncycastle_fips_integrity`, `integrity_fips_corrupt_kat_tests`
   (digest), `aes_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
-  `ecdsa_fips_corrupt_kat_tests` (ec), `slhdsa_fips_corrupt_kat_tests`,
+  `ecdsa_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
+  `hpke_fips_corrupt_kat_tests` (fips-tests),
+  `slhdsa_fips_corrupt_kat_tests`,
   `mlkem_fips_corrupt_kat_tests`, `mlkem_lowmemory_fips_corrupt_kat_tests`,
   `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), which ask
   for a service and call neither a self-test nor
@@ -805,7 +810,7 @@ through a gate.
   and `..._in_a_hash_stops_the_command_with_the_same_status`, which build `bc-rust-fips` with a
   wrong AES answer and a wrong SHA-256 one, and `..._in_a_pqc_algorithm_stops_its_commands`,
   with a wrong ML-KEM, ML-DSA and SLH-DSA one in turn: every command runs but those that use the
-  algorithm. The other KATs (SHA-1, SHA-512, HMAC, SHA-3, TDES,
+  algorithm. The other KATs (SHA-1, HMAC, SHA-3, TDES,
   Ascon, the KDFs, ECC CDH) take the same four lines each when a lab asks to see each one fail.
 * **`enter_error_state` stays `pub`**: the ECDSA and ECC CDH pair-wise consistency tests, in
   `bouncycastle-ec`, report their failure through it, and Rust has no visibility between a

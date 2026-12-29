@@ -147,7 +147,11 @@ jobs:
       - name: Test with the FIPS corrupt-KAT cfg
         run: |
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test sha2_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test dhkem_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips-tests --test hpke_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_integrity --cfg bouncycastle_fips_corrupt_kat="sha512"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test integrity_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha512"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test aes_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --lib every_check_fails_on_the_corrupted_answers_at_every_tier
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="aes"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests

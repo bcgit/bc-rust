@@ -187,6 +187,12 @@ required-features = ["fips"]
 name = "integrity_fips_unwritten_slot_tests"
 required-features = ["fips"]
 
+# With `--cfg bouncycastle_fips_integrity` and `--cfg 'bouncycastle_fips_corrupt_kat="sha512"'`;
+# empty without both.
+[[test]]
+name = "integrity_fips_corrupt_kat_tests"
+required-features = ["fips"]
+
 # The binary HMAC of hand-built ELF images; empty with `--cfg bouncycastle_fips_integrity`.
 [[test]]
 name = "integrity_image_hmac_tests"

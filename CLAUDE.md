@@ -157,7 +157,8 @@ every test passes with them on. The crates without `fips`, as most users build t
 holds the tests that need both `bouncycastle-fips` and `bouncycastle-fips-build`: a dev-dependency of the second on
 the first would turn `fips` on in the digest the build script links. It also holds the tests of an
 X25519MLKEM768 and of a Composite ML-DSA key's `Debug`, public and private, of Composite
-ML-DSA's errors and of a TLS server's ML-KEM key share, in the error state: `bouncycastle-hybrid`
+ML-DSA's errors and of a TLS server's ML-KEM key share, in the error state, and of an HPKE setup whose
+KDF fails its self-test: `bouncycastle-hybrid`
 and `tls` have no `fips` feature to dev-depend on themselves with.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
@@ -477,9 +478,12 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
-  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `aes`, `hash_drbg`, `ecdsa`,
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `hash_drbg`, `ecdsa`,
   `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
-  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `aes` also the unit test
+  crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `sha256` also `bouncycastle-ec`'s
+  `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `sha512` the
+  crate's test is `bouncycastle-digest`'s `integrity_fips_corrupt_kat_tests`, built with `--cfg bouncycastle_fips_integrity`
+  as well; for `aes` also the unit test
   that every check of the AES self-test fails on the corrupted answers at every tier), and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its

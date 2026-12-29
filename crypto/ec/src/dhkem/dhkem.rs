@@ -307,7 +307,8 @@ impl<
     /// * [`KEMError::InvalidPublicKey`] if `pk_r` fails the group's validation (RFC 9180 Section
     ///   7.1.4), such as an all-zero X25519 output.
     /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
-    ///   passed ([`DHKEMParams::require_self_test_passed`]).
+    ///   passed ([`DHKEMParams::require_self_test_passed`]), or that of HKDF, HMAC or the KDF's
+    ///   hash, which the first use runs.
     pub fn encap_rng_out(
         pk_r: &G::PublicKey,
         rng: &mut dyn RNG,
@@ -341,7 +342,8 @@ impl<
         // pkRm = SerializePublicKey(pkR); kem_context = concat(enc, pkRm)
         let pk_rm = G::serialize_public_key(pk_r);
         // shared_secret = ExtractAndExpand(dh, kem_context)
-        Self::extract_and_expand_into(&[&*dh], &[&*enc, &pk_rm], shared_secret);
+        Self::extract_and_expand_into(&[&*dh], &[&*enc, &pk_rm], shared_secret)
+            .inspect_err(|_| enc.fill(0))?;
         Ok(N_PK)
     }
 
@@ -365,7 +367,8 @@ impl<
     /// * [`KEMError::DecapsulationFailed`] if `enc` does not deserialize or the DH output fails
     ///   the group's validation.
     /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
-    ///   passed ([`DHKEMParams::require_self_test_passed`]).
+    ///   passed ([`DHKEMParams::require_self_test_passed`]), or that of HKDF, HMAC or the KDF's
+    ///   hash, which the first use runs.
     pub fn decap_out(
         enc: &[u8; N_PK],
         sk_r: &G::PrivateKey,
@@ -404,7 +407,7 @@ impl<
         // pkRm = SerializePublicKey(pk(skR)); kem_context = concat(enc, pkRm)
         let pk_rm = G::serialize_public_key(pk_r);
         // shared_secret = ExtractAndExpand(dh, kem_context)
-        Self::extract_and_expand_into(&[&*dh], &[enc, &pk_rm], shared_secret);
+        Self::extract_and_expand_into(&[&*dh], &[enc, &pk_rm], shared_secret)?;
         Ok(N_SECRET)
     }
 
@@ -430,7 +433,8 @@ impl<
     /// * [`KEMError::InvalidPublicKey`] if `pk_r` fails the group's validation (RFC 9180 Section
     ///   7.1.4), or `sk_s` is a key the group's DH refuses.
     /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
-    ///   passed ([`DHKEMParams::require_self_test_passed`]).
+    ///   passed ([`DHKEMParams::require_self_test_passed`]), or that of HKDF, HMAC or the KDF's
+    ///   hash, which the first use runs.
     pub fn auth_encap_rng_out(
         pk_r: &G::PublicKey,
         sk_s: &G::PrivateKey,
@@ -477,7 +481,8 @@ impl<
         let pk_rm = G::serialize_public_key(pk_r);
         let pk_sm = G::serialize_public_key(&G::pk(sk_s));
         // shared_secret = ExtractAndExpand(dh, kem_context)
-        Self::extract_and_expand_into(&[&*dh_e, &*dh_s], &[&*enc, &pk_rm, &pk_sm], shared_secret);
+        Self::extract_and_expand_into(&[&*dh_e, &*dh_s], &[&*enc, &pk_rm, &pk_sm], shared_secret)
+            .inspect_err(|_| enc.fill(0))?;
         Ok(N_PK)
     }
 
@@ -493,7 +498,8 @@ impl<
     ///   7.1.4: "in authenticated modes, the recipient MUST validate the sender's static public
     ///   key pkS").
     /// * With the `fips` feature, `KEMError::SelfTestNotPassed` if the group's self-test has not
-    ///   passed ([`DHKEMParams::require_self_test_passed`]).
+    ///   passed ([`DHKEMParams::require_self_test_passed`]), or that of HKDF, HMAC or the KDF's
+    ///   hash, which the first use runs.
     pub fn auth_decap_out(
         enc: &[u8; N_PK],
         sk_r: &G::PrivateKey,
@@ -539,7 +545,7 @@ impl<
         let pk_rm = G::serialize_public_key(pk_r);
         let pk_sm = G::serialize_public_key(pk_s);
         // shared_secret = ExtractAndExpand(dh, kem_context)
-        Self::extract_and_expand_into(&[&*dh_e, &*dh_s], &[enc, &pk_rm, &pk_sm], shared_secret);
+        Self::extract_and_expand_into(&[&*dh_e, &*dh_s], &[enc, &pk_rm, &pk_sm], shared_secret)?;
         Ok(N_SECRET)
     }
 
@@ -559,7 +565,8 @@ impl<
     /// "is negligibly small in all cases"); and the group's refusal of the derived pair
     /// ([`DHKEMParams::accept_derived_pair`]). With the `fips` feature,
     /// `KEMError::SelfTestNotPassed` if the group's self-test has not passed
-    /// ([`DHKEMParams::require_self_test_passed`]).
+    /// ([`DHKEMParams::require_self_test_passed`]), or that of HKDF, HMAC or the KDF's hash, which
+    /// the first use runs.
     pub fn derive_key_pair(
         ikm: &impl KeyMaterialTrait,
     ) -> Result<(G::PublicKey, G::PrivateKey), KEMError> {
@@ -583,12 +590,12 @@ impl<
         in_wiped_frame_scaled::<u64, 0, DERIVE_KEY_PAIR_STACK_WORDS, _>(|| {
             // dkp_prk = LabeledExtract("", "dkp_prk", ikm)
             let mut dkp_prk = KeyMaterial::<MAX_NH>::new();
-            Self::labeled_extract_into(LABEL_DKP_PRK, &[ikm.ref_to_bytes()], &mut dkp_prk);
+            Self::labeled_extract_into(LABEL_DKP_PRK, &[ikm.ref_to_bytes()], &mut dkp_prk)?;
             let mut bytes = Secret::<[u8; N_SK]>::new();
             match G::DERIVE_KEY_PAIR {
                 DeriveKeyPairForm::Expand => {
                     // sk = LabeledExpand(dkp_prk, "sk", "", Nsk)
-                    Self::labeled_expand(&dkp_prk, LABEL_SK, &[], &mut *bytes);
+                    Self::labeled_expand(&dkp_prk, LABEL_SK, &[], &mut *bytes)?;
                     // return (sk, pk(sk)); every byte string is a key of such a group.
                     let mut sk = G::private_key_from_bytes(&bytes)
                         .ok_or(KEMError::KeyGenError("the derived bytes are not a private key"))?;
@@ -601,7 +608,12 @@ impl<
                     // raise DeriveKeyPairError". A u8 counter takes the values 0 to 255.
                     for counter in 0..=u8::MAX {
                         // bytes = LabeledExpand(dkp_prk, "candidate", I2OSP(counter, 1), Nsk)
-                        Self::labeled_expand(&dkp_prk, LABEL_CANDIDATE, &[&[counter]], &mut *bytes);
+                        Self::labeled_expand(
+                            &dkp_prk,
+                            LABEL_CANDIDATE,
+                            &[&[counter]],
+                            &mut *bytes,
+                        )?;
                         // bytes[0] = bytes[0] & bitmask
                         bytes[0] &= bitmask;
                         // sk = OS2IP(bytes), tested by the group
@@ -621,7 +633,8 @@ impl<
     /// `ExtractAndExpand(dh, kem_context)` (RFC 9180 Section 4.1) into `out`, zeroized first,
     /// with `dh` and `kem_context` each given as the parts it is the concatenation of. The output is labelled
     /// as a full-entropy key at the group's strength: it is HKDF output, and so pseudorandom,
-    /// unlike the DH output it is derived from.
+    /// unlike the DH output it is derived from. The error is the labeled KDF steps': a FIPS
+    /// 140-3 self-test refusal, with `out` left zeroized.
     // #[inline(never)]: inlined into encap_rng, its two HMAC states were allocated for the whole
     // encapsulation, on top of the key generation that sets the peak.
     #[inline(never)]
@@ -629,14 +642,14 @@ impl<
         dh: &[&[u8]],
         kem_context: &[&[u8]],
         out: &mut KeyMaterial<N_SECRET>,
-    ) {
+    ) -> Result<(), KEMError> {
         out.zeroize();
         // eae_prk = LabeledExtract("", "eae_prk", dh)
         let mut eae_prk = KeyMaterial::<MAX_NH>::new();
-        Self::labeled_extract_into(LABEL_EAE_PRK, dh, &mut eae_prk);
+        Self::labeled_extract_into(LABEL_EAE_PRK, dh, &mut eae_prk)?;
         // shared_secret = LabeledExpand(eae_prk, "shared_secret", kem_context, Nsecret)
         let mut shared_secret = Secret::<[u8; N_SECRET]>::new();
-        Self::labeled_expand(&eae_prk, LABEL_SHARED_SECRET, kem_context, &mut *shared_secret);
+        Self::labeled_expand(&eae_prk, LABEL_SHARED_SECRET, kem_context, &mut *shared_secret)?;
 
         // An all-zero output, one HMAC value in 2^(8 * Nsecret), is typed Zeroized by the buffer
         // and carries no strength; that is not an error, as for an all-zero agreement output.
@@ -651,20 +664,31 @@ impl<
             out.set_security_strength(G::MAX_SECURITY_STRENGTH)
                 .expect("the group's strength is within Nsecret's");
         }
+        Ok(())
     }
 
     /// `LabeledExtract("", label, ikm)` under the KEM's suite id, into `prk`. Every
     /// call in a DHKEM has an empty salt.
-    fn labeled_extract_into(label: &[u8], ikm: &[&[u8]], prk: &mut KeyMaterial<MAX_NH>) {
-        labeled::labeled_extract_prk_into::<G::KDFHash>(&Self::SUITE_ID, &[], label, ikm, prk);
+    fn labeled_extract_into(
+        label: &[u8],
+        ikm: &[&[u8]],
+        prk: &mut KeyMaterial<MAX_NH>,
+    ) -> Result<(), KEMError> {
+        labeled::labeled_extract_prk_into::<G::KDFHash>(&Self::SUITE_ID, &[], label, ikm, prk)
     }
 
     /// `LabeledExpand(prk, label, info, L)` under the KEM's suite id, with `L` as `out.len()`.
-    /// It fills `out` and returns nothing: its callers size `out` themselves, and a count
+    /// It fills `out` and returns no count: its callers size `out` themselves, and a count
     /// nobody reads would be a value no test could pin.
-    fn labeled_expand(prk: &KeyMaterial<MAX_NH>, label: &[u8], info: &[&[u8]], out: &mut [u8]) {
+    fn labeled_expand(
+        prk: &KeyMaterial<MAX_NH>,
+        label: &[u8],
+        info: &[&[u8]],
+        out: &mut [u8],
+    ) -> Result<(), KEMError> {
         // L is Nsecret or Nsk, which PARAMS_CHECK bounds by 255*HashLen and by 0xFFFF.
-        labeled::labeled_expand::<G::KDFHash>(&Self::SUITE_ID, prk, label, info, out);
+        labeled::labeled_expand::<G::KDFHash>(&Self::SUITE_ID, prk, label, info, out)?;
+        Ok(())
     }
 }
 

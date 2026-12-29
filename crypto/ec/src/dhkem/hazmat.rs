@@ -13,6 +13,9 @@
 //! types, and an `L` past 255*Nh or 0xFFFF, like an all-zero PRK (one HMAC output in
 //! 2^(8 * Nh)), is a panic. Use HKDF (`bouncycastle_digest::hkdf`) for key derivation.
 
+use bouncycastle_core::errors::KEMError;
+#[cfg(feature = "fips")]
+use bouncycastle_core::errors::{KDFError, MACError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::HashAlgParams;
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams, hazmat as hkdf_hazmat};
@@ -48,26 +51,43 @@ const MAX_INFO_PARTS: usize = 4;
 ///
 /// `salt` is at most [`MAX_NH`] bytes: it is empty, or a KEM shared secret of Nsecret bytes.
 ///
+/// `prk` is zeroized first and left so on the error path.
+///
+/// # Errors
+/// Only with the `fips` feature: `KEMError::SelfTestNotPassed`, before anything else is looked
+/// at, if the module is in the FIPS 140-3 error state or the software integrity test fails, or
+/// if the self-test of HKDF, HMAC or `H`, which the first use runs, does not pass.
+///
 /// # Panics
-/// If `salt` is longer than [`MAX_NH`]. With the `fips` feature, first of all if the module is in
-/// the FIPS 140-3 error state or the software integrity test fails.
+/// If `salt` is longer than [`MAX_NH`]. With the `fips` feature, if the module enters the error
+/// state, from another thread, while the extract is running.
 pub fn labeled_extract_prk_into<H: HKDFParams>(
     suite_id: &[u8],
     salt: &[u8],
     label: &[u8],
     ikm: &[&[u8]],
     prk: &mut KeyMaterial<MAX_NH>,
-) {
-    crate::service_gate::require("DHKEM LabeledExtract");
+) -> Result<(), KEMError> {
+    prk.zeroize();
+    crate::service_gate::admit_kem()?;
     in_wiped_frame_scaled::<u64, 0, EXTRACT_STACK_WORDS, _>(|| {
         // Typed as a salt that HKDF credits nothing for, so that the PRK claims no strength
         // from the salt's length; an empty or all-zero one is typed Zeroized by the buffer,
         // and HKDF takes either.
         let salt = KeyMaterial::<MAX_NH>::from_bytes_as_type(salt, KeyType::CryptographicRandom)
             .expect("a salt of at most MAX_NH bytes");
-        // Cannot fail: the calls are in HKDF's order, and the salt is not of unknown type.
         let mut hkdf = HKDF::<H>::new();
-        hkdf.do_extract_init(&salt).expect("a salt HKDF takes");
+        // HKDF, HMAC and the hash run their self-tests here on first use, and a failed one is
+        // the caller's to hear of. Nothing else can fail, here or below: the calls are in HKDF's
+        // order, and the salt is not of unknown type.
+        match hkdf.do_extract_init(&salt) {
+            Ok(_) => {}
+            #[cfg(feature = "fips")]
+            Err(MACError::SelfTestNotPassed(status)) => {
+                return Err(KEMError::SelfTestNotPassed(status));
+            }
+            Err(e) => panic!("a salt HKDF takes: {e:?}"),
+        }
         // labeled_ikm = concat("HPKE-v1", suite_id, label, ikm)
         // Deviation from the RFC: the parts of labeled_ikm are absorbed by HKDF in order rather
         // than concatenated first.
@@ -76,46 +96,58 @@ pub fn labeled_extract_prk_into<H: HKDFParams>(
         }
         // return Extract(salt, labeled_ikm)
         hkdf.do_extract_final_out(prk).expect("HKDF has its IKM");
+        Ok(())
     })
 }
 
 /// [`labeled_extract_prk_into`] with the PRK as bytes, for a value that is not a key
 /// (`psk_id_hash`, `info_hash`). Writes the Nh bytes to the front of `out`, the rest of which
 /// is left zero, and returns Nh.
+///
+/// # Errors
+/// As [`labeled_extract_prk_into`]; `out` is then all zero.
+///
+/// # Panics
+/// As [`labeled_extract_prk_into`].
 pub fn labeled_extract_out<H: HKDFParams>(
     suite_id: &[u8],
     salt: &[u8],
     label: &[u8],
     ikm: &[&[u8]],
     out: &mut [u8; MAX_NH],
-) -> usize {
+) -> Result<usize, KEMError> {
     out.fill(0);
     in_wiped_frame_scaled::<u64, 0, EXPAND_STACK_WORDS, _>(|| {
         let mut prk = KeyMaterial::<MAX_NH>::new();
-        labeled_extract_prk_into::<H>(suite_id, salt, label, ikm, &mut prk);
+        labeled_extract_prk_into::<H>(suite_id, salt, label, ikm, &mut prk)?;
         let nh = <H as HashAlgParams>::OUTPUT_LEN;
         out[..nh].copy_from_slice(prk.ref_to_bytes());
-        nh
+        Ok(nh)
     })
 }
 
 /// `LabeledExpand(prk, label, info, L)` (RFC 9180 Section 4), where `Expand` is HKDF-Expand (RFC
 /// 5869 Section 2.3) over `H`, `L` is `out.len()`, and `info` is given as the parts it is the
-/// concatenation of, at most four. Returns the number of bytes written, `L`.
+/// concatenation of, at most four. Returns the number of bytes written, `L`. `out` is zeroized
+/// first and left so on the error path.
+///
+/// # Errors
+/// Only with the `fips` feature: `KEMError::SelfTestNotPassed`, as [`labeled_extract_prk_into`].
 ///
 /// # Panics
 /// If `L` is more than 255*Nh or more than 0xFFFF, if `info` is in more than four parts, or
-/// if the PRK is one HKDF refuses: shorter than Nh, or all zero. With the `fips` feature, first
-/// of all if the module is in the FIPS 140-3 error state or the software integrity test fails.
+/// if the PRK is one HKDF refuses: shorter than Nh, or all zero. With the `fips` feature, if the
+/// module enters the error state, from another thread, while the expand is running.
 pub fn labeled_expand<H: HKDFParams>(
     suite_id: &[u8],
     prk: &KeyMaterial<MAX_NH>,
     label: &[u8],
     info: &[&[u8]],
     out: &mut [u8],
-) -> usize {
+) -> Result<usize, KEMError> {
+    out.fill(0);
     // FIPS 140-3: asked here, since an `out` of no bytes returns before HKDF and its gate.
-    crate::service_gate::require("DHKEM LabeledExpand");
+    crate::service_gate::admit_kem()?;
     let nh = <H as HashAlgParams>::OUTPUT_LEN;
     // Past these, I2OSP(L, 2) would wrap and HKDF would refuse. Every caller in the workspace
     // is bounded at compile time.
@@ -123,7 +155,7 @@ pub fn labeled_expand<H: HKDFParams>(
     assert!(info.len() <= MAX_INFO_PARTS, "LabeledExpand: info is in too many parts");
     // HKDF-Expand refuses an L of zero, which here is nothing to write.
     if out.is_empty() {
-        return 0;
+        return Ok(0);
     }
     let l = (out.len() as u16).to_be_bytes();
     // labeled_info = concat(I2OSP(L, 2), "HPKE-v1", suite_id, label, info)
@@ -133,7 +165,15 @@ pub fn labeled_expand<H: HKDFParams>(
     labeled_info[4..4 + info.len()].copy_from_slice(info);
     // return Expand(prk, labeled_info, L)
     in_wiped_frame_scaled::<u64, 0, EXPAND_STACK_WORDS, _>(|| {
-        hkdf_hazmat::expand_bytes_out::<H>(prk, &labeled_info[..4 + info.len()], out)
-            .expect("a PRK of Nh bytes that is not all zero")
+        match hkdf_hazmat::expand_bytes_out::<H>(prk, &labeled_info[..4 + info.len()], out) {
+            Ok(written) => Ok(written),
+            // HKDF's own refusal, or that of the HMAC it runs.
+            #[cfg(feature = "fips")]
+            Err(
+                KDFError::SelfTestNotPassed(status)
+                | KDFError::MACError(MACError::SelfTestNotPassed(status)),
+            ) => Err(KEMError::SelfTestNotPassed(status)),
+            Err(e) => panic!("a PRK of Nh bytes that is not all zero: {e:?}"),
+        }
     })
 }

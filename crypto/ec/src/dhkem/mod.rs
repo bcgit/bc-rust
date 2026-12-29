@@ -74,8 +74,9 @@
 //!   module is in the error state and, in a program built with
 //!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
 //!
-//! The labeled HKDF steps, [`hazmat`]'s functions included, go through HKDF's own self-test and
-//! gate.
+//! The labeled HKDF steps, [`hazmat`]'s functions included, go through the self-tests and gates of
+//! HKDF, HMAC and the hash, which run on first use; a refusal there is `KEMError::SelfTestNotPassed`
+//! too.
 //!
 //! # Memory Usage
 //!

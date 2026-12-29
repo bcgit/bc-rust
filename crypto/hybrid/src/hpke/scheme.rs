@@ -475,7 +475,7 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             LABEL_PSK_ID_HASH,
             &[psk_id],
             &mut psk_id_hash,
-        );
+        )?;
         // info_hash = LabeledExtract("", "info_hash", info)
         let mut info_hash = [0u8; MAX_NH];
         labeled::labeled_extract_out::<H>(
@@ -484,7 +484,7 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             LABEL_INFO_HASH,
             &[params.info],
             &mut info_hash,
-        );
+        )?;
         // key_schedule_context = concat(mode, psk_id_hash, info_hash), kept as its parts.
         let key_schedule_context: [&[u8]; 3] = [&[mode], &psk_id_hash[..nh], &info_hash[..nh]];
 
@@ -496,7 +496,7 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             LABEL_SECRET,
             &[psk],
             &mut secret,
-        );
+        )?;
 
         let mut key = Secret::<[u8; MAX_NK]>::new();
         let mut base_nonce = Secret::<[u8; NN]>::new();
@@ -509,11 +509,11 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
                 LABEL_KEY,
                 &key_schedule_context,
                 &mut key[..A::NK],
-            );
+            )?;
             // base_nonce = LabeledExpand(secret, "base_nonce", key_schedule_context, Nn)
             labeled::labeled_expand::<H>(
                 &suite_id, &secret, LABEL_BASE_NONCE, &key_schedule_context, &mut *base_nonce,
-            );
+            )?;
         }
         // exporter_secret = LabeledExpand(secret, "exp", key_schedule_context, Nh)
         let mut exp = Secret::<[u8; MAX_NH]>::new();
@@ -523,7 +523,7 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             LABEL_EXP,
             &key_schedule_context,
             &mut exp[..nh],
-        );
+        )?;
         let mut exporter_secret = KeyMaterial::<MAX_NH>::new();
         // Fails only for an all-zero value, one HMAC output in 2^(8 * Nh), which Export's HKDF
         // would then refuse as a PRK. Not reachable in practice; a panic is the right report
@@ -577,6 +577,10 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
     /// let (_enc, sender) = pk.setup_sender(&mut rng, params).unwrap();
     /// sender.export_out(b"", &mut KeyMaterial::<8161>::new());
     /// ```
+    ///
+    /// # Panics
+    /// With `bouncycastle-ec`'s `fips` feature, if the FIPS 140-3 module has entered the error
+    /// state since the context was made. `out` is then zeroized.
     pub fn export_out<const L: usize>(
         &self,
         exporter_context: &[u8],
@@ -594,7 +598,8 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             LABEL_SEC,
             &[exporter_context],
             &mut *bytes,
-        );
+        )
+        .unwrap_or_else(|e| panic!("HPKE Export cannot be used: {e}"));
         // An all-zero output is typed Zeroized by the buffer and carries no strength; that is
         // not an error. Nothing else can fail: L bytes fit the buffer.
         match out.set_bytes_as_type(&*bytes, KeyType::CryptographicRandom) {
