@@ -1,7 +1,6 @@
 //! With the `fips` feature: the first use of RSAES-OAEP runs the RSA self-test and is admitted once
 //! it has passed; several threads at once, each by a different service, wait for the one run; and
-//! OAEP stays usable through on-demand re-runs. Making the key and using it for RSASVE runs no RSA
-//! self-test. One test in its own binary, as the self-test status is process-global.
+//! OAEP stays usable through on-demand re-runs. Making the key runs no RSA self-test. One test in its own binary, as the self-test status is process-global.
 
 mod rsa_module_gate_common;
 
@@ -9,7 +8,6 @@ use std::sync::Barrier;
 
 use bouncycastle_core::errors::{KEMError, KeyTransportError, RNGError};
 use bouncycastle_core::fips::{SelfTestStatus, error_state};
-use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
@@ -29,8 +27,6 @@ fn oaep() -> OAEPParams<'static, SHA256> {
 fn oaep_on_first_use_and_through_re_runs() {
     let sk = RSA2048KEMPrivateKey::from_primes(&P, &Q, E).unwrap();
     let pk = sk.pub_key().unwrap();
-    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
-    assert_eq!(sk.decaps(&ct, RawSharedSecret).unwrap().ref_to_bytes(), ss.ref_to_bytes());
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
 
     // First use, from several threads at once: each service is admitted only after the one run has

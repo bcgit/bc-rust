@@ -10,9 +10,6 @@ use std::sync::Barrier;
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{SelfTestStatus, error_state};
-use bouncycastle_core::kdf_params::RawSharedSecret;
-use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
 };
@@ -26,7 +23,6 @@ use bouncycastle_modexp::rsa::{
     RSA2048, RSAPrivateKey, RSASSA_PKCS1_v1_5, RSASignatureAlgorithm, self_test, self_test_status,
     sign_from_hash_deterministic, verify_from_hash,
 };
-use bouncycastle_rng::DefaultRNG;
 use rsa_module_gate_common::{E, P, Q, make_every_service};
 
 type Pkcs1 = RSA2048_PKCS1_v1_5_SHA256;
@@ -35,15 +31,12 @@ type Pss = RSA2048_PSS_SHA256;
 #[test]
 fn rsa_signatures_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
-    // The making, encoding and decoding of the keys, and RSASVE, run no RSA self-test.
+    // The making, encoding and decoding of the keys run no RSA self-test.
     let sk = RSAPrivateKey::<Pkcs1>::from_primes(&P, &Q, E).unwrap();
     assert!(RSAPrivateKey::<Pkcs1>::from_bytes(&PrivateKey::encode(&sk)).unwrap() == sk);
     let pk = sk.pub_key().unwrap();
     let pss_pk = pk.components().key::<Pss>();
-    let kem = RSA2048KEMPrivateKey::from_primes(&P, &Q, E).unwrap();
-    let (ct, ss) =
-        kem.pub_key().unwrap().encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
-    assert_eq!(kem.decaps(&ct, RawSharedSecret).unwrap().ref_to_bytes(), ss.ref_to_bytes());
+    RSA2048KEMPrivateKey::from_primes(&P, &Q, E).unwrap().pub_key().unwrap();
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
 
     // First use, from several threads at once: one runs the self-test (the KAT bypasses the gate,

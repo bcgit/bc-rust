@@ -65,6 +65,13 @@
 //!   [`OAEPParams`]. Decapsulation and recovery draw nothing, and are the methods of
 //!   [`RSAKEMPrivateKey`]. Its key pairs are generated and validated through
 //!   [`ApprovedRSAKEMKey`]; what else SP 800-56B asks of a key is in that trait's docs.
+//! * RSASVE (SP 800-56B Rev. 2 Section 7.2.1; FIPS 140-3 IG D.F, Scenario 1) at 2048, 3072, 4096 and
+//!   8192 bits, raw and with HKDF over SHA-256, SHA-384 or SHA-512 ([`ApprovedRSASVE`]), with the
+//!   secret value drawn from an [`ApprovedDRBG`] ([`rsasve_encaps`]). Decapsulation draws nothing,
+//!   and is the method of [`RSAKEMPrivateKey`], whose pairs are those of RSAES-OAEP. **What is
+//!   claimed is the shared secret computation of a key agreement scheme**, and not a key
+//!   encapsulation mechanism or a whole key agreement scheme: that trait's docs say why, and what is
+//!   left to the application.
 //! * RSA verification at 1024 and 1536 bits, for legacy use only: signatures that already exist
 //!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings). There is no
 //!   private key of either size.
@@ -114,9 +121,8 @@
 //!   generation uses 65537; verification under a smaller one, 3 or 17 say, is of signatures that
 //!   exist, and whether it is legacy use is a question for the laboratory. Until it is answered
 //!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
-//! * RSASVE, alone and with HKDF, which has no self-test yet: the same [`RSAKEMPublicKey`] and
-//!   [`RSAKEMPrivateKey`] run it, under `RawSharedSecret` or `KDFParams` in place of [`OAEPParams`].
-//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps` and `transport` on the public
+//! * RSASVE with HKDF over a hash that is not approved, SM3 or RIPEMD-160.
+//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps` and `transport` on the RSA public
 //!   key, which take any `&mut dyn RNG`; and `generate` on the private key, which does not validate
 //!   the pair.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
@@ -208,8 +214,8 @@ use bouncycastle_ec::ecdsa::{
 };
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_modexp::rsa::{
-    OAEPHash, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASigner,
-    RSASigningSize, RSASize,
+    OAEPHash, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE, RSASVE_HKDF,
+    RSASigner, RSASigningSize, RSASize,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
@@ -880,6 +886,127 @@ where
     M: ApprovedOAEPHash,
 {
     pk.transport_out(drbg, params, key, ct)
+}
+
+/// RSASVE of a signing size, 2048, 3072, 4096 or 8192 bits, raw (under `RawSharedSecret`) or with
+/// HKDF over SHA-256, SHA-384 or SHA-512 (under `KDFParams`). Sealed.
+///
+/// # What is claimed
+///
+/// The shared secret computation of an RSA-based key agreement scheme, KAS-IFC-SSC: path (1) of
+/// Scenario 1 of FIPS 140-3 IG D.F, "the derivation of a shared secret Z in one of the schemes in
+/// Sections 8.2 and 8.3 of SP 800-56Brev2". With HKDF, that and an approved key-derivation method
+/// (SP 800-56C Rev. 2), each on its own.
+///
+/// * **Not a key encapsulation mechanism**, though it has the interface of one. IG D.S Additional
+///   Comment 7: constructions from the schemes of SP 800-56A and SP 800-56B "would still be
+///   documented as approved key agreement scheme(s) (KAS) rather than approved KEM".
+/// * **Not the whole of KAS1**, with HKDF either. In KAS1-basic (SP 800-56B Rev. 2 Section 8.2.2)
+///   "a nonce is used as a party V-selected contribution to the key-derivation method, ensuring that
+///   both parties influence the derived keying material", party V being the one that decapsulates.
+///   The module neither makes that nonce nor asks for it. An application that runs KAS1 obtains it
+///   and puts it, with the rest of the scheme's fixed information, in the `info` of the KDF.
+///
+/// The raw secret value is not a key: it goes into an approved key-derivation method and nowhere
+/// else. The assurances the scheme asks of the keys are those of RSAES-OAEP, at
+/// [`ApprovedRSAKEMKey`].
+///
+/// ```no_run
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn main() -> Result<(), bouncycastle_core::errors::KEMError> {
+/// use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
+/// use bouncycastle_core::kem_key::DecapsulatingKey;
+/// use bouncycastle_core::key_material::KeyMaterialTrait;
+/// use bouncycastle_digest::hkdf::HKDFDescription;
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::{
+///     ApprovedRSAKEMKey, HashDRBG_SHA512, RSA3072KEMPrivateKey, rsasve_encaps,
+/// };
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let (pk, sk) = RSA3072KEMPrivateKey::generate_approved(&mut drbg)?;
+/// let hkdf = HKDFDescription::<SHA256>::new();
+/// // For KAS1, with the nonce of the party that has `sk`.
+/// let params = KDFParams::new(&hkdf, b"fixed information", KeyLen::<32>);
+/// let (ct, key) = rsasve_encaps(&pk, params, &mut drbg)?;
+/// assert_eq!(sk.decaps(&ct, params)?.ref_to_bytes(), key.ref_to_bytes());
+/// # Ok(())
+/// # }
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// ```
+///
+/// HKDF over a hash that is not approved names no approved algorithm:
+///
+/// ```
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::ApprovedRSASVE;
+/// use bouncycastle_modexp::rsa::{RSA2048, RSASVE_HKDF};
+///
+/// fn approved<A: ApprovedRSASVE>() {}
+/// approved::<RSASVE_HKDF<RSA2048, SHA256>>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sm3::SM3;
+/// use bouncycastle_fips::approved::ApprovedRSASVE;
+/// use bouncycastle_modexp::rsa::{RSA2048, RSASVE_HKDF};
+///
+/// fn approved<A: ApprovedRSASVE>() {}
+/// approved::<RSASVE_HKDF<RSA2048, SM3>>();
+/// ```
+pub trait ApprovedRSASVE: KEMAlgorithm + sealed::Sealed {}
+
+impl<K: RSASigningSize> sealed::Sealed for RSASVE<K> {}
+impl<K: RSASigningSize> ApprovedRSASVE for RSASVE<K> {}
+
+/// [`ApprovedRSASVE`] for RSASVE with HKDF over these hashes, those of the HKDF aliases here.
+macro_rules! approved_rsasve_hkdf {
+    ($($hash:ty),+) => {$(
+        impl<K: RSASigningSize> sealed::Sealed for RSASVE_HKDF<K, $hash> {}
+        impl<K: RSASigningSize> ApprovedRSASVE for RSASVE_HKDF<K, $hash> {}
+    )+};
+}
+
+approved_rsasve_hkdf!(SHA256, SHA384, SHA512);
+
+/// RSASVE.GENERATE with the secret value drawn from `drbg`: the ciphertext for `pk`, and the secret
+/// value itself under `RawSharedSecret` or the key HKDF derives from it under `KDFParams`. It is the
+/// key's `EncapsulatingKey::encaps`. An example is at [`ApprovedRSASVE`].
+///
+/// # Errors
+/// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus
+/// size (so [`HashDRBG_SHA256`] is refused for RSA-8192) or fails, and [`KEMError::KDFError`] with
+/// what HKDF refuses. Also the [self-test errors](self#self-test-errors), RSA's or HKDF's.
+pub fn rsasve_encaps<K, Params, const K_LEN: usize, const SS_LEN: usize>(
+    pk: &RSAKEMPublicKey<K>,
+    params: Params,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<([u8; K_LEN], KeyMaterial<SS_LEN>), KEMError>
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+    RSAKEMPublicKey<K>: EncapsulatingKey<Params, K_LEN, SS_LEN, Algorithm: ApprovedRSASVE>,
+{
+    pk.encaps(drbg, params)
+}
+
+/// As [`rsasve_encaps`], into `ct` and `ss`, both zeroized first; returns the number of ciphertext
+/// bytes written, always `K_LEN`.
+///
+/// # Errors
+/// As [`rsasve_encaps`].
+pub fn rsasve_encaps_out<K, Params, const K_LEN: usize, const SS_LEN: usize>(
+    pk: &RSAKEMPublicKey<K>,
+    params: Params,
+    drbg: &mut impl ApprovedDRBG,
+    ct: &mut [u8; K_LEN],
+    ss: &mut KeyMaterial<SS_LEN>,
+) -> Result<usize, KEMError>
+where
+    K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+    RSAKEMPublicKey<K>: EncapsulatingKey<Params, K_LEN, SS_LEN, Algorithm: ApprovedRSASVE>,
+{
+    pk.encaps_out(drbg, params, ct, ss)
 }
 
 /// An ML-KEM private key of either form, `bouncycastle_pqc::mlkem`'s or `mlkem_lowmemory`'s, of

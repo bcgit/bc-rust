@@ -1,6 +1,6 @@
 //! The FIPS 140-3 cryptographic algorithm self-test (CAST) for RSA signatures, and the status that
-//! gates the module's RSA signatures, key generation and RSAES-OAEP on it, and the pair-wise consistency
-//! test on every key pair they generate. Only compiled with the `fips` cargo feature.
+//! gates the module's RSA signatures, key generation, RSAES-OAEP and RSASVE on it, and the
+//! pair-wise consistency test on every key pair they generate. Only compiled with the `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
 //! implements the RSA one and nothing else. FIPS 140-3 IG 10.3.A Resolution 10 asks for a CAST of
@@ -74,6 +74,21 @@
 //!
 //! The hash of the label and the one under MGF1 are self-tested as hashes and pass their own gates
 //! (IG 10.3.A GeneralNote3, whose example is RSA-OAEP over other hashes).
+//!
+//! # RSASVE
+//!
+//! RSASVE, raw and with HKDF, waits for this self-test and has no known answer of its own either.
+//! It is the shared secret computation of KAS1-basic (SP 800-56B Rev. 2 Section 8.2.2), party U's
+//! part being RSASVE.GENERATE and party V's RSASVE.RECOVER, so FIPS 140-3 IG D.F has its self-test,
+//! under "Scenario 1": "If an RSA signature generation algorithm and KAS-IFC-SSC using the
+//! KAS1-basic scheme are both supported by the module using the same implementation (same hardware,
+//! same code for the RSA primitive computations) and the module is performing the signature
+//! generation self-test, then it is not necessary to also perform a self-test for the party V
+//! procedure of the KAS-IFC-SSC, as long as the signature generation CAST is performed prior to the
+//! first use of the RSA signature generation or the party V procedure of the KAS-IFC-SSC", and the
+//! same of signature verification and the party U procedure. The code is the same, by the calls
+//! named above for OAEP: RSASVE.RECOVER's RSADP is the size's `crt_exp`, and RSASVE.GENERATE's RSAEP
+//! its `public_exp`. HKDF is self-tested as a KDF and passes its own gate at each derivation.
 //!
 //! # The pair-wise consistency test
 //!
@@ -517,8 +532,8 @@ const SELF_TEST_KAT: Kat = {
 /// signature made under the public key of the key that made it, and the verification of a
 /// compiled-in signature that must be rejected, after the SHA-256 self-test if that has not
 /// passed. It covers RSASSA-PSS and every size too. If it has not run when an RSA signature is
-/// first made or verified, a key pair generated or RSAES-OAEP used, that use runs it. It may be run again at any
-/// time; once it has passed, those services stay available while it runs again.
+/// first made or verified, a key pair generated, or RSAES-OAEP or RSASVE used, that use runs it. It
+/// may be run again at any time; once it has passed, those services stay available while it runs again.
 ///
 /// An application that wants every self-test run up front, rather than on first use, calls this
 /// through `bouncycastle_fips::power_on_self_tests()`, which also runs the other algorithms'
@@ -564,17 +579,18 @@ pub fn self_test() -> Result<(), SelfTestError> {
     STATUS.run(|| kat_matches(&SELF_TEST_KAT))
 }
 
-/// Where the RSA self-test stands. RSA signatures are made and verified, key pairs generated and
-/// keys encapsulated and transported under RSAES-OAEP only in [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
+/// Where the RSA self-test stands. RSA signatures are made and verified, key pairs generated,
+/// keys encapsulated and transported under RSAES-OAEP and secrets established with RSASVE only in
+/// [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
 /// [`SelfTestStatus::Failed`] once any self-tested algorithm has failed, not only RSA.
 pub fn self_test_status() -> SelfTestStatus {
     STATUS.get()
 }
 
 /// The gate of every RSA signature service (making a signer or a verifier, the functions of a
-/// message hash, and PSS's encodings), of key generation and of RSAES-OAEP. It admits only in
-/// `Passed`, and otherwise gives the status it refuses with. On first use (`NotRun`) it runs the self-test itself, and while another
-/// thread's first run is in progress (`Running`) it waits for that run; either way it then
+/// message hash, and PSS's encodings), of key generation, of RSAES-OAEP and of RSASVE. It admits only
+/// in `Passed`, and otherwise gives the status it refuses with. On first use (`NotRun`) it runs the
+/// self-test itself, and while another thread's first run is in progress (`Running`) it waits for that run; either way it then
 /// admits or refuses on the result. `Failed`, and the module error state, refuse without
 /// running anything. The KAT does not come through here, so the run this starts never re-enters
 /// it.

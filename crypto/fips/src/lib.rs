@@ -72,7 +72,7 @@
 //! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | Ed448 | `bouncycastle_ec::ed448::self_test` | every Ed448 and Ed448ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
-//! | RSA | `bouncycastle_modexp::rsa::self_test` | every RSA key generation, signer, verifier, signature, verification and EMSA-PSS encoding, RSASSA-PKCS1-v1_5 and RSASSA-PSS, and every RSAES-OAEP encapsulator, decapsulator, key transport and recovery, of every modulus size and hash |
+//! | RSA | `bouncycastle_modexp::rsa::self_test` | every RSA key generation, signer, verifier, signature, verification and EMSA-PSS encoding, RSASSA-PKCS1-v1_5 and RSASSA-PSS, every RSAES-OAEP encapsulator, decapsulator, key transport and recovery, and every RSASVE encapsulator and decapsulator, raw and with HKDF, of every modulus size and hash |
 //! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
 //! | ML-KEM | `bouncycastle_pqc::mlkem::self_test` | every key generation, key-pair check, private-key decoding, key expansion, worker, encapsulation and decapsulation of `pqc::mlkem`, on all three parameter sets |
 //! | ML-KEM (low-memory) | `bouncycastle_pqc::mlkem_lowmemory::self_test` | the same of `pqc::mlkem_lowmemory`, with the deriving of a public key or of the FIPS 203 encoding from a private key |
@@ -99,8 +99,8 @@
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
 //! DHKEM (which over P-256, P-384 and P-521 runs ECC CDH, and goes through its gate and pair-wise
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
-//! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures, key generation and OAEP:
-//! RSASVE and RSASVE-HKDF, the making, validating and encoding of a private key, and the bare
+//! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures, key generation, OAEP
+//! and RSASVE: the making, validating and encoding of a private key, and the bare
 //! modular exponentiation. None of them is made in the error state, nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed (nor, in a
 //! validated build, before the module integrity check has), and what
@@ -140,10 +140,10 @@
 //! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
 //! have no self-test and are not approved services of this module: their services pass the
 //! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. `bouncycastle-modexp` is in it
-//! for RSA. Its signatures have a self-test, which its key generation and RSAES-OAEP wait for too,
-//! and the signatures over the approved hashes, the key generation and OAEP over SHA-2 are approved
-//! services; RSASVE and RSASVE-HKDF have none yet, so they and the handling
-//! of a private key are not approved services of this module and pass the module-wide gate.
+//! for RSA. Its signatures have a self-test, which its key generation, RSAES-OAEP and RSASVE wait for
+//! too, and the signatures over the approved hashes, the key generation, OAEP over SHA-2 and RSASVE,
+//! raw or with HKDF over SHA-2, are approved services; the handling
+//! of a private key and the bare exponentiations are not, and pass the module-wide gate.
 //!
 //! # Usage Examples
 //!
@@ -151,7 +151,7 @@
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
 //! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA, Ed25519, Ed448 or ECC CDH key
-//! pair, signer, verifier or agreement, an RSA key pair, signer, verifier, signature, verification or OAEP operation, an
+//! pair, signer, verifier or agreement, an RSA key pair, signer, verifier, signature, verification, OAEP or RSASVE operation, an
 //! SLH-DSA key pair, signature or verification, an
 //! ML-KEM key pair, encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
 //! self-test,
@@ -202,8 +202,8 @@
 //! crates are generic over hashes and RNGs that need not be approved. With the `approved-only`
 //! feature, the `approved` module names some approved services: HMAC and the KDFs over the
 //! approved hashes as type aliases, Ed25519, Ed25519ph, Ed448 and Ed448ph with their key
-//! generation, RSA key generation, signatures and RSAES-OAEP, the pairs, the PSS salts and OAEP's
-//! keys and seeds drawn through wrappers that take only a Hash_DRBG, and ECDSA and ECC CDH key generation and signing, and
+//! generation, RSA key generation, signatures, RSAES-OAEP and RSASVE, the pairs, the PSS salts, OAEP's
+//! keys and seeds and RSASVE's secret values drawn through wrappers that take only a Hash_DRBG, and ECDSA and ECC CDH key generation and signing, and
 //! ML-KEM, ML-DSA and SLH-DSA key generation, encapsulation and hedged signing, through
 //! wrappers of the same kind. The aliased types keep every method they have, so it
 //! narrows nothing for a caller who does not keep to those names; its docs list what stays
@@ -528,6 +528,30 @@
 //!   un-encapsulation or both methods are supported": both are, with no key confirmation. The
 //!   assurances a sender needs of the public key (Section 6.4.2) are the operator's: the module
 //!   checks its length, that it is odd, and its exponent.
+//!
+//! What, for RSASVE (SP 800-56B Rev. 2 Section 7.2.1), raw and with HKDF:
+//! * IG D.S Additional Comment 7: "approved classical key agreement schemes in SP 800-56A/B (per IG
+//!   D.F) were not specified as KEMs. Even though section 5.1 of SP 800-227 shows how KEMs can be
+//!   constructed from some of these classical schemes, such constructions in a CMVP validation would
+//!   still be documented as approved key agreement scheme(s) (KAS) rather than approved KEM." So IG D.F
+//!   is the one that applies, whatever the interface.
+//! * IG D.F, Scenario 1, path (1): "A CAVP-tested compliance with the derivation of a shared secret Z
+//!   in one of the schemes in Sections 8.2 and 8.3 of SP 800-56Brev2. This compliance will be
+//!   annotated as KAS-IFC-SSC." That is the claim, for both parties of KAS1-basic, with HKDF an
+//!   approved KDF beside it. Path (2), a whole scheme, is not claimed: KAS1's key derivation takes a
+//!   nonce from party V, the one that decapsulates, which the module neither makes nor asks for.
+//! * The same, "The applicable self-tests": where signature generation and KAS-IFC-SSC with
+//!   KAS1-basic use "the same implementation (same hardware, same code for the RSA primitive
+//!   computations) and the module is performing the signature generation self-test, then it is not
+//!   necessary to also perform a self-test for the party V procedure of the KAS-IFC-SSC, as long as
+//!   the signature generation CAST is performed prior to the first use of the RSA signature generation
+//!   or the party V procedure"; and signature verification covers party U's in the same way. RSASVE
+//!   recovers with the exponentiation that signs and generates with the one that verifies, and waits
+//!   for the RSA self-test. HKDF has its own CAST, which each derivation waits for.
+//! * IG D.F Additional Comment 5, of the assurances of SP 800-56B Rev. 2 Section 6.4: "The module shall
+//!   obtain these assurances if it receives the necessary input(s) to perform them." The owner's are
+//!   obtained as for RSAES-OAEP above. The recipient's partial validation of a public key (Section
+//!   6.4.2.2) is not complete: the crate's README has it among what a validation still needs.
 //!
 //! What, for SLH-DSA:
 //! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,

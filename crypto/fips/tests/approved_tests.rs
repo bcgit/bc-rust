@@ -5,8 +5,8 @@
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
 //! refusal. For `AnyStrength`, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
-//! doctests of `ApprovedSignature`, `ApprovedKEM`, `ApprovedRSAPSS`, `ApprovedRSAKey` and
-//! `ApprovedOAEPHash`.
+//! doctests of `ApprovedSignature`, `ApprovedKEM`, `ApprovedRSAPSS`, `ApprovedRSAKey`,
+//! `ApprovedOAEPHash` and `ApprovedRSASVE`.
 
 use std::any::TypeId;
 use std::fmt::Debug;
@@ -14,7 +14,7 @@ use std::fmt::Debug;
 use bouncycastle_core::errors::{
     KEMError, KeyAgreementError, KeyTransportError, RNGError, SignatureError,
 };
-use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen, RawSharedSecret};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{
     KeyMaterial, KeyMaterial0, KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
@@ -34,8 +34,8 @@ use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDS
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521};
 use bouncycastle_fips::approved::*;
 use bouncycastle_modexp::rsa::{
-    RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASSA_PKCS1_v1_5, RSASSA_PSS,
-    RSASignatureAlgorithm,
+    RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE,
+    RSASVE_HKDF, RSASignatureAlgorithm, RSASigningSize,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 use bouncycastle_rng::SP800_90A_DRBG;
@@ -562,6 +562,71 @@ fn rsa_oaep_wrappers_match_bouncycastle_modexp() {
     rsa_oaep_same_as_direct::<SHA512, SHA224>();
     rsa_oaep_same_as_direct::<SHA512_224, SHA512_256>();
     rsa_oaep_same_as_direct::<SHA384, SHA384>();
+}
+
+/// RSASVE under one kind of parameters through the facade against the same calls made directly on
+/// `bouncycastle-modexp`, each side with its own identically seeded DRBG: the same ciphertexts and
+/// secrets, which the private key recovers.
+fn rsasve_same_as_direct<Params, const SS_LEN: usize>(params: Params)
+where
+    Params: Copy,
+    RSA2048KEMPublicKey: EncapsulatingKey<Params, 256, SS_LEN, Algorithm: ApprovedRSASVE>,
+    RSA2048KEMPrivateKey: DecapsulatingKey<Params, 256, SS_LEN>,
+{
+    let sk = rsa_2048_kem_key();
+    let pk = sk.pub_key().unwrap();
+    let (mut facade, mut direct) = (drbg_sha256(18), drbg_sha256(18));
+
+    let (ct, ss) = rsasve_encaps(&pk, params, &mut facade).unwrap();
+    let (direct_ct, direct_ss) = pk.encaps(&mut direct, params).unwrap();
+    assert_eq!(ct, direct_ct);
+    assert_eq!(ss.ref_to_bytes(), direct_ss.ref_to_bytes());
+    assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), ss.ref_to_bytes());
+
+    let (mut ct_out, mut ss_out) = ([0xffu8; 256], KeyMaterial::<SS_LEN>::new());
+    let written = rsasve_encaps_out(&pk, params, &mut facade, &mut ct_out, &mut ss_out).unwrap();
+    assert_eq!(written, 256);
+    let (direct_ct, direct_ss) = pk.encaps(&mut direct, params).unwrap();
+    assert_eq!(ct_out, direct_ct);
+    assert_eq!(ss_out.ref_to_bytes(), direct_ss.ref_to_bytes());
+    assert_ne!(ct, ct_out);
+}
+
+#[test]
+fn rsasve_wrappers_match_bouncycastle_modexp() {
+    rsasve_same_as_direct(RawSharedSecret);
+    let hkdf = HKDFDescription::<SHA256>::new();
+    rsasve_same_as_direct(KDFParams::new(&hkdf, b"approved-only facade", KeyLen::<32>));
+    let hkdf = HKDFDescription::<SHA512>::new();
+    rsasve_same_as_direct(KDFParams::new(&hkdf, b"approved-only facade", KeyLen::<48>));
+}
+
+/// A 128-bit DRBG is refused at 8192 bits, raw and with HKDF.
+#[test]
+fn rsasve_refuses_a_weaker_drbg() {
+    const WEAK: KEMError = KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm);
+    let mut d = drbg_sha256(19);
+    let pk = RSA8192KEMPublicKey::new(&[u64::MAX; 128], 65_537).unwrap();
+    assert_eq!(rsasve_encaps(&pk, RawSharedSecret, &mut d).err(), Some(WEAK));
+    let hkdf = HKDFDescription::<SHA512>::new();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
+    assert_eq!(rsasve_encaps(&pk, params, &mut d).err(), Some(WEAK));
+}
+
+/// RSASVE at every signing size, raw and with each named HKDF; a compile-time property.
+#[test]
+fn every_signing_size_has_approved_rsasve() {
+    fn algorithm<A: ApprovedRSASVE>() {}
+    fn size<K: RSASigningSize>() {
+        algorithm::<RSASVE<K>>();
+        algorithm::<RSASVE_HKDF<K, SHA256>>();
+        algorithm::<RSASVE_HKDF<K, SHA384>>();
+        algorithm::<RSASVE_HKDF<K, SHA512>>();
+    }
+    size::<RSA2048>();
+    size::<RSA3072>();
+    size::<RSA4096>();
+    size::<RSA8192>();
 }
 
 /// The strength checks still apply: a 128-bit DRBG is refused at 8192 bits, before anything is

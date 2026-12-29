@@ -491,7 +491,7 @@ where
     type Algorithm = RSASVE<K>;
     type Encapsulator<'k> = RSASVEEncapsulator<'k, K>;
 
-    /// Fails only where the `fips` feature's module-wide gate refuses: RSASVE takes no
+    /// Fails only where the `fips` feature's gate, the RSA self-test, refuses: RSASVE takes no
     /// parameters beyond the key.
     fn create_encapsulator<'k>(
         &'k self,
@@ -509,8 +509,8 @@ where
     type Algorithm = RSASVE<K>;
     type Decapsulator<'k> = RSASVEDecapsulator<'k, K>;
 
-    /// Fails for a key that was never filled and, first, where the `fips` feature's module-wide
-    /// gate refuses: RSASVE takes no parameters beyond the key.
+    /// Fails for a key that was never filled and, first, where the `fips` feature's gate, the RSA
+    /// self-test, refuses: RSASVE takes no parameters beyond the key.
     fn create_decapsulator<'k>(
         &'k self,
         _params: RawSharedSecret,

@@ -1,8 +1,8 @@
-//! The FIPS 140-3 gates, as the RSA services ask them. Signatures, key generation and RSAES-OAEP
-//! wait for the RSA self-test (`self_test::require_passed`): [`admit_signing`],
-//! [`require_signing`], [`admit_oaep`] and [`admit_transport`]. The rest, the making of a private
-//! key and RSASVE, has no self-test of its own, so what holds it back is `bouncycastle_digest::integrity::module_gate`, where a key, a
-//! worker or an output is made. At each later step of a worker both make the error-state check of
+//! The FIPS 140-3 gates, as the RSA services ask them. Signatures, key generation, RSAES-OAEP and
+//! RSASVE wait for the RSA self-test (`self_test::require_passed`): [`admit_signing`],
+//! [`require_signing`], [`admit_kem`] and [`admit_transport`]. The rest, the making of a private
+//! key and the bare exponentiations, has no self-test of its own, so what holds it back is
+//! `bouncycastle_digest::integrity::module_gate`, where a key or an output is made. At each later step of a worker both make the error-state check of
 //! `bouncycastle_core::fips`; the rule for which is used where is in that module's docs, "The
 //! module-wide gate". Every function here does nothing, and costs nothing, without the `fips`
 //! cargo feature, so the call sites carry no `cfg`.
@@ -87,30 +87,19 @@ pub(in crate::rsa) fn admit_signature() -> Result<(), SignatureError> {
     Ok(())
 }
 
-/// The gate of a function that makes an RSAES-OAEP worker: as [`admit_signing`], it admits once
-/// the RSA self-test has passed, and runs it if nothing has.
-///
-/// # Errors
-/// With the `fips` feature, `KEMError::SelfTestNotPassed` if the gate refuses.
-#[inline(always)]
-pub(in crate::rsa) fn admit_oaep() -> Result<(), KEMError> {
-    #[cfg(feature = "fips")]
-    crate::rsa::self_test::require_passed().map_err(KEMError::SelfTestNotPassed)?;
-    Ok(())
-}
-
-/// The module-wide gate of a function that makes an RSASVE worker and returns a [`KEMError`].
+/// The gate of a function that makes an RSAES-OAEP or RSASVE worker: as [`admit_signing`], it
+/// admits once the RSA self-test has passed, and runs it if nothing has.
 ///
 /// # Errors
 /// With the `fips` feature, `KEMError::SelfTestNotPassed` if the gate refuses.
 #[inline(always)]
 pub(in crate::rsa) fn admit_kem() -> Result<(), KEMError> {
     #[cfg(feature = "fips")]
-    bouncycastle_digest::integrity::module_gate().map_err(KEMError::SelfTestNotPassed)?;
+    crate::rsa::self_test::require_passed().map_err(KEMError::SelfTestNotPassed)?;
     Ok(())
 }
 
-/// [`admit_oaep`] for the transport of a key under RSAES-OAEP and for its recovery, which return
+/// [`admit_kem`] for the transport of a key under RSAES-OAEP and for its recovery, which return
 /// a [`KeyTransportError`].
 ///
 /// # Errors

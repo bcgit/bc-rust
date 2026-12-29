@@ -464,7 +464,7 @@ where
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
-        service_gate::admit_oaep()?;
+        service_gate::admit_kem()?;
         Ok(RSAOAEPEncapsulator { pk: self, params })
     }
 }
@@ -491,7 +491,7 @@ where
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
-        service_gate::admit_oaep()?;
+        service_gate::admit_kem()?;
         self.check_filled()?;
         Ok(RSAOAEPDecapsulator { sk: self, params })
     }

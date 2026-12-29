@@ -296,7 +296,8 @@ where
         Self: 'k;
 
     /// The length is checked at compile time; the description validated its salt when it was
-    /// made, so this fails only where the `fips` feature's module-wide gate refuses.
+    /// made, so this fails only where the `fips` feature's gate, the RSA self-test, refuses.
+    /// HKDF's own gate is asked by each derivation.
     fn create_encapsulator<'k>(
         &'k self,
         params: KDFParams<'p, HKDFDescription<'s, H>, SS_LEN>,

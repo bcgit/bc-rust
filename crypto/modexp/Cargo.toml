@@ -14,15 +14,15 @@ edition.workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
-# `fips` puts RSA signing, verifying, key generation and RSAES-OAEP behind the RSA self-test (FIPS
-# 140-3; `rsa::self_test`), with a pair-wise consistency test on every generated key pair, and
+# `fips` puts RSA signing, verifying, key generation, RSAES-OAEP and RSASVE behind the RSA self-test
+# (FIPS 140-3; `rsa::self_test`), with a pair-wise consistency test on every generated key pair, and
 # the rest behind the module-wide gate of `bouncycastle-digest` (crypto/fips/README.md, "Scope"):
-# RSASVE and RSASVE-HKDF, and the making, validating and encoding of a private key, which have no
-# self-test yet and are not approved services of the module. It turns on the `fips` features of
+# the making, validating and encoding of a private key and the bare exponentiations, which have no
+# self-test and are not approved services of the module. It turns on the `fips` features of
 # `bouncycastle-core` and `bouncycastle-digest`.
 # Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes
-# with it on; the `rsa_signature_fips_*`, `rsa_keygen_fips_*`, `rsa_oaep_fips_*` and
-# `rsa_module_gate_fips_*` tests, one binary per process-global scenario, test the gates.
+# with it on; the `rsa_signature_fips_*`, `rsa_keygen_fips_*`, `rsa_oaep_fips_*`,
+# `rsa_rsasve_fips_*` and `rsa_module_gate_fips_*` tests, one binary per process-global scenario, test the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
@@ -72,6 +72,19 @@ required-features = ["fips"]
 
 [[test]]
 name = "rsa_oaep_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# RSASVE, raw and with HKDF, behind the same self-test.
+[[test]]
+name = "rsa_rsasve_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "rsa_rsasve_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "rsa_rsasve_fips_failure_before_power_on_tests"
 required-features = ["fips"]
 
 # In a build with `--cfg 'bouncycastle_fips_corrupt_kat="rsa"'`; empty without.

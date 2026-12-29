@@ -24,7 +24,7 @@
 //! allocator.
 //!
 //! `fips`, off by default and for `bouncycastle-fips` to turn on, puts RSA signatures, key
-//! generation and RSAES-OAEP behind the FIPS 140-3 RSA self-test, with a pair-wise consistency test on every
+//! generation, RSAES-OAEP and RSASVE behind the FIPS 140-3 RSA self-test, with a pair-wise consistency test on every
 //! generated key pair, and every other service of the crate behind the module-wide gate of
 //! the FIPS 140-3 module; see [the `rsa` module's "The `fips` feature"](rsa#the-fips-feature).
 
