@@ -75,7 +75,7 @@ use bouncycastle_utils::stack_wipe::in_wiped_frame;
 ///
 /// A key is its mode's per-key state and the strength it reports: the expanded schedule, whose
 /// size each cipher module states on its alias, plus what the mode keeps per key. The cost is
-/// paid per key, not per message. Making a key ends in a stack wipe, whose frame is 2.6 kB
+/// paid per key, not per message. Making a key ends in a stack wipe, whose frame is 3.6 kB
 /// whatever the cipher, the mode and the target.
 ///
 /// The strength is kept in eight bytes, so a permutation or mode state of alignment over 8
@@ -100,11 +100,13 @@ pub struct BlockCipherKey<P, M: Mode<P>> {
 /// `CMAC` (224 for an ARIA-256 key under `CMAC`, 176 at most for an AES-256 key, 128 for an SM4
 /// key). On arm64 Linux it was 235 on rustc 1.88, for an ARIA-256 key under `CMAC`, and 212 on
 /// 1.100, for a Triple-DES key under `CMAC`. A least is of one binary, and has moved by a few
-/// words with what else the harness holds; this is a quarter more than 235.
+/// words with what else the harness holds, and by more with the compiler: on x86-64 under rustc
+/// 1.101 it was 331, for an AES-256 key under `CMAC` on the portable engine. This is a quarter
+/// more than that.
 ///
-/// The wipe's frame is of this size on every target, so making a key takes 2.6 kB of stack
+/// The wipe's frame is of this size on every target, so making a key takes 3.6 kB of stack
 /// where AES's key expansion alone takes 312 B.
-pub(crate) const KEY_WIPED_STACK_WORDS: usize = 296;
+pub(crate) const KEY_WIPED_STACK_WORDS: usize = 416;
 
 /// What fills [`BlockCipherKey`]'s strength out to eight bytes.
 const KEY_PAD: usize = 8 - size_of::<SecurityStrength>();

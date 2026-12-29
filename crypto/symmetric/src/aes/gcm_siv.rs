@@ -115,7 +115,7 @@ use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncr
 ///
 /// The peak of an encryption or decryption is the wipe's own frame, 2 120 B, the same for both
 /// key lengths, which reaches below everything the encryption or decryption wrote. A key's
-/// construction ends in a wipe too, whose frame is 2.6 kB.
+/// construction ends in a wipe too, whose frame is 3.6 kB.
 ///
 /// # 🚨 Security Considerations 🚨
 ///
