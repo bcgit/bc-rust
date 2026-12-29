@@ -129,9 +129,13 @@ mod client_request {
         request(MAKE_MEM_UNDEFINED, bytes.as_ptr() as usize, bytes.len());
     }
 
-    /// Marks `bytes` defined: a declassification.
-    pub fn public(bytes: &[u8]) {
-        request(MAKE_MEM_DEFINED, bytes.as_ptr() as usize, bytes.len());
+    /// Marks `bytes` defined: a declassification. It takes them by `&mut`, though it leaves their
+    /// values as they are, because the mark is on the memory and not on the value: a shared
+    /// reference would promise the compiler that the bytes do not change here, and it could then
+    /// read them afterwards from another copy it holds, which is still undefined (rustc 1.101 does
+    /// so with a ciphertext returned by value).
+    pub fn public(bytes: &mut [u8]) {
+        request(MAKE_MEM_DEFINED, bytes.as_mut_ptr() as usize, bytes.len());
     }
 }
 
@@ -148,6 +152,13 @@ fn bytes_of<T: KeyBytes>(x: &T) -> &[u8] {
     // SAFETY: `x` is `size_of::<T>()` readable bytes, and `T` is one of the two key types, which
     // have no padding: every byte is initialized.
     unsafe { std::slice::from_raw_parts((x as *const T).cast::<u8>(), size_of::<T>()) }
+}
+
+/// [`bytes_of`], to be declassified in place.
+fn bytes_of_mut<T: KeyBytes>(x: &mut T) -> &mut [u8] {
+    // SAFETY: as in `bytes_of`, borrowed exclusively; `T` is made of integers, for which every
+    // value of the bytes is a valid one.
+    unsafe { std::slice::from_raw_parts_mut((x as *mut T).cast::<u8>(), size_of::<T>()) }
 }
 
 /// Marks undefined the one place in `x` where each of `patterns` lies. The key types give no
@@ -186,8 +197,10 @@ fn finish(name: &str, control: bool, result: &[u8], expected: &[u8]) {
             println!("control {name}: even");
         }
     }
-    public(result); // The operation is over; its result is compared with the known answer.
-    assert_eq!(hex::encode(result), hex::encode(expected), "{name}: wrong result");
+    // The operation is over; its result is compared with the known answer.
+    let mut result = result.to_vec();
+    public(&mut result);
+    assert_eq!(hex::encode(&result), hex::encode(expected), "{name}: wrong result");
 }
 
 struct Case<const KG: usize, const ENC: usize> {
@@ -390,10 +403,10 @@ fn run<
             let rnd = Box::new(common::seed(&case.encaps, P::MAX_SECURITY_STRENGTH));
             undefined(&rnd.ref_to_bytes()[..sec]);
             let pk = XPk::<P>::from_bytes(&case.pk).unwrap();
-            let (ct, ss): ([u8; CT], KeyMaterial<SS>) =
+            let (mut ct, ss): ([u8; CT], KeyMaterial<SS>) =
                 pk.encaps_with_randomness(&rnd).expect("encaps");
-            public(&ct); // The ciphertext is public.
-            assert_eq!(hex::encode(ct), hex::encode(&case.ct), "{name}: wrong ciphertext");
+            public(&mut ct); // The ciphertext is public.
+            assert_eq!(hex::encode(&ct[..]), hex::encode(&case.ct), "{name}: wrong ciphertext");
             finish(name, control, ss.ref_to_bytes(), &case.ss);
         }
         ("xstd", "encaps-rng" | "encaps-out") => {
@@ -409,7 +422,7 @@ fn run<
                 EncapsulatingKey::<(), CT, SS>::encaps_out(&pk, &mut rng, (), &mut ct, &mut ss)
                     .expect("encaps");
             }
-            public(&ct[..]); // The ciphertext is public.
+            public(&mut ct[..]); // The ciphertext is public.
             assert_eq!(hex::encode(&ct[..]), hex::encode(&case.ct), "{name}: wrong ciphertext");
             finish(name, control, ss.ref_to_bytes(), &case.ss);
         }
@@ -463,7 +476,7 @@ fn run<
         ("std" | "low", "encaps") => {
             let rnd = Box::new(common::seed(&case.encaps, P::MAX_SECURITY_STRENGTH));
             undefined(&rnd.ref_to_bytes()[..sec]);
-            let (ct, ss): ([u8; CT], KeyMaterial<SS>) = if form == "std" {
+            let (mut ct, ss): ([u8; CT], KeyMaterial<SS>) = if form == "std" {
                 use std_form::hazmat::EncapsWithRandomness;
                 let pk = std_form::FrodoKEMPublicKey::<P>::from_bytes(&case.pk).unwrap();
                 pk.encaps_with_randomness(&rnd).expect("encaps")
@@ -472,8 +485,8 @@ fn run<
                 let pk = low_form::FrodoKEMPublicKey::<P>::from_bytes(&case.pk).unwrap();
                 pk.encaps_with_randomness(&rnd).expect("encaps")
             };
-            public(&ct); // The ciphertext is public.
-            assert_eq!(hex::encode(ct), hex::encode(&case.ct), "{name}: wrong ciphertext");
+            public(&mut ct); // The ciphertext is public.
+            assert_eq!(hex::encode(&ct[..]), hex::encode(&case.ct), "{name}: wrong ciphertext");
             finish(name, control, ss.ref_to_bytes(), &case.ss);
         }
         ("std", "decaps") => decaps_std(&case.sk, &case.ct, &case.ss),
@@ -520,7 +533,7 @@ fn run<
                             .expect("keygen");
                     }
                     let at = places(&*std_key(&case.sk), &[pkh]);
-                    public(&bytes_of(&*sk)[at[0].clone()]); // 𝑝𝑘ℎ hashes the public key.
+                    public(&mut bytes_of_mut(&mut *sk)[at[0].clone()]); // 𝑝𝑘ℎ hashes the public key.
                     sk.pub_key().expect("a filled key")
                 };
                 p.encode_out(&mut pk);
@@ -536,7 +549,7 @@ fn run<
                             .expect("keygen");
                     }
                     let at = places(&*low_key(&case.keygen), &[pkh]);
-                    public(&bytes_of(&*sk)[at[0].clone()]); // 𝑝𝑘ℎ hashes the public key.
+                    public(&mut bytes_of_mut(&mut *sk)[at[0].clone()]); // 𝑝𝑘ℎ hashes the public key.
                     sk.pub_key().expect("a filled key")
                 };
                 p.encode_out(&mut pk);
@@ -570,7 +583,7 @@ fn run<
             } else {
                 through!(low_form::FrodoKEMPublicKey::<P>::from_bytes(&case.pk).unwrap());
             }
-            public(&ct[..]); // The ciphertext is public.
+            public(&mut ct[..]); // The ciphertext is public.
             assert_eq!(hex::encode(&ct[..]), hex::encode(&case.ct), "{name}: wrong ciphertext");
             finish(name, control, ss.ref_to_bytes(), &case.ss);
         }
