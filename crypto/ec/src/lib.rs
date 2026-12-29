@@ -272,7 +272,8 @@
 //! X448 or SM2 signing private key is the exception, since it computes the public key: it is
 //! gated, an Ed25519 or Ed448 one on that algorithm's self-test.
 //!
-//! Generate keys and agree secrets in the module through [`ecdsa`] and [`eccdh`].
+//! Generate keys, sign and agree secrets in the module through [`ecdsa`], [`ed25519`], [`ed448`]
+//! and [`eccdh`].
 
 #![no_std]
 #![forbid(unsafe_code)]

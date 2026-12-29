@@ -150,6 +150,19 @@ fn an_integer_wider_than_its_place_is_refused() {
         RSAPrivateComponents::<RSA2048>::from_be_primes(&p, &q, &wide_e),
         Err(SignatureError::DecodingError("RSA public exponent must be below 2^64"))
     );
+    // FIPS 186-5 Section 5.4 (e) has `e < 2^256`: 2^256 + 1 and 2^64 + 1 are no key's exponent.
+    for len in [33, 9] {
+        let mut e = vec![0u8; len];
+        (e[0], e[len - 1]) = (0x01, 0x01);
+        assert_eq!(
+            RSAPublicComponents::<RSA2048>::from_be(&n_be(), &e),
+            Err(SignatureError::DecodingError("RSA public exponent must be below 2^64"))
+        );
+        assert_eq!(
+            RSAPrivateComponents::<RSA2048>::from_be_primes(&p, &q, &e),
+            Err(SignatureError::DecodingError("RSA public exponent must be below 2^64"))
+        );
+    }
 }
 
 #[test]

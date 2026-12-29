@@ -31,10 +31,9 @@ fn services_with_no_self_test_run_no_self_test() {
     assert_eq!(ascon::hash_self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(ascon::aead_self_test_status(), SelfTestStatus::NotRun);
 
-    // The KDF Using KMAC runs SHA-3's self-test, the KDFs over HMAC-SM3 and TSS1 none.
-    assert_eq!(sha3::self_test_status(), SelfTestStatus::NotRun);
+    // The KDFs over HMAC-SM3 and TSS1 run no self-test.
     assert_every_stateless_service_runs();
-    assert_eq!(sha3::self_test_status(), SelfTestStatus::Passed);
+    assert_eq!(sha3::self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(kbkdf::self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(aes::self_test_status(), ghash_tested);
     assert_eq!(tdes::self_test_status(), SelfTestStatus::NotRun);

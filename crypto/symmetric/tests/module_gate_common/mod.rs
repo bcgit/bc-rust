@@ -6,8 +6,7 @@
 //!
 //! The services: SM4, ARIA, Camellia and two-key TDEA, as raw permutations and as keys of a mode;
 //! a key of a mode, and of XTS, over a permutation from outside the crate (`Toy`);
-//! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over HMAC-SM3, and the one
-//! using KMAC, which passes the SHA-3 gate next; and TSS1.
+//! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over HMAC-SM3; and TSS1.
 //!
 //! And the module's modes over a cipher from outside the crate
 //! ([`assert_modes_over_a_foreign_cipher_stop`]): its keys and workers made before a failure, the
@@ -41,9 +40,7 @@ use bouncycastle_symmetric::camellia::{Camellia_CTR_192, Camellia128Key, Camelli
 use bouncycastle_symmetric::chacha20::hazmat::{ChaCha20KeyStream, keystream_at};
 use bouncycastle_symmetric::chacha20::{ChaCha20, ChaCha20Key};
 use bouncycastle_symmetric::chacha20_poly1305_aead::{ChaCha20_Poly1305, ChaCha20Poly1305Key};
-use bouncycastle_symmetric::kbkdf::{
-    KDF_Counter, KDF_DoublePipeline, KDF_Feedback, KDF_KMAC128, PRF_HMAC,
-};
+use bouncycastle_symmetric::kbkdf::{KDF_Counter, KDF_DoublePipeline, KDF_Feedback, PRF_HMAC};
 use bouncycastle_symmetric::modes::hazmat::xts::XTSPermutation;
 use bouncycastle_symmetric::modes::{
     CBC, CMAC, CTR, CTR_NONCE_LEN, GCM, GCM_NONCE_LEN, GMAC, XTSKey,
@@ -237,7 +234,6 @@ pub fn assert_every_stateless_service_runs() {
         KDF_DoublePipeline::<PRF_HMAC<SM3>>::new().derive_key_out(&kdk::<32>(), b"f", 32, &mut out),
         Ok(32)
     );
-    assert_eq!(KDF_KMAC128::new(b"label").derive_key_out(&kdk::<32>(), b"c", 32, &mut out), Ok(32));
 
     // A threshold of 1 draws nothing from the RNG, so a fixed one will do.
     let mut rng = bouncycastle_core::hazmat::FixedSeedRNG::new([0u8; 8]);
@@ -341,12 +337,6 @@ pub fn assert_no_service_is_made() {
                 len,
                 &mut out
             ),
-            refused
-        );
-        assert_eq!(out.key_len(), 0);
-        let mut out = material::<64>(KeyType::CryptographicRandom);
-        assert_eq!(
-            KDF_KMAC128::new(b"label").derive_key_out(&kdk::<32>(), b"c", len, &mut out),
             refused
         );
         assert_eq!(out.key_len(), 0);

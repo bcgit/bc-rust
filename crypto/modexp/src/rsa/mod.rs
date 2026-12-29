@@ -331,6 +331,15 @@
 //!   generation, the making, validating and encoding of a private key, OAEP, RSASVE and the bare
 //!   exponentiations. They have no self-test of their own yet and are not approved services.
 //!
+//! With the feature **a key signs only with a public exponent above 2^16** (FIPS 186-5 Section 5.4
+//! (e)). After its gate, whatever makes a signer or a signature refuses a private key with a
+//! smaller `e`, with `KeyMaterialError::WeakKey` and before anything is drawn. Such a key is still
+//! made, decoded and encoded, and its public key still verifies the signatures that exist under it.
+//! Key generation uses 65537 alone, and an `e` of 2^64 or more is no key in any build, `e` being a
+//! `u64`. Key-pair validation ([`validate`](RSAPrivateComponents::validate)) refuses an `e` below
+//! 65537 with the feature too. Without it a key signs, and a key pair validates, under any odd `e`
+//! from 3.
+//!
 //! Neither lets anything run in the module's error state nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed, which the
 //! first use runs if nothing has. The gate's answer comes ahead of any
@@ -523,7 +532,7 @@ pub use size::{
 /// The private-key arithmetic a signing size routes, for `dev_scripts/rsa_ct_harness` to run
 /// under memcheck with the key undefined. Compiled only under
 /// `--cfg bouncycastle_rsa_ct_harness`, which `dev_scripts/check_rsa_ct.sh` sets: no build of
-/// the library has it.
+/// the library has it, and one with `--cfg bouncycastle_fips_validated` does not compile with it.
 #[cfg(bouncycastle_rsa_ct_harness)]
 pub mod ct_harness {
     pub use crate::rsa::size::sealed::{EngineToken, PrivateKeyEngine};

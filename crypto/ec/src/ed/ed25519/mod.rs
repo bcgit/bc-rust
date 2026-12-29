@@ -90,7 +90,7 @@
 //! With the crate's off-by-default `fips` cargo feature, Ed25519 carries its FIPS 140-3 power-on
 //! self-test (CAST), `self_test()`, and `self_test_status()`, which cover Ed25519ph as well (IG
 //! 10.3.A Note11). This is a self-test, not a validated module; the `bouncycastle-fips` crate
-//! documents the requirements, and `self_test()` names the ACVP vectors it embeds. FIPS 186-5
+//! documents the requirements and names the ACVP vectors the self-test embeds. FIPS 186-5
 //! approves EdDSA, and with a self-test of both curves, which Note12 asks for where both are
 //! supported, the `approved` module of `bouncycastle-fips` names Ed25519, Ed25519ph, Ed448 and
 //! Ed448ph.
@@ -152,8 +152,10 @@
 //! Key generation, decoding a private key and signing peak in the 3 KiB stack wipe that follows the
 //! fixed-base multiplication. The key generation figures leave out the RNG. The Ed25519ph figures
 //! are for the streaming signer and verifier, and include the worker: a SHA-512 state and the
-//! context. They were taken without the `fips` feature, whose pair-wise consistency test takes key
-//! generation as deep as signing and verifying, and wipes 9 KiB of stack after it.
+//! context. They were taken without the `fips` feature. With it, the pair-wise consistency test
+//! takes key generation as deep as signing and verifying, and the 9 KiB of stack wiped after the
+//! test is the peak: about 10 kB for `generate` and for `generate_out` (the stack
+//! `dev_scripts/ecdsa_stack_harness` counts as used, x86-64, rustc 1.88 to 1.101).
 //!
 //! # 🚨 Security Considerations 🚨
 //!

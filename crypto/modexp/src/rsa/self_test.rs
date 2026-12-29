@@ -7,8 +7,9 @@
 //! for use in the approved mode": one of RSASSA-PSS and RSASSA-PKCS1-v1_5 covers the other.
 //! PKCS#1 v1.5 is tested, since it has no salt to fix. Note14 asks for "any one approved modulus
 //! size and hash size", here RSA-2048 with SHA-256, and Note13 for "both the public and private
-//! exponents (e and d)" of one key: the signature is made with a private key whose result check
-//! raises it to the matching `e`.
+//! exponents (e and d)", where "the two exponents shall correspond": the signature made with `d`
+//! is then verified under the same key's `(n, e)`, a verification of what Resolution 10 allows
+//! as its input ("which could be the output of the RSA digital signature generate test").
 //!
 //! # Known-answer vectors
 //!
@@ -17,8 +18,9 @@
 //! bc-test-data under `crypto/cavp/rsa`:
 //!
 //! * `SigGen15_186-3.txt` (CAVS 11.4), `[mod = 2048]`, the first `SHAAlg = SHA256` case: signature
-//!   generation. The file gives `(n, e, d)`; the CRT components were computed from them, `p` and
-//!   `q` by factoring `n` from `e * d - 1`, which gives one answer up to their order;
+//!   generation, and the verification of its result. The file gives `(n, e, d)`; the CRT
+//!   components were computed from them, `p` and `q` by factoring `n` from `e * d - 1`, which
+//!   gives one answer up to their order;
 //! * `SigVer15_186-3.rsp` (CAVS 11.0), `[mod = 2048]`, the second group of `SHAAlg = SHA256`, its first
 //!   case (`Result = P`): verification;
 //! * the same group's sixth case (`Result = F`): a signature the verifier must reject. It
@@ -68,10 +70,11 @@ static STATUS: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm:
 /// The algorithm the KAT tests.
 type Alg = RSA2048_PKCS1_v1_5_SHA256;
 
-/// The signature of a message under a private key, given as the library holds one. Integers are
-/// big-endian.
+/// The signature of a message under a private key, given as the library holds one, with the
+/// modulus of its public key. Integers are big-endian.
 #[derive(Clone, Copy)]
 struct SigGenKat {
+    n: [u8; SIG_LEN],
     p: [u8; 128],
     q: [u8; 128],
     d_p: [u8; 128],
@@ -105,8 +108,42 @@ struct Kat {
 const KAT: Kat = Kat { siggen: SIGGEN, sigver: SIGVER, sigver_reject: SIGVER_REJECT };
 
 /// CAVP `SigGen15_186-3.txt`, `[mod = 2048]`, the first `SHAAlg = SHA256` case: `Msg`, `S`, and
-/// the group's `e` and its `n` and `d` as the CRT components.
+/// the group's `n` and `e`, and its `n` and `d` as the CRT components.
 const SIGGEN: SigGenKat = SigGenKat {
+    n: [
+        0xce, 0xa8, 0x04, 0x75, 0x32, 0x4c, 0x1d, 0xc8, //
+        0x34, 0x78, 0x27, 0x81, 0x8d, 0xa5, 0x8b, 0xac, //
+        0x06, 0x9d, 0x34, 0x19, 0xc6, 0x14, 0xa6, 0xea, //
+        0x1a, 0xc6, 0xa3, 0xb5, 0x10, 0xdc, 0xd7, 0x2c, //
+        0xc5, 0x16, 0x95, 0x49, 0x05, 0xe9, 0xfe, 0xf9, //
+        0x08, 0xd4, 0x5e, 0x13, 0x00, 0x6a, 0xdf, 0x27, //
+        0xd4, 0x67, 0xa7, 0xd8, 0x3c, 0x11, 0x1d, 0x1a, //
+        0x5d, 0xf1, 0x5e, 0xf2, 0x93, 0x77, 0x1a, 0xef, //
+        0xb9, 0x20, 0x03, 0x2a, 0x5b, 0xb9, 0x89, 0xf8, //
+        0xe4, 0xf5, 0xe1, 0xb0, 0x50, 0x93, 0xd3, 0xf1, //
+        0x30, 0xf9, 0x84, 0xc0, 0x7a, 0x77, 0x2a, 0x36, //
+        0x83, 0xf4, 0xdc, 0x6f, 0xb2, 0x8a, 0x96, 0x81, //
+        0x5b, 0x32, 0x12, 0x3c, 0xcd, 0xd1, 0x39, 0x54, //
+        0xf1, 0x9d, 0x5b, 0x8b, 0x24, 0xa1, 0x03, 0xe7, //
+        0x71, 0xa3, 0x4c, 0x32, 0x87, 0x55, 0xc6, 0x5e, //
+        0xd6, 0x4e, 0x19, 0x24, 0xff, 0xd0, 0x4d, 0x30, //
+        0xb2, 0x14, 0x2c, 0xc2, 0x62, 0xf6, 0xe0, 0x04, //
+        0x8f, 0xef, 0x6d, 0xbc, 0x65, 0x2f, 0x21, 0x47, //
+        0x9e, 0xa1, 0xc4, 0xb1, 0xd6, 0x6d, 0x28, 0xf4, //
+        0xd4, 0x6e, 0xf7, 0x18, 0x5e, 0x39, 0x0c, 0xbf, //
+        0xa2, 0xe0, 0x23, 0x80, 0x58, 0x2f, 0x31, 0x88, //
+        0xbb, 0x94, 0xeb, 0xbf, 0x05, 0xd3, 0x14, 0x87, //
+        0xa0, 0x9a, 0xff, 0x01, 0xfc, 0xbb, 0x4c, 0xd4, //
+        0xbf, 0xd1, 0xf0, 0xa8, 0x33, 0xb3, 0x8c, 0x11, //
+        0x81, 0x3c, 0x84, 0x36, 0x0b, 0xb5, 0x3c, 0x7d, //
+        0x44, 0x81, 0x03, 0x1c, 0x40, 0xba, 0xd8, 0x71, //
+        0x3b, 0xb6, 0xb8, 0x35, 0xcb, 0x08, 0x09, 0x8e, //
+        0xd1, 0x5b, 0xa3, 0x1e, 0xe4, 0xba, 0x72, 0x8a, //
+        0x8c, 0x8e, 0x10, 0xf7, 0x29, 0x4e, 0x1b, 0x41, //
+        0x63, 0xb7, 0xae, 0xe5, 0x72, 0x77, 0xbf, 0xd8, //
+        0x81, 0xa6, 0xf9, 0xd4, 0x3e, 0x02, 0xc6, 0x92, //
+        0x5a, 0xa3, 0xa0, 0x43, 0xfb, 0x7f, 0xb7, 0x8d,
+    ],
     p: [
         0xf3, 0x64, 0xe1, 0x6e, 0xf1, 0x20, 0x17, 0xec, //
         0x95, 0xb1, 0x92, 0x30, 0x8c, 0x01, 0xe0, 0x87, //
@@ -420,7 +457,8 @@ const SELF_TEST_KAT: Kat = {
 };
 
 /// Runs the RSA self-test: signature generation and verification with RSASSA-PKCS1-v1_5 at
-/// RSA-2048 with SHA-256, each against a compiled-in known answer, and the verification of a
+/// RSA-2048 with SHA-256, each against a compiled-in known answer, the verification of the
+/// signature made under the public key of the key that made it, and the verification of a
 /// compiled-in signature that must be rejected, after the SHA-256 self-test if that has not
 /// passed. It covers RSASSA-PSS and every size too. If it has not run when an RSA signature is
 /// first made or verified, that use runs it. It may be run again at any time; once it has
@@ -506,7 +544,8 @@ fn kat_matches(kat: &Kat) -> bool {
     siggen_matches(&kat.siggen) && sigver_accepts(&kat.sigver) && sigver_rejects(&kat.sigver_reject)
 }
 
-/// RFC 8017 §8.2.1: the signature of `kat.msg` under the private key is `kat.sig`.
+/// RFC 8017 §8.2.1: the signature of `kat.msg` under the private key is `kat.sig`, and it
+/// verifies under that key's public key ([`siggen_verifies`]).
 fn siggen_matches(kat: &SigGenKat) -> bool {
     let sk =
         RSAPrivateKey::<Alg>::from_be_crt(&kat.p, &kat.q, &kat.d_p, &kat.d_q, &kat.q_inv, &kat.e);
@@ -516,7 +555,13 @@ fn siggen_matches(kat: &SigGenKat) -> bool {
     let mut signer = RSADeterministicSigner::<Alg>::new_ungated(sk.components());
     signer.do_update(&kat.msg);
     let mut sig = [0u8; SIG_LEN];
-    signer.do_final_out(&mut sig).is_ok() && sig == kat.sig
+    signer.do_final_out(&mut sig).is_ok() && sig == kat.sig && siggen_verifies(kat, &sig)
+}
+
+/// RFC 8017 §8.2.2: `sig`, the signature made over `kat.msg`, verifies under `(kat.n, kat.e)`:
+/// the public exponent that corresponds to the private one that made it (IG 10.3.A Note13).
+fn siggen_verifies(kat: &SigGenKat, sig: &[u8; SIG_LEN]) -> bool {
+    sigver_accepts(&SigVerKat { n: kat.n, e: kat.e, msg: kat.msg, sig: *sig })
 }
 
 /// RFC 8017 §8.2.2: `kat.sig` verifies over `kat.msg` under `(kat.n, kat.e)`.
@@ -580,6 +625,27 @@ mod tests {
         let mut bad = KAT;
         bad.sigver.sig[0] ^= 1;
         assert!(!kat_matches(&bad));
+    }
+
+    // The signature made matches its known answer and the private key is the vector's, so only
+    // its verification can see a public key that is not that key's: another modulus, one that is
+    // no modulus, another exponent.
+    #[test]
+    fn a_signature_made_must_verify_under_its_own_public_key() {
+        assert!(siggen_verifies(&KAT.siggen, &KAT.siggen.sig));
+        for i in [0, 127, SIG_LEN - 2, SIG_LEN - 1] {
+            let mut bad = KAT;
+            bad.siggen.n[i] ^= 1;
+            assert!(!siggen_verifies(&bad.siggen, &KAT.siggen.sig), "n byte {i}");
+            assert!(!siggen_matches(&bad.siggen), "n byte {i}");
+            assert!(!kat_matches(&bad), "n byte {i}");
+        }
+        for i in 0..3 {
+            let mut bad = KAT.siggen;
+            bad.e[i] ^= 2;
+            assert!(!siggen_verifies(&bad, &KAT.siggen.sig), "e byte {i}");
+        }
+        assert!(!siggen_verifies(&KAT.siggen, &KAT.sigver.sig));
     }
 
     // The signature that must be rejected: a flipped byte of it is still rejected, so the test

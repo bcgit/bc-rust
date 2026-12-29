@@ -84,11 +84,11 @@ source pin (the module table and module HMAC).
    run the self-tests first. The KAT keys (`KatAES128`, `KatTDES`) do not pass through the gate,
    so the run a gate starts cannot re-enter it.
 5. **A failure stops every service of the module, keys that already exist included, for the
-   life of the process.** The self-tested services stop at their own gates. Those with no
-   self-test (in `bouncycastle-digest`: SM3, RIPEMD, BLAKE2, BLAKE3, HMAC and the
-   KDFs over them or over a foreign hash, and scrypt, at PBKDF2's gate; in `bouncycastle-symmetric`: SM4, ARIA, Camellia,
+   life of the process.** The self-tested services stop at their own gates, scrypt at
+   PBKDF2's. Those with no self-test (in `bouncycastle-digest`: SM3, RIPEMD, BLAKE2, BLAKE3, HMAC
+   and the KDFs over them or over a foreign hash; in `bouncycastle-symmetric`: SM4, ARIA, Camellia,
    two-key Triple-DES, ChaCha20, Poly1305, ChaCha20-Poly1305, TSS1, the SP 800-108 KDFs over
-   an HMAC of those and the one using KMAC, ahead of KMAC's gate, and the
+   an HMAC of those, and the
    block cipher modes and the stream cipher over a foreign permutation or keystream; in
    `bouncycastle-ec`: X25519, X448, SM2, ECDSA over SM3 or RIPEMD-160, ECC CDH on
    secp256k1 and the SM2 curve, the DHKEM, and the key generation and scalar multiplications of
@@ -544,25 +544,26 @@ Reading the results:
 * **The ANSI X9.63 KDF**: one CAST, over SHA-512 of a P-521-sized shared secret. It is a CVL, exempt from a CAST by Resolution
   9 except where the IG says otherwise; IG D.F Additional Comment 11 asks for one for a CVL KDF
   of an approved key agreement, which ECC CDH is. It gates the KDF over every SHA-2 hash.
-* **PBKDF2**: one CAST, a Master Key derived with PBKDF2-HMAC-SHA256 (Resolution 8). It gates
-  PBKDF2 over every SHA-2 and SHA-3 hash, which the `approved` module names, and over SHA-1, which
-  stays a non-approved service; over SM3, RIPEMD-160 or a foreign hash it is one too, behind the
-  module-wide gate. The approved use is for storage only (IG D.N), under SP 800-132 Section 5.4,
-  Option 1a: the Master Key is the caller's Data Protection Key. The salt, the iteration count, the
-  password and the key length are the caller's, and nothing enforces SP 800-132's figures for them
+* **PBKDF2**: one CAST, a Master Key derived with PBKDF2-HMAC-SHA256 (Resolution 8). It gates PBKDF2
+  over every SHA-2 and SHA-3 hash, which the `approved` module names, and over SHA-1, which stays a
+  non-approved service; over SM3, RIPEMD-160 or a foreign hash it is one too, behind the module-wide
+  gate. The approved use is for storage only (IG D.N), under SP 800-132 Section 5.4, Option 1a: the
+  Master Key is the caller's Data Protection Key. The salt, the iteration count, the password and
+  the key length are the caller's, and nothing enforces SP 800-132's figures for them
   (`bouncycastle_digest::pbkdf2`, "Using PBKDF2 in approved mode"). scrypt, whose first and last
-  steps are PBKDF2-HMAC-SHA256, passes the same gate; it has no CAST of its own and is not offered
-  as approved.
-* **KBKDF** (SP 800-108r1): one CAST, Counter Mode over HMAC-SHA-256. Resolution 8 asks for "at
-  least one mode (Counter, Feedback, or Double Pipeline) with at least one PRF", so it gates all
-  three modes over HMAC with every SHA-2 and SHA-3 hash and over CMAC with AES, each of which then
-  passes its PRF's own gate. Over HMAC-SHA-1 it is a non-approved service behind the same gate; over
-  HMAC with SM3, RIPEMD-160 or a foreign hash, one behind the module-wide gate. The KDF Using KMAC
-  rests on the SHA-3 CAST and does not wait for this one: GeneralNote3 has that very case, a module
-  that self-tests KBKDF with HMAC and not with KMAC, and asks for the KMAC requirements to be met
-  "under the SP 800-185 section", which is Resolution 3. The `approved` module names the
-  instantiations `bouncycastle-symmetric` has an alias for. The key-derivation key is the caller's,
-  and nothing enforces that it is an approved key (IG D.M) of at least 112 bits
+  steps are PBKDF2-HMAC-SHA256, is approved as an augmentation of PBKDF2, not as an algorithm of its
+  own: it waits for this CAST at the same gate, has no other, and is named by the `approved` module
+  under PBKDF2's conditions, except that its PBKDF2 steps have an iteration count of 1 and its cost
+  is `N`, `r` and `p` (`bouncycastle_digest::scrypt`, "Using scrypt in approved mode").
+* **KBKDF** (SP 800-108r1): one CAST, Counter Mode over HMAC-SHA-256. Resolution 8 asks for one mode
+  with one PRF, so it gates all three modes over HMAC with every SHA-2 and SHA-3 hash and over CMAC
+  with AES, each of which then passes its PRF's own gate. Over HMAC-SHA-1 it is a non-approved
+  service behind the same gate; over HMAC with SM3, RIPEMD-160 or a foreign hash, one behind the
+  module-wide gate. The KDF Using KMAC waits for it too (GeneralNote4, quoted in the crate docs),
+  and then for the SHA-3 CAST at KMAC's gate, which meets the KMAC requirements GeneralNote3 asks
+  for "under the SP 800-185 section", Resolution 3. The `approved` module names the instantiations
+  `bouncycastle-symmetric` has an alias for. The key-derivation key is the caller's, and nothing
+  enforces that it is an approved key (IG D.M) of at least 112 bits
   (`bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode").
 * **Hash_DRBG**: one CAST, over SHA-256 (Resolution 6): instantiate, reseed and generate in one
   sweep, from a CAVP record without prediction resistance, which is not implemented. It gates
@@ -590,23 +591,26 @@ Reading the results:
   secp256k1 is in the boundary as a non-approved service, behind the module-wide gate**: IG C.A 1.b allows that
   curve within ECDSA only. So is ECC CDH on the SM2 curve (`CurveSM2`), which SP 800-186 does
   not have.
-* **RSA signatures**: one status over two CASTs, signature generation and verification
-  (Resolution 10), RSASSA-PKCS1-v1_5 at 2048 bits with SHA-256: one scheme covers both, and one
-  size and hash the others (Note14), and this scheme has no salt to fix. The signature is made with
-  a private key whose result check raises it to the matching `e` (Note13). The verification CAST
-  also checks that a signature over another message is rejected, beyond the IG. It gates **every**
-  RSA signature: signers, verifiers, one-shots, the `*_from_hash` functions and PSS's encodings, of
-  both schemes, every size and every hash, SM3, RIPEMD-160 and SHA-1 included. ECDSA sends the
-  hashes that are not approved to the module-wide gate instead; here they wait for the self-test as
-  well, which refuses no less and needs no list of exceptions that an approved pairing could fall
-  into. **Passing the gate does not make a signature an approved one.** The approved ones are
-  RSASSA-PKCS1-v1_5 and RSASSA-PSS over SHA-2 and SHA-3, and RSASSA-PSS over SHAKE128 and SHAKE256, at
-  2048, 3072, 4096 and 8192 bits (FIPS 186-5 Section 5; IG C.F: any size from 2048 bits); with SHA-1,
-  and at 1024 and 1536 bits, only verification, as legacy use, and the library signs with neither.
-  The `approved` module names the sizes, the RSASSA-PSS salt drawn from a Hash_DRBG, and leaves SHA-1
-  out. **CAVP has no signature test at 8192 bits** (see the Security Policy items below).
-  `bc-rust-fips` does not offer RSA yet (cli-fips/APPROVED_MODE.md). RSA key generation is not part of
-  this: see the next RSA item.
+* **RSA signatures**: one status over two CASTs, signature generation and verification (Resolution
+  10), RSASSA-PKCS1-v1_5 at 2048 bits with SHA-256: one scheme covers both, and one size and hash
+  the others (Note14), and this scheme has no salt to fix. The signature made is also verified under
+  the public key of the key that made it, so `d` and the `e` that corresponds to it are both run
+  (Note13). The verification CAST also checks that a signature over another message is rejected,
+  beyond the IG. It gates **every** RSA signature: signers, verifiers, one-shots, the `*_from_hash`
+  functions and PSS's encodings, of both schemes, every size and every hash, SM3, RIPEMD-160 and
+  SHA-1 included. ECDSA sends the hashes that are not approved to the module-wide gate instead; here
+  they wait for the self-test as well, which refuses no less and needs no list of exceptions that an
+  approved pairing could fall into. **Passing the gate does not make a signature an approved one.**
+  The approved ones are RSASSA-PKCS1-v1_5 and RSASSA-PSS over SHA-2 and SHA-3, and RSASSA-PSS over
+  SHAKE128 and SHAKE256, at 2048, 3072, 4096 and 8192 bits (FIPS 186-5 Section 5; IG C.F: any size
+  from 2048 bits); with SHA-1, and at 1024 and 1536 bits, only verification, as legacy use, and the
+  library signs with neither. The `approved` module names the sizes, the RSASSA-PSS salt drawn from
+  a Hash_DRBG, and leaves SHA-1 out. After the gate, whatever makes a signer or a signature refuses
+  a private key whose public exponent is not above 2^16 (FIPS 186-5 Section 5.4 (e)), with
+  `KeyMaterialError::WeakKey`; the key is still made, decoded and encoded, and `e` is a `u64`, so
+  below 2^256. **CAVP has no signature test at 8192 bits** (see the Security Policy items below).
+  `bc-rust-fips` does not offer RSA yet (cli-fips/APPROVED_MODE.md). RSA key generation is not part
+  of this: see the next RSA item.
 * **SLH-DSA**: one status over the three CASTs of Resolution 16, each on SLH-DSA-SHA2-128f and
   on SLH-DSA-SHAKE-128f (Note29: a SHA2 and a SHAKE set; Note30: the smallest set; the crate
   docs quote both), through FIPS 205's internal functions: key
@@ -761,7 +765,8 @@ Reading the results:
   exponentiations panic. A hash or HKDF under RSA waits for its own self-test besides. A
   public key's construction and codec, a key's copy, comparison and `Debug` (a fold of the
   modulus), EMSA-PKCS1-v1_5's encoding of a hash and the arithmetic below an exponentiation
-  have no gate.
+  have no gate. `--cfg bouncycastle_rsa_ct_harness`, the constant-time check's, exports the
+  private-key engine below the gates, and a validated build refuses it.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
   module-wide gate**: X25519 and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
   (RFC 9180; on P-256, P-384 and P-521 it runs ECC CDH, through ECC CDH's gate and pair-wise
@@ -883,11 +888,13 @@ through a gate.
 
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
   compiled-in known answer: `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `ecdsa`, `ed25519`,
-  `ed448`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, three
+  `ed448`, `rsa`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, three
   in `bouncycastle-digest`, two in `bouncycastle-symmetric`, three in `bouncycastle-ec`, and in `bouncycastle-pqc` one per status; `sha512` is there for the self-test
   the software integrity test runs first. For `aes` it is one bit in an answer of each check (the
   GCM tag, a CBC plaintext, the CTR plaintext, a block of the cipher's output), and a unit test of that build shows every check
-  failing at every tier.
+  failing at every tier. For `ed25519` and `ed448` it is an answer of each of the three checks (one
+  bit of the signature to generate, one bit of the message whose signature is to verify, and the
+  signature that verifies in place of the one to reject), with a unit test of that build likewise.
   The implementation is untouched, so the self-test fails on its own comparison. The value
   names the algorithm because one switch for all of them would fail SHA-256 first in every crate,
   and ECDSA's own mismatch would never be reached. A `cfg`, set by no feature, recorded as
@@ -902,7 +909,7 @@ through a gate.
   and, for `sha512` with `--cfg bouncycastle_fips_integrity`, `integrity_fips_corrupt_kat_tests`
   (digest), `aes_fips_corrupt_kat_tests` and `kbkdf_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests` (rng),
   `ecdsa_fips_corrupt_kat_tests`, `ed25519_fips_corrupt_kat_tests`, `ed448_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
-  `hpke_fips_corrupt_kat_tests` (fips-tests),
+  `hpke_fips_corrupt_kat_tests` (fips-tests), `rsa_signature_fips_corrupt_kat_tests` (modexp),
   `slhdsa_fips_corrupt_kat_tests`,
   `mlkem_fips_corrupt_kat_tests`, `mlkem_lowmemory_fips_corrupt_kat_tests`,
   `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), which ask
@@ -935,9 +942,10 @@ Not in this crate yet, and needed before a validation:
 * Aliases for the SP 800-108 KDFs over the approved PRFs that have none in
   `bouncycastle-symmetric` (Feedback Mode over HMAC-SHA-384 or CMAC-AES-192, say), for the
   `approved` module to name. They are gated as the named ones are.
-* `bc-rust-fips` subcommands for three-key Triple-DES decryption (approved for legacy use), for PBKDF2,
-  whose subcommand would have to hold SP 800-132's figures for the salt and the key length, and for
-  KBKDF, whose subcommands would have to refuse a key-derivation key under 112 bits.
+* `bc-rust-fips` subcommands for three-key Triple-DES decryption (approved for legacy use), for
+  PBKDF2 and scrypt, whose subcommands would have to hold SP 800-132's figures for the salt and the
+  key length, and for KBKDF, whose subcommands would have to refuse a key-derivation key under 112
+  bits.
 * The software integrity test on targets other than Linux and Android: a build with
   `--cfg bouncycastle_fips_integrity` for any other target, other ELF systems such as FreeBSD
   included, stops at a `compile_error!` in `bouncycastle-fips-image` (`program.rs`). Windows
@@ -960,13 +968,26 @@ Not in this crate yet, and needed before a validation:
   generation at 8192, so **RSA-8192 signatures and verification are approved and untested**.
   Verification at 1024 and 1536 bits is legacy use; ACVP tests 1536 under FIPS 186-2 only, so a
   validation needs that mode or the same statement for that size.
-* The security policy's statements on PBKDF2 (IG D.N): that its keys may be used in storage
-  applications only; that Option 1a of SP 800-132 Section 5.4 is the one used; the minimum length
-  of a password, with an upper bound on the probability of guessing it and an informal
-  justification, which nobody has chosen yet; and the justification of the iteration count. The
-  module enforces none of them, nor the 128 random bits of salt and the 112-bit key SP 800-132 asks
-  for, so the policy has to put them on the operator. The CAVP validation IG D.N requires of PBKDF
-  is `bc-acvp`'s, in bc-fips-tools-rust.
+* RSA's public exponent in verification. FIPS 186-5 Section 5.4 (e) has `e` above 2^16. With `fips`,
+  signing refuses a private key whose `e` is not and key generation uses 65537 (the RSA signatures
+  item above), but a public key takes any odd `e` from 3 and verifies under it: whether verifying a
+  signature that exists under a smaller exponent is legacy use is a question for the laboratory, and
+  until it is answered the policy has to put the condition on the operator.
+* The security policy's statements on PBKDF2 and scrypt (IG D.N): that their keys may be used in
+  storage applications only; that Option 1a of SP 800-132 Section 5.4 is the one used; the minimum
+  length of a password, with an upper bound on the probability of guessing it and an informal
+  justification, which nobody has chosen yet; and the justification of the iteration count, which
+  for scrypt, whose PBKDF2 steps have a count of 1, is that of `N`, `r` and `p`. The module enforces
+  none of them, nor the 128 random bits of salt and the 112-bit key SP 800-132 asks for, so the
+  policy has to put them on the operator. IG D.N and SP 800-132 do not name scrypt: that `N`, `r`
+  and `p` stand for the count, that its two PBKDF2 steps run with a count of 1, and that the
+  second step's salt is the mixed blocks and not random bits, are to be confirmed with the
+  laboratory. The CAVP validation IG D.N requires of PBKDF is `bc-acvp`'s, in bc-fips-tools-rust.
+* The security policy's statements on the SP 800-108 KDFs (IG D.M): that the key-derivation key is
+  one generated, entered or established by a method approved or allowed for keys in the approved
+  mode, and not a shared secret, and that it is at least 112 bits long (SP 800-131A Rev. 2 Section
+  8). The module enforces neither, so the policy has to put them on the operator
+  (`bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode").
 * Hash_DRBG's self-test on demand, reseed included, is `run_self_tests()`; SP 800-90A Rev. 1
   Section 11.3 also asks for documentation "that addresses the continued integrity of the health
   tests" (11.3.1), which belongs with the module's security policy.

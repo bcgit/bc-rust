@@ -216,18 +216,18 @@ where
             // The key is dropped before the result is looked at.
             let sig = {
                 let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name)?;
-                // A loaded key, and an RNG that delivers: neither refusal of `create_signer`
-                // applies, so this unwrap cannot fire.
+                // With the `fips` feature a key whose public exponent is not above 2^16 is
+                // refused here.
                 let mut signer = SigningKey::<A, SIG_LEN>::create_signer(
                     &sk,
                     (),
                     &mut HashDRBG_SHA512::new_from_os(),
                 )
-                .unwrap();
+                .map_err(|e| CliError::Error(format!("signing failed: {e:?}")))?;
                 stream_stdin(|chunk| signer.do_update(chunk))?;
                 signer.do_final()
             };
-            let sig = sig.map_err(|_| CliError::Error("signing failed.".to_string()))?;
+            let sig = sig.map_err(|e| CliError::Error(format!("signing failed: {e:?}")))?;
             write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
             flush_stdout()
@@ -265,14 +265,15 @@ where
             // The key is dropped before the result is looked at.
             let sig = {
                 let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name)?;
-                // A loaded key, and an unfilled one is all `create_signer_deterministic` refuses.
+                // With the `fips` feature a key whose public exponent is not above 2^16 is
+                // refused here.
                 let mut signer =
                     DeterministicSigningKey::<A, SIG_LEN>::create_signer_deterministic(&sk, ())
-                        .unwrap();
+                        .map_err(|e| CliError::Error(format!("signing failed: {e:?}")))?;
                 stream_stdin(|chunk| signer.do_update(chunk))?;
                 signer.do_final()
             };
-            let sig = sig.map_err(|_| CliError::Error("signing failed.".to_string()))?;
+            let sig = sig.map_err(|e| CliError::Error(format!("signing failed: {e:?}")))?;
             write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
             flush_stdout()

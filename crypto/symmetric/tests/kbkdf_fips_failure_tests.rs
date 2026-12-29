@@ -1,7 +1,7 @@
 //! With the `fips` feature: a self-test failure after power-on, another algorithm's, puts the
 //! module in the error state, which refuses every SP 800-108 KDF and cannot be left by re-running:
-//! those the KBKDF self-test gates at its gate, and the modes over an HMAC that is not approved and
-//! the KDF Using KMAC at the module-wide one. `kbkdf_fips_corrupt_kat_tests` has KBKDF's own
+//! those the KBKDF self-test gates at its gate, and the modes over an HMAC that is not approved at
+//! the module-wide one. `kbkdf_fips_corrupt_kat_tests` has KBKDF's own
 //! failure. Its own test binary, as the error state is process-global and permanent.
 
 #[path = "kbkdf_common/fips_helpers.rs"]

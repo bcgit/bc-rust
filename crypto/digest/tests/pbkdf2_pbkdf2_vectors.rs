@@ -7,7 +7,8 @@
 //!
 //! ACVP: ACVP-Server's `gen-val/json-files/PBKDF-1.0`, in `bc-test-data/crypto/acvp`, 50 cases
 //! over HMAC-SHA2-224 with up to 10,000 iterations. A missing `bc-test-data` checkout fails
-//! that test rather than skipping it.
+//! that test rather than skipping it. And `trimmed-samples/PBKDF-1.0-live` there, 30 cases of the
+//! ACVP demo server's over each SHA-2 and SHA-3 hash (its README has where they are from).
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core_test_framework::test_data_loaders::{
@@ -15,7 +16,8 @@ use bouncycastle_core_test_framework::test_data_loaders::{
 };
 use bouncycastle_digest::hmac::HMACParams;
 use bouncycastle_digest::pbkdf2::PBKDF2;
-use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
+use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
+use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use core::num::NonZeroU32;
 use std::collections::HashMap;
 
@@ -67,9 +69,13 @@ fn wycheproof_pbkdf2() {
     assert_eq!(sha1["numberOfTests"], 64);
 }
 
-#[test]
-fn acvp_pbkdf_1_0() {
-    let get = |filename: &str| bc_test_data_json("crypto/acvp/PBKDF-1.0", filename);
+/// Runs one ACVP `PBKDF` set, the HMAC of each group being the one `derive_group` is given, and
+/// returns the number of groups and the HMAC and `tcId` of each case run, in the file's order.
+fn acvp(
+    set: &str,
+    derive_group: fn(&str, &[u8], &[u8], u64, usize) -> Vec<u8>,
+) -> (usize, Vec<(String, u64)>) {
+    let get = |filename: &str| bc_test_data_json(set, filename);
     let (prompt, expected) = (get("prompt.json"), get("expectedResults.json"));
     let mut answers = HashMap::new();
     for group in expected["testGroups"].as_array().unwrap() {
@@ -77,24 +83,69 @@ fn acvp_pbkdf_1_0() {
             answers.insert(test["tcId"].as_u64().unwrap(), hex(&test["derivedKey"]));
         }
     }
-    let mut run = 0usize;
-    for group in prompt["testGroups"].as_array().unwrap() {
+    let groups = prompt["testGroups"].as_array().unwrap();
+    let mut run = Vec::new();
+    for group in groups {
         assert_eq!(group["testType"], "AFT");
-        assert_eq!(group["hmacAlg"], "SHA2-224", "the set holds one HMAC");
+        let hmac_alg = group["hmacAlg"].as_str().unwrap();
         for test in group["tests"].as_array().unwrap() {
             let tc_id = test["tcId"].as_u64().unwrap();
             let bits = test["keyLen"].as_u64().unwrap() as usize;
             assert_eq!(bits % 8, 0, "tcId {tc_id}");
             // The password is given as text, the salt as hex.
-            let got = derive::<SHA224>(
+            let got = derive_group(
+                hmac_alg,
                 test["password"].as_str().unwrap().as_bytes(),
                 &hex(&test["salt"]),
                 test["iterationCount"].as_u64().unwrap(),
                 bits / 8,
             );
-            assert_eq!(got, answers[&tc_id], "tcId {tc_id}");
-            run += 1;
+            assert_eq!(got, answers[&tc_id], "{set} {hmac_alg} tcId {tc_id}");
+            run.push((hmac_alg.to_string(), tc_id));
         }
     }
-    assert_eq!(run, 50);
+    assert_eq!(run.len(), answers.len(), "{set}: an answer for every case and no other");
+    (groups.len(), run)
+}
+
+#[test]
+fn acvp_pbkdf_1_0() {
+    let (groups, run) = acvp("crypto/acvp/PBKDF-1.0", |hmac_alg, password, salt, c, len| {
+        assert_eq!(hmac_alg, "SHA2-224", "the set holds one HMAC");
+        derive::<SHA224>(password, salt, c, len)
+    });
+    assert_eq!((groups, run.len()), (1, 50));
+}
+
+/// The set of the ACVP demo server's that covers every hash: three cases over each of the six
+/// SHA-2 and the four SHA-3 hashes, in that order, the PBKDF2 self-test's vector among them.
+#[test]
+fn acvp_pbkdf_1_0_live() {
+    const HMAC_ALGS: [&str; 10] = [
+        "SHA2-224", "SHA2-256", "SHA2-384", "SHA2-512", "SHA2-512/224", "SHA2-512/256", "SHA3-224",
+        "SHA3-256", "SHA3-384", "SHA3-512",
+    ];
+    let (groups, run) =
+        acvp("crypto/acvp/trimmed-samples/PBKDF-1.0-live", |hmac_alg, password, salt, c, len| {
+            match hmac_alg {
+                "SHA2-224" => derive::<SHA224>(password, salt, c, len),
+                "SHA2-256" => derive::<SHA256>(password, salt, c, len),
+                "SHA2-384" => derive::<SHA384>(password, salt, c, len),
+                "SHA2-512" => derive::<SHA512>(password, salt, c, len),
+                "SHA2-512/224" => derive::<SHA512_224>(password, salt, c, len),
+                "SHA2-512/256" => derive::<SHA512_256>(password, salt, c, len),
+                "SHA3-224" => derive::<SHA3_224>(password, salt, c, len),
+                "SHA3-256" => derive::<SHA3_256>(password, salt, c, len),
+                "SHA3-384" => derive::<SHA3_384>(password, salt, c, len),
+                "SHA3-512" => derive::<SHA3_512>(password, salt, c, len),
+                other => panic!("an HMAC the set did not hold: {other}"),
+            }
+        });
+    assert_eq!((groups, run.len()), (10, 30));
+    // Three cases of each hash, none left out for another's.
+    let seen: Vec<&str> = run.iter().map(|(alg, _)| alg.as_str()).collect();
+    let expected: Vec<&str> = HMAC_ALGS.iter().flat_map(|alg| [*alg; 3]).collect();
+    assert_eq!(seen, expected);
+    // `pbkdf2::self_test`'s known answer is this case.
+    assert!(run.contains(&("SHA2-256".to_string(), 20)), "tcId 20, the self-test's vector");
 }

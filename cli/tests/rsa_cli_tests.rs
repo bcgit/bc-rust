@@ -53,6 +53,18 @@ const SK_2048_HEX: &str = concat!(
     "241f5921b5ad3983fb54ef17be3b285367e50c999c67247b552fe4bfce945f7b",
     "0000000000010001",
 );
+/// `dP || dQ` of [`SK_2048_HEX`]'s primes under `e = 7` (Python 3.12: `pow(7, -1, p - 1)`,
+/// `pow(7, -1, q - 1)`; `bouncycastle-modexp`'s `rsa_keys_tests.rs` has the same key).
+const E_7_D_P_D_Q_HEX: &str = concat!(
+    "7ddd2de51fb884e76b0a725dfea07447a0699c8151d8c3526eb9f5e35bbaae30",
+    "fd2606c5dd1ab10a6755601156e10b7a3aa6058799b48d769fbfab8c49e42e3f",
+    "491c70fb73aa444e3b7f18f435a1844b17e83353023df656cd7b78f0d59b3ea2",
+    "7a9c318e49c238852e4f57f21e05c72f973accc1d377c0a9bf38d08f8f0f7bf7",
+    "8712ef132311ff480cf4097c6cf43891cbfb35ba8139f42822abfa23c8ffb97f",
+    "c82548f0df8a8601348e83161e9b4567aa9e4e2d15963469c4c3e4a93eae1572",
+    "74e4485c167c7432ab845d87a3c1e854a140768d073d2c5641c7b5f71e241eaa",
+    "eb2fb03b956220fb4737bbd2ce2d494ecda17dddc2ce108f494d0e526aaf2f63",
+);
 /// Its public key, `n || e` with `e = 0x10001`.
 const PK_2048_HEX: &str = concat!(
     "a2b451a07d0aa5f96e455671513550514a8a5b462ebef717094fa1fee82224e6",
@@ -298,6 +310,37 @@ fn rsa_2048_rejects_a_wrong_length_key_file() {
         b"msg",
     );
     assert!(err.contains("264 bytes"), "stderr: {err}");
+}
+
+/// FIPS 186-5 Section 5.4 (e) has `2^16 < e`, and a library built with its `fips` feature makes
+/// no signature under a key with a smaller exponent: `sign` then fails as it does for any other
+/// refusal. Where the library signs, so does the command. The library here is the one the
+/// binary was built with, whichever the build.
+#[test]
+fn rsa_2048_sign_under_e_7_fails_where_the_library_refuses() {
+    let mut sk = unhex(SK_2048_HEX);
+    sk[256..512].copy_from_slice(&unhex(E_7_D_P_D_Q_HEX));
+    sk[640..].copy_from_slice(&7u64.to_be_bytes());
+    let key = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::from_bytes(&sk).expect("a key");
+    let refused = key.sign_deterministic(b"msg", ()).is_err();
+    let skfile = temp_file("sk-e7", &sk);
+    for scheme in ["pkcs1v15", "pss"] {
+        let args =
+            ["rsa-2048", "sign", "--scheme", scheme, "--hash", "sha256", "--skfile", &skfile];
+        if refused {
+            let err = run_err(&args, b"msg");
+            assert!(err.contains("signing failed") && !err.contains("panicked"), "stderr: {err}");
+            assert!(err.contains("public exponent above 2^16"), "stderr: {err}");
+        } else {
+            let sig = run_ok(&args, b"msg");
+            let pk = key.pub_key().unwrap();
+            match scheme {
+                "pss" => pk.components().key::<RSA2048_PSS_SHA256>().verify(b"msg", (), &sig),
+                _ => pk.verify(b"msg", (), &sig),
+            }
+            .unwrap_or_else(|e| panic!("{scheme}: {e:?}"));
+        }
+    }
 }
 
 /// Pairings a size does not offer (PSS at 1024 bits, SHAKE256 at 2048) are refused up front.

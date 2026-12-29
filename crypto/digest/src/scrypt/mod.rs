@@ -56,13 +56,25 @@
 //!
 //! # The `fips` feature
 //!
-//! scrypt has no FIPS 140-3 self-test of its own, and is not an approved service. With the crate's
+//! scrypt is an approved service as an augmentation of PBKDF2, not as an algorithm of its own, and
+//! has no FIPS 140-3 self-test but PBKDF2's. With the crate's
 //! off-by-default `fips` cargo feature a derivation first passes the gate of PBKDF2-HMAC-SHA256,
 //! which its first and last steps are ([`crate::pbkdf2`], "The `fips` feature"): a refusal is
-//! `KDFError::SelfTestNotPassed`, with the output zeroized, so nothing is derived in the FIPS
+//! `KDFError::SelfTestNotPassed`, with the output zeroized, so nothing is derived before the
+//! PBKDF2 self-test has passed, in the FIPS
 //! 140-3 error state, nor, in a program built with `--cfg bouncycastle_fips_integrity`, before
 //! the software integrity test has passed. A derivation that is running when the module
 //! enters the error state panics in its last step.
+//!
+//! ## Using scrypt in approved mode
+//!
+//! The conditions are PBKDF2's ([`crate::pbkdf2`], "Using PBKDF2 in approved mode"), and **the
+//! module enforces none of them**: storage applications only, a derived key of at least 112 bits
+//! used as the Data Protection Key, a salt with at least 128 bits from an approved Random Bit
+//! Generator, and a password whose strength is the key's. One differs. The iteration count of
+//! both PBKDF2 steps is 1 (RFC 7914 Section 6, steps 1 and 3), fixed by the algorithm, so the cost
+//! of a guess is set by `N`, `r` and `p`, and those are what the Security Policy has to justify
+//! where IG D.N has it justify the count.
 //!
 //! # 🚨 Security Considerations 🚨
 //!

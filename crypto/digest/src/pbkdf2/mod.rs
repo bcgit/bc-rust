@@ -110,11 +110,9 @@
 //!   `bouncycastle_core::hazmat::do_hazardous_operations`; one deriving from a real key wants
 //!   HKDF or KBKDF.
 //! - **The salt and the iteration count are the caller's to choose, and nothing here enforces
-//!   a minimum.** NIST SP 800-132 Section 5.1: "The length of the randomly-generated portion of
-//!   the salt shall be at least 128 bits"; Section 5.2: "The iteration count shall be selected
-//!   as large as possible, as long as the time required to generate the key using the entered
-//!   password is acceptable for the users"; Section 5: "The kLen value shall be at least 112
-//!   bits in length". A new salt for each key is what stops one dictionary serving every user.
+//!   a minimum.** NIST SP 800-132's are under "Using PBKDF2 in approved mode" above, with the
+//!   least length of a key. A new salt for each key is what stops one dictionary serving every
+//!   user.
 //! - **A long password gains nothing.** RFC 8018 Appendix B.1.1: a password longer than the
 //!   hash's block is hashed first, so the search space for the derived key is bounded by the
 //!   hash output, whatever `dkLen` is.

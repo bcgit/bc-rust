@@ -1,14 +1,15 @@
-//! What the `module_gate_fips_*` binaries share, and the `ed25519_fips_*` and `ed448_fips_*` ones: every service of
-//! this crate that has no self-test of its own, run once end to end ([`make_every_service`],
-//! [`assert_every_curve_multiplies`]), and the assertions about them in the FIPS 140-3 error
-//! state: none is made ([`assert_no_service_is_made`]), a worker made before it has stopped
-//! ([`assert_every_worker_stops`]), and so has a key ([`assert_every_made_key_has_stopped`]).
+//! What the `module_gate_fips_*` binaries share, and the `ed25519_fips_*` and `ed448_fips_*`
+//! ones: every service of this crate that has no self-test of its own, run once end to end
+//! ([`make_every_service`], [`assert_every_curve_multiplies`]), and the assertions about them in
+//! the FIPS 140-3 error state: none is made ([`assert_no_service_is_made`]), a worker made before
+//! it has stopped ([`assert_every_worker_stops`]), and so has a key
+//! ([`assert_every_made_key_has_stopped`]).
 //!
-//! The services: X25519 and X448 with their DHKEMs, SM2 signatures and SM2 encryption, ECDSA over SM3 and RIPEMD-160, ECC CDH over secp256k1 and
-//! the SM2 curve, and the key generation and scalar multiplications of `hazmat` and of `Curve`
-//! on all eight curves. Ed25519 and Ed448, which have self-tests of their own, are not among
-//! them: their modules here, [`ed25519`] and [`ed448`], have the same checks for the
-//! `ed25519_fips_*` and `ed448_fips_*` binaries.
+//! The services: X25519 and X448 with their DHKEMs, SM2 signatures and SM2 encryption, ECDSA over
+//! SM3 and RIPEMD-160, ECC CDH over secp256k1 and the SM2 curve, and the key generation and
+//! scalar multiplications of `hazmat` and of `Curve` on all eight curves. Ed25519 and Ed448, which
+//! have self-tests of their own, are not among them: their modules here, [`ed25519`] and
+//! [`ed448`], have the same checks for the `ed25519_fips_*` and `ed448_fips_*` binaries.
 //!
 //! A refusal is asked for with arguments the function would refuse on their own account wherever
 //! it has such an argument (an RNG below the algorithm's strength, a key never filled, a wrong

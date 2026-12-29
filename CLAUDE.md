@@ -467,7 +467,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests; then
-  `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng` and `-ec` without `fips` (the workspace runs have
+  `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng`, `-ec` and `-modexp` without `fips` (the workspace runs have
   it on), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, and `bouncycastle-fips`'s
   `approved_tests` and doctests with `approved-only`; `cargo test -p cli --features
   fips`, and again with `fips-failure-hook` for the tests of a module that has failed before a command starts, and the `#[ignore]`d tests of `cli` and `cli-fips` that build a CLI again with a FIPS `cfg` (`--test fips_cli_tests -- --ignored`), which no workspace run makes; and the builds the three FIPS `cfg`s gate (the `#[ignore]`d CLI tests also build `bc-rust` with the first and `bc-rust-fips` with the first two; nothing else compiles the third): with `--cfg
@@ -485,7 +485,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `sha512` the
   crate's test is `bouncycastle-digest`'s `integrity_fips_corrupt_kat_tests`, built with `--cfg bouncycastle_fips_integrity`
   as well; for `aes` also the unit test
-  that every check of the AES self-test fails on the corrupted answers at every tier), and with both `--cfg
+  that every check of the AES self-test fails on the corrupted answers at every tier, and for `ed25519` and
+  `ed448` the unit test that each of the self-test's three checks fails on them), and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its
   `#[ignore]`d `validated_build_tests` build, install and run, after writing the module HMAC of the checkout,
@@ -499,7 +500,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `Bitsliced` are not built), and `aes_fips_self_test_kernels_tests` and `aes_fips_ghash_gate_tests` with `--cfg
   bouncycastle_asm_trace`, which counts the x86-64 kernel calls of `bouncycastle-symmetric`'s `asm` module by tier, on the
   process's own tier and under each cap below it, and a check that `bouncycastle-symmetric` does not
-  build with that `cfg` and `bouncycastle_fips_validated`. bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
+  build with that `cfg` and `bouncycastle_fips_validated`, nor `bouncycastle-modexp` with `bouncycastle_rsa_ct_harness` and it. bc-test-data and Wycheproof are checked out as in `rust-test.yml`,
   since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
   --all-features` on the `rust-version` of the root `Cargo.toml`, and again with `--cfg bouncycastle_fips_integrity`,
   then `cargo test -p bouncycastle-fips`, whose `two_consumers_tests` builds, installs and runs two programs with
@@ -587,11 +588,12 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   tests), the second with every self-test passed first. Its wipes scale with the curve's limb
   count:
   re-measure `DECODE_STACK_*`, `ENCODE_STACK_*`, `DERIVE_STACK_*`, `AGREE_STACK_*` and `KEYGEN_STACK_*` in
-  `crypto/ec/src/curve.rs`, `SIGN_STACK_*` in `crypto/ec/src/ecdsa/ecdsa.rs`, and the fixed
+  `crypto/ec/src/curve.rs`, `SIGN_STACK_*` and, for the pair-wise consistency test of the `fips` build,
+  `PCT_STACK_*` in `crypto/ec/src/ecdsa/ecdsa.rs`, and the fixed
   `EXTRACT_STACK_WORDS`, `EXPAND_STACK_WORDS` and `DERIVE_KEY_PAIR_STACK_WORDS` in `crypto/ec/src/dhkem/`, `WIPED_STACK_WORDS` in
   `crypto/ec/src/ed/{ed25519,ed448}/{point,scalar}.rs`, `crypto/ec/src/x25519.rs` and `x448.rs`, `BY_VALUE_STACK_WORDS` in
-  `crypto/ec/src/ed/{ed25519,ed448}/keys.rs`, `crypto/ec/src/x25519.rs` and `x448.rs`, and `KEYGEN_STACK_WORDS` in the two
-  `keys.rs`.
+  `crypto/ec/src/ed/{ed25519,ed448}/keys.rs`, `crypto/ec/src/x25519.rs` and `x448.rs`, `KEYGEN_STACK_WORDS` in the two
+  `keys.rs`, and `PCT_STACK_WORDS` in `crypto/ec/src/ed/{ed25519,ed448}/self_test.rs` (the `fips` build's).
 - `symmetric-stack.yml`: `dev_scripts/check_symmetric_stack.sh`, the same shape and matrix over
   `dev_scripts/symmetric_stack_harness`, which runs HMAC's key construction, one-shots and streaming
   workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160, and SHA-256 and SHA3-256 in

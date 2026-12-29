@@ -583,12 +583,13 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
 }
 
 impl<K: RSASigningSize> RSAPrivateComponents<K> {
-    /// Validates the key pair these components and their `n` and `e` make, as SP 800-56B Rev. 2
-    /// §6.4.1.4.3 (`crt_pkv`) does: beyond what the constructor checked, that `e` is at least
-    /// 65,537, that `p` and `q` are each at least `sqrt(2) * 2^(nBits/2 - 1)`, more than
-    /// `2^(nBits/2 - 100)` apart and probably prime, and that the private exponent
-    /// `d = e^-1 mod LCM(p - 1, q - 1)` is above `2^(nBits/2)`. A key from this module's key
-    /// generation passes; this is for a key from elsewhere.
+    /// Validates the key pair these components and their `n` and `e` make, by the criteria of SP
+    /// 800-56B Rev. 2 §6.4.1.4.3 (`crt_pkv`) that the constructor did not check: that `p` and `q`
+    /// are each at least `sqrt(2) * 2^(nBits/2 - 1)`, more than `2^(nBits/2 - 100)` apart and
+    /// probably prime, and that the private exponent `d = e^-1 mod LCM(p - 1, q - 1)` is above
+    /// `2^(nBits/2)`. Its criterion that `e` is at least 65,537 is applied with the `fips` feature
+    /// alone: without it `e` is any the constructor takes. A key from this module's key generation
+    /// passes; this is for a key from elsewhere.
     ///
     /// Primality is the Miller-Rabin test with bases from `rng`, at
     /// [`VALIDATION_MR_ROUNDS`](RSASigningSize::VALIDATION_MR_ROUNDS) rounds, so that a composite

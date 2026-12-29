@@ -24,9 +24,11 @@
 # value, so it reaches the arithmetic's intermediates, which the search has no name for.
 #
 # The harness is built and run twice: as the crate is by default, and with its `fips` feature,
-# which adds the gates and, to key generation, the pair-wise consistency tests (ECDSA's signs and
-# verifies, ECC CDH's multiplies again), whose frames the wipes must cover as well. The `fips` run
-# makes every self-test pass first, so that none runs inside a measured operation.
+# which adds the gates and, to key generation, the pair-wise consistency tests (ECDSA's and
+# EdDSA's sign and verify, ECC CDH's multiplies again), whose frames the wipes must cover as well:
+# EdDSA's key generation is then also searched for the nonce digest, r and S of the test's
+# signature. The `fips` run makes every self-test pass first, so that none runs inside a measured
+# operation.
 #
 # Controls: nothing run must leave nothing and the same stack twice, and a copy of a private key
 # left in a frame must be found by the search and by the comparison, so that a check that finds

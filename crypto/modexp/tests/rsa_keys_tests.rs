@@ -4,12 +4,17 @@
 //! imported). The generic boundary conditions every size shares are covered by
 //! `core-test-framework`'s `test_keys` in each size's own test file; these pin the layout itself.
 
-use bouncycastle_core::errors::{KEMError, KeyDecodingError, RNGError, SignatureError};
+use bouncycastle_core::errors::{
+    KEMError, KeyDecodingError, KeyMaterialError, RNGError, SignatureError,
+};
 use bouncycastle_core::key_id::public_key_id;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
-use bouncycastle_core::traits::{PrivateKey, PublicKey, RNG};
+use bouncycastle_core::signature_key::{
+    DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey,
+    OneShotVerifyingKey, SigningKey,
+};
+use bouncycastle_core::traits::{HashOneShot, PrivateKey, PublicKey, RNG, SignatureSigner};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_modexp::rsa::RSASSA_PSS;
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048KEMPrivateKey};
@@ -18,6 +23,9 @@ use bouncycastle_modexp::rsa::{
     RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
 use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
+use bouncycastle_modexp::rsa::{
+    sign_from_hash, sign_from_hash_deterministic, sign_from_hash_with_salt,
+};
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 
@@ -986,11 +994,24 @@ fn components(
         .expect("every check of the constructor passes")
 }
 
+/// Key pairs that are sound but for a public exponent below 65537.
+fn small_exponent_pairs() -> [RSAPrivateComponents<RSA2048>; 2] {
+    [
+        components(&P, &Q, &E_SMALL_D_P, &E_SMALL_D_Q, &Q_INV, E_SMALL),
+        components(&P, &Q, &E_BELOW_D_P, &E_BELOW_D_Q, &Q_INV, E_BELOW),
+    ]
+}
+
 /// SP 800-56B Rev. 2 Section 6.4.1.4.3 on sound key pairs: at e = 65537, under the widest
-/// exponent, and with a private exponent just above 2^(nBits/2).
+/// exponent, and with a private exponent just above 2^(nBits/2); and, without the `fips` feature,
+/// which alone applies step 1.c, under an exponent below 65537.
 #[test]
 fn validate_accepts_a_sound_key_pair() {
     let mut rng = DefaultRNG::default();
+    #[cfg(not(feature = "fips"))]
+    for small in small_exponent_pairs() {
+        assert_eq!(small.validate(&mut rng), Ok(()), "e = {}", small.e());
+    }
     assert_eq!(components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001).validate(&mut rng), Ok(()));
     assert_eq!(
         components(&P, &Q, &E_TOP_D_P, &E_TOP_D_Q, &Q_INV, E_TOP).validate(&mut rng),
@@ -1008,13 +1029,15 @@ fn validate_accepts_a_sound_key_pair() {
 #[test]
 fn validate_refuses_a_key_pair_that_fails_a_criterion() {
     let mut rng = DefaultRNG::default();
+    // Step 1.c, which the `fips` feature applies.
+    #[cfg(feature = "fips")]
+    for small in small_exponent_pairs() {
+        let below = Err(SignatureError::DecodingError("the public exponent is below 65537"));
+        assert_eq!(small.validate(&mut rng), below, "e = {}", small.e());
+    }
     let mut refused = |sk: RSAPrivateComponents<RSA2048>, why: &'static str| {
         assert_eq!(sk.validate(&mut rng), Err(SignatureError::DecodingError(why)), "{why}");
     };
-    // Step 1.c.
-    let below = "the public exponent is below 65537";
-    refused(components(&P, &Q, &E_SMALL_D_P, &E_SMALL_D_Q, &Q_INV, E_SMALL), below);
-    refused(components(&P, &Q, &E_BELOW_D_P, &E_BELOW_D_Q, &Q_INV, E_BELOW), below);
     // Step 5.a and, with the primes exchanged, 5.b.
     let low = "a prime factor is below sqrt(2) * 2^(nBits/2 - 1)";
     refused(components(&LOW_P, &LOW_Q, &LOW_D_P, &LOW_D_Q, &LOW_Q_INV, 0x10001), low);
@@ -1073,6 +1096,63 @@ fn a_key_with_a_composite_factor_signs_nothing() {
         Err(SignatureError::ComputationFault)
     );
     assert_eq!(out, [0u8; 256]);
+}
+
+/// FIPS 186-5 Section 5.4 (e), the public exponent's range: with the `fips` feature a key whose `e`
+/// is 2^16 or less is refused by everything that makes a signer or a signature, before anything is
+/// drawn and with the caller's buffer left zeroized, though it is a key, with its encoding and its
+/// public key; without the feature it signs. 65537, the smallest `e` above the bound, signs in
+/// both.
+#[test]
+fn a_key_with_a_small_exponent_signs_only_without_fips() {
+    type Pkcs = RSA2048_PKCS1_v1_5_SHA256;
+    let msg = b"a message";
+    let m_hash = SHA256::hash(msg);
+    for (e, d_p, d_q, in_range) in [
+        (E_SMALL, &E_SMALL_D_P, &E_SMALL_D_Q, false),
+        (E_BELOW, &E_BELOW_D_P, &E_BELOW_D_Q, false),
+        (0x10001, &D_P, &D_Q, true),
+        (E_TOP, &E_TOP_D_P, &E_TOP_D_Q, true),
+    ] {
+        let key = components(&P, &Q, d_p, d_q, &Q_INV, e);
+        let (pkcs, pss) = (key.key::<Pkcs>(), key.key::<Pss256>());
+        let bytes: [u8; 648] = pss.encode();
+        assert_eq!(RSAPrivateKey::<Pss256>::from_bytes(&bytes).unwrap(), pss, "e = {e}");
+        let (pkcs_pk, pss_pk) = (pkcs.pub_key().unwrap(), pss.pub_key().unwrap());
+        assert_eq!(pss_pk.e(), e);
+
+        let mut rng = CountingRng { inner: DefaultRNG::default(), bytes: 0 };
+        let mut pkcs_out = [0xFFu8; 256];
+        let mut pss_out = [0xFFu8; 256];
+        let pkcs_signer = pkcs.create_signer_deterministic(()).map(|s| s.do_final());
+        let pss_signer = pss.create_signer((), &mut rng).map(|s| s.do_final());
+        let results: [Result<(), SignatureError>; 9] = [
+            pkcs_signer.map(|sig| pkcs_pk.verify(b"", (), &sig.unwrap()).unwrap()),
+            pss_signer.map(|sig| pss_pk.verify(b"", (), &sig.unwrap()).unwrap()),
+            pkcs.sign_deterministic_out(msg, (), &mut pkcs_out).map(|_| ()),
+            pss.sign_out(msg, (), &mut rng, &mut pss_out).map(|_| ()),
+            pss.create_signer_deterministic_with_algorithm::<Pkcs>().map(|_| ()),
+            pkcs.create_signer_with_algorithm::<Pss256>(&mut rng).map(|_| ()),
+            sign_from_hash_deterministic(&pkcs, &m_hash).map(|_| ()),
+            sign_from_hash(&pss, &m_hash, &mut rng).map(|_| ()),
+            sign_from_hash_with_salt(&pss, &m_hash, &[0u8; 32]).map(|_| ()),
+        ];
+        if in_range || !cfg!(feature = "fips") {
+            assert!(results.iter().all(|result| *result == Ok(())), "e = {e}: {results:?}");
+            assert_eq!(pkcs_pk.verify(msg, (), &pkcs_out), Ok(()), "e = {e}");
+            assert_eq!(pss_pk.verify(msg, (), &pss_out), Ok(()), "e = {e}");
+        } else {
+            let refused = SignatureError::KeyMaterialError(KeyMaterialError::WeakKey(
+                "an RSA key signs only with a public exponent above 2^16",
+            ));
+            assert!(
+                results.iter().all(|result| result.as_ref() == Err(&refused)),
+                "e = {e}: {results:?}"
+            );
+            assert_eq!((pkcs_out, pss_out), ([0u8; 256], [0u8; 256]), "e = {e}");
+            assert_eq!(rng.bytes, 0, "e = {e}");
+        }
+    }
 }
 
 /// The workspace RNG, counting the bytes it hands out.

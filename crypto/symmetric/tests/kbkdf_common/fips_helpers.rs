@@ -40,7 +40,13 @@ pub fn modes<P: PRF>(key_len: usize, len: usize) -> [Derived; 3] {
     ]
 }
 
-/// `len` bytes in each mode over each PRF whose KDF the KBKDF self-test gates.
+/// `len` bytes through each KDF Using KMAC.
+pub fn kmac(len: usize) -> [Derived; 2] {
+    [derive(&KDF_KMAC128::new(b"label"), 32, len), derive(&KDF_KMAC256::new(b"label"), 32, len)]
+}
+
+/// `len` bytes through each KDF the KBKDF self-test gates: each mode over each such PRF, and the
+/// KDF Using KMAC.
 fn gated(len: usize) -> Vec<Derived> {
     let mut all = Vec::new();
     all.extend(modes::<PRF_HMAC<SHA1>>(32, len));
@@ -57,17 +63,16 @@ fn gated(len: usize) -> Vec<Derived> {
     all.extend(modes::<PRF_CMAC_AES128>(16, len));
     all.extend(modes::<PRF_CMAC_AES192>(24, len));
     all.extend(modes::<PRF_CMAC_AES256>(32, len));
+    all.extend(kmac(len));
     all
 }
 
 /// `len` bytes through each KDF that the KBKDF self-test does not gate: the modes over an HMAC
-/// that is not approved, and the KDF Using KMAC.
+/// that is not approved.
 fn not_gated(len: usize) -> Vec<Derived> {
     let mut all = Vec::new();
     all.extend(modes::<PRF_HMAC<SM3>>(32, len));
     all.extend(modes::<PRF_HMAC<RIPEMD160>>(32, len));
-    all.push(derive(&KDF_KMAC128::new(b"label"), 32, len));
-    all.push(derive(&KDF_KMAC256::new(b"label"), 32, len));
     all
 }
 

@@ -1,8 +1,9 @@
 //! With the `fips` feature: the first derivation of an SP 800-108 KDF in an iterated mode over an
 //! approved PRF runs the KBKDF self-test, and goes ahead once it has passed; several threads
-//! deriving at once all wait for the one run; the modes over an HMAC that is not approved, and the
-//! KDF Using KMAC, do not run it; on-demand re-runs pass again while the KDFs stay usable. One test
-//! in its own binary, as the self-test status is process-global.
+//! deriving at once all wait for the one run; the modes over an HMAC that is not approved do not
+//! run it; on-demand re-runs pass again while the KDFs stay usable.
+//! `kbkdf_fips_kmac_first_use_tests` has the KDF Using KMAC as the first. One test in its own
+//! binary, as the self-test status is process-global.
 
 #[path = "kbkdf_common/fips_helpers.rs"]
 mod fips_helpers;
@@ -11,7 +12,7 @@ use bouncycastle_core::fips::{SelfTestStatus, error_state};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::KDF;
-use bouncycastle_digest::{hmac, sha2, sha3};
+use bouncycastle_digest::{hmac, sha2};
 use bouncycastle_symmetric::aes;
 use bouncycastle_symmetric::kbkdf::{KDF_Counter_CMAC_AES128, self_test, self_test_status};
 use fips_helpers::{assert_every_gated_kdf_derives, assert_every_other_kdf_derives};
@@ -41,11 +42,8 @@ fn assert_the_right_answer() {
 fn derives_on_first_use_and_through_re_runs() {
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
 
-    // The KDFs it does not gate do not run it. The KMAC ones run the SHA-3 self-test, on which
-    // they rest.
-    assert_eq!(sha3::self_test_status(), SelfTestStatus::NotRun);
+    // The KDFs it does not gate do not run it.
     assert_every_other_kdf_derives();
-    assert_eq!(sha3::self_test_status(), SelfTestStatus::Passed);
     assert_eq!(self_test_status(), SelfTestStatus::NotRun);
 
     // First use, from several threads at once: one runs the self-test (the KAT's own KDF bypasses

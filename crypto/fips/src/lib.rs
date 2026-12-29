@@ -66,7 +66,7 @@
 //! | one-step KDF | `bouncycastle_digest::concatkdf::self_test` | every derivation of the concatenation KDF over SHA-2 or SHA-3 |
 //! | ANSI X9.63 KDF | `bouncycastle_digest::x963kdf::self_test` | every derivation of the X9.63 KDF over SHA-2 |
 //! | PBKDF2 | `bouncycastle_digest::pbkdf2::self_test` | every derivation of PBKDF2 over SHA-1, SHA-2 or SHA-3, and of scrypt, whose first and last steps are PBKDF2 |
-//! | KBKDF | `bouncycastle_symmetric::kbkdf::self_test` | every derivation of the SP 800-108 counter, feedback and double-pipeline KDFs over HMAC with SHA-1, SHA-2 or SHA-3, or over CMAC with AES |
+//! | KBKDF | `bouncycastle_symmetric::kbkdf::self_test` | every derivation of the SP 800-108 counter, feedback and double-pipeline KDFs over HMAC with SHA-1, SHA-2 or SHA-3, or over CMAC with AES, and of the KDF Using KMAC |
 //! | Hash_DRBG | `bouncycastle_rng::self_test` | every Hash_DRBG, over SHA-256 or SHA-512 |
 //! | ECDSA | `bouncycastle_ec::ecdsa::self_test` | every ECDSA key generation, public key, signer and verifier with SHA-1 or a SHA-2 or SHA-3 hash, on the NIST and Brainpool curves and secp256k1 |
 //! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
@@ -82,10 +82,10 @@
 //! SHA-1 and the SHA-2 hashes come first, so that HMAC, and any later self-test built on a hash,
 //! runs over a hash that has passed; the KDFs and Hash_DRBG, built on the hashes and HMAC, come
 //! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, Ed25519, which
-//! hashes with SHA-512, Ed448, which hashes with SHAKE256, ECC CDH, RSA, whose KAT hashes with SHA-256, and SLH-DSA,
-//! which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two implementations of ML-KEM
-//! and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every
-//! generated ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
+//! hashes with SHA-512, Ed448, which hashes with SHAKE256, ECC CDH, RSA, whose KAT hashes with
+//! SHA-256, and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two
+//! implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every generated
+//! ECDSA, Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
 //! of its CASTs, so every build of this crate runs all twenty-five.
 //!
@@ -93,8 +93,7 @@
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
 //! BLAKE2 and BLAKE3, HMAC and the KDFs over them or over a hash from another crate; SM4, ARIA, Camellia, and two-key Triple-DES, offered for legacy decryption only;
 //! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over an HMAC with SM3, RIPEMD-160
-//! or a hash from another crate, and the one using KMAC, which rests on the SHA-3 self-test, ahead
-//! of KMAC's gate;
+//! or a hash from another crate;
 //! TSS1 secret sharing; the block cipher modes over a permutation from another crate, and the
 //! stream cipher over a keystream from one; and in `bouncycastle-ec`, ECDSA over SM3 or
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
@@ -277,9 +276,10 @@
 //! # Inducing a self-test failure
 //!
 //! For testing what a failure does, a build with
-//! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has one bit of that
-//! algorithm's compiled-in known answer wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
-//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519`, `ed448` or `rsa` (the signature), `slhdsa`
+//! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has that
+//! algorithm's compiled-in known answer, or answers, wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
+//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature to generate, and an
+//! answer of each of the other two checks of that self-test: the message of the signature to verify, and the signature to reject), `rsa` (the signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
 //! signature that implementation is to make). The
@@ -410,12 +410,12 @@
 //! * IG 10.3.A Resolution 8: "if the module implements an approved KBKDF (SP 800-108), the module
 //!   shall perform a CAST for this algorithm covering at least one KDF option, even if the module
 //!   supports multiple KBKDF options. That is, at least one mode (Counter, Feedback, or Double
-//!   Pipeline) with at least one PRF shall be tested to cover a single KDF option." GeneralNote3
-//!   has the KDF Using KMAC (SP 800-108r1 Section 4.4): a module that "self-tests the KBKDF using
-//!   HMAC but not the KBKDF using KMAC ... would still need to meet the underlying KMAC CAST
-//!   requirements per the requirements of this IG (i.e., under the SP 800-185 section)", which are
-//!   Resolution 3's, met by the SHA-3 CAST. So that KDF is gated on SHA-3's self-test, and the
-//!   others on KBKDF's and then on their PRF's. When the KDFs may be used, by IG D.M, is in
+//!   Pipeline) with at least one PRF shall be tested to cover a single KDF option." The KDF Using
+//!   KMAC (SP 800-108r1 Section 4.4) is a version of KBKDF (GeneralNote3), and GeneralNote4 asks
+//!   for "at least the minimum CAST that is required by this IG for that algorithm" before its
+//!   first use, "even if the CAST does not use the same key size, mode, modulus, etc.". So every
+//!   one of these KDFs is gated on KBKDF's self-test and then on its PRF's, for KMAC the SHA-3
+//!   one. When the KDFs may be used, by IG D.M, is in
 //!   `bouncycastle_symmetric::kbkdf`'s docs, "Using these KDFs in approved mode".
 //! * IG 10.3.A Resolution 9: a CVL is "an algorithm “component” ..., and no CAST is required for
 //!   the approved CVL. This is a general rule. However, this Implementation Guidance document may
@@ -480,7 +480,8 @@
 //!   covers RSASSA-PSS.
 //! * Note13: "an RSA CAST shall be performed using both the public and private exponents (e and d)
 //!   and the two exponents shall correspond", and `e` "shall be chosen from the public exponent
-//!   values supported by the module". Note14: it "shall be performed at a minimum on any one
+//!   values supported by the module": the signature the generation CAST makes is verified under
+//!   the public key of the same key. Note14: it "shall be performed at a minimum on any one
 //!   approved modulus size and hash size (if applicable) that is supported by the module": RSA-2048
 //!   with SHA-256.
 //! * IG C.F: signature generation "may use any modulus size greater than or equal to 2048 bits", of
@@ -686,6 +687,7 @@
 //! | | Ed448 signature verification: a signature over a changed message is rejected | beyond 10 | the same set, `tgId = 3`, `tcId = 12` |
 //! | ECC CDH | the ECC CDH primitive on P-256: `Z` from `dIUT` and `QCAVS` | 11, D.F | CAVP `KAS_ECC_CDH_PrimitiveTest.txt` (CAVS 14.1), `[P-256]`, `COUNT = 0` |
 //! | RSA | RSASSA-PKCS1-v1_5 signature generation, RSA-2048 with SHA-256 | 10, Note13, Note14 | CAVP `SigGen15_186-3.txt` (CAVS 11.4), `[mod = 2048]`, the first `SHAAlg = SHA256` case |
+//! | | the same: the signature made verifies under that key's `(n, e)` | 10, Note13 | the same case, and its group's `n` and `e` |
 //! | | RSASSA-PKCS1-v1_5 signature verification, RSA-2048 with SHA-256: the signature is accepted | 10, Note14 | CAVP `SigVer15_186-3.rsp` (CAVS 11.0), `[mod = 2048]`, the second group of `SHAAlg = SHA256`, its first case |
 //! | | the same: a signature over another message is rejected | beyond 10 | the same group, its sixth case |
 //! | SLH-DSA | SLH-DSA-SHA2-128f and SLH-DSA-SHAKE-128f key generation (FIPS 205, Algorithm 18): the whole private key | 16, Note29, Note30 | ACVP sample `SLH-DSA-keyGen`, `vsId` 2622840 and 2622846, `tgId = 1`, `tcId = 1` |

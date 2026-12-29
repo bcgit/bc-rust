@@ -2,10 +2,9 @@
 //! every approved PBKDF2 on it. Only compiled with the `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
-//! implements the PBKDF2 one and nothing else. FIPS 140-3 IG 10.3.A Resolution 8: "if the module
-//! implements an approved PBKDF (SP 800-132), the module shall perform a CAST, at minimum, on the
-//! derivation of the Master Key (MK) as specified in Section 5.3 of SP 800-132." The Master Key is
-//! what a derivation returns. The one CAST, over HMAC-SHA-256, gates PBKDF2 over every SHA-2 and
+//! implements the PBKDF2 one and nothing else: FIPS 140-3 IG 10.3.A Resolution 8 asks for a CAST
+//! on the derivation of the Master Key of SP 800-132 Section 5.3, which is what a derivation
+//! returns. The one CAST, over HMAC-SHA-256, gates PBKDF2 over every SHA-2 and
 //! SHA-3 hash, and over SHA-1, which is still not an approved service (`HMACParams::FIPS_GATED`).
 //!
 //! # Known-answer vector
@@ -16,11 +15,9 @@
 //! `crypto/acvp/trimmed-samples/PBKDF-1.0-live`, and checked against Python's
 //! `hashlib.pbkdf2_hmac`. NIST's published `PBKDF-1.0` sample covers HMAC-SHA2-224 alone.
 //!
-//! Resolution 8 also says "the lengths and the properties of the Password and Salt parameters, as
-//! well as the desired length of the Master Key used in a CAST shall be among those supported by
-//! the module in the approved mode", and that the iteration count "does not need to be among those
-//! supported by the module in the approved mode but shall be at least two". Here the salt is 1960
-//! bits, where SP 800-132 Section 5.1 asks for at least 128, the Master Key 696 bits, where
+//! Resolution 8 also has the password, the salt and the length of the Master Key be ones the
+//! module supports in the approved mode, and the iteration count be at least two. Here the salt is
+//! 1960 bits, where SP 800-132 Section 5.1 asks for at least 128, the Master Key 696 bits, where
 //! Section 5 asks for at least 112, and the count 634. The password, 68 octets, is longer than
 //! SHA-256's block, so HMAC's key is its hash, and the Master Key takes three blocks, the last of
 //! them truncated.

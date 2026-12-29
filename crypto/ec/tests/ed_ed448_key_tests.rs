@@ -5,6 +5,7 @@ use bouncycastle_core::traits::KeyPairGenerator;
 
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
+use bouncycastle_core::key_material::{KeyMaterial0, KeyMaterial512, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
@@ -14,10 +15,13 @@ use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
 use bouncycastle_ec::ed448::{
     Ed448PrivateKey, Ed448PublicKey, PK_LEN, SK_LEN, keypair_consistency_check,
 };
-use bouncycastle_rng::DefaultRNG;
+use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::{DefaultRNG, HashDRBG_SHA512, SP800_90A_DRBG};
 
 const ZEROIZED: SignatureError =
     SignatureError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
+const INSUFFICIENT: SignatureError =
+    SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm);
 
 /// 128 distinct octets, so that a second 57-octet draw differs from the first.
 fn rng() -> FixedSeedRNG<[u8; 128]> {
@@ -234,16 +238,45 @@ fn refilling_replaces_the_key() {
     assert!(sk == Ed448PrivateKey::from_bytes(&second).unwrap());
 }
 
+/// FIPS 186-5 Appendix A.2.3 asks for a DRBG of at least 224 bits of security strength for
+/// Ed448, and the least level at or above that is 256 bits: a Hash_DRBG instantiated at 192
+/// bits, the strength the key itself is classed at, is refused by both forms of key generation,
+/// the key it was to fill left unfilled, and one instantiated at 256 bits is accepted.
+#[test]
+fn a_192_bit_drbg_is_refused_and_a_256_bit_one_accepted() {
+    fn drbg(strength: SecurityStrength) -> HashDRBG_SHA512 {
+        let seed = KeyMaterial512::from_bytes_as_type(&[0x5A; 64], KeyType::Seed).unwrap();
+        let mut drbg = HashDRBG_SHA512::new_uninitialized();
+        drbg.instantiate(false, seed, &KeyMaterial0::new(), b"ed448 keygen", strength).unwrap();
+        assert_eq!(bouncycastle_core::traits::RNG::security_strength(&drbg), strength);
+        drbg
+    }
+
+    let mut weak = drbg(SecurityStrength::_192bit);
+    assert_eq!(Ed448PrivateKey::generate(&mut weak).err(), Some(INSUFFICIENT));
+    let (_, mut sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
+    assert_eq!(Ed448PrivateKey::generate_out(&mut weak, &mut sk), Err(INSUFFICIENT));
+    assert!(sk == Ed448PrivateKey::zeroized());
+    assert_eq!(sk.encode(), [0u8; 57]);
+    assert_eq!(sk.pub_key().err(), Some(ZEROIZED));
+
+    let (pk, by_value) = Ed448PrivateKey::generate(&mut drbg(SecurityStrength::_256bit)).unwrap();
+    Ed448PrivateKey::generate_out(&mut drbg(SecurityStrength::_256bit), &mut sk).unwrap();
+    assert!(sk == by_value);
+    assert!(sk.pub_key().unwrap() == pk);
+}
+
 /// A failed generation leaves the key as `zeroized()` makes it, whatever it held before. The
-/// RNG must offer the 192 bits Ed448 is classed at.
+/// RNG must offer 256 bits, the least level at or above the 224 of FIPS 186-5 Appendix A.2.3.
 #[test]
 fn a_failed_keygen_leaves_the_key_unfilled() {
     let mut weak = rng();
-    weak.set_security_strength(SecurityStrength::_128bit);
-    let insufficient = SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm);
-    assert_eq!(Ed448PrivateKey::generate(&mut weak).err(), Some(insufficient));
+    for strength in [SecurityStrength::_128bit, SecurityStrength::_192bit] {
+        weak.set_security_strength(strength);
+        assert_eq!(Ed448PrivateKey::generate(&mut weak).err(), Some(INSUFFICIENT));
+    }
     let mut exact = rng();
-    exact.set_security_strength(SecurityStrength::_192bit);
+    exact.set_security_strength(SecurityStrength::_256bit);
     assert!(Ed448PrivateKey::generate(&mut exact).is_ok());
 
     /// Strong enough, and fails to deliver.

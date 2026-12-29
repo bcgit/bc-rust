@@ -1,18 +1,20 @@
-//! The FIPS 140-3 module-wide gate, as the services of this crate that have no self-test of
-//! their own call it: SM4, ARIA, Camellia, two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305,
-//! TSS1, the SP 800-108 KDFs over an HMAC that is not approved and the one using KMAC, a key of any mode over a permutation from outside the crate, each
-//! function of a mode that makes a worker or runs a one-shot, and the stream cipher over a
-//! keystream from outside the crate. (The steps of a worker stop through
+//! The FIPS 140-3 module-wide gate, as the services of this crate that have no self-test of their
+//! own call it: SM4, ARIA, Camellia, two-key TDEA, ChaCha20, Poly1305, ChaCha20-Poly1305, TSS1, the
+//! SP 800-108 KDFs over an HMAC that is not approved, a key of any mode over a permutation from
+//! outside the crate, each function of a mode that makes a worker or runs a one-shot, and the
+//! stream cipher over a keystream from outside the crate. (The steps of a worker stop through
 //! `BlockPermutation::assert_operational` and `KeyStream::assert_operational`, whose provided
 //! bodies are the error-state check; see the `modes` docs.)
 //! Every function here does nothing, and costs nothing, without the `fips` cargo feature, so the
-//! call sites carry no `cfg` (those of the modes do, see `admit_mode`). With it they are
-//! `bouncycastle_digest::integrity::module_gate` (where a service is made) and the error-state
-//! check of `bouncycastle_core::fips` (at each later step); the rule for which is used where is
-//! in that module's docs, "The module-wide gate".
+//! call sites carry no `cfg` (those of the modes and the KDFs do, see `admit_mode`). With it they
+//! are `bouncycastle_digest::integrity::module_gate` (where a service is made) and the error-state
+//! check of `bouncycastle_core::fips` (at each later step); the rule for which is used where is in
+//! that module's docs, "The module-wide gate".
 
 use crate::tss1::TSS1Error;
-use bouncycastle_core::errors::{KDFError, SymmetricCipherError};
+#[cfg(feature = "fips")]
+use bouncycastle_core::errors::KDFError;
+use bouncycastle_core::errors::SymmetricCipherError;
 
 /// The gate of a constructor of `service` that returns no `Result`.
 ///
@@ -80,15 +82,15 @@ pub(crate) fn admit_mac() -> Result<(), bouncycastle_core::errors::MACError> {
         .map_err(bouncycastle_core::errors::MACError::SelfTestNotPassed)
 }
 
-/// The gate of a derivation, which makes a derived output and returns a [`KDFError`].
+/// The gate of a derivation, which makes a derived output and returns a [`KDFError`]. It exists
+/// only with the `fips` feature, as its call site does.
 ///
 /// # Errors
-/// With the `fips` feature, `KDFError::SelfTestNotPassed` if the gate refuses.
+/// `KDFError::SelfTestNotPassed` if the gate refuses.
+#[cfg(feature = "fips")]
 #[inline(always)]
 pub(crate) fn admit_derivation() -> Result<(), KDFError> {
-    #[cfg(feature = "fips")]
-    bouncycastle_digest::integrity::module_gate().map_err(KDFError::SelfTestNotPassed)?;
-    Ok(())
+    bouncycastle_digest::integrity::module_gate().map_err(KDFError::SelfTestNotPassed)
 }
 
 /// The gate of a TSS1 split or recombination, which gives out shares or a secret and returns a

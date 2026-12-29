@@ -31,5 +31,14 @@
 #![forbid(unsafe_code)]
 #![forbid(missing_docs)]
 
+// `rsa::ct_harness` hands the private-key engine out below the gates, for a test's program. A
+// validated module is the code that was validated, without it.
+#[cfg(all(bouncycastle_rsa_ct_harness, bouncycastle_fips_validated))]
+compile_error!(
+    "`--cfg bouncycastle_rsa_ct_harness` cannot be given with `--cfg \
+     bouncycastle_fips_validated`: `rsa::ct_harness` is for the constant-time check, and a \
+     validated module is built without it"
+);
+
 pub mod prelude;
 pub mod rsa;

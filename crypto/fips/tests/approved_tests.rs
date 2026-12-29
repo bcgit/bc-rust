@@ -183,7 +183,7 @@ fn insufficient<T, E: From<RNGError> + PartialEq + Debug>(result: Result<T, E>) 
 }
 
 /// Key generation with a 128-bit Hash_DRBG: the 256-bit curves and Ed25519 accept it, the larger
-/// ones refuse it.
+/// ones refuse it. Ed448 refuses a 192-bit one too, and accepts one of 256 bits.
 #[test]
 fn the_drbg_strength_check_still_applies() {
     let mut d = drbg_sha256(2);
@@ -198,6 +198,21 @@ fn the_drbg_strength_check_still_applies() {
 
     Ed25519PrivateKey::generate_approved(&mut d).unwrap();
     assert!(insufficient(Ed448PrivateKey::generate_approved(&mut d)));
+    // FIPS 186-5 Appendix A.2.3 asks for 224 bits or more for Ed448, which a 192-bit DRBG is
+    // not, though the key is classed at 192 bits.
+    let mut d192 = HashDRBG_SHA512::new_uninitialized();
+    let seed = KeyMaterial512::from_bytes_as_type(&[2; 64], KeyType::Seed).unwrap();
+    d192.instantiate(
+        false,
+        seed,
+        &KeyMaterial0::new(),
+        b"approved_tests",
+        SecurityStrength::_192bit,
+    )
+    .unwrap();
+    assert_eq!(bouncycastle_core::traits::RNG::security_strength(&d192), SecurityStrength::_192bit);
+    assert!(insufficient(Ed448PrivateKey::generate_approved(&mut d192)));
+    Ed448PrivateKey::generate_approved(&mut drbg_sha512(2)).unwrap();
 
     <ECCDHPrivateKey<P256>>::generate_approved(&mut d).unwrap();
     assert!(insufficient(<ECCDHPrivateKey<P384>>::generate_approved(&mut d)));
@@ -559,6 +574,11 @@ fn the_aliases_are_the_algorithm_crates_own() {
     assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_256>(), TypeId::of::<PBKDF2<SHA3_256>>());
     assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_384>(), TypeId::of::<PBKDF2<SHA3_384>>());
     assert_eq!(TypeId::of::<PBKDF2_HMAC_SHA3_512>(), TypeId::of::<PBKDF2<SHA3_512>>());
+    assert_eq!(TypeId::of::<Scrypt>(), TypeId::of::<bouncycastle_digest::scrypt::Scrypt>());
+    assert_eq!(
+        TypeId::of::<ScryptParams>(),
+        TypeId::of::<bouncycastle_digest::scrypt::ScryptParams>()
+    );
 
     assert_eq!(
         TypeId::of::<KDF_Counter_HMAC_SHA256>(),
@@ -645,4 +665,34 @@ fn the_aliases_are_the_algorithm_crates_own() {
     assert_eq!(TypeId::of::<ECDSAP256PrivateKey>(), TypeId::of::<ECDSAPrivateKey<P256, SHA256>>());
     assert_eq!(TypeId::of::<ECDSAP384PublicKey>(), TypeId::of::<ECDSAPublicKey<P384, SHA384>>());
     assert_eq!(TypeId::of::<ECDSAP521PrivateKey>(), TypeId::of::<ECDSAPrivateKey<P521, SHA512>>());
+}
+
+/// scrypt derives through the approved name: the PBKDF2 self-test has passed by then, the key is
+/// typed as PBKDF2's is, and it is not what PBKDF2 with a count of 1 gives by itself. That scrypt's
+/// own gate comes first is `bouncycastle-digest`'s module gate tests'.
+#[test]
+fn scrypt_derives_through_the_approved_name() {
+    use bouncycastle_core::fips::SelfTestStatus;
+    use bouncycastle_digest::pbkdf2;
+
+    let password =
+        KeyMaterial256::from_bytes_as_type(b"a password for storage", KeyType::Unknown).unwrap();
+    let salt = [0x5A; 16];
+    let scrypt = Scrypt::new(ScryptParams::new(4, 1, 1).unwrap());
+    let mut work = [0u8; 128 * (16 + 1 + 1)];
+    assert_eq!(scrypt.params().work_len(), work.len());
+
+    let mut key = KeyMaterial256::new();
+    assert_eq!(
+        scrypt.derive_key_with_memory_out(&password, &salt, 32, &mut work, &mut key),
+        Ok(32)
+    );
+    assert_eq!(pbkdf2::self_test_status(), SelfTestStatus::Passed);
+    assert_eq!(key.key_type(), KeyType::Unknown);
+
+    // Not PBKDF2 with a count of 1 alone: the memory-hard step is between its two.
+    let mut plain = KeyMaterial256::new();
+    let one = core::num::NonZeroU32::new(1).unwrap();
+    assert_eq!(PBKDF2_HMAC_SHA256::derive_key_out(&password, &salt, one, 32, &mut plain), Ok(32));
+    assert_ne!(key.ref_to_bytes(), plain.ref_to_bytes());
 }

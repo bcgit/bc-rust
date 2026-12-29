@@ -162,6 +162,11 @@ pub(crate) trait EdScheme<const SK: usize, const PK: usize, const SIG: usize>:
     const VECTOR: [&'static str; 5];
     /// The context the scheme itself signs with: none for Ed25519 (RFC 8032 Section 5.1).
     const CONTEXT: &'static [u8];
+    /// The message key generation's pair-wise consistency test signs, under the empty context:
+    /// a copy of `PCT_MESSAGE` in the scheme's `self_test` module, which is private to it. The
+    /// two change together, or the search for the test's values finds nothing.
+    #[cfg(feature = "fips")]
+    const PCT_MESSAGE: &'static [u8];
 
     fn keygen(rng: &mut dyn RNG) -> Result<(Self::Pk, Self), SignatureError>;
     fn keygen_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), SignatureError>;
@@ -198,6 +203,8 @@ impl EdScheme<32, 32, 64> for Ed25519PrivateKey {
     const LIMB_BITS: usize = 51;
     const LIMBS: usize = 5;
     const CONTEXT: &'static [u8] = b"";
+    #[cfg(feature = "fips")]
+    const PCT_MESSAGE: &'static [u8] = b"bouncycastle-ec Ed25519 pair-wise consistency test";
     // RFC 8032 Section 7.1, TEST 1.
     const VECTOR: [&'static str; 5] = [
         "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
@@ -322,6 +329,8 @@ impl EdScheme<57, 57, 114> for Ed448PrivateKey {
     const LIMB_BITS: usize = 56;
     const LIMBS: usize = 8;
     const CONTEXT: &'static [u8] = b"stack harness";
+    #[cfg(feature = "fips")]
+    const PCT_MESSAGE: &'static [u8] = b"bouncycastle-ec Ed448 pair-wise consistency test";
     // RFC 8032 Section 7.4, "1 octet (with context)".
     const VECTOR: [&'static str; 5] = [
         "c4eab05d357007c632f3dbb48489924d552b08fe0c353a0d4a1f00acda2c463afbea67c5e8d2877c5e3bc397\
@@ -556,17 +565,46 @@ where
     let mut encoded = Box::new([0u8; SK]);
     let mut rng = Box::new(rng_of(&seeds[0]));
 
+    // What key generation is searched for. With `fips` it ends in the pair-wise consistency
+    // test, a signature of the scheme's fixed message under the new key and the empty context,
+    // which goes to no one: the digest of its step 2 and its `r`, which signing's own wipes
+    // clear, and its `S`, which verification copies and only the test's wipe clears, are
+    // searched for with the key.
+    let keygen_values = |i: usize| -> Values {
+        #[cfg(feature = "fips")]
+        {
+            let signed = E::from_bytes(&keys[i].seed).unwrap().sign(E::PCT_MESSAGE, Some(b""));
+            let (mut values, _) = signing_values::<E, SK, PK, SIG>(
+                &keys[i],
+                &pks[i],
+                E::PCT_MESSAGE,
+                b"",
+                false,
+                &signed,
+            );
+            values.push(("consistency test's S".to_string(), signed[SIG / 2..].to_vec()));
+            values
+        }
+        #[cfg(not(feature = "fips"))]
+        keys[i].values::<E, SK, PK, SIG>()
+    };
+
     for (i, key) in keys.iter().enumerate() {
         scan.keep();
         *rng = rng_of(&key.seed);
         let (generated_pk, generated_sk) = scan.run(|| E::keygen(&mut *rng)).unwrap();
         assert_eq!(&generated_sk.encode()[..], &key.seed[..], "not the RNG's draw");
         assert_eq!(generated_pk.encode(), pks[i]);
-        scan.clean(&op("keygen"), &key.values::<E, SK, PK, SIG>());
+        scan.clean(&op("keygen"), &keygen_values(i));
     }
-    // `keygen` is `keygen_out`, compared below, then `pk`, which decodes the public key: the
-    // field elements of its square root are public but differ from key to key, and no image of
-    // them is computed here, so two runs are not compared and the search is the check.
+    // `keygen` hands out the public key in the form verification uses: the field elements of
+    // its decoding are public but differ from key to key, and no image of them is computed here.
+    // Without `fips` they are left, so two runs are not compared and the search is the check;
+    // `keygen_out`, which is the same generation, is compared below. With `fips` the pair-wise
+    // consistency test's wipe, which follows the decoding, covers them, and the comparison is
+    // what holds that wipe to its size.
+    #[cfg(feature = "fips")]
+    scan.same(&op("keygen"), &publics[0], &publics[1]);
 
     for (i, key) in keys.iter().enumerate() {
         scan.keep();
@@ -574,7 +612,7 @@ where
         scan.run(|| E::keygen_out(&mut *rng, &mut sk)).unwrap();
         assert_eq!(&sk.encode()[..], &key.seed[..], "not the RNG's draw");
         assert_eq!(sk.pub_key().encode(), pks[i]);
-        scan.clean(&op("keygen_out"), &key.values::<E, SK, PK, SIG>());
+        scan.clean(&op("keygen_out"), &keygen_values(i));
     }
     scan.same(&op("keygen_out"), &publics[0], &publics[1]);
 

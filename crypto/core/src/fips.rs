@@ -322,8 +322,8 @@ pub enum SelfTestedAlgorithm {
     /// PBKDF2 (RFC 8018, SP 800-132), the derivation of the Master Key, over every approved hash
     /// (IG 10.3.A Resolution 8).
     PBKDF2,
-    /// The SP 800-108 KDFs in Counter, Feedback and Double-Pipeline Mode, over HMAC and CMAC
-    /// (IG 10.3.A Resolution 8). The KDF Using KMAC rests on [`Self::SHA3`].
+    /// The SP 800-108 KDFs: Counter, Feedback and Double-Pipeline Mode, over HMAC and CMAC, and
+    /// the KDF Using KMAC (IG 10.3.A Resolution 8).
     KBKDF,
     /// Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1): instantiate, reseed and generate, over SHA-256
     /// and SHA-512 (IG 10.3.A Resolution 6).

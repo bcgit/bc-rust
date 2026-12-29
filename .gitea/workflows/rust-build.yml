@@ -25,7 +25,7 @@ jobs:
       # `ref` in the three .github/workflows files.
       - name: Extract the pinned bc-test-data
         env:
-          BC_TEST_DATA_COMMIT: 8ea93fe7686823c6f1de4d8705d6fcd2f262e64b
+          BC_TEST_DATA_COMMIT: efe4d8c7a5fbedb7b128699cd8208bc719792f89
         run: |
           dir=$(mktemp -d)
           # Named before it is filled, so that the last step removes it if this one fails.
@@ -143,6 +143,7 @@ jobs:
           cargo test -p bouncycastle-symmetric
           cargo test -p bouncycastle-rng
           cargo test -p bouncycastle-ec
+          cargo test -p bouncycastle-modexp
           cargo test -p bouncycastle-core --no-default-features --features fips
           cargo test -p bouncycastle-fips --no-default-features
           cargo test -p bouncycastle-fips --features approved-only --test approved_tests
@@ -203,8 +204,10 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ecdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ed25519_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --lib every_check_fails_on_the_corrupted_answers
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed25519"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed448"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ed448_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed448"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --lib every_check_fails_on_the_corrupted_answers
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ed448"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="rsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-modexp --features fips --test rsa_signature_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="rsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
@@ -245,6 +248,17 @@ jobs:
             echo "bouncycastle-symmetric built with its trace in a validated build"; exit 1
           fi
           grep -q 'cannot be given with `--cfg bouncycastle_fips_validated`' "$trace_log" || { cat "$trace_log"; exit 1; }
+
+      # `bouncycastle_rsa_ct_harness` is the constant-time check's: it makes bouncycastle-modexp
+      # export its private-key engine, below the gates, and the crate must not build with it in
+      # a validated build.
+      - name: Check that a validated build refuses the RSA constant-time harness cfg
+        run: |
+          harness_log="$(mktemp)"
+          if RUSTFLAGS='--cfg bouncycastle_rsa_ct_harness --cfg bouncycastle_fips_integrity --cfg bouncycastle_fips_validated' cargo check -p bouncycastle-modexp 2> "$harness_log"; then
+            echo "bouncycastle-modexp built with its constant-time harness module in a validated build"; exit 1
+          fi
+          grep -q 'cannot be given with `--cfg bouncycastle_fips_validated`' "$harness_log" || { cat "$harness_log"; exit 1; }
 
       # With `bouncycastle_fips_validated`, the build fails unless the module HMAC of the boundary
       # crates equals the value in crypto/digest/expected_module_hmac.hex. No version of

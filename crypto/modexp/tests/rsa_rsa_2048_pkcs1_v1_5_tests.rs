@@ -35,7 +35,7 @@ use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
 };
-use bouncycastle_core::traits::{HashOneShot, SignatureSigner};
+use bouncycastle_core::traits::{HashOneShot, PublicKey, SignatureSigner};
 use bouncycastle_core_test_framework::signature::{
     TestFrameworkSignature, TestFrameworkSignatureKeys,
 };
@@ -147,6 +147,36 @@ fn pkcs1_v1_5_sig_gen_2048_sha256() {
         assert_eq!(sig.to_vec(), expected_sig, "tcId {tc_id}: signature mismatch");
     }
     assert_eq!(num_tests, 8);
+}
+
+/// A public key under `e = 3` is a key in every build, and verifies: the file's first group
+/// under that exponent with SHA-256 (`tcId` 154, flagged `SmallPublicKey`). FIPS 186-5 Section
+/// 5.4 (e)'s `2^16 < e` is held to where a signature is made, not where one is verified.
+#[test]
+fn a_public_key_under_e_3_verifies_its_vector() {
+    let doc: Value = serde_json::from_str(&get_test_data("rsa_pkcs1_2048_sig_gen_test.json"))
+        .expect("valid JSON");
+    let group = doc["testGroups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["privateKey"]["publicExponent"] == "03" && g["sha"] == "SHA-256")
+        .expect("a SHA-256 group under e = 3");
+    let tests = group["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 1);
+    let test = &tests[0];
+    assert_eq!((test["tcId"].as_u64(), test["result"].as_str()), (Some(154), Some("acceptable")));
+    let msg = hex_decode(test["msg"].as_str().unwrap()).unwrap();
+    let mut sig = hex_decode(test["sig"].as_str().unwrap()).unwrap();
+
+    let n = hex_decode(group["privateKey"]["modulus"].as_str().unwrap()).unwrap();
+    let pk = RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_be(&n, &[0x03]).unwrap();
+    assert_eq!(pk.e(), 3);
+    let encoded: [u8; PK_LEN] = pk.encode();
+    assert_eq!(RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_bytes(&encoded).unwrap(), pk);
+    assert_eq!(pk.verify(&msg, (), &sig), Ok(()));
+    sig[SIG_LEN - 1] ^= 1;
+    assert_eq!(pk.verify(&msg, (), &sig), Err(SignatureError::SignatureVerificationFailed));
 }
 
 // ---- bouncycastle_core trait conformance ------------------------------------------------------

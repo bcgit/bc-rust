@@ -719,8 +719,11 @@ where
         return Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
     }
     // Step 1.a, 1.b: the targeted strength is the size's, which is at least 112 bits.
-    // Step 1.c: "If epub is not an odd integer such that 65,537 <= epub < 2^256". Odd by the
-    // key's constructor, and below 2^64 by its type.
+    // Step 1.c, as §6.4.1.4.3 replaces it: "If epub is not an odd integer such that 65,537 <=
+    // epub < 2^256". Odd by the key's constructor, and below 2^64 by its type. The lower bound
+    // is applied with the `fips` feature; without it the key's own rule stands, RFC 8017 §3.1's
+    // `e` of at least 3, and the steps below hold of any such `e`.
+    #[cfg(feature = "fips")]
     if sk.e() < 65_537 {
         return Err(SignatureError::DecodingError("the public exponent is below 65537"));
     }

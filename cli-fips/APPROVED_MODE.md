@@ -23,7 +23,8 @@ What remains is:
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
    in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
-   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names Ed25519,
+   to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names scrypt
+   beside PBKDF2, as the augmentation of it that waits for its self-test. It names Ed25519,
    Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way
    (`ApprovedEdDSAKey`) and whose signing draws nothing. It names RSA signatures, RSASSA-PKCS1-v1_5
    and RSASSA-PSS over SHA-256, SHA-384 and SHA-512 and PSS over SHAKE, at 2048, 3072, 4096 and 8192
@@ -108,7 +109,8 @@ the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved f
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; PBKDF2, an approved service for storage applications alone, whose
-subcommand takes any salt and key length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
+subcommand takes any salt and key length, and scrypt, approved as an augmentation of it under the
+same conditions, whose subcommand does too; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
 approved services with their self-tests, but whose subcommands have not been added to the
 reviewed surface; and RSA, whose signatures are approved services with their self-test, but whose
 key generation and OAEP are not, and whose subcommands have not been added either.

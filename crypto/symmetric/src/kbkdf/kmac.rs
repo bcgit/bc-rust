@@ -116,8 +116,10 @@ impl<'l, PARAMS: KMACKDFParams> KDF_KMAC<'l, PARAMS> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dkm.zeroize();
 
-        // FIPS 140-3: the module-wide gate, before any check of the request.
-        crate::service_gate::admit_derivation()?;
+        // The FIPS 140-3 gate, before any check of the request: it admits once the KBKDF self-test
+        // has passed, running it on first use. KMAC's own comes when it is keyed.
+        #[cfg(feature = "fips")]
+        crate::kbkdf::self_test::require_passed().map_err(KDFError::SelfTestNotPassed)?;
 
         if len == 0 {
             return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
@@ -173,7 +175,9 @@ impl<PARAMS: KMACKDFParams> KDF for KDF_KMAC<'_, PARAMS> {
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero or exceeds the buffer's capacity, or if
-    /// the key is longer than [`MAX_KMAC_KDK_LEN`]; the buffer is left zeroized.
+    /// the key is longer than [`MAX_KMAC_KDK_LEN`]; with the `fips` feature,
+    /// `KDFError::SelfTestNotPassed` if the KBKDF or the SHA-3 self-test has not passed. The
+    /// buffer is left zeroized.
     fn derive_key_out(
         &self,
         ikm: &dyn KeyMaterialTrait,

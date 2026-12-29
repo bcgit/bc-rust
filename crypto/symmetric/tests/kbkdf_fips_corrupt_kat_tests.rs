@@ -13,11 +13,12 @@ mod fips_helpers;
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::fips::{SelfTestError, SelfTestStatus, SelfTestedAlgorithm, error_state};
+use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 use bouncycastle_symmetric::aes;
 use bouncycastle_symmetric::kbkdf::{PRF_CMAC_AES128, self_test, self_test_status};
 use fips_helpers::{
     assert_every_gated_kdf_refused, assert_every_other_kdf_derives, assert_every_other_kdf_refused,
-    modes,
+    kmac, modes,
 };
 
 #[test]
@@ -28,14 +29,18 @@ fn the_first_derivation_fails_the_self_test_and_stops_the_module() {
     assert_eq!(aes::self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(error_state(), None);
 
-    // The first gated derivation, over another PRF than the known answer's, runs it.
-    for (result, _) in modes::<PRF_CMAC_AES128>(16, 32) {
-        assert_eq!(result, Err(KDFError::SelfTestNotPassed(SelfTestStatus::Failed)));
-    }
+    // The first gated derivation runs it: the KDF Using KMAC, which shares neither mode nor PRF
+    // with the known answer.
+    let [(first, out), _] = kmac(32);
+    assert_eq!(first, Err(KDFError::SelfTestNotPassed(SelfTestStatus::Failed)));
+    assert_eq!(out.key_type(), KeyType::Zeroized);
     assert_eq!(error_state(), Some(SelfTestedAlgorithm::KBKDF));
     assert_eq!(self_test_status(), SelfTestStatus::Failed);
 
     // Every later one is refused without running it again.
+    for (result, _) in modes::<PRF_CMAC_AES128>(16, 32) {
+        assert_eq!(result, Err(KDFError::SelfTestNotPassed(SelfTestStatus::Failed)));
+    }
     assert_every_gated_kdf_refused(SelfTestStatus::Failed);
     assert_eq!(
         self_test(),

@@ -9,8 +9,9 @@
 //!
 //! ## Generating keys
 //!
-//! `Ed448PrivateKey::generate` draws the 57-octet private key from the caller's RNG, which must offer 192 bits;
-//! `Ed448PrivateKey::generate_out` does so into a key the caller holds. An existing key is imported with
+//! `Ed448PrivateKey::generate` draws the 57-octet private key from the caller's RNG, which must
+//! offer 256 bits of security strength; `Ed448PrivateKey::generate_out` does so into a key the
+//! caller holds. An existing key is imported with
 //! `from_bytes`, from its 57 octets, or with [`Ed448PrivateKey::from_bytes_out`] into a key
 //! the caller holds.
 //!
@@ -96,7 +97,7 @@
 //! With the crate's off-by-default `fips` cargo feature, Ed448 carries its FIPS 140-3 power-on
 //! self-test (CAST), `self_test()`, and `self_test_status()`, which cover Ed448ph as well (IG
 //! 10.3.A Note11). This is a self-test, not a validated module; the `bouncycastle-fips` crate
-//! documents the requirements, and `self_test()` names the ACVP vectors it embeds. FIPS 186-5
+//! documents the requirements and names the ACVP vectors the self-test embeds. FIPS 186-5
 //! approves EdDSA, and with a self-test of both curves, which Note12 asks for where both are
 //! supported, the `approved` module of `bouncycastle-fips` names Ed25519, Ed25519ph, Ed448 and
 //! Ed448ph.
@@ -158,8 +159,10 @@
 //! Key generation, decoding a private key and signing peak in the 4 KiB stack wipe that follows the
 //! fixed-base multiplication. The key generation figures leave out the RNG. The Ed448ph figures are
 //! for the streaming signer and verifier, and include the worker: a SHAKE256 state and the context.
-//! They were taken without the `fips` feature, whose pair-wise consistency test takes key generation
-//! as deep as signing and verifying, and wipes 15 KiB of stack after it.
+//! They were taken without the `fips` feature. With it, the pair-wise consistency test takes key
+//! generation as deep as signing and verifying, and the 15 KiB of stack wiped after the test is the
+//! peak: about 17 kB for `generate` and for `generate_out` (the stack
+//! `dev_scripts/ecdsa_stack_harness` counts as used, x86-64, rustc 1.88 to 1.101).
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -201,8 +204,10 @@
 //! a digest cannot sign or verify it as Ed448ph.
 //!
 //! **Strength.** RFC 8032 Section 8.5 gives Ed448 and Ed448ph "the strength of 224". The
-//! library has no 224-bit level, so they are classed at 192 bits, which is what `Ed448PrivateKey::generate`
-//! asks of its RNG.
+//! library has no 224-bit level, so they are classed at 192 bits. Key generation asks more of
+//! its RNG: FIPS 186-5 Appendix A.2.3 takes the private key from a DRBG of at least 224 bits
+//! of security strength, so `Ed448PrivateKey::generate` and `generate_out` refuse an RNG that
+//! offers less than 256 bits, the least level at or above that.
 //!
 //! **Constant time.** Key expansion and signing are constant time in the private key and
 //! everything derived from it, on a target that multiplies two 64-bit words into 128 bits in

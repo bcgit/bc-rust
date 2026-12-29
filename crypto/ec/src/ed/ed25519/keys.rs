@@ -82,7 +82,14 @@ impl SignatureAlgorithm for Ed25519ph {
 const BY_VALUE_STACK_WORDS: usize = 64;
 
 /// The same after [`keygen`], whose frame holds the key pair: 1024 bytes. The harness passes
-/// with 384 bytes wiped and fails with 320, measured the same way.
+/// with 320 bytes wiped and fails with 256 (x86-64, rustc 1.88, 1.100 and 1.101, the wipe's
+/// margin at 0).
+///
+/// With the `fips` feature it is the wipe after [`keygen_out`] as well, where it covers the
+/// public key computed for the pair-wise consistency test and handed back from it. The test
+/// runs in a wiped frame of its own (`PCT_STACK_WORDS` in `self_test`), so one size holds for
+/// both builds: with `fips` the harness passes with 512 bytes wiped and fails with 448 (448 and
+/// 384 with rustc 1.100 and 1.101).
 const KEYGEN_STACK_WORDS: usize = 128;
 
 /// The gate of a function that makes a key, a signature or a verification: with the `fips`
@@ -186,7 +193,13 @@ pub(super) fn keygen_tested(
     #[cfg(feature = "fips")]
     {
         // A key just expanded has a public key.
-        let pk = sk.pub_key_ungated()?;
+        let pk = match sk.pub_key_ungated() {
+            Ok(pk) => pk,
+            Err(e) => {
+                sk.clear();
+                return Err(e);
+            }
+        };
         accept_generated(sk, &pk)?;
         Ok(Some(pk))
     }

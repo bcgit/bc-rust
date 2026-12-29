@@ -19,6 +19,10 @@
 //!   applications only, and with a salt, an iteration count, a password and a key length that are
 //!   the application's to choose and are not checked: `bouncycastle_digest::pbkdf2`, "Using PBKDF2
 //!   in approved mode", has the conditions.
+//! * scrypt ([`Scrypt`], with its [`ScryptParams`]; RFC 7914), approved as an augmentation of
+//!   PBKDF2, whose self-test it waits for: under PBKDF2's conditions, none of them checked, and
+//!   with the cost parameters `N`, `r` and `p`, the application's to choose, where PBKDF2 has its
+//!   iteration count (`bouncycastle_digest::scrypt`, "Using scrypt in approved mode").
 //! * The SP 800-108r1 KDFs, each mode over the PRFs that `bouncycastle-symmetric` has an alias for:
 //!   Counter Mode ([`KDF_Counter_HMAC_SHA256`] and siblings), Feedback Mode
 //!   ([`KDF_Feedback_HMAC_SHA256`] and siblings) and Double-Pipeline Mode
@@ -41,12 +45,13 @@
 //! * RSA signatures (FIPS 186-5 Section 5) at 2048, 3072, 4096 and 8192 bits, signing and
 //!   verifying, under a key the application has: [`RSAPrivateKey`] and [`RSAPublicKey`] over
 //!   RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512 ([`RSA2048_PKCS1_v1_5_SHA256`] and
-//!   siblings) and RSASSA-PSS with those or, at the three smaller sizes, a SHAKE
-//!   ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 and verification draw nothing, and are
-//!   the keys' own methods. RSASSA-PSS draws its salt from an [`ApprovedDRBG`] through
-//!   [`rsa_pss_sign`] and its siblings, for the algorithms of the sealed [`ApprovedRSAPSS`].
-//!   RSASSA-PKCS1-v1_5 with another SHA-2 hash or with SHA-3 is approved too, and only has no name
-//!   here. **CAVP tests no RSA signature at 8192 bits**, so the Security Policy has to say that size
+//!   siblings) and RSASSA-PSS with those or, at the three smaller sizes, the SHAKE the size has
+//!   an alias for ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 and verification draw
+//!   nothing, and are the keys' own methods. RSASSA-PSS draws its salt from an [`ApprovedDRBG`]
+//!   through [`rsa_pss_sign`] and its siblings, for the algorithms of the sealed
+//!   [`ApprovedRSAPSS`]: over SHA-2, SHA-3 and both SHAKEs at each of the four sizes, 8192 bits
+//!   included, with an alias or not. RSASSA-PKCS1-v1_5 with another SHA-2 hash or with SHA-3 is
+//!   approved too, and only has no name here. **CAVP tests no RSA signature at 8192 bits**, so the Security Policy has to say that size
 //!   is untested (IG C.F).
 //! * RSA verification at 1024 and 1536 bits, for legacy use only: signatures that already exist
 //!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings). There is no
@@ -91,10 +96,16 @@
 //!   caller's, which may have a salt longer than the hash (FIPS 186-5 Section 5.4 allows none) or a
 //!   mask over a hash that is not approved. Each waits for the RSA self-test like the approved
 //!   ones, and passing it does not make it approved.
+//! * An [`RSAPublicKey`] takes any odd public exponent from 3, and verifies under it, where FIPS
+//!   186-5 Section 5.4 (e) has `e` above 2^16. Signing refuses a key whose `e` is not, and key
+//!   generation uses 65537; verification under a smaller one, 3 or 17 say, is of signatures that
+//!   exist, and whether it is legacy use is a question for the laboratory. Until it is answered
+//!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
 //! * RSA's key establishment, RSAES-OAEP and RSASVE, which has no self-test yet.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
-//!   approved one.
+//!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
+//!   `p` that RFC 7914 allows, `N = 2` included.
 //! * The SP 800-108 KDFs take a key-derivation key of any type, length and strength: a derivation
 //!   from one under 112 bits, or from a shared secret, is not an approved one.
 //! * `HMACKey::from_key_material_allow_weak` builds an HMAC key under 112 bits.
@@ -197,6 +208,7 @@ pub use bouncycastle_digest::pbkdf2::{
     PBKDF2_HMAC_SHA3_224, PBKDF2_HMAC_SHA3_256, PBKDF2_HMAC_SHA3_384, PBKDF2_HMAC_SHA3_512,
     PBKDF2_HMAC_SHA224, PBKDF2_HMAC_SHA256, PBKDF2_HMAC_SHA384, PBKDF2_HMAC_SHA512,
 };
+pub use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
 pub use bouncycastle_digest::x963kdf::{
     X963KDF_SHA224, X963KDF_SHA256, X963KDF_SHA384, X963KDF_SHA512,
 };
@@ -379,7 +391,9 @@ pub trait ApprovedEdDSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureE
     ///
     /// # Errors
     /// As that function: [`SignatureError::RNGError`] if `drbg` offers less security strength
-    /// than the algorithm (so [`HashDRBG_SHA256`] is refused for Ed448) or fails. Also the
+    /// than key generation asks, 128 bits for Ed25519 and 256 bits for Ed448, the least level
+    /// at or above the 224 bits of FIPS 186-5 Appendix A.2.3 (so [`HashDRBG_SHA256`] is refused
+    /// for Ed448, and a [`HashDRBG_SHA512`] instantiated at 192 bits), or fails. Also the
     /// [self-test errors](self#self-test-errors).
     fn generate_approved(
         drbg: &mut impl ApprovedDRBG,

@@ -11,7 +11,12 @@
 //! output buffer is zeroized before it is asked. Under a stack wipe it is asked at the level
 //! that made the checks before it, so that no frame is added between a caller and the wipe.
 
+#[cfg(feature = "fips")]
+use bouncycastle_core::errors::KeyMaterialError;
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyTransportError, SignatureError};
+
+use crate::rsa::keys::RSAPrivateComponents;
+use crate::rsa::size::RSASigningSize;
 
 /// The name of the service in the panic of a function no algorithm names.
 pub(in crate::rsa) const RSA: &str = "RSA";
@@ -27,6 +32,32 @@ pub(in crate::rsa) fn admit_signing() -> Result<(), SignatureError> {
     crate::rsa::self_test::require_passed().map_err(SignatureError::SelfTestNotPassed)?;
     Ok(())
 }
+
+/// The rule of a key that signs, asked after [`admit_signing`] by every function that makes a
+/// signer or a signature. FIPS 186-5 Section 5.4 (e): "The exponent e shall be an odd, positive
+/// integer such that 2^16 < e < 2^256". Odd by the key's constructor and below 2^64 by its type,
+/// which leaves the lower bound. A key that was never filled is left to its own refusal.
+///
+/// # Errors
+/// With the `fips` feature, `KeyMaterialError::WeakKey` for a filled key whose `e` is 2^16 or
+/// less.
+#[inline(always)]
+pub(in crate::rsa) fn admit_signing_key<K: RSASigningSize>(
+    components: &RSAPrivateComponents<K>,
+) -> Result<(), SignatureError> {
+    #[cfg(feature = "fips")]
+    if components.is_filled() && components.e() <= 1 << 16 {
+        return Err(KeyMaterialError::WeakKey(SIGNING_EXPONENT_TOO_SMALL).into());
+    }
+    #[cfg(not(feature = "fips"))]
+    let _ = components;
+    Ok(())
+}
+
+/// What [`admit_signing_key`] refuses with.
+#[cfg(feature = "fips")]
+pub(in crate::rsa) const SIGNING_EXPONENT_TOO_SMALL: &str =
+    "an RSA key signs only with a public exponent above 2^16";
 
 /// [`admit_signing`] for a function of `service` that returns no `Result`.
 ///

@@ -25,14 +25,17 @@
 //!   signature the verifier must reject. Resolution 10 does not ask for it; without it, a
 //!   verifier that accepted everything would pass the self-test.
 //!
+//! bc-test-data holds the `EDDSA-SigVer-1.0` set as its `prompt.json` and `expectedResults.json`,
+//! which give `testPassed` and not the reason: that is in the ACVP-Server's file alone.
+//!
 //! # How the KAT reaches Ed448 before it is available
 //!
 //! The KAT runs the decoding, signing and verifying of the key types an application uses, through
 //! the crate-private functions their gated entry points call once admitted. SHAKE256 comes from
 //! `bouncycastle-digest`, through that crate's public, gated type, which this crate cannot bypass;
 //! so [`self_test`] runs the SHA-3 self-test, which covers it, first if it has not passed, and
-//! reports a failure of it as that algorithm's. If another thread puts the module in the error state while the KAT
-//! runs, the KAT's next hash panics; the status is `Failed` either way.
+//! reports a failure of it as that algorithm's. If another thread puts the module in the error
+//! state while the KAT runs, the KAT's next hash panics; the status is `Failed` either way.
 //!
 //! # The status and the gate
 //!
@@ -199,9 +202,9 @@ const SIGVER: SigVerKat = SigVerKat {
 };
 
 /// ACVP `EDDSA-SigVer-1.0`, `tgId` 3 (ED-448, not pre-hash), `tcId` 12 (`testPassed: false`,
-/// `"reason": "modify message"`): `q`, `message`, `signature`. The key and `R` decode and `S` is below
-/// the group order, so it is the verification equation that rejects the signature; in the group's
-/// "modify s" case `S` is out of range, and the equation is never reached.
+/// `"reason": "modify message"`): `q`, `message`, `signature`. The key and `R` decode and `S` is
+/// below the group order, so it is the verification equation that rejects the signature; in the
+/// group's "modify s" case `S` is out of range, and the equation is never reached.
 const SIGVER_REJECT: SigVerKat = SigVerKat {
     q: [
         0x20, 0xf5, 0xeb, 0xfa, 0x70, 0xb7, 0x73, 0xda, //
@@ -251,18 +254,24 @@ const SIGVER_REJECT: SigVerKat = SigVerKat {
 };
 
 /// The message the pair-wise consistency test signs; any message would do.
+// `dev_scripts/ecdsa_stack_harness/src/ed.rs` has a copy, which changes with it.
 const PCT_MESSAGE: &[u8] = b"bouncycastle-ec Ed448 pair-wise consistency test";
 
 /// The answers [`self_test`] runs against: [`KAT`], except in a fault-induction build
 /// (`--cfg 'bouncycastle_fips_corrupt_kat="ed448"'`, which no cargo feature sets; see the
-/// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where one bit of the generated
-/// signature is wrong, so that the self-test fails as it would on a fault in the implementation.
+/// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where the answer of each of
+/// the three checks is wrong: one bit of the signature to generate, one bit of the message of the
+/// signature to accept, and, as the signature to reject, the one that verifies. The self-test
+/// then fails as it would on a fault in the implementation, and each check fails by itself (the
+/// unit test `every_check_fails_on_the_corrupted_answers`).
 #[cfg(not(bouncycastle_fips_corrupt_kat = "ed448"))]
 const SELF_TEST_KAT: Kat = KAT;
 #[cfg(bouncycastle_fips_corrupt_kat = "ed448")]
 const SELF_TEST_KAT: Kat = {
     let mut kat = KAT;
     kat.siggen.sig[0] ^= 0x01;
+    kat.sigver.msg[0] ^= 0x01;
+    kat.sigver_reject = KAT.sigver;
     kat
 };
 
@@ -360,8 +369,10 @@ pub(super) fn pairwise_consistency_test(
 }
 
 /// What the stack wipe overwrites, in 64-bit words, after the pair-wise consistency test: 15360
-/// bytes. Unwiped, key generation with the test writes to at most 11464 bytes below its call
-/// (x86-64, rustc 1.88 to 1.101, `dev_scripts/ecdsa_stack_harness` with its `fips` feature; arm64
+/// bytes. Unwiped, key generation with the test writes to at most 11976 bytes below its call
+/// under rustc 1.88 and 11720 under 1.100 and 1.101, and the least wipe that leaves nothing is
+/// 10688 bytes under 1.88 and at most 10624 under the other two (x86-64,
+/// `dev_scripts/ecdsa_stack_harness` with its `fips` feature and the wipe's margin at 0; arm64
 /// is still to be measured).
 const PCT_STACK_WORDS: usize = 1920;
 
@@ -469,6 +480,23 @@ mod tests {
         let mut bad = KAT;
         bad.sigver_reject = KAT.sigver;
         assert!(!kat_matches(&bad));
+    }
+
+    // The answers of a fault-induction build are wrong for every check, so the self-test of
+    // such a build fails whichever check it reaches first. The checks are run from here, not
+    // through the gate, so the module does not enter the error state under them.
+    #[cfg(bouncycastle_fips_corrupt_kat = "ed448")]
+    #[test]
+    fn every_check_fails_on_the_corrupted_answers() {
+        assert!(!siggen_matches(&SELF_TEST_KAT.siggen));
+        assert!(!sigver_accepts(&SELF_TEST_KAT.sigver));
+        assert_eq!(
+            sigver(&SELF_TEST_KAT.sigver),
+            Some(Err(SignatureError::SignatureVerificationFailed))
+        );
+        assert!(!sigver_rejects(&SELF_TEST_KAT.sigver_reject));
+        assert_eq!(sigver(&SELF_TEST_KAT.sigver_reject), Some(Ok(())));
+        assert!(!kat_matches(&SELF_TEST_KAT));
     }
 
     // Only the verifier's own rejection counts: a key that does not decode never reaches it. The

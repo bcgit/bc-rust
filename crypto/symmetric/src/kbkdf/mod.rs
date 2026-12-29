@@ -126,11 +126,8 @@
 //!   no self-test. They pass the module-wide gate (`bouncycastle_digest::integrity::module_gate`):
 //!   the same calls return the same error in the error state, and, in a program built with
 //!   `--cfg bouncycastle_fips_integrity`, unless the software integrity test has passed.
-//! * **The KDF Using KMAC** rests on the SHA-3 self-test and does not run or wait for this one. IG
-//!   10.3.A GeneralNote3 has the case: a module that "self-tests the KBKDF using HMAC but not the
-//!   KBKDF using KMAC ... would still need to meet the underlying KMAC CAST requirements", which
-//!   the SHA-3 self-test does. [`KDF_KMAC128`] and [`KDF_KMAC256`] pass the module-wide gate and
-//!   then KMAC's, which runs that self-test on first use.
+//! * **The KDF Using KMAC** ([`KDF_KMAC128`], [`KDF_KMAC256`]) is gated on it as the modes over an
+//!   approved PRF are, and then passes KMAC's gate, the SHA-3 self-test.
 //! * The PRF underneath has a gate of its own, asked after the KDF's when it is keyed: the HMAC and
 //!   hash self-tests, or the AES one. A refusal by it is the same error.
 //! * A failure of any self-test puts the module in the error state

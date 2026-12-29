@@ -1,21 +1,15 @@
 //! The FIPS 140-3 cryptographic algorithm self-test (CAST) for the SP 800-108 KDFs, and the status
-//! that gates the iterated ones on it. Only compiled with the `fips` cargo feature.
+//! that gates them on it. Only compiled with the `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
-//! implements the KBKDF one and nothing else. FIPS 140-3 IG 10.3.A Resolution 8: "if the module
-//! implements an approved KBKDF (SP 800-108), the module shall perform a CAST for this algorithm
-//! covering at least one KDF option, even if the module supports multiple KBKDF options. That is,
-//! at least one mode (Counter, Feedback, or Double Pipeline) with at least one PRF shall be tested
-//! to cover a single KDF option." The one CAST, Counter Mode over HMAC-SHA-256, gates the three
-//! modes over HMAC with SHA-2 and SHA-3 and over CMAC with AES, and over HMAC with SHA-1, which is
-//! still not an approved service (`PRFInternal::FIPS_GATED`).
+//! implements the KBKDF one and nothing else: FIPS 140-3 IG 10.3.A Resolution 8 asks for a CAST of
+//! one mode with one PRF, however many the module has. The one CAST, Counter Mode over
+//! HMAC-SHA-256, gates the three modes over HMAC with SHA-2 and SHA-3 and over CMAC with AES, and
+//! over HMAC with SHA-1, which is still not an approved service (`PRFInternal::FIPS_GATED`).
 //!
-//! It does not gate the KDF Using KMAC, which rests on the SHA-3 self-test. IG 10.3.A
-//! GeneralNote3: "if a module implemented two versions of KBKDF, one using HMAC, and another using
-//! KMAC, and the module self-tests the KBKDF using HMAC but not the KBKDF using KMAC, the module
-//! would still need to meet the underlying KMAC CAST requirements per the requirements of this IG
-//! (i.e., under the SP 800-185 section)". The SHA-3 self-test meets them, and KMAC is gated on it.
-//! The other PRFs' own self-tests, HMAC's, the hash's and AES's, are likewise asked by their gates.
+//! It gates the KDF Using KMAC as well, which GeneralNote3 of that IG calls a version of KBKDF and
+//! GeneralNote4 has wait for the algorithm's minimum CAST. The PRFs' own self-tests, HMAC's, the
+//! hash's, AES's and for KMAC the SHA-3 one, are asked by their gates.
 //!
 //! # Known-answer vector
 //!
@@ -116,8 +110,9 @@ const SELF_TEST_KAT: KbkdfKat = {
 /// Runs the KBKDF self-test: 320 bits derived in Counter Mode over HMAC-SHA-256 against their
 /// compiled-in value, after the SHA-256 and HMAC self-tests if those have not passed. If it has
 /// not run when the first counter, feedback or double-pipeline KDF over an HMAC with SHA-1, SHA-2
-/// or SHA-3 or over a CMAC derives, that derivation runs it, and goes ahead only if it passes;
-/// after a failure every such derivation returns `KDFError::SelfTestNotPassed`. It may be run again
+/// or SHA-3 or over a CMAC, or the first KDF Using KMAC, derives, that derivation runs it, and
+/// goes ahead only if it passes; after a failure every such derivation returns
+/// `KDFError::SelfTestNotPassed`. It may be run again
 /// at any time; once it has passed, the KDFs stay available while it runs again.
 ///
 /// An application that wants every self-test run up front, rather than on first use, calls this
@@ -181,11 +176,11 @@ pub fn self_test_status() -> SelfTestStatus {
     STATUS.get()
 }
 
-/// The gate every derivation over a gated PRF passes through. It admits only in `Passed`. On
-/// first use (`NotRun`) it runs the KBKDF self-test itself, and while another thread's first run
-/// is in progress (`Running`) it waits for that run; either way it then admits or refuses on the
-/// result. `Failed`, and the module error state, refuse without running anything. The refusal is
-/// the status, for the caller to wrap in its own error type.
+/// The gate every derivation over a gated PRF, or using KMAC, passes through. It admits only in
+/// `Passed`. On first use (`NotRun`) it runs the KBKDF self-test itself, and while another
+/// thread's first run is in progress (`Running`) it waits for that run; either way it then admits
+/// or refuses on the result. `Failed`, and the module error state, refuse without running
+/// anything. The refusal is the status, for the caller to wrap in its own error type.
 ///
 /// The KAT's KDF is over [`KatPRF`], which is not gated, so the run this starts never re-enters
 /// the gate.

@@ -87,8 +87,24 @@ impl SignatureAlgorithm for Ed448ph {
 const BY_VALUE_STACK_WORDS: usize = 96;
 
 /// The same after [`keygen`], whose frame holds the key pair: 1536 bytes. The harness passes
-/// with 768 bytes wiped and fails with 640 (640 and 512 with 1.88), measured the same way.
+/// with 640 bytes wiped and fails with 576 (x86-64, rustc 1.88, 1.100 and 1.101, the wipe's
+/// margin at 0).
+///
+/// With the `fips` feature it is the wipe after [`keygen_out`] as well, where it covers the
+/// public key computed for the pair-wise consistency test and handed back from it. The test
+/// runs in a wiped frame of its own (`PCT_STACK_WORDS` in `self_test`), so one size holds for
+/// both builds: with `fips` the harness passes with 832 bytes wiped and fails with 768 (640 and
+/// 576 with rustc 1.100 and 1.101).
 const KEYGEN_STACK_WORDS: usize = 192;
+
+/// The least security strength of the RNG a key is generated from. FIPS 186-5 Appendix A.2.3
+/// takes the private key "from an approved DRBG (as specified in SP 800-90A [16]) with a
+/// security strength of requested_security_strength or more", where
+/// requested_security_strength is "224 bits of security strength for Ed448". An RNG states its
+/// strength as a [`SecurityStrength`], which has no 224-bit level, so the least that is 224
+/// bits or more is 256. It is not the strength of the key, which is
+/// [`Ed448::MAX_SECURITY_STRENGTH`].
+const KEYGEN_RNG_STRENGTH: SecurityStrength = SecurityStrength::_256bit;
 
 /// The gate of a function that makes a key, a signature or a verification: with the `fips`
 /// feature, the Ed448 self-test has passed, run here if it has not run. Ed448ph's too, which
@@ -115,15 +131,16 @@ fn admit_decoding() -> Result<(), KeyDecodingError> {
     Ok(())
 }
 
-/// Generates a key pair from `rng`, which must offer the 192 bits Ed448 is classed at: the 57
-/// octets it draws are the private key (RFC 8032 Section 5.2.5).
+/// Generates a key pair from `rng`, which must offer 256 bits of security strength, the least
+/// level of [`SecurityStrength`] at or above the 224 bits FIPS 186-5 Appendix A.2.3 asks of the
+/// DRBG: the 57 octets it draws are the private key (RFC 8032 Section 5.2.5).
 ///
 /// [`keygen_out`] into a key you hold, moved out of this frame; a move wipes nothing (the
 /// module's Security Considerations). With the `fips` feature, the public key returned is the one
 /// the pair-wise consistency test checked.
 ///
 /// # Errors
-/// [`SignatureError::RNGError`] if the RNG is weaker than the algorithm or fails to deliver;
+/// [`SignatureError::RNGError`] if the RNG offers less than 256 bits or fails to deliver;
 /// [`SignatureError::ComputationFault`] if the computed public key fails its check, which no input
 /// causes; [`SignatureError::KeyGenError`] if the octets drawn are a private key this module
 /// refuses ([`Ed448PrivateKey`]), which is not known to happen. The generation is not retried.
@@ -141,11 +158,11 @@ pub(crate) fn keygen(
     })
 }
 
-/// Generates a private key into `sk`, a key you hold: the RNG, which must offer the 192 bits Ed448
-/// is classed at, writes the 57 octets straight into the key, which is expanded where it sits, so
-/// no copy of it is staged on the way. The public key is read from the key afterwards with
-/// [`sk.pub_key()`](Ed448PrivateKey::pub_key), which cannot fail once this has returned `Ok`. `sk`
-/// is zeroized first and left so on every error.
+/// Generates a private key into `sk`, a key you hold: the RNG, which must offer 256 bits of
+/// security strength as for [`keygen`], writes the 57 octets straight into the key, which is
+/// expanded where it sits, so no copy of it is staged on the way. The public key is read from
+/// the key afterwards with [`sk.pub_key()`](Ed448PrivateKey::pub_key), which cannot fail once
+/// this has returned `Ok`. `sk` is zeroized first and left so on every error.
 ///
 /// With the `fips` feature, nothing is drawn until the Ed448 self-test has passed, and the new
 /// pair then passes the pair-wise consistency test of FIPS 140-3 IG 10.3.A Additional Comment 1,
@@ -179,7 +196,7 @@ pub(super) fn keygen_tested(
     sk.clear();
     // The gate of the `fips` feature, before the strength check and the draw.
     admit()?;
-    if rng.security_strength() < Ed448::MAX_SECURITY_STRENGTH {
+    if rng.security_strength() < KEYGEN_RNG_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
     }
     if let Err(e) = crate::rng_draw::fill_bytes(rng, &mut *sk.private_key) {
@@ -193,7 +210,13 @@ pub(super) fn keygen_tested(
     #[cfg(feature = "fips")]
     {
         // A key just expanded has a public key.
-        let pk = sk.pub_key_ungated()?;
+        let pk = match sk.pub_key_ungated() {
+            Ok(pk) => pk,
+            Err(e) => {
+                sk.clear();
+                return Err(e);
+            }
+        };
         accept_generated(sk, &pk)?;
         Ok(Some(pk))
     }
