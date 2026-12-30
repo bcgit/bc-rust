@@ -3,7 +3,7 @@ name = "bouncycastle-pqc"
 # The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
 # which HMACs its sources. A `links` key allows one copy of the crate per build graph.
 links = "bouncycastle_pqc"
-description = "ML-DSA (FIPS 204), ML-KEM (FIPS 203) and FrodoKEM, each in a standard and a low-memory implementation, and SLH-DSA (FIPS 205)"
+description = "ML-DSA (FIPS 204), ML-KEM (FIPS 203) and FrodoKEM, each in a standard and a low-memory implementation, SLH-DSA (FIPS 205), and LMS and HSS signature verification (RFC 8554, SP 800-208)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -215,6 +215,10 @@ harness = false
 
 [[bench]]
 name = "slhdsa_slhdsa_benches"
+harness = false
+
+[[bench]]
+name = "lms_lms_benches"
 harness = false
 
 [[bench]]

@@ -223,7 +223,7 @@ curve arithmetic at the crate root; the two EdDSA modules are under the private 
 re-exported from `lib.rs`, so their paths are `bouncycastle_symmetric::modes` and the like; their
 tests are `tests/modes/`, `tests/padding/` and the unprefixed files) and `bouncycastle-pqc`
 (`crypto/pqc`: `mldsa`,
-`mldsa_lowmemory`, `mlkem`, `mlkem_lowmemory`, `frodokem`, `frodokem_lowmemory`, and the
+`mldsa_lowmemory`, `mlkem`, `mlkem_lowmemory`, `frodokem`, `frodokem_lowmemory`, `lms`, and the
 `mldsa_common` / `mlkem_common` modules and the crate-private `frodokem_common` that the two
 forms of each share).
 
@@ -776,7 +776,7 @@ fails before the tests unless `BC_OPENSSL` in the runner's environment, or `open
 is 3.5 or later. The vectors are read out
 of each mounted clone at its pinned commit (`git archive`), wherever the clone's `HEAD` is, so a
 runner's clone needs a fetch only when a pin moves past what it holds; of bc-test-data's `pqc`
-only the `composite`, `frodo`, `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
+only the `composite`, `frodo`, `lms`, `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
 there. Wycheproof's pin is
 therefore written four times, as `ref:` in `.github/workflows/rust-test.yml` and `rust-build.yml`
 and as `WYCHEPROOF_COMMIT` in the two `.gitea/workflows` copies, and bc-test-data's six, the same

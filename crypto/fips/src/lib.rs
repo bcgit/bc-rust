@@ -144,7 +144,10 @@
 //!
 //! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
 //! have no self-test and are not approved services of this module: their services pass the
-//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. `bouncycastle-modexp` is in it
+//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. Its LMS and HSS signature
+//! verification (SP 800-208) has no self-test or gate of its own yet, and is not an approved
+//! service until it has: it stops in the error state at the gate of the SHA-256 or SHAKE256 it
+//! hashes with. `bouncycastle-modexp` is in it
 //! for RSA. Its signatures have a self-test, which its key generation, key-pair validation,
 //! RSAES-OAEP and RSASVE wait for too, and the signatures over the approved hashes, the key
 //! generation, OAEP over SHA-2 and RSASVE, raw or with HKDF over SHA-2, are approved services;

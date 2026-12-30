@@ -28,6 +28,7 @@ mod bench_frodokem_mem_usage;
 mod bench_gcm_siv_mem_usage;
 mod bench_hpke_mem_usage;
 mod bench_kbkdf_mem_usage;
+mod bench_lms_mem_usage;
 mod bench_mldsa_composite_mem_usage;
 mod bench_mldsa_mem_usage;
 mod bench_mlkem_mem_usage;

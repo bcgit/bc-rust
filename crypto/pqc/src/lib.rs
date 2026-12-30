@@ -1,6 +1,7 @@
 //! The post-quantum algorithms: ML-DSA signatures as per FIPS 204, ML-KEM key encapsulation as per
-//! FIPS 203 and FrodoKEM key encapsulation, each in a standard and a low-memory form, and SLH-DSA
-//! signatures as per FIPS 205.
+//! FIPS 203 and FrodoKEM key encapsulation, each in a standard and a low-memory form, SLH-DSA
+//! signatures as per FIPS 205, and the verification of LMS and HSS signatures as per RFC 8554
+//! and SP 800-208.
 //!
 //! | Algorithm | Standard     | Low-memory             |
 //! |-----------|--------------|------------------------|
@@ -8,6 +9,7 @@
 //! | ML-KEM    | [`mlkem`]    | [`mlkem_lowmemory`]    |
 //! | FrodoKEM  | [`frodokem`] | [`frodokem_lowmemory`] |
 //! | SLH-DSA   | [`slhdsa`]   |                        |
+//! | LMS, HSS  | [`lms`]      |                        |
 //!
 //! Use the standard module unless peak stack is the constraint. The low-memory module of an
 //! algorithm keeps the standard one's algorithm and trait names and interoperates with it, holds
@@ -20,7 +22,7 @@
 //!
 //! # Usage Examples
 //!
-//! Each of the seven modules above has its own.
+//! Each of the eight modules above has its own.
 //!
 //! # Memory Usage
 //!
@@ -43,7 +45,8 @@
 //! forms, and gates their services on them; see "The `fips` feature" in [`slhdsa`], [`mlkem`],
 //! [`mlkem_lowmemory`], [`mldsa`] and [`mldsa_lowmemory`]. It is a self-test, not a validated
 //! module. FrodoKEM, which is not an approved algorithm, has no self-test: its services pass
-//! the module-wide gate; see "The `fips` feature" in [`frodokem`].
+//! the module-wide gate; see "The `fips` feature" in [`frodokem`]. [`lms`] has neither a
+//! self-test nor a gate yet.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -57,6 +60,7 @@ pub(crate) mod frodokem_common;
 pub mod frodokem_lowmemory;
 mod key_format;
 mod key_id;
+pub mod lms;
 pub mod mldsa;
 pub mod mldsa_common;
 pub mod mldsa_lowmemory;

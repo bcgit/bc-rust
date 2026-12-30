@@ -3,20 +3,23 @@
 //! they show a fold of the hash the key has held since it was made, and run none. Decoding a
 //! public key takes that hash, and is refused there with the error a private key's decoding
 //! gives, as the hash computed again (`compute_hash`, `compute_tr`, FrodoKEM's 𝑝𝑘ℎ) is SHA-3's to
-//! refuse. Its own test binary, as the error state is process-global and permanent.
+//! refuse. The LMS and HSS public keys show a fold of their root and are decoded with no hash;
+//! a verification under one stops at its first hash. Its own test binary, as the error state
+//! is process-global and permanent.
 
-use bouncycastle_core::errors::KEMError;
+use bouncycastle_core::errors::{KEMError, SignatureError};
 use bouncycastle_core::fips::{
     SelfTestStatus, SelfTestedAlgorithm, enter_error_state, error_state,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOFOneShot};
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_pqc::mlkem::MLKEMPublicKeyTrait as _;
 use bouncycastle_pqc::mlkem_lowmemory::MLKEMPublicKeyTrait as _;
 use bouncycastle_pqc::{
-    frodokem, frodokem_lowmemory, mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory,
+    frodokem, frodokem_lowmemory, lms, mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory,
 };
 use std::fmt::{Debug, Display};
 
@@ -56,7 +59,18 @@ fn public_keys_print_in_the_error_state() {
         frodokem::FrodoKEM976SHAKEPublicKeyExpanded::from(&frodo),
         frodokem::FrodoKEM976SHAKEPrivateKeyExpanded::from(&frodo_sk),
     );
+    // The public key of RFC 8554, Appendix F, Test Case 1.
+    let hss_encoded = bouncycastle_core::hex::decode(
+        "000000020000000500000004\
+         61a5d57d37f5e46bfb7520806b07a1b8\
+         50650e3b31fe4a773ea29a07f09cf2ea30e579f0df58ef8e298da0434cb2b878",
+    )
+    .unwrap();
+    let hss = lms::HSSPublicKey::from_bytes(&hss_encoded).unwrap();
+    let lms_key = hss.lms_public_key().clone();
     let keys: &[(&str, &dyn Fn() -> String)] = &[
+        ("HSSPublicKey<L=2, LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8>(", &|| shown(&hss)),
+        ("LMSPublicKey<LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8>(", &|| shown(&lms_key)),
         ("MLKEMPublicKey<ML-KEM-512>(", &|| shown(&pk)),
         ("MLKEMPublicKeyExpanded<ML-KEM-512>(", &|| shown(&expanded)),
         ("MLKEMPublicKey<ML-KEM-512>(", &|| shown(&low)),
@@ -160,4 +174,20 @@ fn public_keys_print_in_the_error_state() {
         SHAKE256::xof_out(&encoded, &mut pkh);
     });
     assert!(hashed.is_err(), "FrodoKEM's pkh runs SHAKE256");
+
+    // An LMS or HSS public key is decoded, there being no hash in it, and a verification under
+    // it stops at its first hash: a signature of the key's typecodes and length. One refused
+    // for its length, and one for its typecode, are refused before any hash.
+    assert!(lms::HSSPublicKey::from_bytes(&hss_encoded).unwrap() == hss);
+    let mut sig = vec![0u8; lms_key.sig_len()];
+    sig[4..8].copy_from_slice(&lms_key.lmots_parameters().typecode().to_be_bytes());
+    let lms_type_at = sig.len() - 4 - 32 * 5;
+    sig[lms_type_at..lms_type_at + 4]
+        .copy_from_slice(&lms_key.lms_parameters().typecode().to_be_bytes());
+    let verified = std::panic::catch_unwind(|| lms_key.verify(b"", (), &sig));
+    assert!(verified.is_err(), "LMS verification runs SHA-256");
+    let mut longer = sig.clone();
+    longer.push(0);
+    assert!(matches!(lms_key.verify(b"", (), &longer), Err(SignatureError::LengthError(_))));
+    assert!(matches!(lms_key.verify(b"", (), &sig[1..]), Err(SignatureError::DecodingError(_))));
 }

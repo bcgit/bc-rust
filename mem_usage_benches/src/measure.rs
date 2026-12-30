@@ -1,10 +1,10 @@
 //! How a bench isolates the operation it measures, so that massif's one peak for the run is
 //! that operation's. The benches whose tables are massif's use it: `bench_tls_mem_usage`,
 //! `bench_any_private_key_mem_usage`, `bench_mlkem_mem_usage`, `bench_mldsa_mem_usage`,
-//! `bench_slhdsa_mem_usage`, `bench_rsa_mem_usage` and `bench_ccm_mem_usage`. The others have a
-//! `measure` of their own with no padding, which massif cannot read under start-up's peak, and
-//! their tables are not massif's: they are sums of frames down the deepest call chain or
-//! depths found by painting the stack, as each says.
+//! `bench_slhdsa_mem_usage`, `bench_rsa_mem_usage`, `bench_ccm_mem_usage` and
+//! `bench_lms_mem_usage`. The others have a `measure` of their own with no padding, which
+//! massif cannot read under start-up's peak, and their tables are not massif's: they are sums
+//! of frames down the deepest call chain or depths found by painting the stack, as each says.
 //!
 //! massif reports the deepest the stack went in the whole process, counted from where the
 //! process started. That is not what an operation used: the dynamic loader reaches 7.7 kB

@@ -106,7 +106,9 @@ source pin (the module table and module HMAC).
    FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key-pair
    validation, OAEP and RSASVE, pass the module-wide gate (Scope), and so does everything
    `bouncycastle-hybrid` offers, ahead of the gates of what it is built from; its X25519MLKEM768 waits
-   for ML-KEM's self-test besides. What has no gate produces no
+   for ML-KEM's self-test besides. `bouncycastle-pqc`'s LMS and HSS signature verification
+   (SP 800-208) has no self-test or gate of its own yet, is not an approved service until it
+   has, and stops at SHA-256's or SHAKE256's gate (Scope). What else has no gate produces no
    cryptographic output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -855,6 +857,10 @@ Reading the results:
   self-test where that has not run. A public key's encoding, the standard key's `pk` and
   `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
   that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
+* **LMS and HSS signature verification (SP 800-208) is in `bouncycastle-pqc` with no self-test
+  and no gate of its own yet**, and is not an approved service until it has them: it stops in
+  the error state at the gate of the SHA-256 or SHAKE256 it hashes with, where a verification
+  first hashes, and is not offered in approved mode.
 * **The rest of RSA is in the boundary as non-approved services, behind the module-wide gate**:
   all that `bouncycastle-modexp` holds but the signatures, key generation, key-pair validation, OAEP
   and RSASVE above. The gate
