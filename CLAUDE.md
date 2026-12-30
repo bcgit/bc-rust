@@ -518,7 +518,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   build job writes it.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
-  `BC_WYCHEPROOF_DIR`, and the stack wipe harness's list checked against the programs that built
+  `BC_WYCHEPROOF_DIR`, in a `TMPDIR` of the step's own, which the tests must leave empty
+  (a test that writes a scratch file removes it: `cli/tests/common`, `pkix/tests/scratch_common`), and the stack wipe harness's list checked against the programs that built
   (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, and again with `--features fips`, and `-p bouncycastle-modexp` without it, the optimised runs:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the

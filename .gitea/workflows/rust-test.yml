@@ -119,8 +119,20 @@ jobs:
           fi
           echo "$version"
 
+      # The tests' scratch files go to a directory of the step's own, and none may be left: a
+      # test that writes a file removes it (cli/tests/common, pkix/tests/scratch_common).
       - name: Run tests
-        run: cargo test --all
+        run: |
+          TMPDIR=$(mktemp -d)
+          export TMPDIR
+          cargo test --all
+          left=$(find "$TMPDIR" -mindepth 1 | sed -n '1,50p')
+          if [ -n "$left" ]; then
+            echo "the tests left these in TMPDIR:"
+            echo "$left"
+            exit 1
+          fi
+          rmdir "$TMPDIR"
 
       # dev_scripts/check_stack_wipe.sh (stack-wipe.yml) checks the stack wipe at every size in its
       # harness's list: an instance the programs just built hold and the list lacks fails here.
