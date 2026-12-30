@@ -3,11 +3,16 @@
 //!
 //! - `error at N: <message>`, an error of the macro's own, whole, at line `N` of the case;
 //! - `E0080: <text>`, a failed constant assertion whose message contains the text;
-//! - `E0277: <text>`, an unsatisfied trait bound whose message contains the text.
+//! - `E0277: <text>`, an unsatisfied trait bound whose message contains the text, or that a
+//!   note of the error says was needed for a bound containing it.
 //!
 //! Every listed error must be reported and every reported error must be listed, however
 //! many times the compiler repeats it. Only the macro's own messages are compared whole,
 //! so a compiler that words or lays out its own differently changes nothing here.
+//!
+//! The notes count because compilers differ in which bound they name. Where `A: Decode` fails
+//! for want of `B: FixedTag`, rustc's older trait solver reports `A: Decode` as well, and its
+//! newer one only `B: FixedTag`, "required for `A` to implement `Decode`".
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -46,6 +51,25 @@ fn reported(stderr: &str) -> Vec<Reported> {
             code: code.to_owned(),
             message: message.to_owned(),
         });
+    }
+    all
+}
+
+/// The bounds, as `<type>: <trait>`, that the notes of the unsatisfied trait bounds in the
+/// compiler's full output say needed the missing ones.
+fn needed_by(stderr: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    let mut unsatisfied = false;
+    for text in stderr.lines() {
+        if text.starts_with("error") || text.starts_with("warning") {
+            unsatisfied = text.starts_with("error[E0277]");
+        }
+        let Some((_, needed)) = text.split_once("note: required for `") else { continue };
+        if let Some((ty, bound)) = needed.split_once("` to implement `")
+            && unsatisfied
+        {
+            all.push(format!("{ty}: {}", bound.trim_end_matches('`')));
+        }
     }
     all
 }
@@ -102,14 +126,18 @@ fn derive_compile_failures() {
 
     let mut failures = String::new();
     for case in &cases {
-        let output = Command::new(env!("CARGO"))
-            .args(["check", "--quiet", "--message-format=short", "--color=never", "--bin", case])
-            .current_dir(&project)
-            .env("CARGO_TARGET_DIR", project.join("target"))
-            .env_remove("RUSTFLAGS")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .output()
-            .unwrap();
+        let check = |format: &str| {
+            Command::new(env!("CARGO"))
+                .args(["check", "--quiet", "--color=never", "--message-format", format])
+                .args(["--bin", case])
+                .current_dir(&project)
+                .env("CARGO_TARGET_DIR", project.join("target"))
+                .env_remove("RUSTFLAGS")
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .output()
+                .unwrap()
+        };
+        let output = check("short");
         let stderr = String::from_utf8_lossy(&output.stderr);
         let errors = reported(&stderr);
         let listed = std::fs::read_to_string(cases_dir.join(format!("{case}.expected")))
@@ -121,8 +149,19 @@ fn derive_compile_failures() {
         if output.status.success() {
             writeln!(wrong, "  compiled").unwrap();
         }
+        // The short format has no notes, so they take a second check, made only if needed.
+        let mut notes: Option<Vec<String>> = None;
         for expected in &listed {
-            if !errors.iter().any(|error| matches(expected, error, case)) {
+            let found = errors.iter().any(|error| matches(expected, error, case))
+                || expected.strip_prefix("E0277: ").is_some_and(|text| {
+                    notes
+                        .get_or_insert_with(|| {
+                            needed_by(&String::from_utf8_lossy(&check("human").stderr))
+                        })
+                        .iter()
+                        .any(|bound| bound.contains(text))
+                });
+            if !found {
                 writeln!(wrong, "  not reported: {expected}").unwrap();
             }
         }
