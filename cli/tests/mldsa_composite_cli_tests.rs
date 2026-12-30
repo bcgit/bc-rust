@@ -26,9 +26,7 @@ use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data_js
 use bouncycastle_pkix::operator::algorithms::CompositeMLDSAAlgorithm;
 use bouncycastle_pkix::pkcs::algorithms::mldsa_composite_private_key_from;
 use bouncycastle_pkix::x509::algorithms::mldsa_composite_public_key_from;
-use common::{listed_in_help, pseudo_random, run, run_err, run_ok, tohex, unhex};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use common::{listed_in_help, pseudo_random, run, run_err, run_ok, temp_file, tohex, unhex};
 
 /// The command's names for the algorithms: RFC 10073 Section 6's, without the `id-`, in lower
 /// case.
@@ -54,16 +52,6 @@ const NAMES: [&str; 18] = [
 ];
 
 const MSG: &[u8] = b"a message for Composite ML-DSA";
-
-/// A fresh scratch file path holding `bytes`.
-fn temp_file(name: &str, bytes: &[u8]) -> String {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir()
-        .join(format!("bc-rust-mldsa-composite-{}-{n}-{name}", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    path.to_string_lossy().into_owned()
-}
 
 /// RFC 10073 Appendix E's vectors.
 fn vectors() -> Value {

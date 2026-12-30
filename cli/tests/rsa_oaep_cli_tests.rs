@@ -4,9 +4,7 @@
 //! `recover`; `transport`, `encaps` and `decaps` are checked against it and each other.
 
 mod common;
-use common::{BC_RUST, run_err, run_ok, tohex, unhex};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use common::{BC_RUST, TempFile, run_err, run_ok, temp_file, tohex, unhex};
 
 /// The RSA-2048 key of Wycheproof's `rsa_oaep_2048_sha256_mgf1sha256_test.json`, in the CLI's
 /// `p || q || dP || dQ || qInv || e` key-file layout, hex.
@@ -82,21 +80,11 @@ const INVALID_CT_HEX: &str = concat!(
     "e73b7aad915319a3b62a5936649f7d015d7b09f7fa9f454f78a7c3dd4bf791e0",
 );
 
-/// A fresh scratch file path holding `bytes`.
-fn temp_file(name: &str, bytes: &[u8]) -> String {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf =
-        std::env::temp_dir().join(format!("bc-rust-oaep-{}-{n}-{name}", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    path.to_string_lossy().into_owned()
-}
-
-fn sk_file() -> String {
+fn sk_file() -> TempFile {
     temp_file("sk", &unhex(SK_HEX))
 }
 
-fn pk_file() -> String {
+fn pk_file() -> TempFile {
     temp_file("pk", &unhex(PK_HEX))
 }
 
@@ -168,7 +156,7 @@ fn transport_and_recover_round_trip() {
     assert_eq!(std::fs::read(&ct).unwrap().len(), 512);
     let args = ["--hex-input", "rsa-oaep-2048", "recover", "--ctfile", &ct, "--skfile"];
     let sk_hex = temp_file("sk-hex", SK_HEX.as_bytes());
-    assert_eq!(run_ok(&[&args[..], &[sk_hex.as_str()]].concat(), b""), key);
+    assert_eq!(run_ok(&[&args[..], &[&*sk_hex]].concat(), b""), key);
 }
 
 /// SHA-256 at RSA-2048 carries k - 2hLen - 2 = 190 bytes and no more.

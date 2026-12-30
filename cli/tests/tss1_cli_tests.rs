@@ -4,21 +4,22 @@
 //! commands compute is cross-checked with `bouncycastle::symmetric::tss1` both ways: the
 //! library recombines the CLI's shares, and the CLI recombines the library's.
 
+mod common;
 use bouncycastle::core::hazmat::FixedSeedRNG;
 use bouncycastle::core::hex;
 use bouncycastle::symmetric::tss1::{TSS1_011B, TSS1_011D};
+use common::ScratchDir;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::num::NonZeroU8;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The path to the binary under test, resolved by cargo.
 const BC_RUST: &str = env!("CARGO_BIN_EXE_bc-rust");
 
 /// Runs `bc-rust <args...>` in `dir` with `stdin_bytes` on stdin.
-fn run(dir: &PathBuf, args: &[&str], stdin_bytes: &[u8]) -> Output {
+fn run(dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Output {
     let mut child = Command::new(BC_RUST)
         .args(args)
         .current_dir(dir)
@@ -36,7 +37,7 @@ fn run(dir: &PathBuf, args: &[&str], stdin_bytes: &[u8]) -> Output {
     child.wait_with_output().expect("failed to wait for bc-rust")
 }
 
-fn run_ok(dir: &PathBuf, args: &[&str], stdin_bytes: &[u8]) -> Vec<u8> {
+fn run_ok(dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> Vec<u8> {
     let out = run(dir, args, stdin_bytes);
     assert!(
         out.status.success(),
@@ -48,42 +49,11 @@ fn run_ok(dir: &PathBuf, args: &[&str], stdin_bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Runs a command expected to fail, with nothing on stdout; returns stderr.
-fn run_err(dir: &PathBuf, args: &[&str], stdin_bytes: &[u8]) -> String {
+fn run_err(dir: &Path, args: &[&str], stdin_bytes: &[u8]) -> String {
     let out = run(dir, args, stdin_bytes);
     assert!(!out.status.success(), "expected failure from {args:?}");
     assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
     String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
-/// A new, empty directory for one test's files, removed when dropped, by a test that fails too:
-/// the files are shares.
-struct ScratchDir(PathBuf);
-
-impl ScratchDir {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "bc-rust-tss1-cli-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-impl std::ops::Deref for ScratchDir {
-    type Target = PathBuf;
-    fn deref(&self) -> &PathBuf {
-        &self.0
-    }
 }
 
 fn t(m: u8) -> NonZeroU8 {

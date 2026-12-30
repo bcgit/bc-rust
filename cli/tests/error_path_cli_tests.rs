@@ -11,35 +11,16 @@
 
 mod common;
 
-use common::{BC_RUST, KEY16, KEY32, pseudo_random, run, run_ok};
+use common::{BC_RUST, KEY16, KEY32, TempFile, pseudo_random, run, run_ok, temp_file, temp_path};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The status `exit(-1)` gives: 255 on Unix, and -1 on Windows, which keeps all 32 bits.
 const FAILURE: i32 = if cfg!(windows) { -1 } else { 255 };
 
 /// One more byte than a secret may be (`MAX_SECRET_LEN` in `helpers`).
 const OVERSIZED: usize = 16 * 1024 + 1;
-
-static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
-
-/// A fresh path under the temporary directory, holding `contents` when they are given.
-fn temp_path(tag: &str, contents: Option<&[u8]>) -> String {
-    let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let mut path: PathBuf = std::env::temp_dir();
-    path.push(format!("bc-rust-error-path-{}-{n}-{tag}", std::process::id()));
-    if let Some(contents) = contents {
-        std::fs::write(&path, contents).expect("write temp file");
-    }
-    path.to_string_lossy().into_owned()
-}
-
-fn temp_file(tag: &str, contents: &[u8]) -> String {
-    temp_path(tag, Some(contents))
-}
 
 /// Runs a command that must fail before it writes anything, and returns its stderr.
 fn failure(args: &[&str], stdin: &[u8]) -> String {
@@ -55,7 +36,7 @@ fn failure(args: &[&str], stdin: &[u8]) -> String {
 }
 
 /// A private key of `cmd`, from its own `keygen`, in a file.
-fn key_file(cmd: &str) -> String {
+fn key_file(cmd: &str) -> TempFile {
     temp_file(&format!("{cmd}-sk"), &run_ok(&[cmd, "keygen"], b""))
 }
 
@@ -221,7 +202,7 @@ fn a_large_secret_is_refused() {
         failure(&["frodokem976-shake", "pk-from-sk", "--skfile", &hex, "--hex-input"], b""),
         format!("Error: file '{hex}' is not valid hex: InvalidHexCharacter(0)\n")
     );
-    let missing = temp_path("frodo-missing", None);
+    let missing = temp_path("frodo-missing");
     let err = failure(&["frodokem976-shake", "decaps", "--skfile", &missing], &[0u8; 15792]);
     let prefix = format!("Error: couldn't open file '{missing}': ");
     assert!(err.starts_with(&prefix) && err.ends_with('\n'), "{err}");
@@ -230,7 +211,7 @@ fn a_large_secret_is_refused() {
 /// A secret file that cannot be opened is reported with the operating system's reason.
 #[test]
 fn a_secret_file_that_cannot_be_opened_is_reported() {
-    let missing = temp_path("missing", None);
+    let missing = temp_path("missing");
     let prefix = format!("Error: couldn't open file '{missing}': ");
     for args in [
         &["ecdsa-p256", "pk-from-sk", "--skfile", &missing][..],
@@ -250,7 +231,7 @@ fn unreadable() -> File {
     if cfg!(unix) {
         File::open(std::env::temp_dir()).expect("open the temporary directory")
     } else {
-        File::create(temp_path("write-only", None)).expect("create the stdin file")
+        File::create(&*temp_path("write-only")).expect("create the stdin file")
     }
 }
 
@@ -330,7 +311,7 @@ fn run_into(args: &[&str], stdin_bytes: &[u8], sink: Sink) -> (ExitStatus, Strin
         }
         Sink::Unwritable => {
             let path = temp_file("read-only", b"");
-            Stdio::from(OpenOptions::new().read(true).open(path).expect("open the stdout file"))
+            Stdio::from(OpenOptions::new().read(true).open(&*path).expect("open the stdout file"))
         }
     };
     let mut child = Command::new(BC_RUST)

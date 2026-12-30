@@ -12,6 +12,7 @@
 
 #[path = "x509_common/mod.rs"]
 mod common;
+mod scratch_common;
 
 use std::process::Command;
 
@@ -113,8 +114,7 @@ fn openssl_certificates_carry_the_sha1_identifier() {
         eprintln!("openssl not found; skipping the cross-check");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-key-identifier-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-key-identifier");
     let (key, certificate) = (dir.join("key.pem"), dir.join("self.der"));
     let made = Command::new("openssl")
         .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"])
@@ -126,7 +126,6 @@ fn openssl_certificates_carry_the_sha1_identifier() {
         .unwrap();
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     let der = std::fs::read(&certificate).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(matches_its_certificate(&der), Some(true));
     // Self-signed, its authority key identifier is the same one.
     let certificate = Certificate::from_der(&der).unwrap();

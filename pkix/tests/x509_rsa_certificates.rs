@@ -7,6 +7,7 @@
 
 #[path = "x509_common/mod.rs"]
 mod common;
+mod scratch_common;
 
 use std::process::Command;
 
@@ -144,8 +145,7 @@ fn a_certificate_signed_here_verifies_and_openssl_agrees() {
         eprintln!("openssl not found; skipping the cross-check");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-x509-rsa-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-x509-rsa");
     let der_path = dir.join("self.der");
     let pem_path = dir.join("self.pem");
     std::fs::write(&der_path, &der).unwrap();
@@ -166,7 +166,6 @@ fn a_certificate_signed_here_verifies_and_openssl_agrees() {
         .arg(&pem_path)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(verify.status.success(), "{}", String::from_utf8_lossy(&verify.stderr));
 }
 

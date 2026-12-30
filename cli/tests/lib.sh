@@ -8,7 +8,8 @@
 # Scratch files live under /tmp/bc-rust-cli-tests/<test file>.<random>/, one subdirectory per
 # test, which $TMP points at while the test runs. The whole directory is removed when every test
 # in the file passed, and left in place -- with its path printed -- when any failed, so the files
-# a failing test was working on can be inspected.
+# a failing test was working on can be inspected. A file that ends any other way, interrupted
+# or stopped by an error outside a test, removes its directory as it exits.
 #
 # The binary is target/debug/bc-rust, relative to the repository root; set BC_RUST to override.
 
@@ -33,6 +34,20 @@ fi
 SCRATCH_ROOT=/tmp/bc-rust-cli-tests
 mkdir -p "$SCRATCH_ROOT"
 SCRATCH="$(mktemp -d "$SCRATCH_ROOT/$(basename "$0" .sh).XXXXXXXX")"
+[ -n "$SCRATCH" ] || exit 2
+
+# Set by run_all when a test failed, for the files to be left.
+KEEP_SCRATCH=0
+
+# Removes the scratch directory unless a failed test's files are being left in it.
+remove_scratch() {
+    if [ "$KEEP_SCRATCH" -eq 0 ]; then
+        rm -rf "$SCRATCH"
+    fi
+}
+trap remove_scratch EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 PASS=0
 FAIL=0
@@ -81,9 +96,9 @@ run_all() {
         echo "$(basename "$0"): $PASS passed, $FAIL failed, $SKIP skipped"
     fi
     if [ "$FAIL" -eq 0 ]; then
-        rm -rf "$SCRATCH"
         return 0
     fi
+    KEEP_SCRATCH=1
     echo "scratch files left in $SCRATCH"
     return 1
 }

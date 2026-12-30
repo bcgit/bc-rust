@@ -4,9 +4,10 @@
 //! note, when there is not.
 #![cfg(all(feature = "ecdsa", feature = "mac", feature = "alloc"))]
 
+mod scratch_common;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,7 +38,7 @@ const REQUESTS: usize = 3;
 struct MockServer {
     server: Child,
     port: u16,
-    dir: PathBuf,
+    dir: scratch_common::ScratchDir,
 }
 
 impl MockServer {
@@ -51,8 +52,7 @@ impl MockServer {
             eprintln!("warning: no openssl program with the cmp command; skipping {test}");
             return None;
         }
-        let dir = std::env::temp_dir().join(format!("bc-pkix-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch_common::ScratchDir::new(&format!("bc-pkix-{test}"));
         let (key, certificate) = (dir.join("ca.key"), dir.join("ca.pem"));
         let (key, certificate) = (key.to_str().unwrap(), certificate.to_str().unwrap());
         #[rustfmt::skip]
@@ -61,7 +61,6 @@ impl MockServer {
             "-keyout", key, "-out", certificate, "-subj", "/CN=openssl", "-days", "2",
         ]);
         if !made {
-            let _ = std::fs::remove_dir_all(&dir);
             panic!("openssl req made no certificate for the mock server");
         }
         // A port nothing is listening on, found by listening on it.
@@ -119,7 +118,6 @@ impl Drop for MockServer {
     fn drop(&mut self) {
         let _ = self.server.kill();
         let _ = self.server.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

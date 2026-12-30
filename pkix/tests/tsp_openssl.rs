@@ -7,6 +7,7 @@
 
 #[path = "tsp_common/mod.rs"]
 mod common;
+mod scratch_common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -198,7 +199,7 @@ fn an_openssl_response_is_held_to_its_own_query() {
 /// A scratch directory holding the fixtures' CA and TSA as OpenSSL reads them, removed on
 /// drop; `None`, with a note, when there is no `openssl` to run.
 struct OpenSsl {
-    dir: PathBuf,
+    dir: scratch_common::ScratchDir,
 }
 
 impl OpenSsl {
@@ -208,8 +209,7 @@ impl OpenSsl {
             eprintln!("warning: no openssl program; skipping {test}");
             return None;
         }
-        let dir = std::env::temp_dir().join(format!("bc-pkix-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch_common::ScratchDir::new(&format!("bc-pkix-{test}"));
         let openssl = OpenSsl { dir };
         openssl.write("ca.pem", common::CA_CERTIFICATE.as_bytes());
         openssl.write("tsa.pem", common::TSA_EC_CERTIFICATE.as_bytes());
@@ -250,12 +250,6 @@ impl OpenSsl {
             arguments.extend(["-untrusted", "tsa.pem"]);
         }
         self.ts(&arguments)
-    }
-}
-
-impl Drop for OpenSsl {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

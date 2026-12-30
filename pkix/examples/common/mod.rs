@@ -3,19 +3,23 @@
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Runs `run` in a directory of its own under the system's temporary one, and removes
-/// the directory whatever `run` returns.
+/// the directory whatever `run` returns, and if it panics.
 pub fn in_temp_dir(
     name: &str,
     run: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
-    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
-    let result = run(&dir);
-    std::fs::remove_dir_all(&dir)?;
-    result
+    struct Removed(PathBuf);
+    impl Drop for Removed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Removed(std::env::temp_dir().join(format!("{name}-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0)?;
+    run(&dir.0)
 }
 
 /// Writes 64 MiB of content to `path`.

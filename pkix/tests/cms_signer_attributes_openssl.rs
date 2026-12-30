@@ -7,6 +7,7 @@
 
 #[path = "cms_signer_common/mod.rs"]
 mod common;
+mod scratch_common;
 #[path = "tsp_common/mod.rs"]
 mod tsp_common;
 
@@ -53,8 +54,7 @@ fn openssl_verifies_an_rsa_pss_signer_with_attributes() {
     if !have_openssl() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-pkix-cms-attributes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-pkix-cms-attributes");
     let content_path = dir.join("content").to_str().unwrap().to_string();
     std::fs::write(&content_path, CONTENT).unwrap();
 
@@ -104,8 +104,6 @@ fn openssl_verifies_an_rsa_pss_signer_with_attributes() {
     let mut args = verify.to_vec();
     args.extend_from_slice(&["-content", &other_path]);
     assert!(!openssl(&args, &detached).0);
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -113,8 +111,7 @@ fn an_openssl_rsa_pss_signer_verifies() {
     if !have_openssl() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-pkix-cms-pss-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-pkix-cms-pss");
     let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
     let (key, cert) = (path("key.pem"), path("cert.pem"));
     let request = [
@@ -158,7 +155,6 @@ fn an_openssl_rsa_pss_signer_verifies() {
             signed.verify_signer(&signer, &provider).unwrap();
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A signer named by subject key identifier has its issuer and serial number in the
@@ -207,8 +203,7 @@ fn openssl_verifies_a_key_identifier_signer_with_issuer_and_serial() {
     let id = signing.certs.iter().next().unwrap().unwrap();
     assert!(id.issuer_serial.as_ref().unwrap().names(&certificate));
 
-    let dir = std::env::temp_dir().join(format!("bc-pkix-cms-ess-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-pkix-cms-ess");
     let path = dir.join("signer.der").to_str().unwrap().to_string();
     std::fs::write(&path, &tsa.certificate).unwrap();
     let pem = dir.join("signer.pem").to_str().unwrap().to_string();
@@ -246,6 +241,4 @@ fn openssl_verifies_a_key_identifier_signer_with_issuer_and_serial() {
     let (ok, _, err) = openssl(&verify, &message_with(&value(&[0x51, 0x08])));
     assert!(!ok);
     assert!(err.contains("ESS") || err.contains("ess"), "{err}");
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }

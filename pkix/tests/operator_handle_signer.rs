@@ -10,6 +10,8 @@
     feature = "std"
 ))]
 
+mod scratch_common;
+
 use std::cell::Cell;
 use std::process::Command;
 
@@ -248,8 +250,7 @@ fn openssl_verifies_a_certificate_under_the_rsa_default() {
         eprintln!("openssl not found; skipping the cross-check");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-handle-signer-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-handle-signer");
     let (der_path, pem_path) = (dir.join("self.der"), dir.join("self.pem"));
     std::fs::write(&der_path, &der).unwrap();
     let text = Command::new("openssl")
@@ -267,7 +268,6 @@ fn openssl_verifies_a_certificate_under_the_rsa_default() {
         .arg(&pem_path)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(verify.status.success(), "{}", String::from_utf8_lossy(&verify.stderr));
     for line in [
         "Signature Algorithm: rsassaPss",

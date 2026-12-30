@@ -15,24 +15,12 @@
 
 mod common;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
-use common::{run_err, run_ok, unhex};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// A fresh scratch file path holding `bytes`.
-fn temp_file(name: &str, bytes: &[u8]) -> String {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf =
-        std::env::temp_dir().join(format!("bc-rust-slhdsa-{}-{n}-{name}", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    path.to_string_lossy().into_owned()
-}
+use common::{TempFile, run_err, run_ok, temp_file, unhex};
 
 /// The first record of `pqc/crypto/slhdsa/<file>` whose context is a context (not `none`, the
 /// internal interface, nor `zero_length`), as scratch files of its `pk`, `sm` and `context` and
 /// its `msg`.
-fn first_record_with_context(file: &str) -> (String, String, String, Vec<u8>) {
+fn first_record_with_context(file: &str) -> (TempFile, TempFile, TempFile, Vec<u8>) {
     let contents = bc_test_data("pqc/crypto/slhdsa", file);
     for block in contents.split("\n\n") {
         let value = |key: &str| {

@@ -8,6 +8,7 @@
 //! `CARGO_BIN_EXE_bc-rust` is set by cargo for integration tests and points at the binary for the
 //! current profile, so there is nothing to build or locate by hand.
 
+mod common;
 use bouncycastle::core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::modexp::rsa::RSA2048;
@@ -18,10 +19,9 @@ use bouncycastle::modexp::rsa::rsa_2048::{
 use bouncycastle::modexp::rsa::{
     RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
+use common::temp_file;
 use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 /// The path to the binary under test, resolved by cargo.
@@ -160,18 +160,6 @@ fn pseudo_random(len: usize, seed: u32) -> Vec<u8> {
             (state >> 24) as u8
         })
         .collect()
-}
-
-static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
-
-/// Writes `contents` to a fresh file under the system temp dir (unique per process and call, so
-/// parallel tests never share one) and returns its path as a `String` for `--skfile` and friends.
-fn temp_file(tag: &str, contents: &[u8]) -> String {
-    let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let mut path: PathBuf = std::env::temp_dir();
-    path.push(format!("bc-rust-rsa-cli-{}-{n}-{tag}", std::process::id()));
-    std::fs::write(&path, contents).expect("write temp file");
-    path.to_string_lossy().into_owned()
 }
 
 /// The key material, decoded through one key type (the bytes carry no scheme) and handed out

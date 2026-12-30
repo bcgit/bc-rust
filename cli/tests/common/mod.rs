@@ -3,6 +3,9 @@
 //! cipher's commands -- round trips, the input lengths, the key-length errors, the fresh IV per
 //! invocation and the help listing. Each `*_cli_tests.rs` keeps what is its cipher's: the known
 //! answers and the tests that name them.
+//!
+//! Also the scratch files and directories of the tests whose commands read or write a file
+//! ([`temp_file`], [`ScratchDir`]): each is removed when the test that made it ends.
 
 #![allow(dead_code)]
 
@@ -15,7 +18,9 @@ use bouncycastle::core::traits::StreamCipherDecryptor;
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::{GCM, ModeNames};
 use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The path to the binary under test, resolved by cargo.
 pub const BC_RUST: &str = env!("CARGO_BIN_EXE_bc-rust");
@@ -26,6 +31,95 @@ pub const KEY16: &str = "000102030405060708090a0b0c0d0e0f";
 pub const KEY24: &str = "000102030405060708090a0b0c0d0e0f1011121314151617";
 /// See [`KEY16`].
 pub const KEY32: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+/// A path of a test's own under [`std::env::temp_dir`], ending in `name`: the process and a
+/// count of the paths the process has asked for are in it, so that tests running at once, in
+/// one test binary or in several, never share one.
+fn scratch_path(name: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("bc-rust-cli-{}-{n}-{name}", std::process::id()))
+}
+
+/// The path of a scratch file, as the `&str` a command's `--skfile` and the like take. The file
+/// is removed when this is dropped, by a test that fails as well, so it is kept for as long as
+/// a command may read or write the file.
+pub struct TempFile(String);
+
+impl std::ops::Deref for TempFile {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempFile {
+    fn as_ref(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+impl std::fmt::Display for TempFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A fresh scratch path with no file at it yet, for a file that must be missing or that a
+/// command creates.
+pub fn temp_path(name: &str) -> TempFile {
+    let path = scratch_path(name);
+    // One left by a process that was killed, whose id this one has.
+    let _ = std::fs::remove_file(&path);
+    TempFile(path.to_str().expect("utf-8 path").to_string())
+}
+
+/// A fresh scratch file holding `bytes`.
+pub fn temp_file(name: &str, bytes: &[u8]) -> TempFile {
+    let file = temp_path(name);
+    std::fs::write(&*file, bytes).expect("write scratch file");
+    file
+}
+
+/// A new, empty scratch directory for one test's files, removed with all it holds when dropped,
+/// by a test that fails as well.
+pub struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    pub fn new() -> Self {
+        let dir = scratch_path("dir");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        Self(dir)
+    }
+}
+
+impl std::ops::Deref for ScratchDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for ScratchDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// Runs `bc-rust <args...>` with `stdin_bytes` on stdin and returns the completed output.
 ///

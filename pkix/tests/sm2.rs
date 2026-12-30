@@ -9,6 +9,8 @@
 //! name says otherwise.
 #![cfg(all(feature = "sm2", feature = "std"))]
 
+mod scratch_common;
+
 use std::process::Command;
 
 use bouncycastle_core::errors::SignatureError;
@@ -697,8 +699,7 @@ fn openssl_verifies(issuer_der: &[u8], der: &[u8], id: &[u8], tag: &str) -> Opti
         eprintln!("warning: no openssl program; skipping the cross-check of {tag}");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("bc-pkix-sm2-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new(&format!("bc-pkix-sm2-{tag}"));
     let pem = |name: &str, der: &[u8]| {
         let (der_path, pem_path) = (dir.join(format!("{name}.der")), dir.join(name));
         std::fs::write(&der_path, der).unwrap();
@@ -722,7 +723,6 @@ fn openssl_verifies(issuer_der: &[u8], der: &[u8], id: &[u8], tag: &str) -> Opti
         .arg(&path)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     Some(verify.status.success())
 }
 

@@ -4,6 +4,8 @@
 
 #![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
+mod scratch_common;
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -376,8 +378,7 @@ fn openssl_reads_and_writes_the_same_streams() {
         eprintln!("openssl not found; skipping");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-pkix-cms-stream-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-pkix-cms-stream");
     let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
     let content = content(100_000);
     std::fs::write(path("content"), &content).unwrap();
@@ -440,7 +441,6 @@ fn openssl_reads_and_writes_the_same_streams() {
         let read = read(&message, 1000, &content).unwrap();
         assert_eq!(read, if external { Vec::new() } else { content.clone() }, "{flags:?}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Reads `message` to its end, giving `detached` to the reader's digests once the header

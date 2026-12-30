@@ -6,7 +6,7 @@
 //! public key from another pair. The rest of the commands' behaviour is in `test_frodokem.sh`.
 
 mod common;
-use common::{run, run_ok};
+use common::{ScratchDir, run, run_ok};
 
 use bouncycastle::core::hex;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
@@ -22,8 +22,7 @@ use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data_root;
 use std::fs;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 /// Each set's subcommand and `.rsp` file.
 const SETS: [(&str, &str); 8] = [
@@ -60,20 +59,7 @@ fn run_refused(args: &[&str], stdin_bytes: &[u8]) -> String {
     err
 }
 
-/// A fresh scratch directory under the system temp directory.
-fn scratch_dir() -> PathBuf {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "bc-rust-frodokem-cli-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
-}
-
-/// Writes `bytes` to `dir/name` and returns the path. `common` has no file helpers: the block
-/// cipher commands it serves read stdin only.
+/// Writes `bytes` to `dir/name` and returns the path.
 fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> String {
     let path = dir.join(name);
     fs::write(&path, bytes).expect("write scratch file");
@@ -95,7 +81,7 @@ fn rsp_field(rsp: &str, name: &str) -> Vec<u8> {
 #[test]
 fn pk_and_decaps_match_bc_test_data() {
     let data = bc_test_data_root();
-    let dir = scratch_dir();
+    let dir = ScratchDir::new();
     for (cmd, file) in SETS {
         let rsp = fs::read_to_string(data.join("pqc/crypto/frodo").join(file))
             .unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -122,7 +108,6 @@ fn pk_and_decaps_match_bc_test_data() {
         );
         assert_eq!(String::from_utf8(got).unwrap().trim_end(), hex::encode(&ss), "{cmd} hex");
     }
-    fs::remove_dir_all(&dir).ok();
 }
 
 /// For one set: `keygen-from-seed` gives the library's key from the same seed; the library
@@ -143,7 +128,7 @@ fn cross_check<
     _set: PhantomData<P>,
     cmd: &str,
 ) {
-    let dir = scratch_dir();
+    let dir = ScratchDir::new();
     let seed = KeyMaterial::<SEED_LEN>::from_rng_as_type(
         &mut HashDRBG_SHA512::new_from_os(),
         SEED_LEN,
@@ -188,8 +173,6 @@ fn cross_check<
     assert!(err.contains("private key or seed"), "{cmd}: {err}");
     let err = run_refused(&[cmd, "keygen-from-seed"], &seed.ref_to_bytes()[..SEED_LEN - 1]);
     assert!(err.contains(&format!("the seed must be {SEED_LEN} bytes")), "{cmd}: {err}");
-
-    fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -266,7 +249,7 @@ fn keygen_from_seed_reads_hex_and_refuses_a_wrong_length() {
 /// public key of another pair, on every set.
 #[test]
 fn check_consistency_accepts_a_pair_and_refuses_another_public_key() {
-    let dir = scratch_dir();
+    let dir = ScratchDir::new();
     for (cmd, _) in SETS {
         let sk = run_ok(&[cmd, "keygen"], b"");
         let skfile = write_file(&dir, "sk", &sk);
@@ -285,5 +268,4 @@ fn check_consistency_accepts_a_pair_and_refuses_another_public_key() {
         );
         assert!(err.contains("do not match"), "{cmd}: {err}");
     }
-    fs::remove_dir_all(&dir).ok();
 }

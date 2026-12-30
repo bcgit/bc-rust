@@ -6,12 +6,12 @@
 
 mod common;
 use common::{
-    BC_RUST, listed_in_help, pseudo_random, run, run_err, run_err_silent, run_ok, tohex, unhex,
+    BC_RUST, TempFile, listed_in_help, pseudo_random, run, run_err, run_err_silent, run_ok,
+    temp_file, tohex, unhex,
 };
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CMD: &str = "sm2-encryption";
 
@@ -43,18 +43,8 @@ const OPENSSL_C1C3C2: &str = concat!(
 const C1_LEN: usize = 65;
 const OVERHEAD_LEN: usize = 97;
 
-/// A fresh scratch file path holding `bytes`.
-fn temp_file(name: &str, bytes: &[u8]) -> String {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf =
-        std::env::temp_dir().join(format!("bc-rust-sm2enc-{}-{n}-{name}", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    path.to_string_lossy().into_owned()
-}
-
 /// A generated key pair, as the private and the public key file.
-fn key_files() -> (String, String) {
+fn key_files() -> (TempFile, TempFile) {
     let sk = run_ok(&[CMD, "keygen"], b"");
     assert_eq!(sk.len(), 32);
     let pk = run_ok(&[CMD, "pk-from-sk"], &sk);

@@ -4,6 +4,8 @@
 //! and what the unwrapper does not support or its policy does not accept is refused.
 #![cfg(feature = "ecdh")]
 
+mod scratch_common;
+
 use std::process::Command;
 
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey};
@@ -306,8 +308,7 @@ fn messages_built_here_open_here_and_with_openssl() {
         eprintln!("openssl not found; skipping the cross-check");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-cms-ecdh-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new("bc-cms-ecdh");
     std::fs::write(dir.join("ec.pem"), CERTIFICATE).unwrap();
     std::fs::write(dir.join("ec.key"), PRIVATE_KEY).unwrap();
     let mut results = Vec::new();
@@ -325,7 +326,6 @@ fn messages_built_here_open_here_and_with_openssl() {
             .unwrap();
         results.push(decrypted);
     }
-    let _ = std::fs::remove_dir_all(&dir);
     for (i, decrypted) in results.iter().enumerate() {
         assert!(decrypted.status.success(), "{i}: {}", String::from_utf8_lossy(&decrypted.stderr));
         assert_eq!(decrypted.stdout, CONTENT, "{i}");

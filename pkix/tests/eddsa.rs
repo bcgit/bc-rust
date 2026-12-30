@@ -5,6 +5,7 @@
 
 #[path = "x509_common/mod.rs"]
 mod common;
+mod scratch_common;
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
@@ -157,8 +158,7 @@ fn openssl_verifies(der: &[u8], tag: usize) {
         eprintln!("openssl not found; skipping the cross-check");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("bc-x509-eddsa-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new(&format!("bc-x509-eddsa-{tag}"));
     let (der_path, pem_path) = (dir.join("self.der"), dir.join("self.pem"));
     std::fs::write(&der_path, der).unwrap();
     let pem = Command::new("openssl")
@@ -175,7 +175,6 @@ fn openssl_verifies(der: &[u8], tag: usize) {
         .arg(&pem_path)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(verify.status.success(), "{}", String::from_utf8_lossy(&verify.stderr));
 }
 

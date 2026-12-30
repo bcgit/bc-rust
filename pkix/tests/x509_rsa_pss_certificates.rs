@@ -8,6 +8,7 @@
 
 #[path = "x509_common/mod.rs"]
 mod common;
+mod scratch_common;
 
 use std::process::Command;
 
@@ -284,8 +285,7 @@ fn openssl_verifies(der: &[u8], tag: &str) -> Option<String> {
         eprintln!("openssl not found; skipping the cross-check");
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("bc-x509-pss-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch_common::ScratchDir::new(&format!("bc-x509-pss-{tag}"));
     let der_path = dir.join("self.der");
     let pem_path = dir.join("self.pem");
     std::fs::write(&der_path, der).unwrap();
@@ -304,7 +304,6 @@ fn openssl_verifies(der: &[u8], tag: &str) -> Option<String> {
         .arg(&pem_path)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(verify.status.success(), "{}", String::from_utf8_lossy(&verify.stderr));
     Some(text)
 }
