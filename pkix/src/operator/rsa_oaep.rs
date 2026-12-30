@@ -72,7 +72,10 @@ pub struct RSA_OAEPKeyWrapper<'k, K: RSASize, H, M = H> {
 }
 
 impl<'k, K: RSASize, H, M> RSA_OAEPKeyWrapper<'k, K, H, M> {
-    /// A wrapper to `pk`.
+    /// A wrapper to `pk`, which is used as it is given: nothing here completes the partial
+    /// public-key validation of SP 800-56B Rev. 2 Section 6.4.2.2, of which the key's constructor
+    /// made the tests that need no RNG. A caller that needs the rest of a key it received calls
+    /// [`RSAKEMPublicKey::validate`] on the key first.
     pub fn new(pk: &'k RSAKEMPublicKey<K>) -> Self {
         RSA_OAEPKeyWrapper { pk, _hashes: PhantomData }
     }

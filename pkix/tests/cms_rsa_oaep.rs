@@ -400,6 +400,29 @@ fn messages_built_here_open_here_and_with_openssl() {
     }
 }
 
+/// A `SubjectPublicKeyInfo` whose modulus a small prime divides is no key-establishment key
+/// (SP 800-89 Section 5.3.3, test 5), though it is a signature key: `2^2048 - 1` is of full
+/// length, odd and divisible by 3.
+#[test]
+fn a_modulus_with_a_small_factor_is_refused_at_decode() {
+    use bouncycastle_core::errors::SignatureError;
+    use bouncycastle_modexp::rsa::RSAPublicKey;
+    use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+    use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+
+    let signing = RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::new(&[u64::MAX; 32], 65537).unwrap();
+    let mut scratch = Vec::new();
+    let spki = signing.to_spki_vec_backed(&mut scratch).unwrap();
+    assert_eq!(spki.algorithm.algorithm, oid::RSA_ENCRYPTION);
+    assert_eq!(RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_spki(&spki), Ok(signing));
+    assert_eq!(
+        RSAKEMPublicKey::<RSA2048>::from_spki(&spki),
+        Err(PKIXError::Signature(SignatureError::DecodingError(
+            "not an RSA key-establishment key"
+        )))
+    );
+}
+
 /// The parameters an encryptor writes: each field left out at its default (RFC 4055
 /// Section 4.1), so SHA-1 with MGF1 over SHA-1 is the empty SEQUENCE.
 #[test]

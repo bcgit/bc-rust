@@ -544,8 +544,9 @@
 //!   800-56Brev2 Section 6.3) of RSA key generation, the tested key confirmation (if applicable)
 //!   and assurances, as defined in Sections 5 and 6 of SP 800-56Brev2, and whether the
 //!   encapsulation, un-encapsulation or both methods are supported": both are, with no key
-//!   confirmation. The assurances a sender needs of the public key (Section 6.4.2) are the
-//!   operator's: the module checks its length, that it is odd, and its exponent.
+//!   confirmation. Of the assurances a sender needs of the public key (Section 6.4.2), the
+//!   `approved` module makes its partial validation where the key is constructed, below, and its
+//!   owner's possession of the private key is the operator's to obtain.
 //!
 //! What, for RSASVE (SP 800-56B Rev. 2 Section 7.2.1), raw and with HKDF:
 //! * IG D.S Additional Comment 7: "approved classical key agreement schemes in SP 800-56A/B (per IG
@@ -578,8 +579,11 @@
 //! * IG D.F Additional Comment 5, of the assurances of SP 800-56B Rev. 2 Section 6.4: "The module
 //!   shall obtain these assurances if it receives the necessary input(s) to perform them." The
 //!   owner's are obtained as for RSAES-OAEP above. The recipient's partial validation of a public
-//!   key (Section 6.4.2.2) is not complete: the crate's README has it among what a validation still
-//!   needs.
+//!   key (Section 6.4.2.2) is made where `approved::ValidatedRSAKEMPublicKey` is constructed, once,
+//!   and the `approved` encapsulations take only that type. A key used through
+//!   `bouncycastle-modexp`'s own API or `bouncycastle-pkix` has passed every test of it that needs
+//!   no RNG, and the rest is the caller's to ask for (`RSAKEMPublicKey::validate`); whether that
+//!   meets the "shall" is a question for the laboratory, in the crate's README.
 //!
 //! What, for SLH-DSA:
 //! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,

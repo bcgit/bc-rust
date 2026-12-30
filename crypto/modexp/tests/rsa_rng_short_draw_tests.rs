@@ -180,6 +180,58 @@ fn oaep_refuses_a_short_key_and_a_short_seed() {
     );
 }
 
+/// An RNG that fails.
+struct Fails;
+
+impl RNG for Fails {
+    fn next_int(&mut self) -> Result<u32, RNGError> {
+        Err(RNGError::GenericError("not used"))
+    }
+    fn next_bytes_out(&mut self, out: &mut [u8]) -> Result<usize, RNGError> {
+        out.fill(0);
+        Err(RNGError::GenericError("the RNG failed"))
+    }
+    fn fill_keymaterial_out(&mut self, _: &mut dyn KeyMaterialTrait) -> Result<usize, RNGError> {
+        Err(RNGError::GenericError("not used"))
+    }
+    fn security_strength(&self) -> SecurityStrength {
+        SecurityStrength::_256bit
+    }
+}
+
+/// The validation of a public key draws its Miller-Rabin bases: a short draw, or an RNG that
+/// fails, is the RNG's error at the first draw and no verdict on the key, from `validate` and
+/// from the constructors that run it, which make no key.
+#[test]
+fn public_key_validation_refuses_a_short_draw() {
+    let sk =
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+            .unwrap();
+    let pk = RSA2048KEMPublicKey::new(sk.n(), 65537).unwrap();
+    let n_be: Vec<u8> = sk.n().iter().rev().flat_map(|limb| limb.to_be_bytes()).collect();
+
+    let mut rng = WritesHalf { draws: 0 };
+    assert_eq!(pk.validate(&mut rng), Err(KEMError::RNGError(SHORT)));
+    assert_eq!(rng.draws, 1);
+    let mut rng = WritesHalf { draws: 0 };
+    assert_eq!(
+        RSA2048KEMPublicKey::new_validated(sk.n(), 65537, &mut rng),
+        Err(KEMError::RNGError(SHORT))
+    );
+    assert_eq!(rng.draws, 1);
+    let mut rng = WritesHalf { draws: 0 };
+    assert_eq!(
+        RSA2048KEMPublicKey::from_be_validated(&n_be, &[1, 0, 1], &mut rng),
+        Err(KEMError::RNGError(SHORT))
+    );
+    assert_eq!(rng.draws, 1);
+
+    const FAILED: KEMError = KEMError::RNGError(RNGError::GenericError("the RNG failed"));
+    assert_eq!(pk.validate(&mut Fails), Err(FAILED));
+    assert_eq!(RSA2048KEMPublicKey::new_validated(sk.n(), 65537, &mut Fails), Err(FAILED));
+    assert_eq!(RSA2048KEMPublicKey::from_be_validated(&n_be, &[1, 0, 1], &mut Fails), Err(FAILED));
+}
+
 /// RSASVE draws the secret value: a short draw is the RNG's error at once, not a value to
 /// test against the range and redraw, and both buffers are left zeroized.
 #[test]

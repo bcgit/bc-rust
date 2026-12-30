@@ -447,6 +447,27 @@ fn bench_2048_rsasve_encaps() {
     });
 }
 
+/// The validation of a received public key (SP 800-56B Rev. 2 §6.4.2.2): one round of the
+/// enhanced Miller-Rabin test, an exponentiation at the modulus width under a full-width exponent.
+fn bench_2048_public_key_validate() {
+    eprintln!("RSA-2048/public key validate");
+    let pk = rsa_2048::RSA2048KEMPublicKey::new(&N_2048, 0x10001).unwrap();
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        println!("{:?}", pk.validate(&mut rng));
+    });
+}
+
+/// As [`bench_2048_public_key_validate`].
+fn bench_8192_public_key_validate() {
+    eprintln!("RSA-8192/public key validate");
+    let pk = rsa_8192::RSA8192KEMPublicKey::new(&N_8192, 0x10001).unwrap();
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        println!("{:?}", pk.validate(&mut rng));
+    });
+}
+
 /// RSASVE.RECOVER (SP 800-56B Rev. 2 §7.2.1.3): the same CRT exponentiation as signing, plus
 /// the `nLen`-byte `Z` buffer.
 fn bench_2048_rsasve_decaps() {
@@ -565,6 +586,8 @@ fn main() {
     // bench_2048_rsasve_decaps()
     // bench_8192_rsasve_encaps()
     // bench_8192_rsasve_decaps()
+    // bench_2048_public_key_validate()
+    // bench_8192_public_key_validate()
     // bench_2048_oaep_encaps()
     // bench_2048_oaep_decaps()
     // bench_8192_oaep_encaps()

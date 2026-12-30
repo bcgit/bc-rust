@@ -84,6 +84,20 @@ const EVEN: [u64; 16] = [2; 16];
 /// Odd and of full length, so the modulus of a public key, whoever has its factors.
 const N: [u64; 32] = [u64::MAX; 32];
 
+/// The encoding of a key-establishment public key, whoever has its factors: `E` under the largest
+/// 2048-bit modulus that the decoder takes, which is the largest that no prime below 1024 divides.
+pub fn kem_public_key_bytes() -> [u8; PK_LEN] {
+    let mut bytes = [0xFFu8; PK_LEN];
+    bytes[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
+    for low in (1..=u16::MAX).rev().step_by(2) {
+        bytes[SIG_LEN - 2..SIG_LEN].copy_from_slice(&low.to_be_bytes());
+        if RSA2048KEMPublicKey::from_bytes(&bytes).is_ok() {
+            return bytes;
+        }
+    }
+    panic!("no modulus without a small factor in 2^15 odd numbers")
+}
+
 /// Runs `f`, which must panic, and returns its panic message.
 pub fn panic_message<R>(f: impl FnOnce() -> R) -> String {
     let payload = catch_unwind(AssertUnwindSafe(f)).err().expect("the call must panic");
@@ -245,7 +259,7 @@ pub fn assert_no_service_is_made() {
     pk_bytes[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
     let pss_pk = RSAPublicKey::<Pss>::from_bytes(&pk_bytes).unwrap();
     assert_eq!(PublicKey::encode(&pss_pk), pk_bytes);
-    let kem_pk = RSA2048KEMPublicKey::from_bytes(&pk_bytes).unwrap();
+    let kem_pk = RSA2048KEMPublicKey::from_bytes(&kem_public_key_bytes()).unwrap();
     let pss = RSAPrivateKey::<Pss>::zeroized();
     let kem = RSA2048KEMPrivateKey::zeroized();
     assert!(format!("{pss:?}{kem:?}").contains("no key"));
@@ -335,7 +349,17 @@ pub fn assert_no_signature_service_is_made() {
 
     assert_no_key_is_generated();
 
-    // Key-pair validation; the key was never filled, and no size accepts the RNG.
+    // Key validation; the private key was never filled, the public key is of nobody's making,
+    // and no size accepts the RNG.
+    let kem_pk = RSA2048KEMPublicKey::from_bytes(&kem_public_key_bytes()).unwrap();
+    assert_eq!(kem_pk.validate(&mut weak_rng()), Err(KEM));
+    // The validating constructors, on a key the plain ones make: malformed, it is refused by
+    // the decoding, which is not gated.
+    let made = RSA2048KEMPublicKey::new_validated(kem_pk.n(), kem_pk.e(), &mut weak_rng());
+    assert_eq!(made, Err(KEM));
+    let n_be = &kem_public_key_bytes()[..SIG_LEN];
+    let made = RSA2048KEMPublicKey::from_be_validated(n_be, &E.to_be_bytes(), &mut weak_rng());
+    assert_eq!(made, Err(KEM));
     assert_eq!(pss.components().validate(&mut weak_rng()), Err(SIGNATURE));
     assert_eq!(RSA2048KEMPrivateKey::zeroized().validate(&mut weak_rng()), Err(KEM));
 }
@@ -405,8 +429,7 @@ pub fn assert_verifying_refused(pss: &RSAPublicKey<Pss>, pkcs1: &RSAPublicKey<Pk
 /// No RSAES-OAEP worker is made, and nothing is encrypted or decrypted, with a public key that was
 /// only decoded and a private key that was never filled.
 pub fn assert_no_oaep_service_is_made() {
-    let mut pk = [0xFFu8; PK_LEN];
-    pk[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
+    let pk = kem_public_key_bytes();
     assert_oaep_encryption_refused(&RSA2048KEMPublicKey::from_bytes(&pk).unwrap());
     assert_oaep_decryption_refused(&RSA2048KEMPrivateKey::zeroized(), &[0; SIG_LEN]);
 }
@@ -414,8 +437,7 @@ pub fn assert_no_oaep_service_is_made() {
 /// No RSASVE worker is made, raw or with HKDF, and no secret is encapsulated or recovered, with a
 /// public key that was only decoded and a private key that was never filled.
 pub fn assert_no_rsasve_service_is_made() {
-    let mut pk = [0xFFu8; PK_LEN];
-    pk[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
+    let pk = kem_public_key_bytes();
     assert_sve_encapsulation_refused(&RSA2048KEMPublicKey::from_bytes(&pk).unwrap());
     let zeros = [0; SIG_LEN];
     assert_sve_decapsulation_refused(&RSA2048KEMPrivateKey::zeroized(), &zeros, &zeros);

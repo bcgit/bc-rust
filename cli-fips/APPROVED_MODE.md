@@ -34,8 +34,10 @@ What remains is:
    length, over SHA-2, SHA-3 or SHAKE). RSA-1024 and RSA-1536 it names to verify only, as legacy use,
    and no signature over SHA-1. It names RSAES-OAEP at the four larger sizes over the SHA-2 hashes
    (`ApprovedOAEPHash`), and not over SHA-1: `rsa_oaep_encaps`, `rsa_oaep_transport` and their `_out`
-   forms draw from an approved DRBG, and `ApprovedRSAKEMKey` generates a key pair and validates it
-   (SP 800-56B Rev. 2 Section 6.4.1.1). With those keys it names RSASVE (`ApprovedRSASVE`), raw and
+   forms draw from an approved DRBG, `ApprovedRSAKEMKey` generates a key pair and validates it
+   (SP 800-56B Rev. 2 Section 6.4.1.1), and a public key that was received is validated where it
+   is constructed, as a `ValidatedRSAKEMPublicKey` (Section 6.4.2.2), the only key those
+   functions take. With those keys it names RSASVE (`ApprovedRSASVE`), raw and
    with HKDF over SHA-256, SHA-384 and SHA-512: `rsasve_encaps` and `rsasve_encaps_out` draw the secret
    value from an approved DRBG. What is claimed of it is the shared secret computation of a key agreement
    scheme (IG D.F, Scenario 1), not a KEM nor the whole of KAS1. It does the same

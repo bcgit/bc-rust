@@ -385,7 +385,7 @@ fn fill_random<const N: usize>(
 /// Whether some prime below [`SMALL_PRIME_LIMIT`] divides `w` -- other than `w` itself, so a small
 /// prime is not reported as its own factor. The primes are bundled into `u64` products and each
 /// bundle costs one multi-limb reduction (Appendix B.7's "may be divided by composite numbers").
-fn has_small_factor<const N: usize>(w: &[u64; N]) -> bool {
+pub(in crate::rsa) fn has_small_factor<const N: usize>(w: &[u64; N]) -> bool {
     let fits_u64 = w[1..].iter().all(|&l| l == 0);
     let mut i = 0;
     while i < SMALL_PRIME_COUNT {
@@ -466,6 +466,28 @@ pub fn is_probable_prime<const N: usize, const N2: usize, const N21: usize>(
 const PRIMALITY_STACK_PER_LIMB: usize = 32;
 const PRIMALITY_STACK_FIXED: usize = 176;
 
+/// A Miller-Rabin base (FIPS 186-5 Appendix B.3.1 and B.3.2 steps 4.1-4.2): `wlen` random bits,
+/// redrawn unless in `[2, w - 2]`, 128 times at most. Inlined, so that it adds no frame under the
+/// stack wipes of [`is_probable_prime`] and key generation.
+#[inline(always)]
+fn miller_rabin_base<const N: usize>(
+    rng: &mut dyn RNG,
+    w_minus_1: &[u64; N],
+    wlen: u32,
+) -> Result<[u64; N], SignatureError> {
+    let mut one = [0u64; N];
+    one[0] = 1;
+    let mut b = [0u64; N];
+    for _ in 0..128 {
+        fill_random(rng, &mut b)?;
+        mask_to_bits(&mut b, wlen);
+        if lt(&one, &b) && lt(&b, w_minus_1) {
+            return Ok(b);
+        }
+    }
+    Err(SignatureError::GenericError("RNG produced no usable Miller-Rabin base in 128 draws"))
+}
+
 /// [`is_probable_prime`] for a caller that wipes: key generation, whose own frame covers every
 /// test it makes. Never inlined, so that what the test leaves lies below its caller's frame.
 #[inline(never)]
@@ -511,22 +533,8 @@ fn is_probable_prime_in_own_frame<const N: usize, const N2: usize, const N21: us
 
     // Step 4.
     for _ in 0..rounds.get() {
-        // Steps 4.1-4.2: a random base b of wlen bits, redrawn unless in [2, w - 2].
-        let mut b = [0u64; N];
-        let mut drawn = false;
-        for _ in 0..128 {
-            fill_random(rng, &mut b)?;
-            mask_to_bits(&mut b, wlen);
-            if lt(&one, &b) && lt(&b, &w_minus_1) {
-                drawn = true;
-                break;
-            }
-        }
-        if !drawn {
-            return Err(SignatureError::GenericError(
-                "RNG produced no usable Miller-Rabin base in 128 draws",
-            ));
-        }
+        // Steps 4.1-4.2.
+        let b = miller_rabin_base(rng, &w_minus_1, wlen)?;
         // Step 4.3.
         let mut z = Secret::<[u64; N]>::new();
         *z = mod_pow_ungated::<N, N2, N21>(&b, &m, &ctx);
@@ -553,6 +561,124 @@ fn is_probable_prime_in_own_frame<const N: usize, const N2: usize, const N21: us
     }
     // Step 5.
     Ok(true)
+}
+
+/// What [`enhanced_miller_rabin`] finds, the three statuses of FIPS 186-5 Appendix B.3.2. The
+/// factor that comes with the second is not returned: nothing here has a use for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Primality {
+    ProbablyPrime,
+    CompositeWithFactor,
+    CompositeNotAPowerOfAPrime,
+}
+
+/// FIPS 186-5 Appendix B.3.2, the enhanced Miller-Rabin probabilistic primality test, on an odd
+/// `w` above 3, with `rounds` iterations whose bases come from `rng`. A power of a prime is
+/// never [`Primality::CompositeNotAPowerOfAPrime`]: it is found with a factor, or passes for a
+/// prime.
+///
+/// Variable time in `w`, which is a public modulus.
+fn enhanced_miller_rabin<const N: usize, const N2: usize, const N21: usize>(
+    w: &[u64; N],
+    rounds: NonZeroUsize,
+    rng: &mut dyn RNG,
+) -> Result<Primality, SignatureError> {
+    const { check_widths::<N, N2, N21>() };
+    let mut one = [0u64; N];
+    one[0] = 1;
+    debug_assert!(w[0] & 1 == 1 && (w[0] > 3 || w[1..].iter().any(|&l| l != 0)));
+    let Some(ctx) = MontgomeryContext::for_public_modulus(w) else {
+        return Err(SignatureError::DecodingError("RSA modulus must be odd"));
+    };
+
+    // Steps 1-3: w - 1 = 2^a * m with m odd, and wlen = len(w).
+    let w_minus_1 = sub_u64(w, 1);
+    let a = trailing_zeros(&w_minus_1);
+    let m = shr(&w_minus_1, a);
+    let wlen = 64 * N as u32 - leading_zeros(w);
+
+    // Step 4.
+    'rounds: for _ in 0..rounds.get() {
+        // Steps 4.1-4.2.
+        let b = miller_rabin_base(rng, &w_minus_1, wlen)?;
+        // Steps 4.3-4.4.
+        if gcd(&b, w) != one {
+            return Ok(Primality::CompositeWithFactor);
+        }
+        // Step 4.5.
+        let mut z = mod_pow_ungated::<N, N2, N21>(&b, &m, &ctx);
+        // Step 4.6.
+        if z == one || z == w_minus_1 {
+            continue;
+        }
+        // Step 4.7 for j = 1 to a - 1, and steps 4.8-4.10 as j = a: the same squaring, whose
+        // z = 1 goes to step 4.12 too. There z = w - 1 has no exit in the specification.
+        let mut x = z;
+        for j in 1..=a {
+            x = z;
+            z = mul_mod::<N, N2, N21>(&x, &x, &ctx);
+            if j < a && z == w_minus_1 {
+                continue 'rounds;
+            }
+            if z == one {
+                break;
+            }
+        }
+        // Step 4.11, reached with x = b^((w-1)/2) and z = b^(w-1).
+        if z != one {
+            x = z;
+        }
+        // Steps 4.12-4.14. x is not 1: every z that was 1 ended the search above.
+        return Ok(if gcd(&sub_u64(&x, 1), w) != one {
+            Primality::CompositeWithFactor
+        } else {
+            Primality::CompositeNotAPowerOfAPrime
+        });
+    }
+    // Step 5.
+    Ok(Primality::ProbablyPrime)
+}
+
+/// The two tests of SP 800-89 §5.3.3 that are on the modulus `n` alone, for an RSA
+/// key-establishment public key: 5, "The modulus has no factors smaller than 752. Testing for
+/// additional factors is allowed", against the primes below [`SMALL_PRIME_LIMIT`], and then 4,
+/// "The modulus is composite, but not a power of a prime", by the example's steps d and e. Test 5
+/// is made before `rng` is looked at. `N2` is `2 * N` and `N21` is `2 * N + 1`.
+///
+/// The rounds are key generation's, 25. A sound modulus is refused in two cases: if every round
+/// takes it for a prime, which has probability at most `4^-25` for any composite, or if a round
+/// finds a factor of it (Appendix B.3.2 steps 4.4 and 4.13), which for a product of two large
+/// primes takes a base that is as good as a factorization. No number of rounds lets a prime or a
+/// power of one through.
+pub(in crate::rsa) fn validate_public_modulus<
+    K,
+    const N: usize,
+    const N2: usize,
+    const N21: usize,
+>(
+    n: &[u64; N],
+    rng: &mut dyn RNG,
+) -> Result<(), SignatureError>
+where
+    K: RSASigningSize + RSASize<Limbs = [u64; N]>,
+{
+    // Test 5. `RSAKEMPublicKey::from_rsa_key` makes it too, with the same message.
+    if has_small_factor(n) {
+        return Err(SignatureError::DecodingError("the modulus has a small factor"));
+    }
+    // As key-pair validation asks of the RNG its Miller-Rabin bases come from.
+    if rng.security_strength() < K::STRENGTH {
+        return Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
+    }
+    match enhanced_miller_rabin::<N, N2, N21>(n, K::MR_ROUNDS, rng)? {
+        Primality::CompositeNotAPowerOfAPrime => Ok(()),
+        Primality::ProbablyPrime => Err(SignatureError::DecodingError("the modulus is a prime")),
+        // SP 800-89 asks for the other composite status. A power of a prime ends here; a
+        // product of two primes does only where a random base gives a factor away.
+        Primality::CompositeWithFactor => Err(SignatureError::DecodingError(
+            "the modulus is a power of a prime or is easily factored",
+        )),
+    }
 }
 
 // ---- key pair generation ---------------------------------------------------------------------
@@ -1186,6 +1312,107 @@ mod tests {
         let b = [0, 0xd7, 5];
         assert_eq!(gcd(&a, &b), [0, 0x2b, 1]);
         assert_eq!(gcd(&b, &a), [0, 0x2b, 1]);
+    }
+
+    /// An RNG of one 64-bit base, drawn over and over.
+    fn base(b: u64) -> impl RNG {
+        let mut rng = bouncycastle_core::hazmat::FixedSeedRNG::new(b.to_be_bytes());
+        rng.set_security_strength(SecurityStrength::_256bit);
+        rng
+    }
+
+    fn enhanced(w: u64, b: u64) -> Primality {
+        enhanced_miller_rabin::<1, 2, 3>(&[w], NonZeroUsize::MIN, &mut base(b)).unwrap()
+    }
+
+    /// One base through each exit of FIPS 186-5 Appendix B.3.2, from a Python transcription of
+    /// its steps.
+    #[test]
+    fn enhanced_miller_rabin_takes_each_exit() {
+        use Primality::*;
+        for (step, w, b, status) in [
+            ("4.4", 15, 3, CompositeWithFactor),
+            ("4.6, z = 1", 7, 2, ProbablyPrime),
+            ("4.6, z = w - 1", 7, 3, ProbablyPrime),
+            ("4.7.3", 13, 2, ProbablyPrime),
+            ("4.7.4", 21, 8, CompositeWithFactor),
+            ("4.10", 15, 4, CompositeWithFactor),
+            ("4.11, a power of a prime", 9, 2, CompositeWithFactor),
+            ("4.11", 35, 2, CompositeNotAPowerOfAPrime),
+        ] {
+            assert_eq!(enhanced(w, b), status, "step {step}");
+        }
+    }
+
+    /// Every base of every odd number from 5 to 299: a prime always passes, a power of a prime is
+    /// never taken for another composite, and the count of each status is the Python
+    /// transcription's.
+    #[test]
+    fn enhanced_miller_rabin_over_every_base_of_small_numbers() {
+        let mut counts = [0u32; 3];
+        for w in (5..300u64).step_by(2) {
+            let factor = (3..=w).step_by(2).find(|p| w % p == 0).unwrap();
+            let mut cofactor = w;
+            while cofactor % factor == 0 {
+                cofactor /= factor;
+            }
+            for b in 2..w - 1 {
+                let status = enhanced(w, b);
+                if factor == w {
+                    assert_eq!(status, Primality::ProbablyPrime, "w = {w}, b = {b}");
+                } else if cofactor == 1 {
+                    assert_ne!(status, Primality::CompositeNotAPowerOfAPrime, "w = {w}, b = {b}");
+                }
+                counts[status as usize] += 1;
+            }
+        }
+        assert_eq!(counts, [8250, 12018, 1784]);
+    }
+
+    /// Every round draws a base of its own: 49 passes for a prime under 18, and is found out by 2.
+    #[test]
+    fn enhanced_miller_rabin_runs_every_round() {
+        let mut two_bases = [0u8; 16];
+        two_bases[..8].copy_from_slice(&18u64.to_be_bytes());
+        two_bases[8..].copy_from_slice(&2u64.to_be_bytes());
+        let run = |rounds| {
+            let mut rng = bouncycastle_core::hazmat::FixedSeedRNG::new(two_bases);
+            enhanced_miller_rabin::<1, 2, 3>(&[49], NonZeroUsize::new(rounds).unwrap(), &mut rng)
+        };
+        assert_eq!(run(1), Ok(Primality::ProbablyPrime));
+        assert_eq!(run(2), Ok(Primality::CompositeWithFactor));
+    }
+
+    /// `validate_public_modulus` makes SP 800-89 §5.3.3's test 5 itself, and before it looks at
+    /// its RNG: `2^2048 - 1` is divisible by 3.
+    #[test]
+    fn validate_public_modulus_refuses_a_small_factor_and_draws_nothing() {
+        struct Untouched;
+        impl RNG for Untouched {
+            fn next_int(&mut self) -> Result<u32, RNGError> {
+                panic!("the RNG was drawn from")
+            }
+            fn next_bytes_out(&mut self, _: &mut [u8]) -> Result<usize, RNGError> {
+                panic!("the RNG was drawn from")
+            }
+            fn fill_keymaterial_out(
+                &mut self,
+                _: &mut dyn KeyMaterialTrait,
+            ) -> Result<usize, RNGError> {
+                panic!("the RNG was drawn from")
+            }
+            fn security_strength(&self) -> SecurityStrength {
+                panic!("the RNG was asked its strength")
+            }
+        }
+        assert!(has_small_factor(&[u64::MAX; 32]));
+        assert_eq!(
+            validate_public_modulus::<crate::rsa::RSA2048, 32, 64, 65>(
+                &[u64::MAX; 32],
+                &mut Untouched
+            ),
+            Err(SignatureError::DecodingError("the modulus has a small factor"))
+        );
     }
 
     /// Criterion 3(a) at `HALF = 1`, so the bound is `2^64`: `LCM(x, y)` divides `e * D - 1`,

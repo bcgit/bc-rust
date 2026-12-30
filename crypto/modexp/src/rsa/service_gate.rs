@@ -1,4 +1,4 @@
-//! The FIPS 140-3 gates, as the RSA services ask them. Signatures, key generation, key-pair
+//! The FIPS 140-3 gates, as the RSA services ask them. Signatures, key generation, key
 //! validation, RSAES-OAEP and RSASVE wait for the RSA self-test (`self_test::require_passed`):
 //! [`admit_signing`], [`require_signing`], [`admit_kem`] and [`admit_transport`]. The rest, the
 //! making of a private key and the bare exponentiations, has no self-test of its own, so what holds
@@ -90,8 +90,9 @@ pub(in crate::rsa) fn admit_signature() -> Result<(), SignatureError> {
     Ok(())
 }
 
-/// The gate of a function that makes an RSAES-OAEP or RSASVE worker: as [`admit_signing`], it
-/// admits once the RSA self-test has passed, and runs it if nothing has.
+/// The gate of a function that makes an RSAES-OAEP or RSASVE worker, and of the validation of a
+/// key-establishment public key: as [`admit_signing`], it admits once the RSA self-test has passed,
+/// and runs it if nothing has.
 ///
 /// # Errors
 /// With the `fips` feature, `KEMError::SelfTestNotPassed` if the gate refuses.

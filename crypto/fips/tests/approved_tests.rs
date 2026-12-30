@@ -37,7 +37,7 @@ use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521};
 use bouncycastle_fips::approved::*;
 use bouncycastle_modexp::rsa::{
     RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE,
-    RSASVE_HKDF, RSASignatureAlgorithm, RSASigningSize,
+    RSASVE_HKDF, RSASignatureAlgorithm, RSASigningSize, RSASize,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 use bouncycastle_rng::SP800_90A_DRBG;
@@ -632,6 +632,44 @@ fn the_pqc_strength_checks_still_apply() {
 /// (`bouncycastle-modexp`'s `rsa_pkcs1_v1_5_cavp_tests` has where they come from).
 const RSA_P: &str = "f364e16ef12017ec95b192308c01e087cee619ab50a5d537cc01841dc92b30bcef0d9f2c6bbd5dc10bdf5b9f6c354a4f9f210520caa72b4f5c36b8d33f10324c55956141891e45b84b49f59ea5bfac6ffa38900aca5099afcd02f6a8257c41ce5bb2e4153832b5c22f91eb389fa2035c3cf9b3374531c483cb30ceb007259b1d";
 const RSA_Q: &str = "d95c0995fabdfcbccfe63e0f3262f806869ab571e1793e97234cbb9bd4b6872a7695389955cf6ce7245345a5df8021f7d9519563afbc2667f5311fad093de2c02cd069109b630d68e3bf767f8a788a6add7ab199f2d8f6a40b7c1910d9dab52ac80d0d333aacab321a9309dc884ddd4db637a0c1115ae3c08efa683f99eb7331";
+/// The 2048-bit MODP prime of RFC 3526 Section 3: a modulus that is no product of primes.
+const MODP_2048: &str = "ffffffffffffffffc90fdaa22168c234c4c6628b80dc1cd129024e088a67cc74020bbea63b139b22514a08798e3404ddef9519b3cd3a431b302b0a6df25f14374fe1356d6d51c245e485b576625e7ec6f44c42e9a637ed6b0bff5cb6f406b7edee386bfb5a899fa5ae9f24117c4b1fe649286651ece45b3dc2007cb8a163bf0598da48361c55d39a69163fa8fd24cf5f83655d23dca3ad961c62f356208552bb9ed529077096966d670c354e4abc9804f1746c08ca18217c32905e462e36ce3be39e772c180e86039b2783a2ec07a28fb5c55df06f4c52c9de2bcbf6955817183995497cea956ae515d2261898fa051015728e5a8aacaa68ffffffffffffffff";
+/// A sound RSA-8192 modulus: the one of bc-test-data's
+/// `crypto/rsa/openssl/openssl_rsasve_8192.json`, a key OpenSSL generated.
+const RSA_8192_N: &str = concat!(
+    "bbe0daf202831e4fc3931d9e64e00e7e39b4442c69062552a74a3615e98135cb",
+    "d2b96e193568cb17c2e4aca4521e7646fbc795c4fbcdb96dbfecda6e9ae0d571",
+    "addec942799ca4b5bc58768a2fc765a056243f7a2c0d65802db2f0e4c4e7ab53",
+    "0862a2db29f3c036e5ded49344e8fd38e6b5e5c2f1598577af43f88b191128b6",
+    "4ba420b9e622e65f27970650987d3837dd443e6ddffc5222cbbf5f91cf51f963",
+    "21072d34bee1cecc25a497e46c04f954f6d129d4c5c413802229e829a0afa810",
+    "2db82f3827c96a337f0e156f3bfca8026ef05ed2890b69cdad9ef08bd5b0c2ac",
+    "c9bd40e5f891dca9c7570e6630834c5128ef47c09185420c87cbc3b90abcc08d",
+    "382538ae0ec7ac017e12e224c4b5a13266bc1256e6ac805a4ed4307e5ed37611",
+    "5a0d85908f4c02b2507bdc40cba58e7b4768905e3bf0a063c9b1d65182279084",
+    "7e18724a73f2742b8b9d58726f85b993b616c0f1a74bf76da8a24019e9a0d215",
+    "a230ef4bcc109f07df522542cda706e204ea200fccf895efe4871ecb46f9a1d6",
+    "8e9ae5bbd5b35f70f8f3e0554079062122ef084d10f9d9f673a3c751cc193098",
+    "cb31f52ff7bc308b84a49d1e0fb09789af9923ec71efda881f6e5fa7d8378b18",
+    "10678410e841dc48618f75c57be36b5d7fb6b1e8f4555d886929111cb551ba3f",
+    "ab8b06026f3cfb2b9ed9945d6647f56cef599fb645c5db79e991148b81635eb9",
+    "f32274a2923ee896d35e505fb0b1333d2ef5dfd640598880d95d137cdb35bbf3",
+    "9917cd257fb2710f1485ad21e9ad5e31d67af05832ddc1648b4d55d5455730dc",
+    "5eb4c5fe43c2fce975a2cf21227ad21b478191cbaf2504bc4d6009a4fec9f496",
+    "120fac36859438194bc18659f9b6513ce64777c10e5d4c8efcfe4e79635c9d84",
+    "c22ca7faf1f22bfaba118d3502193a4d127e03519517924efa9c209ddf9ce2bf",
+    "777b0f79155d4da73f6a3bb4d206b03296c402072d7f000160b2eaf9afc41458",
+    "de34704d06c05ea79781ec96d5f55adcc6ad6dc48dd85a323689696c417a6193",
+    "738496135117de461b0d18c8969349d1c8d674957585c7472774a62ea2b5c63e",
+    "6d2950fd62af094a0d353abc63edcb0600ca38174b8757c9ff2a1ee5e4670938",
+    "732e79154fca95551b9345c67e2f5f8a04431858f5778ef3f93a735a455b1fed",
+    "14ead79e29d8db588ada0ae9d6f233dfa9245593f4a6820ff31fb01e1fd84672",
+    "172ac3f71ea4402483395eabc377e07c761621a08bc3d10a7196285cc7009b80",
+    "2dd18d8137b3607e316efae3f1d9e64b6936777bb25da3c61efff3b2e14775b6",
+    "3d26c546ecfa00cf1dc9c5c9c9c505e29c9471bf9ddaa6c1905a54f2ce80b2c4",
+    "926a5dcc0439f9f6e8b6aca44956ee8700170390316eb6180a368ca32ba37324",
+    "a8c4a6006c88e99669d51fb3a2c03115d13f36d85b3710574e5e08fd61c40e59",
+);
 
 fn rsa_2048_key<A: RSASignatureAlgorithm<Size = RSA2048>>() -> RSAPrivateKey<A> {
     let [p, q] = [RSA_P, RSA_Q].map(|hex| bouncycastle_core::hex::decode(hex).unwrap());
@@ -718,23 +756,31 @@ fn rsa_2048_kem_key() -> RSA2048KEMPrivateKey {
     RSA2048KEMPrivateKey::from_be_primes(&p, &q, &[0x26, 0x04, 0x45]).unwrap()
 }
 
+/// The public key of [`rsa_2048_kem_key`] as the approved encapsulations take it, validated from a
+/// DRBG of its own so that the caller's stay in step.
+fn rsa_2048_validated_public_key() -> ValidatedRSAKEMPublicKey<RSA2048> {
+    let pk = rsa_2048_kem_key().pub_key().unwrap();
+    ValidatedRSAKEMPublicKey::from_public_key(pk, &mut drbg_sha256(20)).unwrap()
+}
+
 /// RSAES-OAEP under one pair of hashes through the facade against the same calls made directly on
 /// `bouncycastle-modexp`, each side with its own identically seeded DRBG: the same ciphertexts and
 /// keys, which the private key takes back out.
 fn rsa_oaep_same_as_direct<H: ApprovedOAEPHash, M: ApprovedOAEPHash>() {
     let sk = rsa_2048_kem_key();
-    let pk = sk.pub_key().unwrap();
+    let (validated, pk) = (rsa_2048_validated_public_key(), sk.pub_key().unwrap());
     let (mut facade, mut direct) = (drbg_sha256(14), drbg_sha256(14));
     let params = OAEPParams::<H, M>::new(b"approved-only facade");
 
-    let (ct, key) = rsa_oaep_encaps(&pk, params, &mut facade).unwrap();
+    let (ct, key) = rsa_oaep_encaps(&validated, params, &mut facade).unwrap();
     let (direct_ct, direct_key) = pk.encaps(&mut direct, params).unwrap();
     assert_eq!(ct, direct_ct);
     assert_eq!(key.ref_to_bytes(), direct_key.ref_to_bytes());
     assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), key.ref_to_bytes());
 
     let (mut ct_out, mut key_out) = ([0xffu8; 256], KeyMaterial256::new());
-    let written = rsa_oaep_encaps_out(&pk, params, &mut facade, &mut ct_out, &mut key_out).unwrap();
+    let written =
+        rsa_oaep_encaps_out(&validated, params, &mut facade, &mut ct_out, &mut key_out).unwrap();
     assert_eq!(written, 256);
     let (direct_ct, direct_key) = pk.encaps(&mut direct, params).unwrap();
     assert_eq!(ct_out, direct_ct);
@@ -742,11 +788,12 @@ fn rsa_oaep_same_as_direct<H: ApprovedOAEPHash, M: ApprovedOAEPHash>() {
     assert_ne!(ct, ct_out);
 
     let held = KeyMaterial::<16>::from_bytes(&[0xA5; 16]).unwrap();
-    let ct = rsa_oaep_transport(&pk, params, &held, &mut facade).unwrap();
+    let ct = rsa_oaep_transport(&validated, params, &held, &mut facade).unwrap();
     assert_eq!(ct, pk.transport(&mut direct, params, &held).unwrap());
     assert_eq!(*sk.recover::<16>(&ct, params).unwrap(), [0xA5; 16]);
     let mut ct_out = [0xffu8; 256];
-    let written = rsa_oaep_transport_out(&pk, params, &held, &mut facade, &mut ct_out).unwrap();
+    let written =
+        rsa_oaep_transport_out(&validated, params, &held, &mut facade, &mut ct_out).unwrap();
     assert_eq!(written, 256);
     assert_eq!(ct_out, pk.transport(&mut direct, params, &held).unwrap());
     assert_ne!(ct, ct_out);
@@ -770,17 +817,18 @@ where
     RSA2048KEMPrivateKey: DecapsulatingKey<Params, 256, SS_LEN>,
 {
     let sk = rsa_2048_kem_key();
-    let pk = sk.pub_key().unwrap();
+    let (validated, pk) = (rsa_2048_validated_public_key(), sk.pub_key().unwrap());
     let (mut facade, mut direct) = (drbg_sha256(18), drbg_sha256(18));
 
-    let (ct, ss) = rsasve_encaps(&pk, params, &mut facade).unwrap();
+    let (ct, ss) = rsasve_encaps(&validated, params, &mut facade).unwrap();
     let (direct_ct, direct_ss) = pk.encaps(&mut direct, params).unwrap();
     assert_eq!(ct, direct_ct);
     assert_eq!(ss.ref_to_bytes(), direct_ss.ref_to_bytes());
     assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), ss.ref_to_bytes());
 
     let (mut ct_out, mut ss_out) = ([0xffu8; 256], KeyMaterial::<SS_LEN>::new());
-    let written = rsasve_encaps_out(&pk, params, &mut facade, &mut ct_out, &mut ss_out).unwrap();
+    let written =
+        rsasve_encaps_out(&validated, params, &mut facade, &mut ct_out, &mut ss_out).unwrap();
     assert_eq!(written, 256);
     let (direct_ct, direct_ss) = pk.encaps(&mut direct, params).unwrap();
     assert_eq!(ct_out, direct_ct);
@@ -797,12 +845,22 @@ fn rsasve_wrappers_match_bouncycastle_modexp() {
     rsasve_same_as_direct(KDFParams::new(&hkdf, b"approved-only facade", KeyLen::<48>));
 }
 
+/// A sound RSA-8192 public key, validated with a 256-bit DRBG, once for the tests that use it.
+fn rsa_8192_validated_public_key() -> ValidatedRSAKEMPublicKey<RSA8192> {
+    static KEY: std::sync::OnceLock<ValidatedRSAKEMPublicKey<RSA8192>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let n = bouncycastle_core::hex::decode(RSA_8192_N).unwrap();
+        ValidatedRSAKEMPublicKey::from_be(&n, &[1, 0, 1], &mut drbg_sha512(22)).unwrap()
+    })
+    .clone()
+}
+
 /// A 128-bit DRBG is refused at 8192 bits, raw and with HKDF.
 #[test]
 fn rsasve_refuses_a_weaker_drbg() {
     const WEAK: KEMError = KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm);
     let mut d = drbg_sha256(19);
-    let pk = RSA8192KEMPublicKey::new(&[u64::MAX; 128], 65_537).unwrap();
+    let pk = rsa_8192_validated_public_key();
     assert_eq!(rsasve_encaps(&pk, RawSharedSecret, &mut d).err(), Some(WEAK));
     let hkdf = HKDFDescription::<SHA512>::new();
     let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
@@ -826,7 +884,8 @@ fn every_signing_size_has_approved_rsasve() {
 }
 
 /// The strength checks still apply: a 128-bit DRBG is refused at 8192 bits, before anything is
-/// drawn, by key generation, encapsulation and transport.
+/// drawn, by key generation, encapsulation and transport, and by the validation that makes the
+/// public key they take.
 #[test]
 fn rsa_oaep_refuses_a_weaker_drbg() {
     const WEAK: RNGError = RNGError::SecurityStrengthInsufficientForAlgorithm;
@@ -835,13 +894,17 @@ fn rsa_oaep_refuses_a_weaker_drbg() {
         RSA8192KEMPrivateKey::generate_approved(&mut d).err(),
         Some(KEMError::RNGError(WEAK))
     );
-    let pk = RSA8192KEMPublicKey::new(&[u64::MAX; 128], 65_537).unwrap();
+    let pk = rsa_8192_validated_public_key();
     let params = OAEPParams::<SHA256>::new(b"");
     assert_eq!(rsa_oaep_encaps(&pk, params, &mut d).err(), Some(KEMError::RNGError(WEAK)));
     let key = KeyMaterial256::from_bytes(&[0xA5; 32]).unwrap();
     assert_eq!(
         rsa_oaep_transport(&pk, params, &key, &mut d).err(),
         Some(KeyTransportError::RNGError(WEAK))
+    );
+    assert_eq!(
+        ValidatedRSAKEMPublicKey::from_public_key(pk.as_public_key().clone(), &mut d).err(),
+        Some(KEMError::RNGError(WEAK))
     );
 }
 
@@ -852,11 +915,12 @@ fn rsa_kem_key_generation_validates_the_pair() {
     let (mut facade, mut direct) = (drbg_sha256(16), drbg_sha256(16));
     let (pk, sk) = RSA2048KEMPrivateKey::generate_approved(&mut facade).unwrap();
     let (direct_pk, direct_sk) = RSA2048KEMPrivateKey::generate(&mut direct).unwrap();
-    assert!(pk == direct_pk && sk == direct_sk);
+    assert!(*pk.as_public_key() == direct_pk && sk == direct_sk);
     let params = OAEPParams::<SHA256>::new(b"");
     direct_sk.validate(&mut direct).unwrap();
+    // The public key comes back of the validated type, with nothing more drawn for it.
     let (ct, _) = rsa_oaep_encaps(&pk, params, &mut facade).unwrap();
-    assert_eq!(ct, pk.encaps(&mut direct, params).unwrap().0);
+    assert_eq!(ct, direct_pk.encaps(&mut direct, params).unwrap().0);
 }
 
 /// Validation of a key from elsewhere: a sound one passes, and one with a composite factor, which
@@ -876,6 +940,75 @@ fn rsa_kem_keys_are_validated() {
     assert!(matches!(composite.validate_approved(&mut d), Err(KEMError::DecodingError(_))));
 }
 
+/// A received public key is validated where it is made: a sound one by each constructor, drawing
+/// what `bouncycastle-modexp`'s validation does, and it then encapsulates.
+#[test]
+fn a_validated_rsa_kem_public_key_encapsulates() {
+    let sk = rsa_2048_kem_key();
+    let pk = sk.pub_key().unwrap();
+    let be = |limbs: &[u64]| limbs.iter().rev().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>();
+    let (n, e) = (be(pk.n()), pk.e().to_be_bytes());
+    type Validated = ValidatedRSAKEMPublicKey<RSA2048>;
+    let constructors: [fn(&RSA2048KEMPublicKey, &[u8], &[u8], &mut HashDRBG_SHA256) -> _; 3] = [
+        |pk, _, _, drbg| Validated::new(pk.n(), pk.e(), drbg),
+        |_, n, e, drbg| Validated::from_be(n, e, drbg),
+        |pk, _, _, drbg| Validated::from_public_key(pk.clone(), drbg),
+    ];
+    for construct in constructors {
+        let (mut facade, mut direct) = (drbg_sha256(18), drbg_sha256(18));
+        let validated = construct(&pk, &n, &e, &mut facade).unwrap();
+        assert_eq!(validated.as_public_key(), &pk);
+        pk.validate(&mut direct).unwrap();
+        let params = OAEPParams::<SHA256>::new(b"");
+        let (ct, key) = rsa_oaep_encaps(&validated, params, &mut facade).unwrap();
+        assert_eq!(ct, pk.encaps(&mut direct, params).unwrap().0);
+        assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), key.ref_to_bytes());
+    }
+}
+
+/// A modulus that is not sound is refused at construction, by each constructor: the square of a
+/// prime and a prime, each of which `RSAKEMPublicKey::new` takes. So is a key that it does not.
+#[test]
+fn a_bogus_rsa_kem_public_key_is_refused_at_construction() {
+    type Validated = ValidatedRSAKEMPublicKey<RSA2048>;
+    let be = |limbs: &[u64]| limbs.iter().rev().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>();
+    let p = bouncycastle_core::hex::decode(RSA_P).unwrap();
+    let p = RSA2048::half_limbs_from_be_bytes(&p.try_into().unwrap());
+    let prime = RSA2048::limbs_from_be_bytes(
+        &bouncycastle_core::hex::decode(MODP_2048).unwrap().try_into().unwrap(),
+    );
+    for (n, reason) in [
+        (
+            RSA2048::modulus_from_primes(&p, &p),
+            "the modulus is a power of a prime or is easily factored",
+        ),
+        (prime, "the modulus is a prime"),
+    ] {
+        let refused = Err(KEMError::DecodingError(reason));
+        let mut drbg = drbg_sha256(21);
+        assert_eq!(Validated::new(&n, 65_537, &mut drbg), refused);
+        assert_eq!(Validated::from_be(&be(&n), &[1, 0, 1], &mut drbg), refused);
+        let plain = RSA2048KEMPublicKey::new(&n, 65_537).unwrap();
+        assert_eq!(Validated::from_public_key(plain, &mut drbg), refused);
+    }
+
+    // What the plain constructors refuse: a modulus with a small factor, an exponent below 65537,
+    // and an even modulus.
+    let mut drbg = drbg_sha256(21);
+    let small_factor = Err(KEMError::DecodingError("the modulus has a small factor"));
+    assert_eq!(Validated::new(&[u64::MAX; 32], 65_537, &mut drbg), small_factor);
+    assert_eq!(Validated::from_be(&[0xFF; 256], &[1, 0, 1], &mut drbg), small_factor);
+    let n = *rsa_2048_kem_key().pub_key().unwrap().n();
+    assert!(matches!(Validated::new(&n, 3, &mut drbg), Err(KEMError::DecodingError(_))));
+    let mut even = n;
+    even[0] &= !1;
+    assert!(matches!(Validated::new(&even, 65_537, &mut drbg), Err(KEMError::DecodingError(_))));
+    assert!(matches!(
+        Validated::from_be(&be(&even), &[1, 0, 1], &mut drbg),
+        Err(KEMError::DecodingError(_))
+    ));
+}
+
 /// The key-establishment keys of every signing size, and every SHA-2 hash; a compile-time property.
 #[test]
 fn every_signing_size_has_approved_rsa_oaep() {
@@ -884,6 +1017,15 @@ fn every_signing_size_has_approved_rsa_oaep() {
     key::<RSA3072KEMPrivateKey>();
     key::<RSA4096KEMPrivateKey>();
     key::<RSA8192KEMPrivateKey>();
+    fn validated<K: ApprovedRSAKEMKey<ValidatedPublicKey = ValidatedRSAKEMPublicKey<S>>, S>()
+    where
+        S: RSASigningSize,
+    {
+    }
+    validated::<RSA2048KEMPrivateKey, RSA2048>();
+    validated::<RSA3072KEMPrivateKey, RSA3072>();
+    validated::<RSA4096KEMPrivateKey, RSA4096>();
+    validated::<RSA8192KEMPrivateKey, RSA8192>();
     fn hash<H: ApprovedOAEPHash>() {}
     hash::<SHA224>();
     hash::<SHA256>();

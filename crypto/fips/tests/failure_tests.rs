@@ -65,6 +65,17 @@ use bouncycastle_symmetric::tdes::{KEY_LEN, TDES3Key};
 fn one_failure_stops_the_module_until_restart() {
     assert_eq!(power_on_self_tests(), Ok(()));
 
+    // An approved DRBG made while the module still works: none is made afterwards.
+    #[cfg(feature = "approved-only")]
+    let mut drbg = {
+        use bouncycastle_rng::SP800_90A_DRBG;
+        let mut drbg = HashDRBG_SHA512::new_uninitialized();
+        let seed = KeyMaterial::<64>::from_bytes_as_type(&[0x5a; 64], KeyType::Seed).unwrap();
+        drbg.instantiate(false, seed, &KeyMaterial::<0>::new(), b"", SecurityStrength::_256bit)
+            .unwrap();
+        drbg
+    };
+
     // AES's failure stops Triple-DES too: the error state is module-wide.
     let failed = SelfTestedAlgorithm::AES;
     enter_error_state(failed);
@@ -150,9 +161,17 @@ fn one_failure_stops_the_module_until_restart() {
         RSAPrivateKey::<RSA2048_PSS_SHA256>::generate(&mut rng).err(),
         Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+    // The largest 2048-bit modulus the decoder takes: the largest that no prime below 1024 divides.
     let mut rsa = [0xFFu8; 256 + 8];
     rsa[256..].copy_from_slice(&65_537u64.to_be_bytes());
-    let kem = RSA2048KEMPublicKey::from_bytes(&rsa).expect("a public key");
+    let kem = (1..=u16::MAX)
+        .rev()
+        .step_by(2)
+        .find_map(|low| {
+            rsa[254..256].copy_from_slice(&low.to_be_bytes());
+            RSA2048KEMPublicKey::from_bytes(&rsa).ok()
+        })
+        .expect("a public key");
     assert_eq!(
         kem.create_encapsulator(OAEPParams::<SHA256>::new(b"")).err(),
         Some(KEMError::SelfTestNotPassed(SelfTestStatus::Failed))
@@ -161,6 +180,23 @@ fn one_failure_stops_the_module_until_restart() {
         kem.create_encapsulator(RawSharedSecret).err(),
         Some(KEMError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+    // The validation of a received public key: the key is well formed, so that the decoding,
+    // which is not gated, does not refuse it first.
+    let kem_refused = Some(KEMError::SelfTestNotPassed(SelfTestStatus::Failed));
+    assert_eq!(kem.validate(&mut rng).err(), kem_refused);
+    let made = RSA2048KEMPublicKey::new_validated(kem.n(), kem.e(), &mut rng);
+    assert_eq!(made.err(), kem_refused);
+    let made = RSA2048KEMPublicKey::from_be_validated(&rsa[..256], &rsa[256..], &mut rng);
+    assert_eq!(made.err(), kem_refused);
+    #[cfg(feature = "approved-only")]
+    {
+        use bouncycastle_fips::approved::ValidatedRSAKEMPublicKey;
+        type Validated = ValidatedRSAKEMPublicKey<bouncycastle_modexp::rsa::RSA2048>;
+        assert_eq!(Validated::new(kem.n(), kem.e(), &mut drbg).err(), kem_refused);
+        let made = Validated::from_be(&rsa[..256], &rsa[256..], &mut drbg);
+        assert_eq!(made.err(), kem_refused);
+        assert_eq!(Validated::from_public_key(kem.clone(), &mut drbg).err(), kem_refused);
+    }
     let rsa = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&rsa).expect("a public key");
     assert_eq!(
         rsa.verify(b"abc", (), &[0; 256]),

@@ -66,7 +66,9 @@
 //!   transporting one the caller holds ([`rsa_oaep_transport`]), under the parameters
 //!   [`OAEPParams`]. Decapsulation and recovery draw nothing, and are the methods of
 //!   [`RSAKEMPrivateKey`]. Its key pairs are generated and validated through
-//!   [`ApprovedRSAKEMKey`]; what else SP 800-56B asks of a key is in that trait's docs.
+//!   [`ApprovedRSAKEMKey`], and a public key that was received is validated where it is made, as
+//!   a [`ValidatedRSAKEMPublicKey`], the only key the encapsulations take; what else SP 800-56B
+//!   asks of a key is in those items' docs.
 //! * RSASVE (SP 800-56B Rev. 2 Section 7.2.1; FIPS 140-3 IG D.F, Scenario 1) at 2048, 3072, 4096
 //!   and 8192 bits, raw and with HKDF over SHA-256, SHA-384 or SHA-512 ([`ApprovedRSASVE`]), with
 //!   the secret value drawn from an [`ApprovedDRBG`] ([`rsasve_encaps`]). Decapsulation draws
@@ -133,9 +135,11 @@
 //!   exist, and whether it is legacy use is a question for the laboratory. Until it is answered
 //!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
 //! * RSASVE with HKDF over a hash that is not approved, SM3 or RIPEMD-160.
-//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps` and `transport` on the RSA public
-//!   key and `generate_validated` and `validate` on the private key, which take any
-//!   `&mut dyn RNG`; and `generate` on the private key, which does not validate the pair.
+//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps`, `transport`, `validate` and
+//!   the `_validated` constructors on the RSA public key and `generate_validated` and `validate`
+//!   on the private key, which take any `&mut dyn RNG`; and `generate` on the private key, which
+//!   does not validate the pair. `encaps` and `transport` on an [`RSAKEMPublicKey`], the one
+//!   [`ValidatedRSAKEMPublicKey::as_public_key`] gives included, validate nothing either.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
@@ -776,10 +780,8 @@ where
 /// encapsulated to the public key and decapsulated; and that a party the owner trusts generated
 /// it, the first, only the owner can know.
 ///
-/// The sender needs assurance too, that the public key is valid (Section 6.4.2.1) and that its
-/// claimed owner has the private key (Section 6.4.2.3). [`RSAKEMPublicKey`]'s docs, under
-/// "Key validation", say which of the first one's checks it makes; the rest, and the second, are
-/// the application's.
+/// The sender needs assurance too, of the public key: [`ValidatedRSAKEMPublicKey`], which is what
+/// [`generate_approved`](Self::generate_approved) returns the new pair's as.
 ///
 /// ```no_run
 /// # // Seeding from the OS needs the `std` feature.
@@ -803,10 +805,15 @@ where
 /// # fn main() {}
 /// ```
 pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError> {
+    /// The public key of a pair, as the approved encapsulations take it:
+    /// [`ValidatedRSAKEMPublicKey`] at the key's size.
+    type ValidatedPublicKey;
+
     /// A new key pair, `(pk, sk)`, drawn from `drbg` and validated:
     /// [`RSAKEMPrivateKey::generate_validated`], with the RNG restricted to an approved DRBG. That
     /// is the key type's `KeyPairGenerator::generate` and then
-    /// [`validate_approved`](Self::validate_approved), which draws from `drbg` too.
+    /// [`validate_approved`](Self::validate_approved), which draws from `drbg` too. The public key
+    /// is of the validated type, as the key of a pair that passed.
     ///
     /// # Errors
     /// Those of `generate`: [`KEMError::RNGError`] if `drbg` offers less security strength than the
@@ -814,8 +821,9 @@ pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError>
     /// [`KEMError::GenericError`] if FIPS 186-5's limit on candidates is reached, which a working
     /// DRBG does not do. Those of the validation, which a new pair passes. Also the
     /// [self-test errors](self#self-test-errors).
-    fn generate_approved(drbg: &mut impl ApprovedDRBG)
-    -> Result<(Self::PublicKey, Self), KEMError>;
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(Self::ValidatedPublicKey, Self), KEMError>;
 
     /// Validates the key pair as SP 800-56B Rev. 2 Section 6.4.1.4.3 does, with the Miller-Rabin
     /// bases drawn from `drbg`: [`RSAKEMPrivateKey::validate`].
@@ -829,14 +837,140 @@ pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError>
 
 impl<K: RSASigningSize> sealed::Sealed for RSAKEMPrivateKey<K> {}
 impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
+    type ValidatedPublicKey = ValidatedRSAKEMPublicKey<K>;
+
     fn generate_approved(
         drbg: &mut impl ApprovedDRBG,
-    ) -> Result<(RSAKEMPublicKey<K>, Self), KEMError> {
-        Self::generate_validated(drbg)
+    ) -> Result<(ValidatedRSAKEMPublicKey<K>, Self), KEMError> {
+        // The pair has passed key-pair validation, which is more than the public key's own.
+        let (pk, sk) = Self::generate_validated(drbg)?;
+        Ok((ValidatedRSAKEMPublicKey(pk), sk))
     }
 
     fn validate_approved(&self, drbg: &mut impl ApprovedDRBG) -> Result<(), KEMError> {
         self.validate(drbg)
+    }
+}
+
+/// An RSA key-establishment public key of a signing size, 2048, 3072, 4096 or 8192 bits, that has
+/// passed the partial public-key validation of SP 800-56B Rev. 2 Section 6.4.2.2: the key
+/// [`rsa_oaep_encaps`], [`rsa_oaep_transport`], [`rsasve_encaps`] and their `_out` forms take.
+///
+/// SP 800-56B Rev. 2 Section 6.4.2 has the recipient of a public key obtain two assurances:
+///
+/// * of its validity, "before using it in a key-establishment transaction with its claimed
+///   owner". **A key that was received is validated where this type is made, once**, with bases
+///   from an [`ApprovedDRBG`]: by [`new`](Self::new) or [`from_be`](Self::from_be) from its modulus
+///   and exponent, or by [`from_public_key`](Self::from_public_key) from an [`RSAKEMPublicKey`]
+///   that something else decoded. A key that fails is an error, and there is no other way to one
+///   but [`ApprovedRSAKEMKey::generate_approved`], whose pair the module validated as it made it;
+/// * that the key's claimed owner has the private key (Section 6.4.2.3), which is the
+///   application's to obtain.
+///
+/// ```no_run
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn send(n: &[u8], e: &[u8]) -> Result<(), bouncycastle_core::errors::KEMError> {
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::{
+///     HashDRBG_SHA512, OAEPParams, ValidatedRSAKEMPublicKey, rsa_oaep_encaps,
+/// };
+/// use bouncycastle_modexp::rsa::RSA3072;
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let pk = ValidatedRSAKEMPublicKey::<RSA3072>::from_be(n, e, &mut drbg)?;
+/// let (ct, key) = rsa_oaep_encaps(&pk, OAEPParams::<SHA256>::new(b"label"), &mut drbg)?;
+/// # let _ = (ct, key);
+/// # Ok(())
+/// # }
+/// # fn main() {}
+/// ```
+///
+/// An [`RSAKEMPublicKey`] is not one, whatever made it:
+///
+/// ```compile_fail,E0308
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_fips::approved::{
+///     HashDRBG_SHA512, OAEPParams, RSA2048KEMPublicKey, rsa_oaep_encaps,
+/// };
+///
+/// fn send(pk: &RSA2048KEMPublicKey, drbg: &mut HashDRBG_SHA512) {
+///     let _ = rsa_oaep_encaps(pk, OAEPParams::<SHA256>::new(b""), drbg);
+/// }
+/// ```
+///
+/// Nor is it made into one without the validation, the field being private:
+///
+/// ```compile_fail,E0423
+/// use bouncycastle_fips::approved::{RSA2048KEMPublicKey, ValidatedRSAKEMPublicKey};
+///
+/// fn unvalidated(pk: RSA2048KEMPublicKey) {
+///     let _ = ValidatedRSAKEMPublicKey(pk);
+/// }
+/// ```
+///
+/// And the validation draws from an [`ApprovedDRBG`] alone:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_core::hazmat::FixedSeedRNG;
+/// use bouncycastle_fips::approved::{RSA2048KEMPublicKey, ValidatedRSAKEMPublicKey};
+///
+/// fn validated(pk: RSA2048KEMPublicKey, rng: &mut FixedSeedRNG<[u8; 64]>) {
+///     let _ = ValidatedRSAKEMPublicKey::from_public_key(pk, rng);
+/// }
+/// ```
+///
+/// # 🚨 Security Considerations 🚨
+///
+/// The validation finds errors, not malice, and a prime sent as a modulus makes it run every
+/// round: [`RSAKEMPublicKey::validate`] has both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedRSAKEMPublicKey<K: RSASigningSize>(RSAKEMPublicKey<K>);
+
+impl<K: RSASigningSize> ValidatedRSAKEMPublicKey<K> {
+    /// A received public key from its modulus and exponent, validated with the Miller-Rabin bases
+    /// drawn from `drbg`: [`RSAKEMPublicKey::new_validated`], with the RNG restricted to an
+    /// approved DRBG.
+    ///
+    /// # Errors
+    /// Those of that function: [`KEMError::DecodingError`] for a key that is not well formed or
+    /// not valid, a modulus with a small factor being refused ahead of any look at `drbg`, and
+    /// [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus size (so
+    /// [`HashDRBG_SHA256`] is refused for RSA-8192) or fails. Also the
+    /// [self-test errors](self#self-test-errors).
+    pub fn new(n: &K::Limbs, e: u64, drbg: &mut impl ApprovedDRBG) -> Result<Self, KEMError> {
+        RSAKEMPublicKey::new_validated(n, e, drbg).map(Self)
+    }
+
+    /// As [`Self::new`], from big-endian integers of any length:
+    /// [`RSAKEMPublicKey::from_be_validated`].
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn from_be(n: &[u8], e: &[u8], drbg: &mut impl ApprovedDRBG) -> Result<Self, KEMError> {
+        RSAKEMPublicKey::from_be_validated(n, e, drbg).map(Self)
+    }
+
+    /// A received public key that exists as an [`RSAKEMPublicKey`], one that
+    /// `PublicKey::from_bytes` or `bouncycastle-pkix` decoded, validated with the Miller-Rabin
+    /// bases drawn from `drbg`: [`RSAKEMPublicKey::validate`].
+    ///
+    /// # Errors
+    /// Those of that function: [`KEMError::DecodingError`] for a key that is not valid, and
+    /// [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus size or
+    /// fails. Also the [self-test errors](self#self-test-errors).
+    pub fn from_public_key(
+        pk: RSAKEMPublicKey<K>,
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<Self, KEMError> {
+        pk.validate(drbg)?;
+        Ok(Self(pk))
+    }
+
+    /// The key itself, to encode or to compare. Its own `encaps` and `transport` take any
+    /// `&mut dyn RNG`, and are not the approved services.
+    pub fn as_public_key(&self) -> &RSAKEMPublicKey<K> {
+        &self.0
     }
 }
 
@@ -867,14 +1001,15 @@ impl sealed::Sealed for SHA512_224 {}
 impl sealed::Sealed for SHA512_256 {}
 approved_oaep_hash!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
 
-/// A new key of `LEN` bytes drawn from `drbg`, and its ciphertext for `pk` under RSAES-OAEP: the
-/// key's `EncapsulatingKey::encaps` under [`OAEPParams`]. An example is at [`ApprovedRSAKEMKey`].
+/// A new key of `LEN` bytes drawn from `drbg`, and its ciphertext for the validated `pk` under
+/// RSAES-OAEP: the key's `EncapsulatingKey::encaps` under [`OAEPParams`]. An example is at
+/// [`ApprovedRSAKEMKey`].
 ///
 /// # Errors
 /// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the algorithm
 /// or fails. Also the [self-test errors](self#self-test-errors).
 pub fn rsa_oaep_encaps<K, H, M, const K_LEN: usize, const LEN: usize>(
-    pk: &RSAKEMPublicKey<K>,
+    pk: &ValidatedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M, LEN>,
     drbg: &mut impl ApprovedDRBG,
 ) -> Result<([u8; K_LEN], KeyMaterial<LEN>), KEMError>
@@ -883,7 +1018,7 @@ where
     H: ApprovedOAEPHash,
     M: ApprovedOAEPHash,
 {
-    pk.encaps(drbg, params)
+    pk.0.encaps(drbg, params)
 }
 
 /// As [`rsa_oaep_encaps`], into `ct` and `key`, both zeroized first; returns the number of
@@ -892,7 +1027,7 @@ where
 /// # Errors
 /// As [`rsa_oaep_encaps`].
 pub fn rsa_oaep_encaps_out<K, H, M, const K_LEN: usize, const LEN: usize>(
-    pk: &RSAKEMPublicKey<K>,
+    pk: &ValidatedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M, LEN>,
     drbg: &mut impl ApprovedDRBG,
     ct: &mut [u8; K_LEN],
@@ -903,12 +1038,12 @@ where
     H: ApprovedOAEPHash,
     M: ApprovedOAEPHash,
 {
-    pk.encaps_out(drbg, params, ct, key)
+    pk.0.encaps_out(drbg, params, ct, key)
 }
 
-/// The ciphertext of `key`, which the caller holds, for `pk` under RSAES-OAEP, with the seed drawn
-/// from `drbg`: the key's `KeyTransportEncryptingKey::transport`. The private key's `recover` takes
-/// it back out.
+/// The ciphertext of `key`, which the caller holds, for the validated `pk` under RSAES-OAEP, with
+/// the seed drawn from `drbg`: the key's `KeyTransportEncryptingKey::transport`. The private
+/// key's `recover` takes it back out.
 ///
 /// # Errors
 /// As `transport`: [`KeyTransportError::KeyTooLong`] for a key longer than the modulus and the
@@ -916,7 +1051,7 @@ where
 /// [`KeyTransportError::RNGError`] if `drbg` offers less security strength than the algorithm or
 /// fails. Also the [self-test errors](self#self-test-errors).
 pub fn rsa_oaep_transport<K, H, M, const K_LEN: usize>(
-    pk: &RSAKEMPublicKey<K>,
+    pk: &ValidatedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M>,
     key: &dyn KeyMaterialTrait,
     drbg: &mut impl ApprovedDRBG,
@@ -926,7 +1061,7 @@ where
     H: ApprovedOAEPHash,
     M: ApprovedOAEPHash,
 {
-    pk.transport(drbg, params, key)
+    pk.0.transport(drbg, params, key)
 }
 
 /// As [`rsa_oaep_transport`], into `ct`, which is zeroized first; returns the number of bytes
@@ -935,7 +1070,7 @@ where
 /// # Errors
 /// As [`rsa_oaep_transport`].
 pub fn rsa_oaep_transport_out<K, H, M, const K_LEN: usize>(
-    pk: &RSAKEMPublicKey<K>,
+    pk: &ValidatedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M>,
     key: &dyn KeyMaterialTrait,
     drbg: &mut impl ApprovedDRBG,
@@ -946,7 +1081,7 @@ where
     H: ApprovedOAEPHash,
     M: ApprovedOAEPHash,
 {
-    pk.transport_out(drbg, params, key, ct)
+    pk.0.transport_out(drbg, params, key, ct)
 }
 
 /// RSASVE of a signing size, 2048, 3072, 4096 or 8192 bits, raw (under `RawSharedSecret`) or with
@@ -971,7 +1106,7 @@ where
 ///
 /// The raw secret value is not a key: it goes into an approved key-derivation method and nowhere
 /// else. The assurances the scheme asks of the keys are those of RSAES-OAEP, at
-/// [`ApprovedRSAKEMKey`].
+/// [`ApprovedRSAKEMKey`] and [`ValidatedRSAKEMPublicKey`].
 ///
 /// ```no_run
 /// # // Seeding from the OS needs the `std` feature.
@@ -1032,16 +1167,16 @@ macro_rules! approved_rsasve_hkdf {
 
 approved_rsasve_hkdf!(SHA256, SHA384, SHA512);
 
-/// RSASVE.GENERATE with the secret value drawn from `drbg`: the ciphertext for `pk`, and the secret
-/// value itself under `RawSharedSecret` or the key HKDF derives from it under `KDFParams`. It is
-/// the key's `EncapsulatingKey::encaps`. An example is at [`ApprovedRSASVE`].
+/// RSASVE.GENERATE with the secret value drawn from `drbg`: the ciphertext for the validated `pk`,
+/// and the secret value itself under `RawSharedSecret` or the key HKDF derives from it under
+/// `KDFParams`. It is the key's `EncapsulatingKey::encaps`. An example is at [`ApprovedRSASVE`].
 ///
 /// # Errors
 /// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the modulus
 /// size (so [`HashDRBG_SHA256`] is refused for RSA-8192) or fails, and [`KEMError::KDFError`] with
 /// what HKDF refuses. Also the [self-test errors](self#self-test-errors), RSA's or HKDF's.
 pub fn rsasve_encaps<K, Params, const K_LEN: usize, const SS_LEN: usize>(
-    pk: &RSAKEMPublicKey<K>,
+    pk: &ValidatedRSAKEMPublicKey<K>,
     params: Params,
     drbg: &mut impl ApprovedDRBG,
 ) -> Result<([u8; K_LEN], KeyMaterial<SS_LEN>), KEMError>
@@ -1049,7 +1184,7 @@ where
     K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
     RSAKEMPublicKey<K>: EncapsulatingKey<Params, K_LEN, SS_LEN, Algorithm: ApprovedRSASVE>,
 {
-    pk.encaps(drbg, params)
+    pk.0.encaps(drbg, params)
 }
 
 /// As [`rsasve_encaps`], into `ct` and `ss`, both zeroized first; returns the number of ciphertext
@@ -1058,7 +1193,7 @@ where
 /// # Errors
 /// As [`rsasve_encaps`].
 pub fn rsasve_encaps_out<K, Params, const K_LEN: usize, const SS_LEN: usize>(
-    pk: &RSAKEMPublicKey<K>,
+    pk: &ValidatedRSAKEMPublicKey<K>,
     params: Params,
     drbg: &mut impl ApprovedDRBG,
     ct: &mut [u8; K_LEN],
@@ -1068,7 +1203,7 @@ where
     K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
     RSAKEMPublicKey<K>: EncapsulatingKey<Params, K_LEN, SS_LEN, Algorithm: ApprovedRSASVE>,
 {
-    pk.encaps_out(drbg, params, ct, ss)
+    pk.0.encaps_out(drbg, params, ct, ss)
 }
 
 /// An ML-KEM private key of either form, `bouncycastle_pqc::mlkem`'s or `mlkem_lowmemory`'s, of

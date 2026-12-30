@@ -49,6 +49,7 @@ pub(crate) enum RSASVEAction {
 }
 
 /// One modulus size's RSASVE, per `action`.
+#[allow(clippy::too_many_arguments)] // the size's two key functions, and one flag per input
 fn rsasve_cmd<
     PK: PublicKey<PK_LEN> + EncapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN>,
     SK: PrivateKey<SK_LEN> + DecapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN>,
@@ -59,6 +60,7 @@ fn rsasve_cmd<
 >(
     action: &RSASVEAction,
     keygen: fn(&mut dyn RNG) -> Result<(PK, SK), KEMError>,
+    validate: fn(&PK, &mut dyn RNG) -> Result<(), KEMError>,
     skfile: &Option<String>,
     pkfile: &Option<String>,
     ctfile: &Option<String>,
@@ -87,8 +89,14 @@ fn rsasve_cmd<
                      exactly {PK_LEN} bytes): {e:?}"
                 ))
             })?;
+            // The key comes from elsewhere, so it is validated here, once, before it is used
+            // (SP 800-56B Rev. 2 Section 6.4.2.2), with the DRBG the secret value is drawn from.
+            let mut rng = HashDRBG_SHA512::new_from_os();
+            validate(&pk, &mut rng).map_err(|e| {
+                CliError::Error(format!("the {alg_name} public key failed validation: {e:?}"))
+            })?;
             let (ct, ss) = pk
-                .encaps(&mut HashDRBG_SHA512::new_from_os(), RawSharedSecret)
+                .encaps(&mut rng, RawSharedSecret)
                 .map_err(|e| CliError::Error(format!("{alg_name} encapsulation failed: {e:?}")))?;
             match ctfile {
                 Some(ctfile) => {
@@ -140,6 +148,7 @@ pub(crate) fn rsasve_2048_cmd(
     rsasve_cmd::<RSA2048KEMPublicKey, RSA2048KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
         RSA2048KEMPrivateKey::generate,
+        RSA2048KEMPublicKey::validate,
         skfile,
         pkfile,
         ctfile,
@@ -159,6 +168,7 @@ pub(crate) fn rsasve_3072_cmd(
     rsasve_cmd::<RSA3072KEMPublicKey, RSA3072KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
         RSA3072KEMPrivateKey::generate,
+        RSA3072KEMPublicKey::validate,
         skfile,
         pkfile,
         ctfile,
@@ -178,6 +188,7 @@ pub(crate) fn rsasve_4096_cmd(
     rsasve_cmd::<RSA4096KEMPublicKey, RSA4096KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
         RSA4096KEMPrivateKey::generate,
+        RSA4096KEMPublicKey::validate,
         skfile,
         pkfile,
         ctfile,
@@ -197,6 +208,7 @@ pub(crate) fn rsasve_8192_cmd(
     rsasve_cmd::<RSA8192KEMPublicKey, RSA8192KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
         RSA8192KEMPrivateKey::generate,
+        RSA8192KEMPublicKey::validate,
         skfile,
         pkfile,
         ctfile,

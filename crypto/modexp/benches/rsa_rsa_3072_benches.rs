@@ -214,6 +214,12 @@ fn bench_rsa_3072(c: &mut Criterion) {
         })
     });
 
+    // The partial validation of the public key (SP 800-56B Rev. 2 §6.4.2.2): one Miller-Rabin
+    // round for a sound modulus.
+    group.bench_function("kem_public_key_validate", |b| {
+        b.iter(|| black_box(&kem_pk).validate(&mut rng).unwrap())
+    });
+
     // RSAES-OAEP (RFC 8017 §7.1) on the same KEM keys, with SHA-256.
     let oaep = OAEPParams::<SHA256>::new(b"");
     let (oaep_ct, _) = kem_pk.encaps(&mut rng, oaep).unwrap();

@@ -2,7 +2,8 @@
 
 use crate::rsa::codec::{be_bytes_from_limbs, limbs_from_be_bytes};
 use crate::rsa::keygen::{
-    crt_from_primes, keygen_as, keygen_from_rng, private_exponent_be, validate_key_pair,
+    crt_from_primes, has_small_factor, keygen_as, keygen_from_rng, private_exponent_be,
+    validate_key_pair, validate_public_modulus,
 };
 use crate::rsa::keys::{
     RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, modulus_strength,
@@ -346,6 +347,10 @@ impl sealed::PublicKeyEngine<[u64; 16]> for RSA1024 {
     fn public_exp(n: &[u64; 16], e: u64, x: &[u64; 16], _: sealed::EngineToken) -> [u64; 16] {
         rsa_core::public_exp::<16, 32, 33>(n, e, x)
     }
+
+    fn has_small_factor(n: &[u64; 16], _: sealed::EngineToken) -> bool {
+        has_small_factor(n)
+    }
 }
 
 const _: () = check_lengths::<RSA1024>();
@@ -389,6 +394,10 @@ impl sealed::PublicKeyEngine<[u64; 24]> for RSA1536 {
     fn public_exp(n: &[u64; 24], e: u64, x: &[u64; 24], _: sealed::EngineToken) -> [u64; 24] {
         rsa_core::public_exp::<24, 48, 49>(n, e, x)
     }
+
+    fn has_small_factor(n: &[u64; 24], _: sealed::EngineToken) -> bool {
+        has_small_factor(n)
+    }
 }
 
 const _: () = check_lengths::<RSA1536>();
@@ -431,6 +440,10 @@ impl RSASize for RSA2048 {
 impl sealed::PublicKeyEngine<[u64; 32]> for RSA2048 {
     fn public_exp(n: &[u64; 32], e: u64, x: &[u64; 32], _: sealed::EngineToken) -> [u64; 32] {
         rsa_core::public_exp::<32, 64, 65>(n, e, x)
+    }
+
+    fn has_small_factor(n: &[u64; 32], _: sealed::EngineToken) -> bool {
+        has_small_factor(n)
     }
 }
 
@@ -491,6 +504,14 @@ impl sealed::PrivateKeyEngine for RSA2048 {
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
         validate_key_pair::<Self, 16, 32, 33>(sk, rng)
+    }
+
+    fn validate_public_modulus(
+        n: &Self::Limbs,
+        rng: &mut dyn RNG,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        validate_public_modulus::<Self, 32, 64, 65>(n, rng)
     }
 
     fn private_exponent_be(
@@ -580,6 +601,10 @@ impl sealed::PublicKeyEngine<[u64; 48]> for RSA3072 {
     fn public_exp(n: &[u64; 48], e: u64, x: &[u64; 48], _: sealed::EngineToken) -> [u64; 48] {
         rsa_core::public_exp::<48, 96, 97>(n, e, x)
     }
+
+    fn has_small_factor(n: &[u64; 48], _: sealed::EngineToken) -> bool {
+        has_small_factor(n)
+    }
 }
 
 const _: () = check_lengths::<RSA3072>();
@@ -639,6 +664,14 @@ impl sealed::PrivateKeyEngine for RSA3072 {
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
         validate_key_pair::<Self, 24, 48, 49>(sk, rng)
+    }
+
+    fn validate_public_modulus(
+        n: &Self::Limbs,
+        rng: &mut dyn RNG,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        validate_public_modulus::<Self, 48, 96, 97>(n, rng)
     }
 
     fn private_exponent_be(
@@ -728,6 +761,10 @@ impl sealed::PublicKeyEngine<[u64; 64]> for RSA4096 {
     fn public_exp(n: &[u64; 64], e: u64, x: &[u64; 64], _: sealed::EngineToken) -> [u64; 64] {
         rsa_core::public_exp::<64, 128, 129>(n, e, x)
     }
+
+    fn has_small_factor(n: &[u64; 64], _: sealed::EngineToken) -> bool {
+        has_small_factor(n)
+    }
 }
 
 const _: () = check_lengths::<RSA4096>();
@@ -787,6 +824,14 @@ impl sealed::PrivateKeyEngine for RSA4096 {
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
         validate_key_pair::<Self, 32, 64, 65>(sk, rng)
+    }
+
+    fn validate_public_modulus(
+        n: &Self::Limbs,
+        rng: &mut dyn RNG,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        validate_public_modulus::<Self, 64, 128, 129>(n, rng)
     }
 
     fn private_exponent_be(
@@ -876,6 +921,10 @@ impl sealed::PublicKeyEngine<[u64; 128]> for RSA8192 {
     fn public_exp(n: &[u64; 128], e: u64, x: &[u64; 128], _: sealed::EngineToken) -> [u64; 128] {
         rsa_core::public_exp::<128, 256, 257>(n, e, x)
     }
+
+    fn has_small_factor(n: &[u64; 128], _: sealed::EngineToken) -> bool {
+        has_small_factor(n)
+    }
 }
 
 const _: () = check_lengths::<RSA8192>();
@@ -935,6 +984,14 @@ impl sealed::PrivateKeyEngine for RSA8192 {
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
         validate_key_pair::<Self, 64, 128, 129>(sk, rng)
+    }
+
+    fn validate_public_modulus(
+        n: &Self::Limbs,
+        rng: &mut dyn RNG,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        validate_public_modulus::<Self, 128, 256, 257>(n, rng)
     }
 
     fn private_exponent_be(
@@ -1015,12 +1072,16 @@ pub(in crate::rsa) mod sealed {
         /// `x^e mod n`, the public-key operation (RSAVP1 / RSAEP's exponentiation), `x < n`,
         /// for the odd `n` of a key.
         fn public_exp(n: &Limbs, e: u64, x: &Limbs, token: EngineToken) -> Limbs;
+        /// Whether a prime below `keygen::SMALL_PRIME_LIMIT` divides the modulus `n`: SP 800-89
+        /// §5.3.3's test 5, which the key-establishment public key makes where it is made and
+        /// where it is validated.
+        fn has_small_factor(n: &Limbs, token: EngineToken) -> bool;
     }
 
-    /// What a signing size routes of the private key's arithmetic and is no part of the
-    /// public API: the checked exponentiation above all, which is RSADP on any key and a way
-    /// to sign nothing. A supertrait of `RSASigningSize` whose methods each take an
-    /// [`EngineToken`], so that code outside the crate cannot call them.
+    /// What a signing size routes of the private key's arithmetic, and of the validation of keys,
+    /// and is no part of the public API: the checked exponentiation above all, which is RSADP on
+    /// any key and a way to sign nothing. A supertrait of `RSASigningSize` whose methods each take
+    /// an [`EngineToken`], so that code outside the crate cannot call them.
     pub trait PrivateKeyEngine: RSASize {
         /// Whether the CRT components and `e` belong together, RFC 8017 §3.2, for odd `p` and
         /// `q`: `e * dP == 1 (mod (p - 1))`, `e * dQ == 1 (mod (q - 1))` and
@@ -1038,6 +1099,13 @@ pub(in crate::rsa) mod sealed {
         /// [`RSAPrivateComponents::validate`] is the way to it.
         fn validate_key_pair(
             sk: &RSAPrivateComponents<Self>,
+            rng: &mut dyn RNG,
+            token: EngineToken,
+        ) -> Result<(), SignatureError>;
+        /// SP 800-89 §5.3.3's tests of the modulus of a public key, for the key-establishment
+        /// ones, which exist at a signing size only; `RSAKEMPublicKey::validate` is the way to it.
+        fn validate_public_modulus(
+            n: &Self::Limbs,
             rng: &mut dyn RNG,
             token: EngineToken,
         ) -> Result<(), SignatureError>;

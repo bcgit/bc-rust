@@ -35,9 +35,9 @@ use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::kem::{TestFrameworkKEM, TestFrameworkKEMKeys};
-use bouncycastle_modexp::rsa::rsa_3072::RSA3072KEMPrivateKey;
-use bouncycastle_modexp::rsa::rsa_4096::RSA4096KEMPrivateKey;
-use bouncycastle_modexp::rsa::rsa_8192::RSA8192KEMPrivateKey;
+use bouncycastle_modexp::rsa::rsa_3072::{RSA3072KEMPrivateKey, RSA3072KEMPublicKey};
+use bouncycastle_modexp::rsa::rsa_4096::{RSA4096KEMPrivateKey, RSA4096KEMPublicKey};
+use bouncycastle_modexp::rsa::rsa_8192::{RSA8192KEMPrivateKey, RSA8192KEMPublicKey};
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
 
@@ -210,6 +210,38 @@ macro_rules! rsasve_suite {
                     Err(KEMError::GenericError(
                         "RNG produced no usable Miller-Rabin base in 128 draws"
                     ))
+                );
+            }
+
+            /// SP 800-56B Rev. 2 §6.4.2.2 for the public key, in the same way.
+            #[test]
+            fn public_key_validate_reaches_the_size_and_checks_its_rng() {
+                let (pk, _) = openssl_keypair().unwrap();
+                assert_eq!(
+                    pk.validate(&mut rng_emitting([0u8; 64], $weaker)),
+                    Err(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+                );
+                assert_eq!(
+                    pk.validate(&mut rng_emitting([0u8; 64], $strength)),
+                    Err(KEMError::GenericError(
+                        "RNG produced no usable Miller-Rabin base in 128 draws"
+                    ))
+                );
+            }
+
+            /// SP 800-89 §5.3.3's test 5 at this size's width: `2^nlen - 1` is of full length,
+            /// odd and divisible by 3.
+            #[test]
+            fn a_modulus_with_a_small_factor_makes_no_key() {
+                assert_eq!(
+                    PK::new(&[u64::MAX; CT_LEN / 8], 65537),
+                    Err(KEMError::DecodingError("the modulus has a small factor"))
+                );
+                let mut encoded = [0xFFu8; PK_LEN];
+                encoded[CT_LEN..].copy_from_slice(&65537u64.to_be_bytes());
+                assert_eq!(
+                    PK::from_bytes(&encoded),
+                    Err(KeyDecodingError("the modulus has a small factor"))
                 );
             }
 
@@ -623,6 +655,52 @@ fn keygen_produces_working_kem_keys() {
         Err(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
     ));
 }
+
+/// SP 800-89 §5.3.3's test 5 at the two sizes that have a key-establishment public key type and
+/// no RSASVE, RSA-1024 and RSA-1536: `2^nlen - 1` is of full length, odd and divisible by 3.
+macro_rules! small_factor_below_2048 {
+    ($name:ident, $marker:ident, $limbs:literal) => {
+        #[test]
+        fn $name() {
+            type PK = bouncycastle_modexp::rsa::RSAKEMPublicKey<bouncycastle_modexp::rsa::$marker>;
+            assert_eq!(
+                PK::new(&[u64::MAX; $limbs], 65537),
+                Err(KEMError::DecodingError("the modulus has a small factor"))
+            );
+            let mut encoded = [0xFFu8; $limbs * 8 + 8];
+            encoded[$limbs * 8..].copy_from_slice(&65537u64.to_be_bytes());
+            assert_eq!(
+                PK::from_bytes(&encoded),
+                Err(KeyDecodingError("the modulus has a small factor"))
+            );
+        }
+    };
+}
+
+small_factor_below_2048!(a_1024_bit_modulus_with_a_small_factor_makes_no_key, RSA1024, 16);
+small_factor_below_2048!(a_1536_bit_modulus_with_a_small_factor_makes_no_key, RSA1536, 24);
+
+/// OpenSSL's moduli pass the partial validation of SP 800-56B Rev. 2 §6.4.2.2.
+macro_rules! openssl_public_key_validates {
+    ($name:ident, $alg:ident, $bits:literal $(, $ignore:meta)?) => {
+        #[test]
+        $(#[$ignore])?
+        fn $name() {
+            let v = get_test_data(concat!("openssl/openssl_rsasve_", $bits, ".json"));
+            let pk = $alg::new(&limbs(v["n"].as_str().unwrap()), 65537).unwrap();
+            assert_eq!(pk.validate(&mut DefaultRNG::default()), Ok(()));
+        }
+    };
+}
+
+openssl_public_key_validates!(openssl_public_key_3072_validates, RSA3072KEMPublicKey, "3072");
+openssl_public_key_validates!(openssl_public_key_4096_validates, RSA4096KEMPublicKey, "4096");
+openssl_public_key_validates!(
+    openssl_public_key_8192_validates,
+    RSA8192KEMPublicKey,
+    "8192",
+    ignore = "over a minute in a debug build: run with --release --ignored"
+);
 
 /// `RSASVE::keygen` at the larger sizes, following `rsa_keygen_tests.rs`: 3072 runs by default, and
 /// 4096/8192 are `#[ignore]`d for the same reason as there.

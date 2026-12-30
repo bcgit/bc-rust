@@ -1,10 +1,11 @@
 //! Tests for the `rsa-oaep-2048` .. `rsa-oaep-8192` subcommands, driving the built `bc-rust`
 //! binary as a subprocess with the harness in `common`. The known answers are three cases of
 //! Wycheproof's `rsa_oaep_2048_sha256_mgf1sha256_test.json` under that file's key, which pin
-//! `recover`; `transport`, `encaps` and `decaps` are checked against it and each other.
+//! `recover`; `transport`, `encaps` and `decaps` are checked against it and each other. The
+//! validation of a received public key is here for `rsasve-2048` too, which reads the same files.
 
 mod common;
-use common::{BC_RUST, TempFile, run_err, run_ok, temp_file, tohex, unhex};
+use common::{BC_RUST, TempFile, run_err, run_err_silent, run_ok, temp_file, tohex, unhex};
 
 /// The RSA-2048 key of Wycheproof's `rsa_oaep_2048_sha256_mgf1sha256_test.json`, in the CLI's
 /// `p || q || dP || dQ || qInv || e` key-file layout, hex.
@@ -78,6 +79,21 @@ const INVALID_CT_HEX: &str = concat!(
     "23d1c50c880af863f2a6df3cd465ca36aa2152b5771f3d507f4a4dd9f8006d80",
     "eca23537092287976f218a90df1e16d889fe31e79f7309f3224f613e9b52479f",
     "e73b7aad915319a3b62a5936649f7d015d7b09f7fa9f454f78a7c3dd4bf791e0",
+);
+
+/// The 2048-bit MODP prime of RFC 3526 Section 3, for a modulus that is no product of primes.
+const MODP_2048_HEX: &str = concat!(
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1",
+    "29024E088A67CC74020BBEA63B139B22514A08798E3404DD",
+    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245",
+    "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED",
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D",
+    "C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F",
+    "83655D23DCA3AD961C62F356208552BB9ED529077096966D",
+    "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B",
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9",
+    "DE2BCBF6955817183995497CEA956AE515D2261898FA0510",
+    "15728E5A8AACAA68FFFFFFFFFFFFFFFF",
 );
 
 fn sk_file() -> TempFile {
@@ -188,6 +204,53 @@ fn encaps_and_decaps_agree_and_interoperate_with_recover() {
     let ct = run_ok(&["rsa-oaep-2048", "transport", "--pkfile", &pk], &[7u8; 16]);
     let err = run_err(&["rsa-oaep-2048", "decaps", "--skfile", &sk], &ct);
     assert_eq!(err.trim(), "Error: RSAES-OAEP-2048 decryption failed.");
+}
+
+/// A public key is validated where it is loaded (SP 800-56B Rev. 2 Section 6.4.2.2): one of full
+/// length and odd whose modulus is divisible by 3, which the decoder refuses, or is a prime, which
+/// the decoder takes, is refused by `encaps` and by `transport`, with nothing written.
+#[test]
+fn a_public_key_that_fails_validation_is_refused() {
+    let e = "0000000000010001";
+    let small_factor = format!("{}{e}", "ff".repeat(256));
+    let prime = format!("{MODP_2048_HEX}{e}");
+    for (pk_hex, stage, reason) in [
+        (small_factor, "couldn't parse the input as a valid RSAES-OAEP-2048 public key", "small"),
+        (prime, "the RSAES-OAEP-2048 public key failed validation: ", "is a prime"),
+    ] {
+        let pk = temp_file("bad-pk", &unhex(&pk_hex));
+        for (action, stdin) in [("encaps", &b""[..]), ("transport", &[7u8; 16][..])] {
+            let err = run_err_silent(&["rsa-oaep-2048", action, "--pkfile", &pk], stdin);
+            assert!(
+                err.starts_with(&format!("Error: {stage}")) && err.contains(reason),
+                "{action}: {err}"
+            );
+        }
+    }
+}
+
+/// `rsasve-2048`, which reads the same key files, validates the public key it encapsulates to
+/// likewise: the sound key's secret is the one its private key recovers, and the two others are
+/// refused.
+#[test]
+fn rsasve_validates_the_public_key_it_is_given() {
+    let (sk, pk) = (sk_file(), pk_file());
+    let out = String::from_utf8(run_ok(&["rsasve-2048", "encaps", "--pkfile", &pk], b"")).unwrap();
+    let (ct_hex, ss_hex) = out.split_once('\n').expect("two lines");
+    let ss = run_ok(&["rsasve-2048", "decaps", "--skfile", &sk, "-x"], &unhex(ct_hex));
+    assert_eq!(String::from_utf8(ss).unwrap(), ss_hex);
+
+    let e = "0000000000010001";
+    let small_factor = format!("{}{e}", "ff".repeat(256));
+    let prime = format!("{MODP_2048_HEX}{e}");
+    for (pk_hex, stage, reason) in [
+        (small_factor, "couldn't parse the input as a valid RSASVE-2048 public key", "small"),
+        (prime, "the RSASVE-2048 public key failed validation: ", "is a prime"),
+    ] {
+        // On stdin, as a file's.
+        let err = run_err_silent(&["rsasve-2048", "encaps"], &unhex(&pk_hex));
+        assert!(err.starts_with(&format!("Error: {stage}")) && err.contains(reason), "{err}");
+    }
 }
 
 #[test]

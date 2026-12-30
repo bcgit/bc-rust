@@ -18,7 +18,7 @@ use crate::helpers::{
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterialTrait, Secret};
 use bouncycastle::core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
-use bouncycastle::core::traits::{PrivateKey, PublicKey};
+use bouncycastle::core::traits::{PrivateKey, PublicKey, RNG};
 use bouncycastle::digest::sha1::SHA1;
 use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle::modexp::rsa::{OAEPHash, OAEPParams};
@@ -98,13 +98,19 @@ where
         None => Vec::new(),
     };
     let params = OAEPParams::<H, M, KEM_KEY_LEN>::new(&label);
-    let load_pk = |bytes: Vec<u8>| {
-        RSAKEMPublicKey::<K>::from_bytes(&bytes).map_err(|e| {
+    // A public key comes from elsewhere, so it is validated where it is loaded, once (SP 800-56B
+    // Rev. 2 Section 6.4.2.2), with the DRBG the operation then draws from.
+    let load_pk = |bytes: Vec<u8>, rng: &mut dyn RNG| {
+        let pk = RSAKEMPublicKey::<K>::from_bytes(&bytes).map_err(|e| {
             CliError::Error(format!(
                 "couldn't parse the input as a valid {alg_name} public key (must be \
                  exactly {PK_LEN} bytes): {e:?}"
             ))
-        })
+        })?;
+        pk.validate(rng).map_err(|e| {
+            CliError::Error(format!("the {alg_name} public key failed validation: {e:?}"))
+        })?;
+        Ok::<_, CliError>(pk)
     };
     // The key file's bytes go out of scope, and so are wiped, before the result is looked at.
     let load_sk = || {
@@ -140,9 +146,10 @@ where
             flush_stdout()
         }
         RSAOAEPAction::Encaps => {
-            let pk = load_pk(read_input_file_or_stdin(args.pkfile)?)?;
+            let mut rng = HashDRBG_SHA512::new_from_os();
+            let pk = load_pk(read_input_file_or_stdin(args.pkfile)?, &mut rng)?;
             let (ct, key) = pk
-                .encaps(&mut HashDRBG_SHA512::new_from_os(), params)
+                .encaps(&mut rng, params)
                 .map_err(|e| CliError::Error(format!("{alg_name} encapsulation failed: {e:?}")))?;
             match args.ctfile {
                 Some(ctfile) => {
@@ -172,10 +179,11 @@ where
         }
         RSAOAEPAction::Transport => {
             // stdin carries the key, so the public key must come from its file.
-            let pk = load_pk(read_required_file(args.pkfile, "pkfile")?)?;
+            let mut rng = HashDRBG_SHA512::new_from_os();
+            let pk = load_pk(read_required_file(args.pkfile, "pkfile")?, &mut rng)?;
             let ct = {
                 let key = read_secret_stdin()?;
-                pk.transport(&mut HashDRBG_SHA512::new_from_os(), params, &key)
+                pk.transport(&mut rng, params, &key)
             };
             let ct = ct.map_err(|e| {
                 CliError::Error(format!(

@@ -67,6 +67,11 @@ required-features = ["fips"]
 name = "rsa_validation_fips_power_on_tests"
 required-features = ["fips"]
 
+# The validation of a received public key behind the same self-test.
+[[test]]
+name = "rsa_validation_fips_public_key_power_on_tests"
+required-features = ["fips"]
+
 # RSAES-OAEP behind the same self-test.
 [[test]]
 name = "rsa_oaep_fips_power_on_tests"

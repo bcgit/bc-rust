@@ -103,7 +103,7 @@ source pin (the module table and module HMAC).
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
    `bouncycastle-pqc`'s
-   FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key-pair
+   FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key
    validation, OAEP and RSASVE, pass the module-wide gate (Scope), and so does everything
    `bouncycastle-hybrid` offers, ahead of the gates of what it is built from; its X25519MLKEM768 waits
    for ML-KEM's self-test besides. `bouncycastle-pqc`'s LMS and HSS signature verification
@@ -704,6 +704,16 @@ Reading the results:
   `validate_approved` is the same for a key from elsewhere, which nothing runs unasked. Validation
   waits for the RSA self-test too: IG D.F counts it in the shared secret computation of an approved
   key agreement scheme (the crate docs quote it), so it is not one of the non-approved services below.
+  A received public key has its own partial validation (Section 6.4.2.2, by the plausibility tests
+  of SP 800-89 Section 5.3.3, which `RSAKEMPublicKey`'s docs list). Every constructor of such a key
+  makes the tests that take no RNG, with no gate; `validate` makes the small-factor test again and
+  the Miller-Rabin one, and waits for the same self-test. **In the `approved` module the
+  encapsulations take only a `ValidatedRSAKEMPublicKey`**, which a received key becomes by that
+  validation with an approved DRBG. **Outside `approved` it is the caller's**:
+  `bouncycastle-pkix`'s decoding of a `SubjectPublicKeyInfo` and its `RSA_OAEPKeyWrapper` use a key
+  as the plain constructors make it, without the Miller-Rabin test. The `bc-rust` CLI's `rsa-oaep`
+  and `rsasve` commands validate the public key they load. An RSA signature public key has neither
+  that test nor the small-factor one.
 * **RSASVE**, raw and with HKDF (SP 800-56B Rev. 2 Section 7.2.1), has no CAST of its own either, and
   waits for the RSA signature self-test: IG D.F, Scenario 1, allows that for both parties of
   KAS1-basic where the module uses the same code for the RSA primitive computations, which are the
@@ -862,7 +872,7 @@ Reading the results:
   the error state at the gate of the SHA-256 or SHAKE256 it hashes with, where a verification
   first hashes, and is not offered in approved mode.
 * **The rest of RSA is in the boundary as non-approved services, behind the module-wide gate**:
-  all that `bouncycastle-modexp` holds but the signatures, key generation, key-pair validation, OAEP
+  all that `bouncycastle-modexp` holds but the signatures, key generation, key validation, OAEP
   and RSASVE above. The gate
   is asked by the primality test called alone; by a private key's construction from its
   components or primes and its decoding, which compute the modulus, and by
@@ -1118,20 +1128,32 @@ Not in this crate yet, and needed before a validation:
 * The security policy's statements on RSAES-OAEP (IG D.G, quoted in the crate docs): the tested
   modulus sizes, the method of key generation, that there is no key confirmation, that both
   encapsulation and un-encapsulation are supported, and the assurances of SP 800-56B Rev. 2 Sections
-  5 and 6. Those the module does not give are the operator's: the validity of a received public key
-  beyond its length, parity and exponent (Section 6.4.2.2, SP 800-89 Section 5.3.3), its owner's
-  possession of the private key (Section 6.4.2.3), and the validation of a private key from
-  elsewhere, for which `validate_approved` is offered.
+  5 and 6. That the owner of a received public key has its private key (Section 6.4.2.3) is the
+  operator's to obtain. The partial validation of a received public key (Section 6.4.2.2) is made
+  where the `approved` module constructs the key, and is the operator's to ask for of a key used
+  through `bouncycastle-modexp`'s own API or `bouncycastle-pkix`
+  (`RSAKEMPublicKey::validate`); the validation of a private key from elsewhere is the operator's
+  to ask for, by `validate_approved`.
 * The security policy's statements on RSASVE (IG D.F): that it is the shared secret computation of
   KAS1-basic, in both roles, without key confirmation ("which of the following schemes have been
   implemented and tested", Additional Comment 3); that the nonce and the key derivation of the whole
   scheme are the application's; and the same assurances as for RSAES-OAEP.
-* **The partial validation of a received RSA public key** (SP 800-56B Rev. 2 Section 6.4.2.2, by the
-  plausibility tests of SP 800-89 Section 5.3.3). IG D.F Additional Comment 5 has the module obtain
-  these assurances where it receives the inputs they need (quoted in the crate docs), and it does receive
-  the modulus and the exponent. The length, the parity and the exponent are checked; the module has no
-  test that the modulus is composite, not a power of a prime and without small factors. Either
-  it gets one, or the lab agrees that the Security Policy leaves this to the operator.
+* **Whether the partial validation of a received RSA public key has to run outside the `approved`
+  module too** (SP 800-56B Rev. 2 Section 6.4.2.2). IG D.F Additional Comment 5 has the module
+  obtain these assurances if it receives the inputs they need (quoted in the crate docs). In the
+  `approved` module it does: a received key is validated where it is constructed and the
+  encapsulations take no other. The module's plain API still encapsulates to a key that
+  `RSAKEMPublicKey::new`, `from_be` or `PublicKey::from_bytes` made with every plausibility test but
+  the Miller-Rabin one, which needs an RNG that those signatures do not have, and
+  `bouncycastle-pkix` uses a recipient's key from a certificate as that leaves it. Either the lab
+  agrees that the `approved` module's keys and a statement in the Security Policy meet the "shall",
+  or the plain constructors and `bouncycastle-pkix` have to validate as well. For a key from a
+  certificate there is also Section 6.4.2.1's second method, "TTP Partial Public-Key Validation", by
+  "a trusted third party (trusted by the recipient)": whether a CA's issuing of the certificate is
+  that assurance is part of the question.
+* **How many Miller-Rabin rounds the validation of a received RSA modulus runs.** No document
+  gives a count for testing a received modulus; the module runs 25, IG C.F's count for key
+  generation, and a prime sent as a modulus costs all 25.
 * The security policy's statement on RSA modulus sizes (IG C.F, quoted in the crate docs: "the
   untested status of these modulus sizes shall be documented in the Security Policy"). ACVP tests
   RSA signature generation and verification of FIPS 186-5 at 2048, 3072 and 4096 bits, and only key

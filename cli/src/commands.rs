@@ -6438,8 +6438,9 @@ pub(crate) enum Subcommands {
     /// RSASVE over RSA-2048: the RSA KEM of SP 800-56B Rev. 2 Section 7.2.1 (BC FIPS Java's KTS_SVE /
     /// RSA-KAS-KEM, OpenSSL's "RSASVE" kem op). `keygen` (FIPS 186-5 A.1.3, e = 65537) writes the
     /// private key to stdout and the public key to `--pkfile`; key files use the same raw encoding
-    /// as rsa-2048's. The shared secret is the raw 256-byte secret value Z, to be passed through a
-    /// KDF before use.
+    /// as rsa-2048's. `encaps` validates the public key first (SP 800-56B Rev. 2 Section 6.4.2.2)
+    /// and refuses one that fails. The shared secret is the raw 256-byte secret value Z, to be
+    /// passed through a KDF before use.
     RSASVE_2048 {
         action: RSASVEAction,
 
@@ -6537,9 +6538,10 @@ pub(crate) enum Subcommands {
     #[cfg(not(bc_approved_only))]
     /// RSAES-OAEP key transport over RSA-2048 (RFC 8017 Section 7.1, SP 800-56B Rev. 2 Section 7.2.2), on
     /// rsasve-2048's keys and key files. `encaps` / `decaps` draw and recover a 32-byte key
-    /// (KTS-OAEP-basic); `transport` / `recover` carry a key supplied on stdin. The label hash
-    /// is `--hash`, MGF1's is `--mgf-hash` (the same unless given), and both sides give the same
-    /// `--label`.
+    /// (KTS-OAEP-basic); `transport` / `recover` carry a key supplied on stdin. `encaps` and
+    /// `transport` validate the public key first (SP 800-56B Rev. 2 Section 6.4.2.2) and refuse one
+    /// that fails. The label hash is `--hash`, MGF1's is `--mgf-hash` (the same unless given), and
+    /// both sides give the same `--label`.
     RSA_OAEP_2048 {
         action: RSAOAEPAction,
 
