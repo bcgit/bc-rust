@@ -1,10 +1,14 @@
-//! Helpers shared by the `hash_drbg_fips_*` and `hmac_drbg_*fips_*` test binaries.
+//! Helpers shared by the `hash_drbg_fips_*`, `hmac_drbg_*fips_*` and `ctr_drbg_*fips_*` test
+//! binaries.
 
 #![allow(dead_code)]
 
 use bouncycastle_core::traits::RNG;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512};
+use bouncycastle_rng::{
+    CTRDRBG_AES128, CTRDRBG_AES128_NoDF, CTRDRBG_AES192, CTRDRBG_AES192_NoDF, CTRDRBG_AES256,
+    CTRDRBG_AES256_NoDF, HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512,
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The message `f` panicked with, or `None` if it did not panic.
@@ -66,4 +70,47 @@ pub fn assert_every_hmac_drbg_constructor_refused() {
     refused(panic_message(HMACDRBG_SHA512::default));
     refused(panic_message(HMACDRBG_SHA256::new_uninitialized));
     refused(panic_message(HMACDRBG_SHA512::new_uninitialized));
+}
+
+/// Every constructor of a CTR_DRBG makes one: of every AES key size, with the derivation function,
+/// from the operating system too, and without.
+pub fn assert_every_ctr_drbg_constructor_admitted() {
+    let mut out = [0u8; 16];
+    assert_eq!(CTRDRBG_AES128::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(CTRDRBG_AES192::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(CTRDRBG_AES256::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(CTRDRBG_AES128::default().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(CTRDRBG_AES192::default().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(CTRDRBG_AES256::default().next_bytes_out(&mut out), Ok(16));
+    let _ = CTRDRBG_AES128::new_uninitialized();
+    let _ = CTRDRBG_AES192::new_uninitialized();
+    let _ = CTRDRBG_AES256::new_uninitialized();
+    let _ = CTRDRBG_AES128_NoDF::new_uninitialized();
+    let _ = CTRDRBG_AES192_NoDF::new_uninitialized();
+    let _ = CTRDRBG_AES256_NoDF::new_uninitialized();
+}
+
+/// Every constructor of a CTR_DRBG panics, naming CTR_DRBG; the messages.
+pub fn assert_every_ctr_drbg_constructor_refused() -> Vec<String> {
+    [
+        panic_message(CTRDRBG_AES128::new_from_os),
+        panic_message(CTRDRBG_AES192::new_from_os),
+        panic_message(CTRDRBG_AES256::new_from_os),
+        panic_message(CTRDRBG_AES128::default),
+        panic_message(CTRDRBG_AES192::default),
+        panic_message(CTRDRBG_AES256::default),
+        panic_message(CTRDRBG_AES128::new_uninitialized),
+        panic_message(CTRDRBG_AES192::new_uninitialized),
+        panic_message(CTRDRBG_AES256::new_uninitialized),
+        panic_message(CTRDRBG_AES128_NoDF::new_uninitialized),
+        panic_message(CTRDRBG_AES192_NoDF::new_uninitialized),
+        panic_message(CTRDRBG_AES256_NoDF::new_uninitialized),
+    ]
+    .into_iter()
+    .map(|message| {
+        let message = message.expect("the constructor panics");
+        assert!(message.starts_with("CTR_DRBG cannot be used"), "{message}");
+        message
+    })
+    .collect()
 }

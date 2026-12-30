@@ -920,7 +920,7 @@ fn self_tests() {
     use bouncycastle_digest::{concatkdf, hkdf, hmac, pbkdf2, sha1, sha2, sha3, x963kdf};
     use bouncycastle_symmetric::{aes, ascon, kbkdf, tdes};
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
-    let all: [SelfTest; 16] = [
+    let all: [SelfTest; 17] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
         ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
         ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
@@ -944,6 +944,11 @@ fn self_tests() {
             "HMAC_DRBG",
             bouncycastle_rng::hmac_drbg_self_test,
             bouncycastle_rng::hmac_drbg_self_test_status,
+        ),
+        (
+            "CTR_DRBG",
+            bouncycastle_rng::ctr_drbg_self_test,
+            bouncycastle_rng::ctr_drbg_self_test_status,
         ),
     ];
     for (name, self_test, _) in all {

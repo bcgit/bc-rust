@@ -31,9 +31,7 @@ use crate::mldsa_cmd::MLDSAAction;
 use crate::mldsa_composite_cmd::{CompositeAction, CompositeAlg};
 #[cfg(not(bc_approved_only))]
 use crate::ripemd_cmd::RIPEMDVariant;
-#[cfg(not(bc_approved_only))]
-use crate::rng_cmd::DrbgCipher;
-use crate::rng_cmd::{DrbgHash, DrbgMechanism};
+use crate::rng_cmd::{DrbgCipher, DrbgHash, DrbgMechanism};
 #[cfg(not(bc_approved_only))]
 use crate::rsa_cmd::{RSAAction, RSAHash, RSAScheme};
 #[cfg(not(bc_approved_only))]
@@ -6297,7 +6295,7 @@ pub(crate) enum Subcommands {
     /// Generate cryptographically-secure random bytes from a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG
     /// (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or
     /// equivalent) unless --seed-file.
-    #[cfg_attr(bc_approved_only, command(about = "Generate cryptographically-secure random bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent).", long_about = None))]
+    #[cfg_attr(bc_approved_only, command(about = "Generate cryptographically-secure random bytes from a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent).", long_about = None))]
     RNG {
         /// Number of bytes to generate. If omitted, it will stream continuously until the process is terminated.
         #[arg(short, long)]
@@ -6306,7 +6304,6 @@ pub(crate) enum Subcommands {
         /// The DRBG mechanism: hash is Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1), hmac is
         /// HMAC_DRBG (Section 10.1.2), ctr is CTR_DRBG with its derivation function (Section
         /// 10.2.1).
-        #[cfg_attr(bc_approved_only, arg(help = "The DRBG mechanism: hash is Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1), hmac is HMAC_DRBG (Section 10.1.2)", long_help = None))]
         #[arg(long, value_enum, default_value_t = DrbgMechanism::Hash)]
         mechanism: DrbgMechanism,
 
@@ -6317,8 +6314,6 @@ pub(crate) enum Subcommands {
 
         /// The block cipher under a CTR_DRBG, whose key length is the instance's strength:
         /// aes256 is the default.
-        // CTR_DRBG is not self-tested, so it is not a service of the approved-mode CLI.
-        #[cfg(not(bc_approved_only))]
         #[arg(long, value_enum)]
         cipher: Option<DrbgCipher>,
 
@@ -11685,8 +11680,8 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
             rng_cmd::rng_cmd(*len, *mechanism, *hash, *cipher, seed_file, *x)?
         }
         #[cfg(bc_approved_only)]
-        Some(Subcommands::RNG { len, mechanism, hash, x }) => {
-            rng_cmd::rng_cmd(*len, *mechanism, *hash, *x)?
+        Some(Subcommands::RNG { len, mechanism, hash, cipher, x }) => {
+            rng_cmd::rng_cmd(*len, *mechanism, *hash, *cipher, *x)?
         }
         #[cfg(not(bc_approved_only))]
         Some(Subcommands::POLY1305 { key, key_file, verify, x }) => {

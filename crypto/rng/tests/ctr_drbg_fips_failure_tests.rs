@@ -1,55 +1,52 @@
-//! With the `fips` feature: CTR_DRBG has no self-test of its own, so it is made without running
-//! another DRBG's, through the module-wide gate, and in the module's error state none is made and
-//! those that already exist stop. Its own test binary, as the error state is process-global and
-//! permanent.
+//! With the `fips` feature: a self-test failure after power-on -- another algorithm's, which is
+//! the only one a test outside the crate can force; the unit tests in the crate's
+//! `ctr_drbg_self_test` module check that a wrong answer fails the CTR_DRBG KAT -- puts the
+//! module in the error state, which refuses every new CTR_DRBG, stops the ones that already
+//! exist, and cannot be left by re-running. Its own test binary, as the error state is
+//! process-global and permanent.
 
 #[path = "hash_drbg_common/fips_helpers.rs"]
 mod fips_helpers;
 
 use bouncycastle_core::fips::{
-    SelfTestStatus, SelfTestedAlgorithm, enter_error_state, error_state,
+    SelfTestError, SelfTestStatus, SelfTestedAlgorithm, enter_error_state, error_state,
 };
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{
-    CTRDRBG_AES128, CTRDRBG_AES192_NoDF, CTRDRBG_AES256, SP800_90A_DRBG,
-    hash_drbg_self_test_status, hmac_drbg_self_test_status,
+    CTRDRBG_AES128, CTRDRBG_AES256, SP800_90A_DRBG, ctr_drbg_self_test, ctr_drbg_self_test_status,
 };
-use fips_helpers::panic_message;
+use fips_helpers::{assert_every_ctr_drbg_constructor_refused, panic_message};
 
 #[test]
-fn the_error_state_stops_new_and_existing_ctr_drbgs() {
+fn a_failure_stops_new_and_existing_ctr_drbgs_for_good() {
+    assert_eq!(ctr_drbg_self_test(), Ok(()));
     let mut aes128 = CTRDRBG_AES128::new_from_os();
     let mut aes256 = CTRDRBG_AES256::default();
     let mut uninstantiated = CTRDRBG_AES128::new_uninitialized();
     let mut out = [0u8; 16];
     assert_eq!(aes128.next_bytes_out(&mut out), Ok(16));
     assert_eq!(aes256.next_bytes_out(&mut out), Ok(16));
-    // Nothing here ran, or claims to have run, a DRBG self-test.
-    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::NotRun);
-    assert_eq!(hmac_drbg_self_test_status(), SelfTestStatus::NotRun);
-    // Its AES is self-tested, and the first use ran that.
-    assert_eq!(bouncycastle_symmetric::aes::self_test_status(), SelfTestStatus::Passed);
 
     enter_error_state(SelfTestedAlgorithm::TDES);
     assert_eq!(error_state(), Some(SelfTestedAlgorithm::TDES));
+    assert_eq!(ctr_drbg_self_test_status(), SelfTestStatus::Failed);
+    assert_every_ctr_drbg_constructor_refused();
+    // A re-run does not run and cannot clear it.
+    assert_eq!(
+        ctr_drbg_self_test(),
+        Err(SelfTestError::NotPassed(SelfTestedAlgorithm::CTR_DRBG, SelfTestStatus::Failed))
+    );
+    assert_every_ctr_drbg_constructor_refused();
 
-    // It is the DRBG's own check that refuses, before AES's.
+    // It is the DRBG's own check that stops those made before, ahead of AES's.
     let refused = |message: Option<String>| {
         let message = message.expect("the DRBG panics");
         assert!(message.starts_with("CTR_DRBG cannot be used"), "{message}");
         assert!(message.contains("Triple-DES"), "{message}");
     };
-    refused(panic_message(CTRDRBG_AES128::new_from_os));
-    refused(panic_message(CTRDRBG_AES256::new_from_os));
-    refused(panic_message(CTRDRBG_AES128::default));
-    refused(panic_message(CTRDRBG_AES256::default));
-    refused(panic_message(CTRDRBG_AES128::new_uninitialized));
-    refused(panic_message(CTRDRBG_AES256::new_uninitialized));
-    refused(panic_message(CTRDRBG_AES192_NoDF::new_uninitialized));
-
     // Every output method, with the buffer left zeroized.
     out.fill(0xAA);
     refused(panic_message(|| aes256.generate_out(b"", &mut out)));

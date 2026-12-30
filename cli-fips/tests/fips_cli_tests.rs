@@ -83,7 +83,7 @@ fn self_test_command_reports_every_algorithm_passed() {
          SHA-3: Passed\nAES: Passed\n\
          Triple-DES: Passed\nAscon-Hash256: Passed\nAscon-AEAD128: Passed\nHKDF: Passed\n\
          one-step KDF: Passed\nANSI X9.63 KDF: Passed\nPBKDF2: Passed\nKBKDF: Passed\n\
-         Hash_DRBG: Passed\nHMAC_DRBG: Passed\nECDSA: Passed\n\
+         Hash_DRBG: Passed\nHMAC_DRBG: Passed\nCTR_DRBG: Passed\nECDSA: Passed\n\
          Ed25519: Passed\nEd448: Passed\nECC CDH: Passed\nRSA: Passed\nSLH-DSA: Passed\n\
          ML-KEM: Passed\nML-KEM (low-memory): Passed\nML-DSA: Passed\nML-DSA (low-memory): Passed\n"
     );
@@ -423,12 +423,14 @@ fn kmacxof_refuses_an_output_under_4_bytes() {
     }
 }
 
-/// `rng` offers both approved DRBG mechanisms, Hash_DRBG and HMAC_DRBG, over SHA-256 and SHA-512,
-/// each seeded from the operating system.
+/// `rng` offers the three approved DRBG mechanisms, Hash_DRBG and HMAC_DRBG over SHA-256 and
+/// SHA-512 and CTR_DRBG with its derivation function over each AES key length, each seeded from
+/// the operating system, and refuses a hash for CTR_DRBG and a cipher for the others.
 #[test]
-fn rng_offers_hash_drbg_and_hmac_drbg() {
+fn rng_offers_hash_drbg_hmac_drbg_and_ctr_drbg() {
     let help = String::from_utf8(ok(run(&["rng", "--help"], b""))).unwrap();
     assert!(help.contains("--mechanism") && help.contains("HMAC_DRBG"), "{help}");
+    assert!(help.contains("--cipher") && help.contains("CTR_DRBG"), "{help}");
     for mechanism in ["hash", "hmac"] {
         for hash in ["sha256", "sha512"] {
             let args = ["rng", "--len", "32", "--mechanism", mechanism, "--hash", hash, "-x"];
@@ -437,7 +439,21 @@ fn rng_offers_hash_drbg_and_hmac_drbg() {
             assert_ne!(a, b, "rng --mechanism {mechanism} --hash {hash}");
         }
     }
-    let out = run(&["rng", "--len", "1", "--mechanism", "ctr"], b"");
+    for cipher in ["aes128", "aes192", "aes256"] {
+        let args = ["rng", "--len", "32", "--mechanism", "ctr", "--cipher", cipher, "-x"];
+        let (a, b) = (ok(run(&args, b"")), ok(run(&args, b"")));
+        assert_eq!(a.len(), 2 * 32 + 1, "rng --mechanism ctr --cipher {cipher}");
+        assert_ne!(a, b, "rng --mechanism ctr --cipher {cipher}");
+    }
+    assert_eq!(ok(run(&["rng", "--len", "32", "--mechanism", "ctr"], b"")).len(), 32);
+    for args in [
+        &["rng", "--len", "1", "--mechanism", "ctr", "--hash", "sha256"][..],
+        &["rng", "--len", "1", "--mechanism", "hmac", "--cipher", "aes256"],
+        &["rng", "--len", "1", "--cipher", "aes256"],
+    ] {
+        refused(run(args, b""), "--mechanism");
+    }
+    let out = run(&["rng", "--len", "1", "--mechanism", "dual-ec"], b"");
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
@@ -1082,7 +1098,7 @@ fn no_self_test_runs_at_startup_without_the_integrity_test() {
         let used = ["self-test SHA-512: Passed", "self-test HMAC: Passed"];
         assert!(used.contains(&line) || line.ends_with(": NotRun"), "{line}");
     }
-    assert_eq!(statuses(&printed).len(), 26, "{printed}");
+    assert_eq!(statuses(&printed).len(), 27, "{printed}");
     assert_eq!(printed.matches(": Passed\n").count(), 2, "{printed}");
 }
 

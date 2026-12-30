@@ -1,7 +1,6 @@
-//! The `rng` subcommand: bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A Rev. 1 Sections 10.1.1
-//! and 10.1.2), seeded from the operating system, or (not in the approved-mode CLI) from a
-//! CTR_DRBG with its derivation function (Section 10.2.1), or from a file for a reproducible
-//! stream.
+//! The `rng` subcommand: bytes from a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG with its derivation
+//! function (SP 800-90A Rev. 1 Sections 10.1.1, 10.1.2 and 10.2.1), seeded from the operating
+//! system, or (not in the approved-mode CLI) from a file for a reproducible stream.
 
 use crate::error::CliError;
 #[cfg(not(bc_approved_only))]
@@ -17,9 +16,10 @@ use bouncycastle::core::traits::{RNG, RNGExt};
 use bouncycastle::rng::SP800_90A_DRBG;
 #[cfg(not(bc_approved_only))]
 use bouncycastle::rng::hazmat::NewUninitialized;
-#[cfg(not(bc_approved_only))]
-use bouncycastle::rng::{CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256};
-use bouncycastle::rng::{HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512};
+use bouncycastle::rng::{
+    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, HMACDRBG_SHA256, HMACDRBG_SHA512,
+    HashDRBG_SHA256, HashDRBG_SHA512,
+};
 use bouncycastle_utils::secret::Secret;
 use clap::ValueEnum;
 
@@ -29,8 +29,6 @@ use clap::ValueEnum;
 pub(crate) enum DrbgMechanism {
     Hash,
     Hmac,
-    // Not self-tested, so not a service of the approved-mode CLI.
-    #[cfg(not(bc_approved_only))]
     Ctr,
 }
 
@@ -43,7 +41,6 @@ pub(crate) enum DrbgHash {
 }
 
 /// The block cipher under a CTR_DRBG, whose key length is the instance's strength.
-#[cfg(not(bc_approved_only))]
 #[derive(ValueEnum, Clone, Copy, Debug)]
 pub(crate) enum DrbgCipher {
     Aes128,
@@ -95,7 +92,7 @@ pub(crate) fn rng_cmd(
     len: Option<u32>,
     mechanism: DrbgMechanism,
     hash: Option<DrbgHash>,
-    #[cfg(not(bc_approved_only))] cipher: Option<DrbgCipher>,
+    cipher: Option<DrbgCipher>,
     #[cfg(not(bc_approved_only))] seed_file: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
@@ -111,7 +108,6 @@ pub(crate) fn rng_cmd(
     };
     // The hash of a Hash_DRBG or an HMAC_DRBG, which has no cipher.
     let hash_alone = || {
-        #[cfg(not(bc_approved_only))]
         if cipher.is_some() {
             return Err(CliError::Error(
                 "--cipher is for --mechanism ctr; with hash and hmac the choice is --hash".into(),
@@ -128,7 +124,6 @@ pub(crate) fn rng_cmd(
             DrbgHash::Sha256 => request.stream(HMACDRBG_SHA256::new_from_os, S128),
             DrbgHash::Sha512 => request.stream(HMACDRBG_SHA512::new_from_os, S256),
         },
-        #[cfg(not(bc_approved_only))]
         DrbgMechanism::Ctr => {
             if hash.is_some() {
                 return Err(CliError::Error(
@@ -163,7 +158,8 @@ fn seeded<D: NewUninitialized + SP800_90A_DRBG>(
     let mut drbg = D::new_uninitialized();
     drbg.instantiate(false, seed, &KeyMaterial::<0>::new(), &[], strength).map_err(|e| {
         CliError::Error(format!(
-            "couldn't instantiate the DRBG from the seed file (with no nonce it must be at least {} bytes): {e:?}",
+            "couldn't instantiate the DRBG from the seed file (with no nonce it must be at least \
+             {} bytes): {e:?}",
             strength.as_int() * 3 / 16
         ))
     })?;

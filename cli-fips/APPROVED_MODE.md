@@ -22,7 +22,7 @@ What remains is:
    HKDF, PBKDF2, the one-step and X9.63 KDFs and the SP 800-108 KDFs over HMAC accept any hash that implements their parameter trait,
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
-   in functions that take only a Hash_DRBG or an HMAC_DRBG through a sealed `ApprovedDRBG`, for key types sealed
+   in functions that take only a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG with its derivation function through a sealed `ApprovedDRBG`, for key types sealed
    to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names scrypt
    beside PBKDF2, as the augmentation of it that waits for its self-test. It names Ed25519,
    Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way
@@ -115,7 +115,7 @@ self-test: AES in every mode but GCM-SIV, SHA-2 and SHA-3 (and SHAKE, cSHAKE, KM
 ParallelHash), HMAC over SHA-2 and SHA-3, HKDF and the X9.63 KDF over SHA-256, SHA-384 and
 SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the Ascon hashes and
 Ascon-AEAD128, PBKDF2 over HMAC with SHA-2 and SHA-3, and scrypt (see below), ECDSA and ECC CDH
-on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG and the HMAC_DRBG (`rng --mechanism`), and ML-KEM,
+on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG, the HMAC_DRBG and the CTR_DRBG with its derivation function (`rng --mechanism`), and ML-KEM,
 ML-DSA and SLH-DSA (see below). Not offered although inside
 the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service
@@ -127,8 +127,7 @@ services with their self-test, but whose subcommands have not been added either 
 also takes SHA-1).
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
-verification under one is legacy use and still offered), `rng` has no `--seed-file` and no
-`--mechanism ctr` (CTR_DRBG has no self-test yet), and AES-GCM
+verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM
 encryption and GMAC generation always draw their IV from the DRBG, taking `--iv` and `--iv-file`
 for decryption and verification only (IG C.H), and Ascon-AEAD128 encryption draws its nonce the
 same way, taking `--nonce` and `--nonce-file` for decryption only (SP 800-232 Section 4.3 R3),

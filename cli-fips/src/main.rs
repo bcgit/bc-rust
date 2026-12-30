@@ -436,8 +436,13 @@ mod tests {
     ];
     const ECCDH: &[&str] =
         &["<action>=keygen|pk-from-sk|check-consistency|agree", "--skfile=*", "--pkfile=*", "-x"];
-    const RNG: &[&str] =
-        &["-l,--len=0..=4294967295", "--mechanism=hash|hmac", "--hash=sha256|sha512", "-x"];
+    const RNG: &[&str] = &[
+        "-l,--len=0..=4294967295",
+        "--mechanism=hash|hmac|ctr",
+        "--hash=sha256|sha512",
+        "--cipher=aes128|aes192|aes256",
+        "-x",
+    ];
     const MLKEM: &[&str] = &[
         "<action>=keygen|keygen-from-seed|pk-from-sk|check-consistency|encaps|decaps",
         "--skfile=*",

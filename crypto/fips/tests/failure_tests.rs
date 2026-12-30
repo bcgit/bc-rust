@@ -50,7 +50,7 @@ use bouncycastle_fips::{
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PSS_SHA256, RSA2048KEMPublicKey};
 use bouncycastle_modexp::rsa::{OAEPParams, RSAPrivateKey, RSAPublicKey};
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HMACDRBG_SHA512, HashDRBG_SHA512};
+use bouncycastle_rng::{CTRDRBG_AES256, HMACDRBG_SHA512, HashDRBG_SHA512};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256, AsconXOF128};
 use bouncycastle_symmetric::chacha20::ChaCha20Key;
@@ -119,10 +119,13 @@ fn one_failure_stops_the_module_until_restart() {
     // with `std`.
     assert!(std::panic::catch_unwind(HashDRBG_SHA512::new_uninitialized).is_err());
     assert!(std::panic::catch_unwind(HMACDRBG_SHA512::new_uninitialized).is_err());
+    assert!(std::panic::catch_unwind(CTRDRBG_AES256::new_uninitialized).is_err());
     #[cfg(feature = "std")]
     assert!(std::panic::catch_unwind(HashDRBG_SHA512::new_from_os).is_err());
     #[cfg(feature = "std")]
     assert!(std::panic::catch_unwind(HMACDRBG_SHA512::new_from_os).is_err());
+    #[cfg(feature = "std")]
+    assert!(std::panic::catch_unwind(CTRDRBG_AES256::new_from_os).is_err());
 
     // A DRBG would panic first, so the key pairs are drawn from a fixed seed.
     let mut rng = FixedSeedRNG::new([0x5a; 64]);

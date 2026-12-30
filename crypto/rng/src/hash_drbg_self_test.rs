@@ -11,7 +11,8 @@
 //! one CAVP record. Prediction resistance is not implemented, so the record is one without it. The
 //! one CAST, over SHA-256 at 128 bits, a strength available in normal operation (11.3.2), gates the
 //! Hash_DRBG over SHA-256 and over SHA-512: it tests the DRBG's own construction, and each hash has
-//! its own CAST. HMAC_DRBG, another DRBG algorithm, has a CAST of its own (`hmac_drbg_self_test`).
+//! its own CAST. HMAC_DRBG and CTR_DRBG, other DRBG algorithms, have CASTs of their own
+//! (`hmac_drbg_self_test` and `ctr_drbg_self_test`).
 //!
 //! # Known-answer vector
 //!
@@ -61,17 +62,24 @@ use crate::{HashDRBG_SHA256, SP800_90A_DRBG};
 static STATUS: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm::Hash_DRBG);
 
 /// One CAVP record: the inputs of instantiate, reseed and two generates, and the second output.
-/// HMAC_DRBG's self-test holds one of its own in the same shape.
+/// HMAC_DRBG's self-test holds one of its own in the same shape, the default, and CTR_DRBG's two
+/// of other lengths: `SEED` of each entropy input, `NONCE`, `INPUT` of the personalization string
+/// and of each additional input, and `OUT`, in bytes.
 #[derive(Clone, Copy)]
-pub(crate) struct DrbgKat {
-    pub(crate) entropy: [u8; 32],
-    pub(crate) nonce: [u8; 16],
-    pub(crate) perso: [u8; 32],
-    pub(crate) entropy_reseed: [u8; 32],
-    pub(crate) additional_reseed: [u8; 32],
-    pub(crate) additional_1: [u8; 32],
-    pub(crate) additional_2: [u8; 32],
-    pub(crate) returned: [u8; 128],
+pub(crate) struct DrbgKat<
+    const SEED: usize = 32,
+    const NONCE: usize = 16,
+    const INPUT: usize = 32,
+    const OUT: usize = 128,
+> {
+    pub(crate) entropy: [u8; SEED],
+    pub(crate) nonce: [u8; NONCE],
+    pub(crate) perso: [u8; INPUT],
+    pub(crate) entropy_reseed: [u8; SEED],
+    pub(crate) additional_reseed: [u8; INPUT],
+    pub(crate) additional_1: [u8; INPUT],
+    pub(crate) additional_2: [u8; INPUT],
+    pub(crate) returned: [u8; OUT],
 }
 
 /// CAVP `drbgvectors_pr_false/Hash_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`,
@@ -250,9 +258,12 @@ fn kat_matches(kat: &DrbgKat) -> bool {
     kat.is_answered_by(HashDRBG_SHA256::new_uninitialized_ungated())
 }
 
-impl DrbgKat {
+impl<const SEED: usize, const NONCE: usize, const INPUT: usize, const OUT: usize>
+    DrbgKat<SEED, NONCE, INPUT, OUT>
+{
     /// The CAVP procedure on `drbg`, which is not yet instantiated: instantiate, reseed, generate
-    /// twice, and whether the second output is `returned`. HMAC_DRBG's self-test runs it too.
+    /// twice, and whether the second output is `returned`. The other DRBGs'
+    /// self-tests run it too.
     pub(crate) fn is_answered_by(&self, mut drbg: impl SP800_90A_DRBG) -> bool {
         // The entropy inputs are seeds and the nonce is typed as one too, as the CAVP suite in
         // `tests/` types them. None of these calls can fail on these inputs, but a failure would
@@ -263,8 +274,8 @@ impl DrbgKat {
         else {
             return false;
         };
-        let mut first = [0u8; 128];
-        let mut second = [0u8; 128];
+        let mut first = [0u8; OUT];
+        let mut second = [0u8; OUT];
         drbg.instantiate(false, entropy, &nonce, &self.perso, SecurityStrength::_128bit).is_ok()
             && drbg.reseed(&entropy_reseed, &self.additional_reseed).is_ok()
             && drbg.generate_out(&self.additional_1, &mut first) == Ok(first.len())
@@ -291,8 +302,16 @@ pub(crate) mod tests {
     }
 
     /// Each byte of the record matters, so no byte of the vector is dead weight.
-    pub(crate) fn assert_every_byte_matters(kat: &DrbgKat, matches: fn(&DrbgKat) -> bool) {
-        let len = 32 + 16 + 32 + 32 + 32 + 32 + 32 + 128;
+    pub(crate) fn assert_every_byte_matters<
+        const SEED: usize,
+        const NONCE: usize,
+        const INPUT: usize,
+        const OUT: usize,
+    >(
+        kat: &DrbgKat<SEED, NONCE, INPUT, OUT>,
+        matches: fn(&DrbgKat<SEED, NONCE, INPUT, OUT>) -> bool,
+    ) {
+        let len = 2 * SEED + NONCE + 4 * INPUT + OUT;
         for i in 0..len {
             let mut bad = *kat;
             let fields: [&mut [u8]; 8] = [

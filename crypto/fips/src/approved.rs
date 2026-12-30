@@ -32,9 +32,10 @@
 //!   They derive from an approved key of at least 112 bits, not from a shared secret, which is not
 //!   checked: `bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode".
 //! * ECDSA key generation and signing with a random `k`, and ECC CDH key generation, drawing only
-//!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]) or HMAC_DRBG
-//!   ([`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`]): [`ApprovedDRBG`] is sealed, so the wrappers take
-//!   no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
+//!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]), HMAC_DRBG
+//!   ([`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`]) or CTR_DRBG with its derivation function
+//!   ([`CTRDRBG_AES128`], [`CTRDRBG_AES192`], [`CTRDRBG_AES256`]): [`ApprovedDRBG`] is sealed, so
+//!   the wrappers take no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
 //!   sealed too, to the key types of the curves the module offers: for ECDSA each curve with the
 //!   SHA-2 hash of its strength ([`ECDSAP256PrivateKey`] is `ECDSAPrivateKey<P256, SHA256>`, and
 //!   so on); for ECC CDH the NIST and Brainpool curves. Deterministic ECDSA, verification and
@@ -291,7 +292,10 @@ pub use bouncycastle_modexp::rsa::rsa_8192::{
 pub use bouncycastle_modexp::rsa::{
     OAEPParams, RSAKEMPrivateKey, RSAKEMPublicKey, RSAPrivateKey, RSAPublicKey,
 };
-pub use bouncycastle_rng::{HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512};
+pub use bouncycastle_rng::{
+    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, HMACDRBG_SHA256, HMACDRBG_SHA512,
+    HashDRBG_SHA256, HashDRBG_SHA512,
+};
 pub use bouncycastle_symmetric::kbkdf::{
     KDF_Counter_CMAC_AES128, KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256,
     KDF_Counter_HMAC_SHA3_256, KDF_Counter_HMAC_SHA256, KDF_Counter_HMAC_SHA384,
@@ -371,11 +375,33 @@ mod sealed {
 }
 
 /// An approved random bit generator: a Hash_DRBG or an HMAC_DRBG of SP 800-90A Rev. 1 (Sections
-/// 10.1.1 and 10.1.2), over SHA-256 at 128 bits or SHA-512 at 256. Sealed; implemented only for
-/// [`HashDRBG_SHA256`], [`HashDRBG_SHA512`], [`HMACDRBG_SHA256`] and [`HMACDRBG_SHA512`].
+/// 10.1.1 and 10.1.2), over SHA-256 at 128 bits or SHA-512 at 256, or a CTR_DRBG with its
+/// derivation function (Section 10.2.1), over AES-128, AES-192 or AES-256 at the strength of the
+/// key. Sealed; implemented only for [`HashDRBG_SHA256`], [`HashDRBG_SHA512`],
+/// [`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`], [`CTRDRBG_AES128`], [`CTRDRBG_AES192`] and
+/// [`CTRDRBG_AES256`].
+///
+/// The CTR_DRBG types without the derivation function (`bouncycastle_rng`'s `_NoDF`) are not
+/// approved here and are not re-exported: FIPS 140-3 IG D.L Additional Requirement 2 has "An
+/// entropy source seeding the CTR_DRBG without a derivation function shall be located inside the
+/// TOEPP of the module", providing full entropy, and the module has no entropy source.
 ///
 /// The wrappers' strength checks read the instance, not its mechanism: where their docs say
-/// [`HashDRBG_SHA256`] is refused, [`HMACDRBG_SHA256`], also of 128 bits, is refused too.
+/// [`HashDRBG_SHA256`] is refused, [`HMACDRBG_SHA256`] and [`CTRDRBG_AES128`], also of 128 bits,
+/// are refused too.
+///
+/// ```
+/// use bouncycastle_fips::approved::{ApprovedDRBG, CTRDRBG_AES256};
+///
+/// fn approved<D: ApprovedDRBG>() {}
+/// approved::<CTRDRBG_AES256>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_fips::approved::ApprovedDRBG;
+///
+/// fn approved<D: ApprovedDRBG>() {}
+/// approved::<bouncycastle_rng::CTRDRBG_AES256_NoDF>();
+/// ```
 pub trait ApprovedDRBG: RNG + sealed::Sealed {}
 
 impl sealed::Sealed for HashDRBG_SHA256 {}
@@ -386,6 +412,12 @@ impl sealed::Sealed for HMACDRBG_SHA256 {}
 impl ApprovedDRBG for HMACDRBG_SHA256 {}
 impl sealed::Sealed for HMACDRBG_SHA512 {}
 impl ApprovedDRBG for HMACDRBG_SHA512 {}
+impl sealed::Sealed for CTRDRBG_AES128 {}
+impl ApprovedDRBG for CTRDRBG_AES128 {}
+impl sealed::Sealed for CTRDRBG_AES192 {}
+impl ApprovedDRBG for CTRDRBG_AES192 {}
+impl sealed::Sealed for CTRDRBG_AES256 {}
+impl ApprovedDRBG for CTRDRBG_AES256 {}
 
 /// An ECDSA private key on a curve the module offers for ECDSA, with the SHA-2 hash of the
 /// curve's strength.

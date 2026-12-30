@@ -20,15 +20,14 @@ workspace = true
 default = ["std"]
 std = ["alloc", "dep:getrandom"]
 alloc = []
-# `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of Hash_DRBG (`hash_drbg_self_test`) and of
-# HMAC_DRBG (`hmac_drbg_self_test`) and gates every DRBG on its algorithm's: the first one created
-# runs it if it has not run. CTR_DRBG has no self-test yet and passes the module-wide gate instead.
-# It turns on the `fips` features of `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2 and
-# HMAC gates the DRBGs go through, and of `bouncycastle-symmetric`, whose AES gate CTR_DRBG goes
-# through. Off by default, for
-# `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on (`cargo test
-# --all-features`); the `hash_drbg_fips_*` and `hmac_drbg_fips_*` tests, one binary per
-# process-global scenario, test the self-tests and the gates.
+# `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of Hash_DRBG (`hash_drbg_self_test`), of
+# HMAC_DRBG (`hmac_drbg_self_test`) and of CTR_DRBG (`ctr_drbg_self_test`) and gates every DRBG on
+# its algorithm's: the first one created runs it if it has not run. It turns on the `fips`
+# features of `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2 and HMAC gates the DRBGs
+# go through, and of `bouncycastle-symmetric`, whose AES gate CTR_DRBG goes through. Off by
+# default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on
+# (`cargo test --all-features`); the `hash_drbg_fips_*`, `hmac_drbg_fips_*` and `ctr_drbg_fips_*`
+# tests, one binary per process-global scenario, test the self-tests and the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips", "bouncycastle-symmetric/fips"]
 
 [dependencies]
@@ -44,6 +43,8 @@ getrandom = { version = "0.4.0-rc.1", optional = true }
 # The CAVP suite uses `hex::decode`, which returns a `Vec`.
 bouncycastle-core = { workspace = true, features = ["std"] }
 bouncycastle-core-test-framework.workspace = true
+# `ctr_drbg_fips_engine_refusal_tests` sets `BC_AES_ENGINE`, which is read only with `std`.
+bouncycastle-symmetric = { workspace = true, features = ["std"] }
 criterion.workspace = true
 
 [[bench]]
@@ -102,12 +103,36 @@ required-features = ["fips", "std"]
 name = "hmac_drbg_integrity_fips_gate_tests"
 required-features = ["fips", "std"]
 
-# CTR_DRBG has no self-test of its own: the module-wide gate, in the error state and, in a build
-# with `--cfg bouncycastle_fips_integrity` (empty without), before the software integrity test.
+# The same of CTR_DRBG.
+[[test]]
+name = "ctr_drbg_fips_power_on_tests"
+required-features = ["fips", "std"]
+
+# As Hash_DRBG's, with `--cfg 'bouncycastle_fips_corrupt_kat="ctr_drbg"'`; empty without.
+[[test]]
+name = "ctr_drbg_fips_corrupt_kat_tests"
+required-features = ["fips", "std"]
+
+# With `--cfg 'bouncycastle_fips_corrupt_kat="aes"'`: AES's self-test fails under CTR_DRBG's; empty
+# without.
+[[test]]
+name = "ctr_drbg_fips_aes_corrupt_kat_tests"
+required-features = ["fips", "std"]
+
 [[test]]
 name = "ctr_drbg_fips_failure_tests"
 required-features = ["fips", "std"]
 
 [[test]]
-name = "ctr_drbg_integrity_fips_module_gate_tests"
+name = "ctr_drbg_fips_failure_before_power_on_tests"
+required-features = ["fips", "std"]
+
+# An unusable `BC_AES_ENGINE` refuses a CTR_DRBG without a self-test or the error state.
+[[test]]
+name = "ctr_drbg_fips_engine_refusal_tests"
+required-features = ["fips", "std"]
+
+# As HMAC_DRBG's, with `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "ctr_drbg_integrity_fips_gate_tests"
 required-features = ["fips", "std"]

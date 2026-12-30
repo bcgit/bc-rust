@@ -79,7 +79,7 @@ use bouncycastle_pqc::slhdsa::hazmat::InternalSigningKey;
 use bouncycastle_pqc::slhdsa::{
     SLHDSA_SHA2_128f_SIG_LEN, SLHDSA_SHA2_128fPrivateKey, SLHDSA_SHA2_128fPublicKey,
 };
-use bouncycastle_rng::{HMACDRBG_SHA512, HashDRBG_SHA512};
+use bouncycastle_rng::{CTRDRBG_AES256, HMACDRBG_SHA512, HashDRBG_SHA512};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256};
@@ -297,6 +297,7 @@ const PANICKING: &[Service] = &[
     ("Ascon-Hash256", || Ok(drop(AsconHash256::hash(b"abc")))),
     ("Hash_DRBG", || Ok(drop(HashDRBG_SHA512::new_from_os()))),
     ("HMAC_DRBG", || Ok(drop(HMACDRBG_SHA512::new_from_os()))),
+    ("CTR_DRBG", || Ok(drop(CTRDRBG_AES256::new_from_os()))),
     // The DHKEM group's `pk`, which returns no `Result`.
     ("ECC CDH", || {
         let key = <ECCDH<P256> as DHKEMParams<65, 32, 32>>::private_key_from_bytes(&[0x11; 32])

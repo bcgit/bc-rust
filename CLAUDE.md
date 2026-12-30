@@ -486,14 +486,15 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
-  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `hmac_drbg`, `ecdsa`,
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `hmac_drbg`, `ctr_drbg`, `ecdsa`,
   `ed25519`, `ed448`, `rsa`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `sha256` also `bouncycastle-ec`'s
   `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `mlkem` also
   `bouncycastle-hybrid`'s `x25519mlkem768_fips_corrupt_kat_tests`; for `sha512` the
   crate's test is `bouncycastle-digest`'s `integrity_fips_corrupt_kat_tests`, built with `--cfg bouncycastle_fips_integrity`
   as well; for `aes` also the unit test
-  that every check of the AES self-test fails on the corrupted answers at every tier, and for `ed25519` and
+  that every check of the AES self-test fails on the corrupted answers at every tier and
+  `bouncycastle-rng`'s `ctr_drbg_fips_aes_corrupt_kat_tests`, CTR_DRBG's self-test running AES's first, and for `ed25519` and
   `ed448` the unit test that each of the self-test's three checks fails on them), and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its

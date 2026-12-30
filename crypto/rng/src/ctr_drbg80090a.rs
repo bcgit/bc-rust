@@ -35,8 +35,8 @@
 //! together at a reseed, and the additional input of a request, are each under 2^32 bytes, or
 //! the call returns an [`RNGError::GenericError`].
 //!
-//! With the `fips` feature it has no FIPS 140-3 self-test yet: every constructor passes the
-//! module-wide gate instead; see [the `fips` feature](crate#the-fips-feature).
+//! With the `fips` feature it has a FIPS 140-3 self-test of its own, `ctr_drbg_self_test`, which
+//! every constructor waits for; see [the `fips` feature](crate#the-fips-feature).
 
 // This is here cause CTRDRBG80090AParams is private on purpose so that people can't instantiate new parameter sets other than the ones prescribed by NIST.
 #![allow(private_bounds)]
@@ -56,10 +56,6 @@ use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use bouncycastle_utils::{min, secret::Secret};
 
 use core::fmt::{Display, Formatter};
-
-/// What the FIPS 140-3 gate and error-state check call this service in their panics.
-#[cfg(feature = "fips")]
-const SERVICE: &str = "CTR_DRBG";
 
 /// `blocklen`, in bytes, of AES (SP 800-90A Rev. 1 Table 3).
 const BLOCK_LEN: usize = 16;
@@ -236,7 +232,8 @@ impl<H: OSSeeded> CTRDRBG80090A<H> {
     /// # Panics
     /// If the operating system's RNG fails, or if `BC_AES_ENGINE` names an AES engine that cannot
     /// run here (`bouncycastle_symmetric::aes::set_engine_cap`). With the `fips` feature, also if
-    /// the AES self-test fails or the module is in the FIPS 140-3 error state; the gate of
+    /// the CTR_DRBG self-test (`ctr_drbg_self_test`), or that of AES, fails or has failed, or the
+    /// module is in the FIPS 140-3 error state; the gate of
     /// [`NewUninitialized::new_uninitialized`] is asked before any entropy is drawn.
     /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
     /// instead; see [the `fips` feature](crate#the-fips-feature).
@@ -268,13 +265,22 @@ impl<H: CTRDRBG80090AParams> NewUninitialized for CTRDRBG80090A<H> {
     /// With the `fips` feature, every constructor comes through here.
     ///
     /// # Panics
-    /// With the `fips` feature, if the module is in the FIPS 140-3 error state or, in a program
-    /// built with `--cfg bouncycastle_fips_integrity`, its software integrity test fails: the
-    /// module-wide gate, CTR_DRBG having no self-test of its own yet; see
-    /// [the `fips` feature](crate#the-fips-feature).
+    /// With the `fips` feature, if the CTR_DRBG self-test (`ctr_drbg_self_test`) fails or has
+    /// failed, the module is in the FIPS 140-3 error state, or `BC_AES_ENGINE` names an AES engine
+    /// that cannot run here. The first CTR_DRBG created runs the self-test if it has not run (see
+    /// the crate docs). `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as
+    /// an `Err` instead; see [the `fips` feature](crate#the-fips-feature).
     fn new_uninitialized() -> Self {
         #[cfg(feature = "fips")]
-        bouncycastle_digest::integrity::require_module_gate(SERVICE);
+        crate::ctr_drbg_self_test::require_passed();
+        Self::new_uninitialized_ungated()
+    }
+}
+
+impl<H: CTRDRBG80090AParams> CTRDRBG80090A<H> {
+    /// [`NewUninitialized::new_uninitialized`] without the FIPS 140-3 gate, for the self-test's
+    /// DRBGs only.
+    pub(crate) fn new_uninitialized_ungated() -> Self {
         Self {
             _phantom: core::marker::PhantomData,
             state: WorkingState {
@@ -337,8 +343,8 @@ impl<H: CTRDRBG80090AParams> SP800_90A_DRBG for CTRDRBG80090A<H> {
     /// Output:
     /// 1. initial_working_state: The initial values for V, Key, and reseed_counter (see Section 10.2.1.1).
     ///
-    /// With the `fips` feature it also returns `RNGError::SelfTestNotPassed` if the AES
-    /// self-test, which the first use of AES runs, refuses.
+    /// With the `fips` feature it also returns `RNGError::SelfTestNotPassed` if AES's own
+    /// gate refuses the key.
     fn instantiate(
         &mut self,
         prediction_resistance: bool,
@@ -350,7 +356,9 @@ impl<H: CTRDRBG80090AParams> SP800_90A_DRBG for CTRDRBG80090A<H> {
         // FIPS 140-3: no seed is taken in the error state, asked before any argument is looked
         // at.
         #[cfg(feature = "fips")]
-        bouncycastle_core::fips::assert_service_operational(SERVICE);
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::CTR_DRBG,
+        );
 
         if self.admin_info.instantiated {
             return Err(RNGError::GenericError(
@@ -422,7 +430,9 @@ impl<H: CTRDRBG80090AParams> SP800_90A_DRBG for CTRDRBG80090A<H> {
         // FIPS 140-3: no seed is taken in the error state, asked before any argument is looked
         // at.
         #[cfg(feature = "fips")]
-        bouncycastle_core::fips::assert_service_operational(SERVICE);
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::CTR_DRBG,
+        );
 
         if !self.admin_info.instantiated {
             return Err(RNGError::Uninitialized);
@@ -465,7 +475,9 @@ impl<H: CTRDRBG80090AParams> SP800_90A_DRBG for CTRDRBG80090A<H> {
         // A panic, as the module's other existing workers give: the error is the module's, not
         // this call's.
         #[cfg(feature = "fips")]
-        bouncycastle_core::fips::assert_service_operational(SERVICE);
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::CTR_DRBG,
+        );
 
         if !self.admin_info.instantiated {
             return Err(RNGError::Uninitialized);
@@ -850,7 +862,7 @@ mod tests {
             let seed =
                 || KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::Seed).unwrap();
             let nonce = KeyMaterial::<32>::from_bytes_as_type(nonce, KeyType::Seed).unwrap();
-            let mut drbg = CTRDRBG80090A::<H>::new_uninitialized();
+            let mut drbg = CTRDRBG80090A::<H>::new_uninitialized_ungated();
             drbg.instantiate(false, seed(), &nonce, &[], SecurityStrength::_128bit).unwrap();
             assert_eq!(*drbg.state.reseed_counter, 1);
 

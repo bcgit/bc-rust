@@ -106,21 +106,19 @@
 //! # The `fips` feature
 //!
 //! With the off-by-default `fips` cargo feature, the crate carries the FIPS 140-3 power-on
-//! self-tests (CASTs) of two of its DRBG algorithms: Hash_DRBG's, `hash_drbg_self_test()`, with
-//! `hash_drbg_self_test_status()`, and HMAC_DRBG's, `hmac_drbg_self_test()`, with
-//! `hmac_drbg_self_test_status()`. These are self-tests, not a validated module; the
+//! self-tests (CASTs) of its three DRBG algorithms: Hash_DRBG's, `hash_drbg_self_test()`, with
+//! `hash_drbg_self_test_status()`, HMAC_DRBG's, `hmac_drbg_self_test()`, with
+//! `hmac_drbg_self_test_status()`, and CTR_DRBG's, `ctr_drbg_self_test()`, with
+//! `ctr_drbg_self_test_status()`. These are self-tests, not a validated module; the
 //! `bouncycastle-fips` crate documents the requirements, and the source of each self-test names
-//! the CAVP record it embeds.
+//! the CAVP records it embeds.
 //!
 //! * No Hash_DRBG, over SHA-256 or SHA-512, can be created until Hash_DRBG's self-test has passed,
-//!   and no HMAC_DRBG until HMAC_DRBG's has. If it has not run, the first DRBG of its kind created
-//!   (by `new_from_os`, `Default` or `new_uninitialized`) runs it; others created meanwhile wait
-//!   for that run. Neither runs the other's. The constructors return no `Result`, so a refusal is
-//!   a panic.
-//! * **CTR_DRBG is not self-tested yet**, and `bouncycastle-fips`'s `approved` module does not take
-//!   it. Its constructors pass the module-wide gate (`bouncycastle_digest::integrity`), which
-//!   refuses in the error state, by a panic too. Its AES is self-tested: the first use runs that
-//!   self-test.
+//!   no HMAC_DRBG until HMAC_DRBG's has, and no CTR_DRBG, over any AES key size, with the
+//!   derivation function or without, until CTR_DRBG's has. If it has not run, the first DRBG of
+//!   its kind created (by `new_from_os`, `Default` or `new_uninitialized`) runs it; others created
+//!   meanwhile wait for that run. None runs another DRBG's. The constructors return no `Result`,
+//!   so a refusal is a panic.
 //! * A failure of any self-test, a DRBG's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
 //!   DRBG panics, and a DRBG that already exists panics when it is next instantiated, reseeded or
@@ -178,6 +176,8 @@ extern crate alloc;
 extern crate std;
 
 pub mod ctr_drbg80090a;
+#[cfg(feature = "fips")]
+mod ctr_drbg_self_test;
 pub mod hash_drbg80090a;
 #[cfg(feature = "fips")]
 mod hash_drbg_self_test;
@@ -187,6 +187,8 @@ pub mod hmac_drbg80090a;
 mod hmac_drbg_self_test;
 pub mod prelude;
 
+#[cfg(feature = "fips")]
+pub use ctr_drbg_self_test::{ctr_drbg_self_test, ctr_drbg_self_test_status};
 #[cfg(feature = "fips")]
 pub use hash_drbg_self_test::{hash_drbg_self_test, hash_drbg_self_test_status};
 #[cfg(feature = "fips")]
@@ -241,8 +243,8 @@ pub const MIN_NONCE_LEN: usize = 8;
 
 /// The DRBG mechanism functions of SP 800-90A Rev. 1 Section 7.4: instantiate, generate and
 /// reseed are the methods below; uninstantiate is Rust's `Drop` on the sensitive working state;
-/// the health test is the `fips` feature's self-test of each algorithm that has one (see the crate
-/// docs), not a method.
+/// the health test is the `fips` feature's self-test of each algorithm (see the crate docs), not a
+/// method.
 /// `prediction_resistance` is not supported: only `false` is accepted. A constructor that seeds from the OS (`new_from_os`, `Default`, both
 /// behind the `std` feature) panics if the OS entropy source fails, since it cannot return an
 /// error.
