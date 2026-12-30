@@ -413,7 +413,7 @@ fn module_hmac_matches<'a>(
 #[cfg(all(bouncycastle_fips_integrity, bouncycastle_fips_validated))]
 mod module_check {
     use bouncycastle_core::fips::{
-        SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+        SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state, opaque,
     };
     use bouncycastle_fips_image::VALUE_LEN;
 
@@ -458,7 +458,7 @@ mod module_check {
             super::self_test()?;
         }
         STATUS.run(|| {
-            let matches = super::module_hmac_matches(table, &EXPECTED_MODULE_HMAC);
+            let matches = super::module_hmac_matches(table, opaque(&EXPECTED_MODULE_HMAC));
             // Ahead of the status, so that once it reads `Passed` this has been recorded.
             if matches {
                 bouncycastle_core::fips::note_started();

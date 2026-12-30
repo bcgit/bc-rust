@@ -516,7 +516,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   --all-features` on the `rust-version` of the root `Cargo.toml`, and again with `--cfg bouncycastle_fips_integrity`,
   then `cargo test -p bouncycastle-fips`, whose `two_consumers_tests` builds, installs and runs two programs with
   the integrity test under that compiler (rustc 1.88's `#[used]` does not reach the linker, so a static is kept by
-  what reads it), and `validated_build_tests -- --ignored` against the module HMAC of the checkout, written as the
+  what reads it) and whose `release_known_answer_tests` builds one without it and checks that a known-answer vector
+  changed in the release binary fails its self-test (under stable it runs in the build job's `cargo test -p
+  bouncycastle-fips --no-default-features` and in `rust-test.yml`'s workspace run), and `validated_build_tests -- --ignored` against the module HMAC of the checkout, written as the
   build job writes it.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and

@@ -40,7 +40,7 @@
 //! `Passed` while it runs (IG 10.3.E Resolution 5), so keys stay available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -116,7 +116,7 @@ const KAT: HmacKat = HmacKat {
 ///     .expect("HMAC is available");
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
-    STATUS.run(|| kat_matches(&KAT))
+    STATUS.run(|| kat_matches(opaque(&KAT)))
 }
 
 /// Where the HMAC self-test stands. Keys of an HMAC over SHA-1, SHA-2 or SHA-3 can be created only in

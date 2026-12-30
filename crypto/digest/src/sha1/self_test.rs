@@ -38,7 +38,7 @@
 //! CAST run in the background), so hashes stay available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::traits::Hash;
 
@@ -95,7 +95,7 @@ const KAT: HashKat = HashKat {
 /// let digest = SHA1::hash(b"abc");
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
-    STATUS.run(|| kat_matches(&KAT))
+    STATUS.run(|| kat_matches(opaque(&KAT)))
 }
 
 /// Where the SHA-1 self-test stands. A SHA-1 hash can be created only in

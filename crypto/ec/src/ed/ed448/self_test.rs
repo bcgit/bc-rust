@@ -56,7 +56,7 @@
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, enter_error_state,
-    error_state,
+    error_state, opaque,
 };
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_digest::sha3;
@@ -322,7 +322,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
+    STATUS.run(|| kat_matches(opaque(&SELF_TEST_KAT)))
 }
 
 /// Where the Ed448 self-test stands. Ed448 and Ed448ph can be used only in

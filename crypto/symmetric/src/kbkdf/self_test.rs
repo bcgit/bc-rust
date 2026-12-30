@@ -45,7 +45,7 @@ use crate::kbkdf::prf::sealed::{PRFInternal, Token};
 use crate::kbkdf::{KDF_Counter, PRF, PRF_HMAC};
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state, opaque,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -166,7 +166,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
+    STATUS.run(|| kat_matches(opaque(&SELF_TEST_KAT)))
 }
 
 /// Where the KBKDF self-test stands. A KDF it gates derives only in [`SelfTestStatus::Passed`],

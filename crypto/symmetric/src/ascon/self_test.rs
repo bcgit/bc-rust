@@ -63,7 +63,7 @@
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Hash, SymmetricCipherDecryptor,
@@ -189,7 +189,7 @@ pub fn hash_self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    HASH_STATUS.run(|| hash_kat_matches(&HASH_KAT))
+    HASH_STATUS.run(|| hash_kat_matches(opaque(&HASH_KAT)))
 }
 
 /// Runs the Ascon-AEAD128 self-test: authenticated encryption of a known answer, checking the
@@ -225,7 +225,7 @@ pub fn aead_self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    AEAD_STATUS.run(|| aead_kat_matches(&AEAD_KAT))
+    AEAD_STATUS.run(|| aead_kat_matches(opaque(&AEAD_KAT)))
 }
 
 /// Where the Ascon-Hash256 self-test, which gates Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128,

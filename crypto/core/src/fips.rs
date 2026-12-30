@@ -51,6 +51,34 @@
 //!   every self-test has passed, no service waits. `bouncycastle_fips::run_self_tests()`, the
 //!   periodic re-run, leaves the services available while it runs, but a second call to it waits
 //!   for the first: do not call it from a context that can pre-empt another one that calls it.
+//!
+//! # Known answers the compiler cannot evaluate
+//!
+//! A self-test's inputs and expected answers are constants, so a compiler that evaluated the
+//! algorithm on them could replace the whole test with `true`, and the program would report a
+//! pass for a test that never ran. Every known-answer test therefore reads its vectors through
+//! [`opaque`], which hands it a reference that has been through a volatile store and load: the
+//! compiler does not know which vectors the test is given, so it can neither compute the answers
+//! ahead of time nor leave the vectors out of the program.
+//!
+//! What that rests on, in the words of the standard library's documentation (Rust 1.98):
+//!
+//! * a volatile access is "guaranteed to not be elided or reordered", and "will actually access
+//!   memory". That is why [`opaque`] is built on one;
+//! * it promises nothing more: inside an allocation a volatile read otherwise "behaves exactly
+//!   like `read`", so the language does not say that the compiler may assume nothing about the
+//!   value read. That LLVM carries no facts about a value across a volatile access is what it is
+//!   observed to do, not a promise. Reading the vectors themselves with `read_volatile` would
+//!   rest on the same observation, and would copy up to several kilobytes of them to the stack;
+//! * `core::hint::black_box` is weaker: it is "best-effort", and "must not be relied upon to
+//!   control critical program behavior".
+//!
+//! So the result is also tested, on a program as it is shipped: `bouncycastle-fips`'s
+//! `release_known_answer_tests` builds one in release with LTO, finds every vector in the binary,
+//! and checks that changing it there, an input or an expected answer, makes the self-test fail.
+//! That the vectors are in the program is not enough: a self-test may still run its algorithm
+//! and compare the result with a second copy of the expected answer that the compiler has made,
+//! and changing the vector in the binary then changes nothing.
 
 #[cfg(bouncycastle_fips_validated)]
 use core::sync::atomic::AtomicBool;
@@ -74,6 +102,19 @@ compile_error!(
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
 pub use bouncycastle_utils::fips::SelfTestStatus;
+
+/// `vectors`, through a volatile store and load of the reference
+/// (`bouncycastle_utils::ct::value_barrier`), so that the compiler does not know what it points
+/// to and cannot evaluate a known-answer test over it when the program is compiled. Every
+/// known-answer test reads its inputs and its expected answers through this; the
+/// [module docs](self#known-answers-the-compiler-cannot-evaluate) say why, and what it rests on.
+///
+/// Only the reference is copied, whatever the size of the vectors. It is `'static` so that it
+/// names the vectors in the program's read-only data and not a copy on the stack.
+#[inline]
+pub fn opaque<T>(vectors: &'static T) -> &'static T {
+    bouncycastle_utils::ct::value_barrier(vectors)
+}
 
 /// One algorithm's self-test status, for a private `static` in the crate that implements the
 /// algorithm. The only way to [`SelfTestStatus::Passed`] is a [`SelfTestStatusCell::run`] whose
@@ -645,6 +686,12 @@ pub(crate) fn check_started() -> Result<(), SelfTestStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opaque_gives_back_the_same_vectors() {
+        static VECTORS: [u8; 4] = [1, 2, 3, 4];
+        assert!(core::ptr::eq(opaque(&VECTORS), &VECTORS));
+    }
 
     #[test]
     fn index_is_the_position_in_all() {

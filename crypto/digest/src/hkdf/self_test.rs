@@ -41,7 +41,7 @@
 //! `Passed` while it runs (IG 10.3.E Resolution 5), so HKDF stays available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -133,7 +133,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         crate::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&KAT))
+    STATUS.run(|| kat_matches(opaque(&KAT)))
 }
 
 /// Where the HKDF self-test stands. An HKDF over SHA-2 or SHA-3 derives only in

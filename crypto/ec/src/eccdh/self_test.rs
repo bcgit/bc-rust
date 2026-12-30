@@ -54,6 +54,7 @@
 use bouncycastle_core::errors::KeyAgreementError;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, enter_error_state,
+    opaque,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
@@ -145,7 +146,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&KAT))
+    STATUS.run(|| kat_matches(opaque(&KAT)))
 }
 
 /// Where the ECC CDH self-test stands. ECC CDH in the module can be used only in

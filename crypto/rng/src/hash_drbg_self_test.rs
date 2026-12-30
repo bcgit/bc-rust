@@ -49,7 +49,7 @@
 //! 10.3.E Resolution 5), so DRBGs stay available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state, opaque,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -207,7 +207,7 @@ pub fn hash_drbg_self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
+    STATUS.run(|| kat_matches(opaque(&SELF_TEST_KAT)))
 }
 
 /// Where the Hash_DRBG self-test stands. A Hash_DRBG can be created only in

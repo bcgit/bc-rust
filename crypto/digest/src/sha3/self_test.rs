@@ -44,7 +44,7 @@
 //! Resolution 5), so the functions stay available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 
@@ -126,7 +126,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         crate::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&KAT))
+    STATUS.run(|| kat_matches(opaque(&KAT)))
 }
 
 /// Where the SHA-3 self-test, which gates every function on the Keccak-p sponge, stands. They can

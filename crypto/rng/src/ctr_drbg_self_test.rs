@@ -56,7 +56,7 @@
 //! 10.3.E Resolution 5), so DRBGs stay available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state, opaque,
 };
 use bouncycastle_symmetric::aes;
 
@@ -233,7 +233,7 @@ pub fn ctr_drbg_self_test() -> Result<(), SelfTestError> {
     if error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kats_match(&SELF_TEST_KATS))
+    STATUS.run(|| kats_match(opaque(&SELF_TEST_KATS)))
 }
 
 /// Where the CTR_DRBG self-test stands. A CTR_DRBG can be created only in

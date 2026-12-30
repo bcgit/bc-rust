@@ -371,7 +371,9 @@ The pattern every CAST follows:
    none, and a private `self_test.rs` beside the algorithm holding the `static`
    `SelfTestStatusCell`, the vectors as constants with their source in the module docs, a
    `kat_matches(&Kat) -> bool`, the public `self_test()` and `self_test_status()`, and a
-   `pub(crate)` gate. Copy `aes/self_test.rs` for a fallible constructor and `sha2/self_test.rs`
+   `pub(crate)` gate. `self_test()` passes the vectors through `bouncycastle_core::fips::opaque`,
+   and `kat_matches` reads them from its argument alone, so that the compiler cannot evaluate the
+   test (the docs of `core::fips` say why). Copy `aes/self_test.rs` for a fallible constructor and `sha2/self_test.rs`
    for an infallible one; `ascon/self_test.rs` has both, for one crate module with two
    statuses.
 3. **The gate** goes in the one place every service object is built, and an
@@ -384,7 +386,12 @@ The pattern every CAST follows:
 5. **Tests.** Unit tests in `self_test.rs` that never touch the status: the KAT passes, and a
    flipped bit in every vector byte fails it. Three integration binaries, `<alg>_fips_*`, one
    process each: first use and re-runs (`power_on`), the error state entered after a pass
-   (`failure`), and before one (`failure_before_power_on`). Then `cargo test -p <crate>
+   (`failure`), and before one (`failure_before_power_on`). The file of vectors goes in `SOURCES`
+   of this crate's `release_known_answer_tests`, with how many it holds and which fields are
+   expected answers, and the self-test in the program it builds
+   (`tests/consumers/known-answers`): it looks for each vector in a release binary, inputs
+   included, and changes it there. It reads a vector written as a list of bytes, a repeated byte
+   or a byte string, a field of a constant, and stops on a constant written another way, and on a `0x` outside the vectors it read that is not the mask of a flipped bit. Then `cargo test -p <crate>
    --all-features`, and `cargo mutants` as below.
 6. **Key pairs.** An algorithm that generates key pairs also runs a pair-wise consistency test
    in the one function every key generation goes through, and its last step (accept the pair,

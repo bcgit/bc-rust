@@ -35,6 +35,7 @@
 use bouncycastle_core::errors::KEMError;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, enter_error_state,
+    opaque,
 };
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -107,7 +108,7 @@ static SELF_TEST_KAT: &Kat = &{
 /// assert_eq!(self_test_status(), SelfTestStatus::Passed);
 /// ```
 pub fn self_test() -> Result<(), SelfTestError> {
-    self_test_gate::run_self_test(&STATUS, || kat_matches(SELF_TEST_KAT))
+    self_test_gate::run_self_test(&STATUS, || kat_matches(opaque(SELF_TEST_KAT)))
 }
 
 /// Where this implementation's ML-KEM self-test stands. ML-KEM through this module can be used

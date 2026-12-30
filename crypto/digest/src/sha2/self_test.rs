@@ -44,7 +44,7 @@
 #[cfg(bouncycastle_fips_integrity)]
 use bouncycastle_core::fips::error_state;
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, Hash, HashAlgParams};
@@ -152,7 +152,7 @@ const SHA512_SELF_TEST_KAT: HashKat<64> = {
 /// let digest = SHA256::hash(b"abc");
 /// ```
 pub fn sha256_self_test() -> Result<(), SelfTestError> {
-    SHA256_STATUS.run(|| sha256_matches(&SHA256_SELF_TEST_KAT))
+    SHA256_STATUS.run(|| sha256_matches(opaque(&SHA256_SELF_TEST_KAT)))
 }
 
 /// Runs the SHA-512 self-test, which covers SHA-384, SHA-512 and SHA-512/t: SHA-512 of a CAVP
@@ -162,7 +162,7 @@ pub fn sha256_self_test() -> Result<(), SelfTestError> {
 /// # Errors
 /// As [`sha256_self_test`].
 pub fn sha512_self_test() -> Result<(), SelfTestError> {
-    SHA512_STATUS.run(|| sha512_matches(&SHA512_SELF_TEST_KAT))
+    SHA512_STATUS.run(|| sha512_matches(opaque(&SHA512_SELF_TEST_KAT)))
 }
 
 /// Where the SHA-256 self-test, which gates SHA-224 and SHA-256, stands. The hashes can be

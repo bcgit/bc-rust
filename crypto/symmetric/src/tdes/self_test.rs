@@ -61,7 +61,7 @@
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, opaque,
 };
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, SymmetricIVEncryptionKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -232,7 +232,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&KAT))
+    STATUS.run(|| kat_matches(opaque(&KAT)))
 }
 
 /// Where the Triple-DES self-test stands. Three-key TDEA keys can be created only in

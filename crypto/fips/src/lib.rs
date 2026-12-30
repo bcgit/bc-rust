@@ -756,7 +756,10 @@
 //! ACVP vector set, or a specification's worked example -- or, for HMAC, an RFC's test vectors,
 //! named with the file, group and case (or section) it was copied from, and checked against that
 //! source. ACVP cases are cited with the ACVP-Server release whose sample files they come from,
-//! since a case's `tcId` changes between releases. The CASTs of this build, in the order they
+//! since a case's `tcId` changes between releases. Each CAST reads them through
+//! `bouncycastle_core::fips::opaque`, so that the compiler cannot evaluate it when the program is
+//! compiled; that module's docs say what this rests on, and `release_known_answer_tests` checks
+//! it in a release binary. The CASTs of this build, in the order they
 //! run, with the requirement each check meets:
 //!
 //! | CAST | Checks | Requirement | Vector source |

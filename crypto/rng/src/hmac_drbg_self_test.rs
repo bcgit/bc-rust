@@ -46,7 +46,7 @@
 //! 10.3.E Resolution 5), so DRBGs stay available through one.
 
 use bouncycastle_core::fips::{
-    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state,
+    SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, error_state, opaque,
 };
 use bouncycastle_digest::hmac;
 use bouncycastle_digest::sha2::{sha256_self_test, sha256_self_test_status};
@@ -189,7 +189,7 @@ pub fn hmac_drbg_self_test() -> Result<(), SelfTestError> {
     if error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
+    STATUS.run(|| kat_matches(opaque(&SELF_TEST_KAT)))
 }
 
 /// Where the HMAC_DRBG self-test stands. An HMAC_DRBG can be created only in

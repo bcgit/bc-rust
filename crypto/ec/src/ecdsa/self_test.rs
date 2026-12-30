@@ -71,7 +71,7 @@
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, enter_error_state,
-    error_state,
+    error_state, opaque,
 };
 use bouncycastle_core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
 use bouncycastle_digest::hmac::HMACParams;
@@ -374,7 +374,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if bouncycastle_core::fips::error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
+    STATUS.run(|| kat_matches(opaque(&SELF_TEST_KAT)))
 }
 
 /// Where the ECDSA self-test stands. ECDSA in the module can be used only in

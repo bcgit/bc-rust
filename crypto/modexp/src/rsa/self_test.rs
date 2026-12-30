@@ -115,7 +115,7 @@
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestStatusCell, SelfTestedAlgorithm, enter_error_state,
-    error_state,
+    error_state, opaque,
 };
 use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
 use bouncycastle_digest::sha2::{SHA256, sha256_self_test, sha256_self_test_status};
@@ -573,7 +573,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
     if error_state().is_none() {
         bouncycastle_digest::integrity::require_passed()?;
     }
-    STATUS.run(|| kat_matches(&SELF_TEST_KAT))
+    STATUS.run(|| kat_matches(opaque(&SELF_TEST_KAT)))
 }
 
 /// Where the RSA self-test stands. RSA signatures are made and verified, key pairs generated and
