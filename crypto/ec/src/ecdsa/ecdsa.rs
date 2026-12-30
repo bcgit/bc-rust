@@ -4,7 +4,7 @@ use crate::curve::{Curve, FieldElement, JacobianPoint, PublicScalar, ScalarField
 use crate::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey};
 use crate::ecdsa::rfc6979;
 use crate::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
-use bouncycastle_core::errors::SignatureError;
+use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey,
@@ -305,7 +305,9 @@ pub type ECDSABp512r1 = ECDSA<Bp512r1, SHA512>;
 ///
 /// `k` is drawn from the caller's RNG when the signer is created (Appendix A.3.1, "extra random
 /// bits"), since it does not depend on the message; the signer then only hashes. Two signatures
-/// of one message under one key differ.
+/// of one message under one key differ. An RNG that offers less than the curve's
+/// [`RNG_STRENGTH`](Curve::RNG_STRENGTH) is refused with
+/// [`RNGError::SecurityStrengthInsufficientForAlgorithm`].
 ///
 /// # Panics
 /// With the `fips` feature, for a pairing in the module, on every update and final once the
@@ -487,8 +489,13 @@ fn sign_with_k<C: ECDSACurve>(
 
 /// FIPS 186-5 Section 6.4.1 step 3 by Appendix A.3.1: the curve's extra-bits draw from `rng`
 /// (at least `N + 64` bits, step 3's `t >= 64`), reduced into `[1, n-1]` by the curve's
-/// `reduce_wide_bits_mod_n_minus_1`. The one place the random signer draws `k`.
+/// `reduce_wide_bits_mod_n_minus_1`. The one place the random signer draws `k`. Step 3 asks for
+/// a DRBG of "the security strength associated with N" "or more", which is key generation's
+/// [`RNG_STRENGTH`](Curve::RNG_STRENGTH): a weaker `rng` is refused, with nothing drawn from it.
 fn random_k<C: ECDSACurve>(rng: &mut dyn RNG) -> Result<C::Scalar, SignatureError> {
+    if rng.security_strength() < C::RNG_STRENGTH {
+        return Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
+    }
     // Raw DRBG output, reduced below into the per-message secret: held in a Secret so it is
     // scrubbed when this function returns rather than left on the stack.
     let mut extra_bits = Secret::<C::ExtraBitsDraw>::new();
@@ -582,6 +589,15 @@ where
     where
         Self: 'k;
 
+    /// # Errors
+    /// [`SignatureError::RNGError`] with [`RNGError::SecurityStrengthInsufficientForAlgorithm`]
+    /// if `rng` offers less security strength than the curve's
+    /// [`RNG_STRENGTH`](Curve::RNG_STRENGTH), with nothing drawn from it (FIPS 186-5 Appendix
+    /// A.3.1 step 3 asks for a DRBG of "the security strength associated with N" "or more"), or
+    /// with the RNG's own error if the draw of `k` fails;
+    /// `KeyMaterialError::ActingOnZeroizedKey` for a key that was never filled; with the
+    /// `fips` feature, `SignatureError::SelfTestNotPassed` if the gate refuses.
+    ///
     /// # Panics
     /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the
     /// call; see [the `fips` feature](crate::ecdsa#the-fips-feature).
@@ -600,7 +616,8 @@ impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     /// [`SigningKey::create_signer`], borrowing this key and making no copy of it.
     ///
     /// # Errors
-    /// As [`SigningKey::create_signer`].
+    /// As this key's [`SigningKey::create_signer`], the refusal of an RNG weaker than the curve
+    /// among them.
     ///
     /// # Panics
     /// With the `fips` feature, if the module enters the FIPS 140-3 error state during the

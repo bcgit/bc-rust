@@ -41,6 +41,14 @@ fn rng_rules() {
 }
 
 #[test]
+fn sign_rng_strength() {
+    ecdsa_common::sign_rng_strength::<P384, SHA384, 96>(
+        SecurityStrength::_192bit,
+        SecurityStrength::_128bit,
+    );
+}
+
+#[test]
 fn signature_length_and_range() {
     ecdsa_common::signature_length_and_range::<P384, SHA384, 48, 96>();
 }

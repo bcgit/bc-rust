@@ -340,6 +340,12 @@ impl<'a> ClientConfig<'a> {
     /// ([`shangmi::check_certificate`]). An SM2 key, in any configuration, is to be
     /// given through [`shangmi::private_key_handle`], which is not checked here: see the
     /// Security Considerations of [`shangmi`].
+    ///
+    /// Not an error here: an ECDSA key signs with the RNG the connection's `process` is
+    /// given, which must offer at least the security strength of the key's curve (192 bits
+    /// for P-384, 256 for P-521), or the handshake fails with [`TLSError::Signing`] where the
+    /// CertificateVerify would be made.
+    /// [`check_credential_key`](crate::verify::check_credential_key) under the same RNG tells.
     pub fn with_credential(mut self, credential: Credential<'a>) -> Result<Self, TLSError> {
         check_credential(&credential)?;
         let schemes: &[SignatureScheme] = match self.profile {

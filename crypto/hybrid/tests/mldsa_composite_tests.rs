@@ -10,10 +10,11 @@ mod mldsa_composite_common;
 
 use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_core::hex;
-use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::key_material::{KeyMaterial0, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     OneShotSigningKey, OneShotVerifyingKey, VariableLengthOneShotSigningKey,
+    VariableLengthSigningKey,
 };
 use bouncycastle_core::traits::{HashOneShot, KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
@@ -26,7 +27,8 @@ use bouncycastle_pqc::mldsa::{
     MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA65_PK_LEN, MLDSA65_SIG_LEN, MLDSA87_PK_LEN,
     MLDSA87_SIG_LEN,
 };
-use bouncycastle_rng::HashDRBG_SHA512;
+use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::{HashDRBG_SHA512, SP800_90A_DRBG};
 use mldsa_composite_common::{MSG, ZEROIZED, exercise, generation, other_keys, rng, zeroized};
 
 fn generated<A, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>()
@@ -375,6 +377,42 @@ fn a_failed_traditional_draw_writes_no_signature() {
     let sig = sk.sign(MSG, b"", &mut FailAfter::new(1)).unwrap();
     pk.verify(MSG, b"", &sig).unwrap();
     assert!(sk.sign(MSG, b"", &mut FailAfter::new(0)).is_err());
+}
+
+/// A Hash_DRBG over SHA-512 instantiated at `strength`.
+fn rng_of(strength: SecurityStrength) -> HashDRBG_SHA512 {
+    let seed = KeyMaterial512::from_bytes_as_type(&[0x5a; 64], KeyType::Seed).unwrap();
+    let mut rng = HashDRBG_SHA512::new_uninitialized();
+    rng.instantiate(false, seed, &KeyMaterial0::new(), b"mldsa_composite_tests", strength).unwrap();
+    assert_eq!(rng.security_strength(), strength);
+    rng
+}
+
+/// The ECDSA component draws `k` as ECDSA does (FIPS 186-5 Appendix A.3.1 step 3), so a
+/// composite over P-384 refuses an RNG of less than 192 bits, by each way of signing, with no
+/// signature written, and signs under one of 192 bits or of 256.
+#[test]
+fn an_ecdsa_p384_composite_refuses_an_rng_weaker_than_the_curve() {
+    type A = MLDSA65_ECDSA_P384_SHA512;
+    let refused = |r: Result<(), SignatureError>| {
+        r == Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+    };
+    let (pk, sk) = CompositeMLDSAPrivateKey::<A>::generate(&mut rng()).unwrap();
+
+    let mut weak = rng_of(SecurityStrength::_128bit);
+    let mut out = [0xAAu8; A::SIG_MAX_LEN];
+    assert!(refused(sk.sign_variable_length_out(MSG, b"", &mut weak, &mut out).map(|_| ())));
+    assert!(out.iter().all(|&b| b == 0));
+    out.fill(0xAA);
+    assert!(refused(sk.sign_ph_out(&[0u8; 64], b"", &mut weak, &mut out).map(|_| ())));
+    assert!(out.iter().all(|&b| b == 0));
+    assert!(refused(sk.create_variable_length_signer(b"", &mut weak).map(|_| ())));
+
+    for strength in [SecurityStrength::_192bit, SecurityStrength::_256bit] {
+        let mut rng = rng_of(strength);
+        let len = sk.sign_variable_length_out(MSG, b"", &mut rng, &mut out).unwrap();
+        pk.verify(MSG, b"", &out[..len]).unwrap();
+    }
 }
 
 /// The keys of one algorithm are not keys of another: an encoding read under the wrong

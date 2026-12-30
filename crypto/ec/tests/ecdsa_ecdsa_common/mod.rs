@@ -223,6 +223,44 @@ where
     assert_eq!(out, [0u8; SIG_LEN]);
 }
 
+/// FIPS 186-5 Appendix A.3.1 step 3: the random signer refuses an RNG weaker than the strength
+/// the curve's order calls for, by every way of signing that draws `k`, with nothing drawn from
+/// it and `sign_out`'s output zeroized; one at exactly that strength signs. The deterministic
+/// signer takes no RNG, so nothing is asked of one.
+pub fn sign_rng_strength<C, H, const SIG_LEN: usize>(
+    strength: SecurityStrength,
+    below: SecurityStrength,
+) where
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
+    H: ECDSAHash + CollisionResistantHash,
+{
+    let refused = |r: Result<(), SignatureError>| {
+        matches!(
+            r,
+            Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+        )
+    };
+    let (pk, sk) = keygen_default::<C, H>().unwrap();
+    let msg = b"rng strength";
+    // A prime length, so that no whole number of draws brings the RNG back to where it began.
+    let seed = core::array::from_fn::<u8, 251, _>(|i| i as u8);
+
+    let mut rng = FixedSeedRNG::new(seed);
+    rng.set_security_strength(below);
+    assert!(refused(sk.create_signer((), &mut rng).map(|_| ())));
+    assert!(refused(sk.create_signer_with_hash::<H>(&mut rng).map(|_| ())));
+    assert!(refused(sk.sign(msg, (), &mut rng).map(|_| ())));
+    let mut out = [0xA5u8; SIG_LEN];
+    assert!(refused(sk.sign_out(msg, (), &mut rng, &mut out).map(|_| ())));
+    assert_eq!(out, [0u8; SIG_LEN]);
+
+    // The refusals drew nothing: at the strength asked for, the RNG gives what a fresh one does.
+    rng.set_security_strength(strength);
+    let sig = sk.sign(msg, (), &mut rng).unwrap();
+    assert_eq!(sig, sk.sign(msg, (), &mut FixedSeedRNG::new(seed)).unwrap());
+    pk.verify(msg, (), &sig).unwrap();
+}
+
 /// The raw encoding is exactly `r || s`; anything longer or shorter is a different, malformed
 /// encoding, not a signature in a roomy buffer (accepting trailing bytes would turn one valid
 /// signature into unlimited distinct byte strings that all verify). And FIPS 186-5 Section 6.4.2

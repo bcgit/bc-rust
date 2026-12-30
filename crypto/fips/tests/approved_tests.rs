@@ -186,8 +186,30 @@ fn insufficient<T, E: From<RNGError> + PartialEq + Debug>(result: Result<T, E>) 
     result.err() == Some(RNGError::SecurityStrengthInsufficientForAlgorithm.into())
 }
 
+/// Each form of ECDSA signing refuses a 128-bit Hash_DRBG for `k` on a curve of more strength,
+/// and `ecdsa_sign_out` leaves its output zeroized; a 256-bit one signs.
+fn ecdsa_signing_refuses_a_128_bit_drbg<C, H, const SIG_LEN: usize>()
+where
+    ECDSAPrivateKey<C, H>: ApprovedECDSAKey<PublicKey = ECDSAPublicKey<C, H>>,
+    ECDSAPublicKey<C, H>: OneShotVerifyingKey<ECDSA<C, H>, SIG_LEN>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
+    H: ECDSAHash + CollisionResistantHash,
+{
+    let mut strong = drbg_sha512(3);
+    let (pk, sk) = <ECDSAPrivateKey<C, H>>::generate_approved(&mut strong).unwrap();
+    let mut weak = drbg_sha256(3);
+    assert!(insufficient(ecdsa_create_signer(&sk, &mut weak).map(|_| ())));
+    assert!(insufficient(ecdsa_sign(&sk, b"m", &mut weak)));
+    let mut out = [0xffu8; SIG_LEN];
+    assert!(insufficient(ecdsa_sign_out(&sk, b"m", &mut weak, &mut out)));
+    assert_eq!(out, [0u8; SIG_LEN]);
+    let sig = ecdsa_sign(&sk, b"m", &mut strong).unwrap();
+    pk.verify(b"m", (), &sig).unwrap();
+}
+
 /// Key generation with a 128-bit Hash_DRBG: the 256-bit curves and Ed25519 accept it, the larger
-/// ones refuse it. Ed448 refuses a 192-bit one too, and accepts one of 256 bits.
+/// ones refuse it, for key generation and for ECDSA's `k`. Ed448 refuses a 192-bit one too, and
+/// accepts one of 256 bits.
 #[test]
 fn the_drbg_strength_check_still_applies() {
     let mut d = drbg_sha256(2);
@@ -199,6 +221,10 @@ fn the_drbg_strength_check_still_applies() {
     assert!(insufficient(ECDSAP521PrivateKey::generate_approved(&mut d)));
     assert!(insufficient(ECDSABp384r1PrivateKey::generate_approved(&mut d)));
     assert!(insufficient(ECDSABp512r1PrivateKey::generate_approved(&mut d)));
+    ecdsa_signing_refuses_a_128_bit_drbg::<P384, SHA384, 96>();
+    ecdsa_signing_refuses_a_128_bit_drbg::<P521, SHA512, 132>();
+    ecdsa_signing_refuses_a_128_bit_drbg::<Bp384r1, SHA384, 96>();
+    ecdsa_signing_refuses_a_128_bit_drbg::<Bp512r1, SHA512, 128>();
 
     Ed25519PrivateKey::generate_approved(&mut d).unwrap();
     assert!(insufficient(Ed448PrivateKey::generate_approved(&mut d)));

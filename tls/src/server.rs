@@ -331,6 +331,12 @@ impl<'a> ServerConfig<'a> {
     /// takes no [tickets](Self::with_tickets). An SM2 key is to be given through
     /// [`shangmi::private_key_handle`], as [`shangmi`](Self::shangmi) has it.
     ///
+    /// An ECDSA key signs with the RNG a connection's `process` is given, which must offer at
+    /// least the security strength of the key's curve (192 bits for P-384, 256 for P-521):
+    /// under a weaker one the handshake fails with [`TLSError::Signing`] where the
+    /// CertificateVerify would be made. This does not check it;
+    /// [`check_credential_key`](crate::verify::check_credential_key) under the same RNG does.
+    ///
     /// # Errors
     /// [`TLSError::InvalidInput`] if there is no credential, or one has no certificate,
     /// a first certificate that does not decode or is not for its key's algorithm, a key

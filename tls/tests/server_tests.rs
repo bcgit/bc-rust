@@ -3732,6 +3732,59 @@ fn an_rsa_4096_credential_authenticates_either_end() {
     });
 }
 
+/// An ECDSA credential signs with a random `k`, which FIPS 186-5 Appendix A.3.1 step 3 has
+/// drawn from an RNG at least as strong as the curve: a P-384 key under a 128-bit RNG does
+/// not sign, in `check_credential_key` and in the handshake, which ends in `internal_error`
+/// where the server's CertificateVerify would be made; under a 192-bit RNG it does both. A
+/// P-256 key signs under either.
+#[test]
+fn an_ecdsa_credential_does_not_sign_under_an_rng_weaker_than_its_curve() {
+    let pki = pki();
+    let mut scratch = vec![0u8; 16384];
+    let not_signed = Err(TLSError::Signing("the credential's key did not sign"));
+    for (leaf, least) in
+        [(&pki.p256, SecurityStrength::_128bit), (&pki.p384, SecurityStrength::_192bit)]
+    {
+        let key = match &leaf.key {
+            LeafKey::P256(key) => {
+                let info = key.to_private_key_info(&mut scratch).unwrap();
+                Box::new(AnyPrivateKey::from_private_key_info(&info).unwrap())
+            }
+            LeafKey::P384(key) => {
+                let info = key.to_private_key_info(&mut scratch).unwrap();
+                Box::new(AnyPrivateKey::from_private_key_info(&info).unwrap())
+            }
+            _ => unreachable!("an ECDSA leaf"),
+        };
+        let chain = leaf.chain.concat();
+        let credentials = [Credential::new(&*key, &chain)];
+        let config = ServerConfig::new(&credentials).unwrap();
+        for strength in [SecurityStrength::_128bit, SecurityStrength::_192bit] {
+            let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 251, _>(|i| i as u8));
+            rng.set_security_strength(strength);
+            let signs = strength >= least;
+
+            let checked = check_credential_key(&credentials[0], &mut rng);
+            assert_eq!(checked, if signs { Ok(()) } else { not_signed }, "{strength:?}");
+
+            let mut buffers = Buffers::new();
+            let mut server = serve(&config, &mut buffers);
+            let record = Client::new(&Hello::default()).hello_record();
+            assert_eq!(server.read_tls(&record), record.len());
+            let processed = server.process(&mut rng);
+            if signs {
+                assert_eq!(processed, Ok(Status::Progressed), "{strength:?}");
+            } else {
+                assert_eq!(processed, not_signed.map(|()| Status::Progressed));
+                assert_eq!(
+                    processed.err().and_then(|e| e.alert()),
+                    Some(AlertDescription::InternalError)
+                );
+            }
+        }
+    }
+}
+
 /// `check_credential_key` signs with a credential's key and verifies with its
 /// certificate's: each kind of key with its own certificate, a key with another's of its
 /// kind, a key that does not sign, and one whose signatures are too long to hold.

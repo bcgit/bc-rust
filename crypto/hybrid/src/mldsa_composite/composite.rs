@@ -332,7 +332,10 @@ impl<A: CompositeMLDSA> SignatureVerifier for CompositeMLDSAVerifier<'_, A> {
 ///
 /// # Errors
 /// [`SignatureError::LengthError`] if `ctx` is longer than [`MAX_CTX_LEN`], before anything is
-/// drawn; [`SignatureError::RNGError`] if a draw fails;
+/// drawn; [`SignatureError::RNGError`] if a draw fails, or, where the traditional component is
+/// ECDSA, with `RNGError::SecurityStrengthInsufficientForAlgorithm` if `rng` offers less security
+/// strength than the component's curve asks of the RNG that draws `k` (192 bits on P-384 and
+/// brainpoolP384r1, 256 on P-521);
 /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
 /// for a key that was never filled; and a component's signing error.
 impl<A, const MAX_SIG_LEN: usize> VariableLengthSigningKey<A, MAX_SIG_LEN>

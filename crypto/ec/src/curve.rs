@@ -264,7 +264,8 @@ pub trait Curve:
 
     /// The order `n`, as canonical limbs.
     const N: Self::Limbs;
-    /// The RNG strength key generation requires, which is [`STRENGTH`](Curve::STRENGTH).
+    /// The RNG strength key generation and ECDSA's random `k` require, which is
+    /// [`STRENGTH`](Curve::STRENGTH).
     const RNG_STRENGTH: SecurityStrength;
     /// The most bytes [`keygen`](Curve::keygen) can reduce in one draw.
     const MAX_DRBG_OUTPUT_LEN: usize;

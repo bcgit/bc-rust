@@ -516,7 +516,8 @@ fn an_rsa_key_signs_as_the_key_of_each_scheme_and_hash_does() {
     rsa_as_typed::<RSA4096, 512>("rsa-4096");
 }
 
-/// An RNG that delivers nothing.
+/// An RNG that delivers nothing, at a strength every algorithm accepts, so that what is reported
+/// is the failed draw and not a refusal of the RNG.
 struct Failing;
 
 impl RNG for Failing {
@@ -533,14 +534,15 @@ impl RNG for Failing {
         Err(RNGError::Uninitialized)
     }
     fn security_strength(&self) -> bouncycastle_core::security_strength::SecurityStrength {
-        bouncycastle_core::security_strength::SecurityStrength::None
+        bouncycastle_core::security_strength::SecurityStrength::_256bit
     }
 }
 
 #[test]
 fn an_rng_that_fails_is_reported_where_the_algorithm_draws() {
+    // The RNG's own error, not `SecurityStrengthInsufficientForAlgorithm`.
     let rng_failed = |r: Result<(), PKIXError>| {
-        matches!(r, Err(PKIXError::Signature(SignatureError::RNGError(_))))
+        matches!(r, Err(PKIXError::Signature(SignatureError::RNGError(RNGError::Uninitialized))))
     };
     // ECDSA draws when the signer is made.
     let der = data("pkcs8_data", "ec-p256");

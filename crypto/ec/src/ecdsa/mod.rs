@@ -296,7 +296,8 @@
 //! - **`k` must never repeat across two signatures under the same key with different messages.**
 //!   A repeated `k` leaks `d` directly from two signatures' `(r, s)` pairs (elementary algebra on
 //!   the ECDSA equation). The random-`k` signer therefore depends on the RNG handed to
-//!   `create_signer` / `sign` being correctly seeded for every signature. The deterministic signer
+//!   `create_signer` / `sign` being correctly seeded for every signature, and refuses one that
+//!   offers less security strength than the curve, as key generation does. The deterministic signer
 //!   removes that dependency: `k` is a function of `d` and the message hash, so the same
 //!   `(d, message)` pair always regenerates the same `k` and distinct messages give distinct `k`
 //!   (FIPS 186-5 §6.3.2: "This protects against attacks arising from generating signatures with

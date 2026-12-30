@@ -475,8 +475,9 @@ impl ApprovedECCDHKey for ECCDHPrivateKey<Bp512r1> {}
 /// key's `SigningKey::create_signer`.
 ///
 /// # Errors
-/// As `create_signer`: [`SignatureError::RNGError`] if `drbg` fails. Also the
-/// [self-test errors](self#self-test-errors).
+/// As `create_signer`: [`SignatureError::RNGError`] if `drbg` offers less security strength than
+/// the curve (so [`HashDRBG_SHA256`] is refused for P-384, P-521, brainpoolP384r1 and
+/// brainpoolP512r1) or fails. Also the [self-test errors](self#self-test-errors).
 pub fn ecdsa_create_signer<'k, C, H, const SIG_LEN: usize>(
     sk: &'k ECDSAPrivateKey<C, H>,
     drbg: &mut impl ApprovedDRBG,

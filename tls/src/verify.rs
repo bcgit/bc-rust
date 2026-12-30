@@ -313,7 +313,9 @@ pub(crate) fn check_credential(credential: &Credential<'_>) -> Result<(), TLSErr
 /// # Errors
 /// [`TLSError::InvalidInput`] if the signature does not verify, for a credential a
 /// configuration refuses, and for one with no scheme its key signs a CertificateVerify
-/// under; [`TLSError::Signing`] if the key did not sign.
+/// under; [`TLSError::Signing`] if the key did not sign, as an ECDSA key does not under an
+/// `rng` that offers less security strength than its curve (192 bits for P-384, 256 for
+/// P-521), here or in a handshake.
 pub fn check_credential_key(
     credential: &Credential<'_>,
     rng: &mut dyn RNG,
