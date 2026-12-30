@@ -30,6 +30,27 @@
 //! the allocating one-shots and `_boxed` finals of the core traits. Of its own, `alloc` adds the
 //! `Vec`-returning forms of HPKE's seal and open and of Composite ML-DSA's signing and encoding;
 //! without it the crate needs no allocator.
+//!
+//! `fips`, off by default and for `bouncycastle-fips` to turn on, puts the three modules behind the
+//! module-wide gate of the FIPS 140-3 module, and turns on the features of that name in the crates
+//! they are built from. X25519MLKEM768, Composite ML-DSA and HPKE have no self-test of their own
+//! and are not approved services of the module. With the feature:
+//!
+//! - **The gate** refuses in the module's error state and, in a program built with
+//!   `--cfg bouncycastle_fips_integrity`, until the software integrity test has passed. It is asked
+//!   first by a key pair's generation, a key's decoding, a private key's `pub_key` and encoding, the
+//!   making of an encapsulator, a decapsulator, a signer, a verifier or a pre-hasher, every one-shot
+//!   and `_ph` form, and every HPKE setup. The gates of the algorithms underneath, which wait for
+//!   their own self-tests, come after it.
+//! - **What was made before a failure** checks for the error state at each later step: an
+//!   encapsulator's `encaps` and a decapsulator's `decaps`, a signer's, a verifier's and a
+//!   pre-hasher's update and final, and an HPKE context's seal, open and export.
+//! - **A refusal** is a `SelfTestNotPassed` wherever there is a `Result` to carry it (a key's
+//!   decoding says it in its message), with the output zeroized. A private composite key's `encode`
+//!   and `encode_out`, a pre-hasher's `new`, every `do_update` and HPKE's `export` and `export_out`
+//!   have none, and panic.
+//! - **Not gated**: a public key's encoding; a key's copy, comparison and `Debug`; a key that holds
+//!   nothing; and HPKE's parameters and [`PSK`](hpke::PSK), which are held and not yet used.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -42,4 +63,5 @@ pub mod hpke;
 mod key_id;
 pub mod mldsa_composite;
 pub mod prelude;
+mod service_gate;
 pub mod x25519mlkem768;

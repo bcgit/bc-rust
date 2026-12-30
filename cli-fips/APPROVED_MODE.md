@@ -90,7 +90,7 @@ without embed the same module table and module HMAC. `tests/approved_mode_tests.
 `cli/src/commands.rs` (the one clap `Subcommands` enum and its dispatch) in by `#[path]`, against
 `cli-fips/facade`, which it depends on under the name `bouncycastle` and which re-exports only
 the crates of the module boundary that offer an approved service through it: not `-hybrid`,
-outside the boundary, or `-modexp`, inside it for RSA, which `bc-rust-fips` does not offer yet
+which offers none, or `-modexp`, inside it for RSA, which `bc-rust-fips` does not offer yet
 (see below), and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
 their three `hazmat` paths, so neither FrodoKEM nor the low-memory forms (its doctests are that
 those paths do not resolve). That is all the facade removes: `core` is re-exported whole, with
@@ -201,7 +201,10 @@ Not offered, in the library either way: encapsulation or signing with the caller
 (`hazmat::EncapsWithRandomness`, SLH-DSA's `hazmat::Internal*`; FIPS 203 Section 3.3: "the
 sampling of random values required for key generation (as specified in ML-KEM.KeyGen) and
 encapsulation (as specified in ML-KEM.Encaps) shall be performed by the cryptographic module"),
-`mldsa-composite`, and anything of `bouncycastle-hybrid`.
+`mldsa-composite`, and anything of `bouncycastle-hybrid`, which is in the boundary with no
+approved service. The library still runs X25519MLKEM768, Composite ML-DSA and HPKE under
+`approved-only`;
+refusing them there is outstanding (crypto/fips/README.md, Deferred).
 
 **PBKDF2 and scrypt** are offered for storage applications (IG D.N): `pbkdf2` over HMAC with
 SHA-224, SHA-256, SHA-384, SHA-512 and the four SHA-3 hashes, the eight the `approved` module

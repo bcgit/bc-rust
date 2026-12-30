@@ -104,7 +104,8 @@ source pin (the module table and module HMAC).
    `bouncycastle-rng` offers Hash_DRBG and HMAC_DRBG alone, each of which is self-tested.
    `bouncycastle-pqc`'s
    FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key-pair
-   validation, OAEP and RSASVE, pass the module-wide gate (Scope). What has no gate produces no
+   validation, OAEP and RSASVE, pass the module-wide gate (Scope), and so does everything
+   `bouncycastle-hybrid` offers, ahead of the gates of what it is built from. What has no gate produces no
    cryptographic output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -136,14 +137,17 @@ source pin (the module table and module HMAC).
    and the module HMAC is of the table of source HMACs, not of the code that runs.
 9. **The module boundary is the family crates, whole**: the
    normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`,
-   `-fips-image`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
+   `-fips-image`, `-hybrid`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
    (`getrandom` and what it needs), pinned with `=`, and this crate itself. `bouncycastle-pqc`
-   is in it for SLH-DSA, ML-KEM and ML-DSA, and `bouncycastle-modexp` for RSA (Scope). The AES and GHASH kernels on the CPU's
+   is in it for SLH-DSA, ML-KEM and ML-DSA, `bouncycastle-modexp` for RSA, and
+   `bouncycastle-hybrid` for X25519MLKEM768 (Scope). The AES and GHASH kernels on the CPU's
    instructions are `bouncycastle-symmetric`'s private `asm` module, under its `asm` feature:
    that crate's row hashes them in every build, and they are in the program when the feature is
-   on, which the toolchain record's `crate_features` show. `bouncycastle-hybrid`
-   is outside it: its own argument checks and key codecs are not services of the module, and
-   whatever it hashes, enciphers or does with one of the module's keys goes through its gates. Each family crate's `links` key and
+   on, which the toolchain record's `crate_features` show. A crate comes in whole or not at
+   all, so `bouncycastle-hybrid` brings Composite ML-DSA and HPKE with X25519MLKEM768, and needs
+   `bouncycastle-modexp`, for the composites' RSA components, in the boundary before it. None
+   of the three is an approved service. To keep two of them outside, X25519MLKEM768 would have
+   to be in a crate of its own. Each family crate's `links` key and
    `build.rs` hand its source directory and enabled features to this crate's `build.rs`, which
    builds the module table from them and from this crate's own directory
    (`bouncycastle-fips-build`). This crate's row covers `Cargo.toml`, `build.rs` and every
@@ -326,8 +330,8 @@ source pin (the module table and module HMAC).
   works because
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
   `cargo test -p bouncycastle-digest`, `-p bouncycastle-symmetric`, `-p bouncycastle-rng` and
-  `-p bouncycastle-ec` to test those crates without the feature (`bouncycastle-pqc` and
-  `bouncycastle-modexp` are, by `rust-test.yml`'s optimised `-p` runs), `approved_tests` and the doctests with
+  `-p bouncycastle-ec` to test those crates without the feature (`bouncycastle-pqc`,
+  `bouncycastle-modexp` and `bouncycastle-hybrid` are, by `rust-test.yml`'s optimised `-p` runs), `approved_tests` and the doctests with
   `approved-only`, `cargo test -p cli --features fips` and again with `fips-failure-hook`, the
   tests that pass with `--cfg bouncycastle_fips_integrity` (`bouncycastle-fips-image`'s, the two
   `integrity_*unwritten_slot_tests`, `bouncycastle-digest`'s `integrity_fips_sha1_gate_tests`,
@@ -336,6 +340,7 @@ source pin (the module table and module HMAC).
   `bouncycastle-ec`, `bouncycastle-symmetric`'s `integrity_fips_foreign_cipher_tests`,
   `bouncycastle-ec`'s `integrity_fips_encode_gate_tests`, `bouncycastle-modexp`'s
   `rsa_integrity_fips_module_gate_tests` and `rsa_integrity_fips_encode_gate_tests`,
+  `bouncycastle-hybrid`'s two of those names without the `rsa_`,
   `bouncycastle-rng`'s `hmac_drbg_integrity_fips_gate_tests`, and `bouncycastle-pqc`'s
   `slhdsa_`, `mlkem_`, `mlkem_lowmemory_`, `mldsa_`, `mldsa_lowmemory_` and
   `frodokem_integrity_fips_gate_tests`), the
@@ -495,6 +500,10 @@ $M -p bouncycastle-modexp -f crypto/modexp/src/rsa/self_test.rs \
    -f crypto/modexp/src/rsa/service_gate.rs \
    -- --lib --test 'rsa_signature_fips_*' --test 'rsa_keygen_fips_*' \
    --test 'rsa_oaep_fips_*' --test 'rsa_rsasve_fips_*' --test 'rsa_module_gate_fips_*'
+# the module-wide gate of X25519MLKEM768, Composite ML-DSA and HPKE; the services that ask it are
+# in the crate's other files
+$M -p bouncycastle-hybrid -f crypto/hybrid/src/service_gate.rs \
+   -- --test 'module_gate_fips_*'
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
@@ -835,6 +844,23 @@ Reading the results:
   modulus), EMSA-PKCS1-v1_5's encoding of a hash and the arithmetic below an exponentiation
   have no gate. `--cfg bouncycastle_rsa_ct_harness`, the constant-time check's, exports the
   private-key engine below the gates, and a validated build refuses it.
+* **X25519MLKEM768, Composite ML-DSA and HPKE are in the boundary as non-approved services,
+  behind the module-wide gate**: all that `bouncycastle-hybrid` holds. None has a CAST of its own
+  or is offered in the `approved` module or in `bc-rust-fips`, whatever its components. Nothing
+  refuses one at run time: a build with `approved-only` still runs all three, and refusing them
+  in a module that runs approved-only is outstanding (Deferred). The gate
+  is asked first by key generation, by the decoding of a key, by a private key's `pub_key` and a
+  composite one's `encode` and `encode_out`, by the making of an encapsulator, decapsulator,
+  signer, verifier or pre-hasher, by every one-shot and the composite's forms over a digest, and
+  by the four HPKE setups. The gates of ML-KEM, ML-DSA, Ed25519, Ed448, ECDSA, ECC CDH, RSA, HKDF
+  and AES come after it, so each component still waits for its own CAST, and a component's key
+  generation runs its pair-wise consistency test. A worker, and an HPKE context at each seal, open
+  and export, asks for the error state at each later step. What returns a `Result` refuses with
+  `SelfTestNotPassed` (a decoding with a `KeyDecodingError`, an HPKE setup inside its `KEMError` and
+  a context inside its `AEADError`); a composite key's `encode`, the composites' `do_update`, a
+  pre-hasher's `new` and HPKE's export panic. X25519MLKEM768 asks below its stack wipes, for its
+  one-shots as for its workers. A public key's encoding, a key's copy, comparison and `Debug`,
+  and HPKE's parameters and PSK have no gate.
 * **The rest of `bouncycastle-ec` is in the boundary as non-approved services, behind the
   module-wide gate**: X25519 and X448 (not in SP 800-56A Rev. 3), SM2 (signature and encryption), the DHKEM
   (RFC 9180; on P-256, P-384 and P-521 it runs ECC CDH, through ECC CDH's gate and pair-wise
@@ -943,7 +969,7 @@ Reading the results:
 * **One feature per crate.** `bouncycastle-symmetric` has a single `fips` feature that turns on
   the AES, Triple-DES and Ascon gates, `bouncycastle-digest` one for SHA-1, SHA-2, HMAC, SHA-3 and the
   KDFs, `bouncycastle-rng` one for Hash_DRBG and HMAC_DRBG, and `bouncycastle-ec` one for ECDSA, Ed25519, Ed448
-  and ECC CDH, and `bouncycastle-modexp` one for RSA, so every build of this crate self-tests all of them. If a module ever needs one without
+  and ECC CDH, `bouncycastle-modexp` one for RSA, and `bouncycastle-hybrid` one for its three constructions, so every build of this crate self-tests all of them. If a module ever needs one without
   another, this can be swapped for per-algorithm features (`fips-aes` and `fips-tdes` in
   `bouncycastle-symmetric`, with `aes` and `tdes` features here). Each gate is in its own algorithm's module, so the split would only
   rename the `cfg` each one uses.
@@ -1002,7 +1028,11 @@ Not in this crate yet, and needed before a validation:
 * The approved service indicator. The boundary is defined (design decision 9), and the
   `approved-only` feature names some approved services (`approved`, cli-fips/APPROVED_MODE.md), but
   nothing tells a caller at run time whether a service it used was an approved one, and the
-  non-approved algorithms inside the boundary are not marked as non-approved services. A build
+  non-approved algorithms inside the boundary are not marked as non-approved services. A module
+  whose indicator is the global one has to leave them out or refuse them itself (IG 2.4.C,
+  example 2: "the module itself explicitly prevents (via configuration defined in the Security
+  Policy) an operator from using any non-approved service"): X25519MLKEM768, Composite ML-DSA and
+  HPKE in `bouncycastle-hybrid`, with the other non-approved services Scope lists. That refusal is not written. A build
   check (no module crate with a non-approved feature on) has nothing to check while no family
   crate has such a feature.
 * HKDF aliases over SHA-3 in `bouncycastle-digest`, for the `approved` module to name (SP 800-56C
@@ -1099,7 +1129,7 @@ Not in this crate yet, and needed before a validation:
 * The security policy's statement on decoding a public key. An ML-KEM, ML-DSA or FrodoKEM
   public key holds the hash of its encoding (H(ek), `tr`, 𝑝𝑘ℎ), computed when it is decoded:
   that is a use of SHA-3, so it passes the module-wide gate and is refused once the module is
-  not operational, and the hybrid and composite keys made of one with it. An SLH-DSA public
+  not operational, and the hybrid and composite keys made of one with it, by their own gate. An SLH-DSA public
   key holds no hash. Decoding any other public key passes no gate and runs in
   every state of the module: for the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
   Ed448, X25519, X448 and RSA public keys it parses the encoding and, where the key type has such a

@@ -46,8 +46,8 @@ fn a_refusal_of_the_module_is_not_reported_as_a_bad_key_or_signature() {
     let mut target = Key::zeroized();
     assert_eq!(Key::from_bytes_out(&encoding, &mut target), Err(refused));
 
-    // Verification over a digest the caller made hashes nothing itself, so it reaches the
-    // components, whose refusal is the module's and not a verdict on the signature.
+    // Verification over a digest the caller made: the refusal is the module's and not a verdict
+    // on the signature.
     assert!(matches!(
         pk.verify_ph(&[0u8; 64], b"", &sig),
         Err(SignatureError::SelfTestNotPassed(_))

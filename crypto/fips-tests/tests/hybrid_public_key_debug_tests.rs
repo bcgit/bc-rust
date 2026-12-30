@@ -23,5 +23,5 @@ fn an_x25519mlkem768_public_key_prints_in_the_error_state() {
 
     assert_eq!(format!("{pk:?} {pk}"), shown);
     let refused = X25519MLKEM768PublicKey::from_bytes(&[0x11u8; PK_LEN]).err().unwrap();
-    assert!(refused.0.starts_with("ML-KEM cannot be used: "), "{refused:?}");
+    assert!(refused.0.starts_with("X25519MLKEM768 cannot be used: "), "{refused:?}");
 }

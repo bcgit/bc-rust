@@ -153,6 +153,10 @@ jobs:
       - name: Run the RSA tests without the FIPS gates
         run: cargo test --profile mutants -p bouncycastle-modexp
 
+      # Likewise HPKE, Composite ML-DSA and X25519MLKEM768.
+      - name: Run the hybrid tests without the FIPS gates
+        run: cargo test --profile mutants -p bouncycastle-hybrid
+
       # RSA-4096 and RSA-8192 key generation, the composites' over RSA-4096, the rest of
       # SLH-DSA's vectors and RFC 7914's encrypted private key (scrypt in 1 GiB) are
       # `#[ignore]`d, being too slow for the debug build above; optimised, each of the four

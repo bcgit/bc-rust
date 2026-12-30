@@ -21,6 +21,7 @@ std = [
     "bouncycastle-rng/std",
     "bouncycastle-ec/std",
     "bouncycastle-modexp/std",
+    "bouncycastle-hybrid/std",
     "bouncycastle-pqc/std",
 ]
 alloc = [
@@ -30,6 +31,7 @@ alloc = [
     "bouncycastle-rng/alloc",
     "bouncycastle-ec/alloc",
     "bouncycastle-modexp/alloc",
+    "bouncycastle-hybrid/alloc",
     "bouncycastle-pqc/alloc",
 ]
 # The `approved` module: the module's approved services as concrete types, for an approved-mode
@@ -39,8 +41,8 @@ alloc = [
 approved-only = []
 
 # The module boundary: every crate of the module, which is the normal-dependency closure of the
-# family crates it self-tests. Each one is a direct dependency, whether or not this crate uses it,
-# because only a direct dependency's `links` metadata reaches build.rs, which hashes the sources
+# family crates it self-tests and of bouncycastle-hybrid. Each one is a direct dependency, whether
+# or not this crate uses it, because only a direct dependency's `links` metadata reaches build.rs, which hashes the sources
 # of each. `BOUNDARY` in crypto/fips-build keeps the same list, plus this crate, whose build.rs
 # hashes its own sources too, and the build fails if the two, or the closure, disagree.
 [dependencies]
@@ -48,6 +50,7 @@ bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-digest = { workspace = true, features = ["fips"] }
 bouncycastle-ec = { workspace = true, features = ["fips"] }
 bouncycastle-fips-image.workspace = true
+bouncycastle-hybrid = { workspace = true, features = ["fips"] }
 bouncycastle-modexp = { workspace = true, features = ["fips"] }
 bouncycastle-pqc = { workspace = true, features = ["fips"] }
 bouncycastle-rng = { workspace = true, features = ["fips"] }

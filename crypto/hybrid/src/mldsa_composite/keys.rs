@@ -3,21 +3,27 @@
 use crate::key_id::fmt_private_key;
 use crate::mldsa_composite::engine::{MLDSAComponent, TradComponent};
 use crate::mldsa_composite::{CompositeMLDSA, CompositePrivateKeyLen, CompositePublicKeyLen};
+use crate::service_gate;
 use bouncycastle_core::errors::{KeyDecodingError, SignatureError};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle_pqc::mldsa::MLDSA_SEED_LEN;
 use core::fmt;
 
-/// What decoding a private key reports when the ML-DSA key was not expanded and the seed is not
-/// at fault: a [`KeyDecodingError`] carries a message only.
-const NOT_OPERATIONAL: &str = "the ML-DSA key was not expanded from its seed: ML-DSA's FIPS \
+/// What the decoding of a key refuses with where the FIPS 140-3 module does: a
+/// [`KeyDecodingError`] carries a message only.
+const NOT_OPERATIONAL: &str = "Composite ML-DSA cannot be used: the FIPS 140-3 module is in the \
+     error state or its pre-operational self-tests have not passed";
+
+/// What decoding a private key reports when the module's gate admitted it, the ML-DSA key was not
+/// expanded and the seed is not at fault.
+const NOT_EXPANDED: &str = "the ML-DSA key was not expanded from its seed: ML-DSA's FIPS \
      140-3 self-test has not passed, or the module is not operational";
 
 /// A failure to expand the ML-DSA seed as a decoding error: the seed's fault where the error
-/// says so, and otherwise the module's. A refusal of the FIPS 140-3 module is the one such case,
-/// `SelfTestNotPassed`, a variant `bouncycastle-core` has only with its `fips` feature and this
-/// crate, which has none, cannot name.
+/// says so, and otherwise the module's. A refusal by ML-DSA's own FIPS 140-3 gate is the one such
+/// case, `SelfTestNotPassed`. It is not named here: `bouncycastle-core` has the variant with its own
+/// `fips` feature, which another crate can turn on without this one's.
 fn seed_error(error: SignatureError) -> KeyDecodingError {
     match error {
         SignatureError::KeyMaterialError(_)
@@ -27,7 +33,7 @@ fn seed_error(error: SignatureError) -> KeyDecodingError {
         | SignatureError::GenericError(_) => {
             KeyDecodingError("the ML-DSA seed is not a usable seed")
         }
-        _ => KeyDecodingError(NOT_OPERATIONAL),
+        _ => KeyDecodingError(NOT_EXPANDED),
     }
 }
 
@@ -75,9 +81,11 @@ where
 
     /// The key `bytes` encodes, `A::MLDSA_PK_LEN` bytes of ML-DSA key and the traditional key
     /// after them, each decoded and validated as its algorithm decodes it. An ECDSA point must be
-    /// uncompressed, as RFC 10073 Section 4 requires, so that a key has one encoding.
+    /// uncompressed, as RFC 10073 Section 4 requires, so that a key has one encoding. Decoding
+    /// hashes the ML-DSA key, so with the `fips` feature it passes the module-wide gate.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
         const { assert!(PK_LEN == A::PK_LEN) };
+        service_gate::admit_decoding(NOT_OPERATIONAL)?;
         if bytes.len() != PK_LEN {
             return Err(KeyDecodingError("not the length of the algorithm's composite public key"));
         }
@@ -162,8 +170,10 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
     ///
     /// # Errors
     /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
-    /// for a key that was never filled.
+    /// for a key that was never filled. With the `fips` feature, ahead of it,
+    /// `SignatureError::SelfTestNotPassed` if the FIPS 140-3 module refuses.
     pub fn pub_key(&self) -> Result<CompositeMLDSAPublicKey<A>, SignatureError> {
+        service_gate::admit_signature()?;
         Ok(CompositeMLDSAPublicKey {
             mldsa: <A::MLDSA as MLDSAComponent>::pub_key(&self.mldsa)?,
             trad: <A::Traditional as TradComponent>::pub_key(&self.trad)?,
@@ -181,8 +191,8 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
     ///
     /// # Errors
     /// [`KeyDecodingError`] if `bytes` is not `A::SK_LEN` bytes, if the seed is all zero, or if
-    /// the traditional key does not decode; and, with the `fips` feature of the component
-    /// crates, if the FIPS 140-3 module refuses, which the message says.
+    /// the traditional key does not decode; and, with the `fips` feature, if the FIPS 140-3
+    /// module refuses, which the message says.
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
         let result = Self::decode_into(bytes, sk);
@@ -193,6 +203,7 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
     }
 
     fn decode_into(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
+        service_gate::admit_decoding(NOT_OPERATIONAL)?;
         if bytes.len() != A::SK_LEN {
             return Err(KeyDecodingError(
                 "not the length of the algorithm's composite private key",
@@ -226,14 +237,19 @@ impl<A, const SK_LEN: usize> PrivateKey<SK_LEN> for CompositeMLDSAPrivateKey<A>
 where
     A: CompositePrivateKeyLen<SK_LEN>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module refuses.
     fn encode(&self) -> [u8; SK_LEN] {
         let mut out = [0u8; SK_LEN];
         self.encode_out(&mut out);
         out
     }
 
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module refuses; `out` is then all zero.
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         const { assert!(SK_LEN == A::SK_LEN) };
+        service_gate::require_or_clear(A::ALG_NAME, out);
         out.fill(0);
         self.write_encoding(out);
         SK_LEN
@@ -262,7 +278,8 @@ impl<A: CompositeMLDSA> KeyPairGenerator for CompositeMLDSAPrivateKey<A> {
     /// generated afresh, from `rng`, which must meet both algorithms' strength.
     fn generate_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), SignatureError> {
         sk.clear();
-        let result = <A::MLDSA as MLDSAComponent>::generate_out(rng, &mut sk.mldsa)
+        let result = service_gate::admit_signature()
+            .and_then(|()| <A::MLDSA as MLDSAComponent>::generate_out(rng, &mut sk.mldsa))
             .and_then(|()| <A::Traditional as TradComponent>::generate_out(rng, &mut sk.trad));
         // Step 2: "if NOT (mldsaPK, mldsaSK) or NOT (tradPK, tradSK): output "Key generation
         // error"", which leaves no half-made key behind.

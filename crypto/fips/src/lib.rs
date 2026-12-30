@@ -102,7 +102,8 @@
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
 //! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures, key generation,
 //! key-pair validation, OAEP and RSASVE: the making and encoding of a private key, and the bare
-//! modular exponentiation. None of them is made in the error state, nor, in a program built with
+//! modular exponentiation; and all of `bouncycastle-hybrid`: X25519MLKEM768, Composite ML-DSA and
+//! HPKE, which pass it ahead of the gates of the algorithms they are built from. None of them is made in the error state, nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed (nor, in a
 //! validated build, before the module integrity check has), and what
 //! was made before a failure stops at its next step. For a mode over a permutation from another
@@ -123,10 +124,11 @@
 //!   a status or a description read, or a description built (`HKDFDescription::with_salt`);
 //!   a stream cipher's `keystream()`, `position()` and `remaining_blocks()`;
 //!   `Debug`; a key or a worker's state cloned, compared or given another type parameter;
-//! * a public value decoded or encoded, `ecdsa::der` included (an ML-KEM, ML-DSA or FrodoKEM
-//!   public key's decoding excepted, which computes the hash the key holds), and a private key
+//! * a public value decoded or encoded, `ecdsa::der` included (the decoding of an ML-KEM, ML-DSA
+//!   or FrodoKEM public key, or of a hybrid or composite one that holds one, excepted, which
+//!   computes the hash the key holds), and a private key
 //!   decoded (the Ed25519, Ed448, X25519, X448, SM2 signing and RSA private keys excepted, which
-//!   compute the public key); `KeyMaterial`, hex and base64 in `bouncycastle-core` and `bouncycastle-utils`;
+//!   compute the public key, and a Composite ML-DSA one, which expands a seed); `KeyMaterial`, hex and base64 in `bouncycastle-core` and `bouncycastle-utils`;
 //! * a KDF engine made with no key (`new`, a description's `engine` and the builder steps
 //!   `with_counter` and `with_key_control_guard`; its every step that takes data asks),
 //!   scrypt's parameters, and a hazmat `Mode::key_state` that only stores its permutation;
@@ -146,7 +148,8 @@
 //! RSAES-OAEP and RSASVE wait for too, and the signatures over the approved hashes, the key
 //! generation, OAEP over SHA-2 and RSASVE, raw or with HKDF over SHA-2, are approved services;
 //! the rest of the handling of a private key and the bare exponentiations are not, and pass the
-//! module-wide gate.
+//! module-wide gate. `bouncycastle-hybrid` is in it for X25519MLKEM768, and whole, so with
+//! Composite ML-DSA and HPKE: none of the three is an approved service, whatever its components.
 //!
 //! # Usage Examples
 //!
@@ -247,8 +250,8 @@
 //! program that links the module or how it was built, so it is the value a validated version
 //! publishes in its Security Policy; `dev_scripts/fips_module_hmac.py` recomputes it from a
 //! checkout. The boundary is this crate and the normal-dependency closure of the family crates
-//! it self-tests, each crate whole: `bouncycastle-core`, `-digest`,
-//! `-ec`, `-fips-image`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...)
+//! it self-tests and of `bouncycastle-hybrid`, each crate whole: `bouncycastle-core`, `-digest`,
+//! `-ec`, `-fips-image`, `-hybrid`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`. Their non-approved algorithms (SM3, SM4, ARIA, Camellia, SM2, ...)
 //! are inside it, as non-approved services. A row covers the crate's `Cargo.toml`, `build.rs`
 //! and every `.rs` file under `src/`. One file compiled into the module is in no row:
 //! `expected_module_hmac.hex`, beside `bouncycastle-digest`'s `Cargo.toml`, which holds the
@@ -885,6 +888,8 @@ pub use module_table::{
 };
 
 use bouncycastle_core::fips::error_state;
+// Nothing here uses it: it has no self-test. It is a dependency for its row in the module table.
+use bouncycastle_hybrid as _;
 
 /// The algorithms whose self-tests this build runs, in the order they run.
 pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[

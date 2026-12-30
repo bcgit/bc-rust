@@ -17,8 +17,9 @@ workspace = true
 [dev-dependencies]
 bouncycastle-fips = { path = "../fips" }
 bouncycastle-fips-build = { path = "../fips-build" }
-# The hybrid and Composite ML-DSA tests: bouncycastle-hybrid has no `fips` feature of its own, so
-# its keys are put in the error state here, where bouncycastle-fips turns the features on.
+# The hybrid and Composite ML-DSA tests of what a key shows and what an error says in the error
+# state, over the module as bouncycastle-fips builds it, which turns the `fips` features on. The
+# tests of bouncycastle-hybrid's own gate are in that crate (`module_gate_fips_*`).
 bouncycastle-core = { workspace = true, features = ["fips"] }
 bouncycastle-hybrid = { workspace = true, features = ["std"] }
 # tests/hybrid_private_key_debug_tests.rs generates its key from a DRBG the operating system seeds.
@@ -27,7 +28,7 @@ bouncycastle-rng = { workspace = true, features = ["std"] }
 bouncycastle-digest.workspace = true
 bouncycastle-ec.workspace = true
 bouncycastle-symmetric.workspace = true
-# tests/tls_key_share_error_state_tests.rs: bouncycastle-tls has no `fips` feature either.
+# tests/tls_key_share_error_state_tests.rs: bouncycastle-tls has no `fips` feature.
 bouncycastle-tls = { workspace = true, features = ["std"] }
 # tests/pkix_password_minimum_tests.rs: bouncycastle-pkix has no `fips` feature either, and its
 # password-based operators are over the digest crate's PBKDF2 and scrypt.

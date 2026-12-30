@@ -38,5 +38,5 @@ fn a_composite_mldsa_public_key_prints_in_the_error_state() {
         )
         .err()
         .unwrap();
-    assert!(refused.0.starts_with("ML-DSA cannot be used: "), "{refused:?}");
+    assert!(refused.0.starts_with("Composite ML-DSA cannot be used: "), "{refused:?}");
 }

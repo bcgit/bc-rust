@@ -162,8 +162,8 @@ KDF fails its self-test, and of `pkix`'s PBES2 and PBMAC1 operators under the 14
 minimum (the decryptor, the unwrapper and the MAC verifier take a shorter one; the encryptors,
 the key wrappers and `PBMAC1Calculator` refuse it), and of `PasswordBasedMACCalculator` and
 `PKCS12_MAC`, which are not PBKDF2's and ask `pbkdf2::admit_password` for the same:
-`bouncycastle-hybrid`, `tls` and
-`pkix` have no `fips` feature to dev-depend on themselves with. A `pkix` or CLI test that
+`tls` and `pkix` have no `fips` feature to dev-depend on themselves with (`bouncycastle-hybrid` has one, and
+the tests of its module-wide gate, `module_gate_fips_*`, are its own). A `pkix` or CLI test that
 protects under a password uses one of 14 bytes or more, or asks PBKDF2 or `admit_password` first
 whether a shorter one is refused, since a workspace run builds it over the digest crate with `fips` on.
 
@@ -482,7 +482,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's
   wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and
   `-symmetric`'s test of the modes over a foreign cipher, `-ec`'s of a private key's encoding,
-  `-modexp`'s two of RSA's gate, `-rng`'s of HMAC_DRBG's gate and
+  `-modexp`'s two of RSA's gate, `-hybrid`'s two of its three constructions', `-rng`'s of HMAC_DRBG's gate and
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
@@ -520,7 +520,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
   `BC_WYCHEPROOF_DIR`, in a `TMPDIR` of the step's own, which the tests must leave empty
   (a test that writes a scratch file removes it: `cli/tests/common`, `pkix/tests/scratch_common`), and the stack wipe harness's list checked against the programs that built
-  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, and again with `--features fips`, and `-p bouncycastle-modexp` without it, the optimised runs:
+  (see `stack-wipe.yml`); then `cargo test --profile mutants -p bouncycastle-pqc`, and again with `--features fips`, and `-p bouncycastle-modexp` and `-p bouncycastle-hybrid` without it, the optimised runs:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
   `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key

@@ -26,12 +26,14 @@ use bouncycastle_core::errors::{
 };
 use bouncycastle_core::fips::error_state;
 use bouncycastle_core::kdf_params::RawSharedSecret;
-use bouncycastle_core::kem_key::EncapsulatingKey;
+use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{DeterministicSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
-use bouncycastle_core::traits::{HashOneShot, KDF, PrivateKey, PublicKey, RNG, Suspendable};
+use bouncycastle_core::traits::{
+    HashOneShot, KDF, KeyPairGenerator, PrivateKey, PublicKey, RNG, Suspendable,
+};
 use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::hmac::HMACKey;
@@ -46,11 +48,17 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::dhkem::DHKEMParams;
 use bouncycastle_ec::eccdh::{ECCDH, ECCDHPrivateKey};
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+use bouncycastle_ec::x25519::X25519PrivateKey;
 use bouncycastle_fips::{
     ModuleTableEntry, SELF_TESTED, SelfTestError, SelfTestStatus, SelfTestedAlgorithm, module_hmac,
     module_info, module_table, power_on_self_tests, pre_operational_self_tests, run_self_tests,
     self_test_status,
 };
+use bouncycastle_hybrid::hpke::{ExportOnly, HPKEError, HPKEParams, HPKERecipient};
+use bouncycastle_hybrid::mldsa_composite::{
+    CompositeMLDSAPreHasher, CompositeMLDSAPrivateKey, MLDSA44_Ed25519_SHA512,
+};
+use bouncycastle_hybrid::x25519mlkem768::{X25519MLKEM768PrivateKey, X25519MLKEM768PublicKey};
 use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
 use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 use bouncycastle_pqc::mldsa::{
@@ -253,6 +261,25 @@ const RETURNING: &[Service] = &[
             other => panic!("{other:?}"),
         }
     }),
+    // The module-wide gate of bouncycastle-hybrid. A decapsulator is made of a key never filled,
+    // whose components are not asked for anything.
+    ("X25519MLKEM768", || {
+        match X25519MLKEM768PrivateKey::zeroized().create_decapsulator(RawSharedSecret) {
+            Ok(_) => Ok(()),
+            Err(KEMError::SelfTestNotPassed(status)) => Err(status),
+            Err(e) => panic!("{e:?}"),
+        }
+    }),
+    // A setup that was not refused gets as far as the key, which was never filled.
+    ("HPKE", || {
+        let params = HPKEParams::<SHA256, ExportOnly>::new(b"info");
+        match X25519PrivateKey::zeroized().setup_recipient(&[9; 32], params) {
+            Err(HPKEError::KEMError(KEMError::SelfTestNotPassed(status))) => Err(status),
+            Err(HPKEError::KEMError(_)) => Ok(()),
+            Err(e) => panic!("{e:?}"),
+            Ok(_) => panic!("a context from a key never filled"),
+        }
+    }),
     ("module HMAC", || match module_hmac() {
         Ok(_) => Ok(()),
         Err(e) => Err(e.status()),
@@ -303,6 +330,14 @@ const PANICKING: &[Service] = &[
     ("RSA", || {
         Ok(drop(PrivateKey::<648>::encode(&RSAPrivateKey::<RSA2048_PSS_SHA256>::zeroized())))
     }),
+    // A composite private key written out and a pre-hasher made.
+    ("MLDSA44-Ed25519-SHA512", || {
+        let key = CompositeMLDSAPrivateKey::<MLDSA44_Ed25519_SHA512>::zeroized();
+        Ok(drop(PrivateKey::<64>::encode(&key)))
+    }),
+    ("MLDSA44-Ed25519-SHA512", || {
+        Ok(drop(CompositeMLDSAPreHasher::<MLDSA44_Ed25519_SHA512>::new()))
+    }),
     ("SM3", || Ok(drop(SM3::hash(b"abc")))),
     ("The binary HMAC", || {
         let program = std::fs::read(std::env::current_exe().expect("a path")).expect("a file");
@@ -321,6 +356,10 @@ const DECODING: &[Decoding] = &[
         Ok(drop(MLKEM512PublicKeyExpanded::from(&key)))
     }),
     ("ML-KEM (low-memory)", || LowMemoryMLKEM512PublicKey::from_bytes(&[0u8; 800]).map(drop)),
+    ("X25519MLKEM768", || X25519MLKEM768PublicKey::from_bytes(&[0x11; 1216]).map(drop)),
+    ("Composite ML-DSA", || {
+        CompositeMLDSAPrivateKey::<MLDSA44_Ed25519_SHA512>::from_bytes(&[0x11; 64]).map(drop)
+    }),
     ("ML-DSA", || {
         let key = MLDSA44PublicKey::from_bytes(&[0x11; 1312])?;
         Ok(drop(MLDSA44PublicKeyExpanded::from(&key)))

@@ -120,6 +120,10 @@
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
+//! With the crate's `fips` feature the keys, workers and one-shots here pass the FIPS 140-3
+//! module-wide gate; see [the crate docs](crate#features). Composite ML-DSA is not an approved
+//! service of the module, whatever its components.
+//!
 //! # Memory Usage
 //!
 //! The lengths of the encodings, which are fixed, the most a signature takes, and the in-memory

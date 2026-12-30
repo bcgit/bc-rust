@@ -39,6 +39,10 @@
 //! assert_eq!(client_secret, server_secret);
 //! ```
 //!
+//! With the crate's `fips` feature the keys, workers and one-shots here pass the FIPS 140-3
+//! module-wide gate; see [the crate docs](crate#features). X25519MLKEM768 is not an approved
+//! service of the module.
+//!
 //! # Memory Usage
 //!
 //! The keys hold an ML-KEM-768 key and an X25519 key each, and an operation is the two
@@ -74,6 +78,7 @@
 use core::fmt::{self, Debug, Display, Formatter};
 
 use crate::key_id::fmt_private_key;
+use crate::service_gate;
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyDecodingError};
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -112,6 +117,10 @@ const _: () = assert!(
         && RNG_STRENGTH as u8 >= X25519MLKEM768::MAX_SECURITY_STRENGTH as u8
 );
 
+/// What the decoding of a public key refuses with where the FIPS 140-3 module does.
+const NOT_OPERATIONAL: &str = "X25519MLKEM768 cannot be used: the FIPS 140-3 module is in the \
+     error state or its pre-operational self-tests have not passed";
+
 /// The X25519MLKEM768 algorithm, the TLS named group 4588 (0x11EC).
 #[allow(non_camel_case_types)]
 pub struct X25519MLKEM768;
@@ -149,8 +158,10 @@ impl PublicKey<PK_LEN> for X25519MLKEM768PublicKey {
 
     /// Reads a key share, with ML-KEM's encapsulation key check (FIPS 203 Section 7.2): a
     /// share of another length, or whose ML-KEM half is not a canonical encoding, is
-    /// refused.
+    /// refused. The check hashes the key, so with the `fips` feature it passes the module-wide
+    /// gate.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        service_gate::admit_decoding(NOT_OPERATIONAL)?;
         let (mlkem, x25519) = bytes
             .split_at_checked(MLKEM768_PK_LEN)
             .ok_or(KeyDecodingError("an X25519MLKEM768 public key is 1216 octets"))?;
@@ -204,18 +215,21 @@ pub struct X25519MLKEM768PrivateKey {
 /// most 6,560 and 6,544 bytes below where the wipe starts (`dev_scripts/check_mlkem_stack.sh
 /// measure`).
 const GENERATE_PAIR_WIPE_WORDS: usize = 1540;
-/// The same for a key pair generated into the caller's key: 4,280 bytes, over frames of 3,392
-/// bytes on x86-64 and 3,408 on arm64, the latter with the crates' `fips` features.
-const GENERATE_WIPE_WORDS: usize = 535;
+/// The same for a key pair generated into the caller's key: 4,544 bytes, over frames of 3,392
+/// bytes on x86-64 and 3,408 on arm64. The arm64 frames were read before this crate had a `fips`
+/// feature, so the size leaves 227 bytes more than the quarter for the module-wide gate there.
+const GENERATE_WIPE_WORDS: usize = 568;
 /// The same for an encapsulation into the caller's buffers: 832 bytes, over frames of 528 bytes on
 /// arm64 and 560 on x86-64 (rustc 1.88.0, with the crates' `fips` features), which hold both
 /// halves of the shared secret, their concatenation and the ephemeral X25519 key, each zeroized
 /// when it is dropped. A byte of the X25519 share, which is public, lies at most 520 bytes below
 /// on x86-64 and on arm64, under rustc 1.88.0: 650 with a quarter.
 const ENCAPS_WIPE_WORDS: usize = 104;
-/// The same for a decapsulation into the caller's buffer: 560 bytes, over frames of 448 bytes on
-/// arm64 and 384 on x86-64.
-const DECAPS_WIPE_WORDS: usize = 70;
+/// The same for a decapsulation into the caller's buffer: 768 bytes, over frames of 432 bytes on
+/// x86-64 (rustc 1.88.0, with this crate's `fips` feature; 288 without it) and 448 on arm64. The
+/// arm64 frames were read before this crate had that feature, so the size leaves 166 bytes more
+/// than the quarter for the module-wide gate there.
+const DECAPS_WIPE_WORDS: usize = 96;
 /// The same for a copy of a private key: 4,288 bytes, over both keys at most 3,306 bytes below on
 /// x86-64 and 3,362 on arm64.
 const CLONE_WIPE_WORDS: usize = 536;
@@ -263,10 +277,12 @@ impl X25519MLKEM768PrivateKey {
     /// [`KeyPairGenerator::generate_out`] without its wipe, for a caller that wipes.
     #[inline(never)]
     fn generate_cleared(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KEMError> {
-        let generated = MLKEM768PrivateKey::generate_out(rng, &mut sk.mlkem).and_then(|()| {
-            X25519PrivateKey::generate_out(rng, &mut sk.x25519)
-                .map_err(|e| kem_error(e, X25519_KEYGEN_FAILED))
-        });
+        let generated = service_gate::admit_kem()
+            .and_then(|()| MLKEM768PrivateKey::generate_out(rng, &mut sk.mlkem))
+            .and_then(|()| {
+                X25519PrivateKey::generate_out(rng, &mut sk.x25519)
+                    .map_err(|e| kem_error(e, X25519_KEYGEN_FAILED))
+            });
         if generated.is_err() {
             *sk = Self::zeroized();
         }
@@ -301,6 +317,7 @@ impl KeyPairGenerator for X25519MLKEM768PrivateKey {
     }
 
     fn pub_key(&self) -> Result<X25519MLKEM768PublicKey, KEMError> {
+        service_gate::admit_kem()?;
         Ok(X25519MLKEM768PublicKey {
             mlkem: self.mlkem.pk()?.clone(),
             x25519: self.x25519.pub_key().map_err(|e| kem_error(e, X25519_KEYGEN_FAILED))?,
@@ -372,17 +389,21 @@ impl X25519MLKEM768Encapsulator<'_> {
         concatenate(&ss_mlkem, &ss_x25519, ss)
     }
 
-    /// [`KEMEncapsulator::encaps_out`] without its wipe, for a caller that wipes.
+    /// [`KEMEncapsulator::encaps_out`] without its wipe, for a caller that wipes, and that asks
+    /// the FIPS 140-3 gate below the wipe: `admitted` is its answer, which is returned once the
+    /// outputs are zeroized. One instance of this function is what
+    /// `dev_scripts/check_mlkem_stack.sh` reads the frame of.
     #[inline(never)]
     fn encaps_cleared(
         &self,
+        admitted: Result<(), KEMError>,
         rng: &mut dyn RNG,
         ct: &mut [u8; CT_LEN],
         ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KEMError> {
         ct.fill(0);
         ss.zeroize();
-        if let Err(e) = self.encaps_into(rng, ct, ss) {
+        if let Err(e) = admitted.and_then(|()| self.encaps_into(rng, ct, ss)) {
             ct.fill(0);
             ss.zeroize();
             return Err(e);
@@ -400,14 +421,16 @@ impl KEMEncapsulator<CT_LEN, SS_LEN> for X25519MLKEM768Encapsulator<'_> {
         ct: &mut [u8; CT_LEN],
         ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KEMError> {
-        in_wiped_frame::<ENCAPS_WIPE_WORDS, _>(|| self.encaps_cleared(rng, ct, ss))
+        in_wiped_frame::<ENCAPS_WIPE_WORDS, _>(|| {
+            self.encaps_cleared(service_gate::check_kem(), rng, ct, ss)
+        })
     }
 
     fn encaps(&self, rng: &mut dyn RNG) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
         in_wiped_frame::<ENCAPS_PAIR_WIPE_WORDS, _>(|| {
             let mut ct = [0u8; CT_LEN];
             let mut ss = KeyMaterial::new();
-            self.encaps_cleared(rng, &mut ct, &mut ss)?;
+            self.encaps_cleared(service_gate::check_kem(), rng, &mut ct, &mut ss)?;
             Ok((ct, ss))
         })
     }
@@ -421,7 +444,45 @@ impl EncapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768PublicK
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Encapsulator<'k>, KEMError> {
+        service_gate::admit_kem()?;
         Ok(X25519MLKEM768Encapsulator { pk: self })
+    }
+
+    // The provided one-shots would ask the gate of `create_encapsulator` in a frame above the
+    // wipe, so both ask it here, below.
+    fn encaps_out(
+        &self,
+        rng: &mut dyn RNG,
+        _params: RawSharedSecret,
+        ct: &mut [u8; CT_LEN],
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        in_wiped_frame::<ENCAPS_WIPE_WORDS, _>(|| {
+            X25519MLKEM768Encapsulator { pk: self }.encaps_cleared(
+                service_gate::admit_kem(),
+                rng,
+                ct,
+                ss,
+            )
+        })
+    }
+
+    fn encaps(
+        &self,
+        rng: &mut dyn RNG,
+        _params: RawSharedSecret,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
+        in_wiped_frame::<ENCAPS_PAIR_WIPE_WORDS, _>(|| {
+            let mut ct = [0u8; CT_LEN];
+            let mut ss = KeyMaterial::new();
+            X25519MLKEM768Encapsulator { pk: self }.encaps_cleared(
+                service_gate::admit_kem(),
+                rng,
+                &mut ct,
+                &mut ss,
+            )?;
+            Ok((ct, ss))
+        })
     }
 }
 
@@ -453,15 +514,17 @@ impl X25519MLKEM768Decapsulator<'_> {
         concatenate(&ss_mlkem, &ss_x25519, ss)
     }
 
-    /// [`KEMDecapsulator::decaps_out`] without its wipe, for a caller that wipes.
+    /// [`KEMDecapsulator::decaps_out`] without its wipe, for a caller that wipes; `admitted` is
+    /// as [`X25519MLKEM768Encapsulator::encaps_cleared`]'s.
     #[inline(never)]
     fn decaps_cleared(
         &self,
+        admitted: Result<(), KEMError>,
         ct: &[u8; CT_LEN],
         ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KEMError> {
         ss.zeroize();
-        if let Err(e) = self.decaps_into(ct, ss) {
+        if let Err(e) = admitted.and_then(|()| self.decaps_into(ct, ss)) {
             ss.zeroize();
             return Err(e);
         }
@@ -478,13 +541,15 @@ impl KEMDecapsulator<CT_LEN, SS_LEN> for X25519MLKEM768Decapsulator<'_> {
         ct: &[u8; CT_LEN],
         ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KEMError> {
-        in_wiped_frame::<DECAPS_WIPE_WORDS, _>(|| self.decaps_cleared(ct, ss))
+        in_wiped_frame::<DECAPS_WIPE_WORDS, _>(|| {
+            self.decaps_cleared(service_gate::check_kem(), ct, ss)
+        })
     }
 
     fn decaps(&self, ct: &[u8; CT_LEN]) -> Result<KeyMaterial<SS_LEN>, KEMError> {
         in_wiped_frame::<DECAPS_PAIR_WIPE_WORDS, _>(|| {
             let mut ss = KeyMaterial::new();
-            self.decaps_cleared(ct, &mut ss)?;
+            self.decaps_cleared(service_gate::check_kem(), ct, &mut ss)?;
             Ok(ss)
         })
     }
@@ -498,6 +563,39 @@ impl DecapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768Private
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
+        service_gate::admit_kem()?;
         Ok(X25519MLKEM768Decapsulator { sk: self })
+    }
+
+    // As the public key's one-shots.
+    fn decaps_out(
+        &self,
+        ct: &[u8; CT_LEN],
+        _params: RawSharedSecret,
+        ss: &mut KeyMaterial<SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        in_wiped_frame::<DECAPS_WIPE_WORDS, _>(|| {
+            X25519MLKEM768Decapsulator { sk: self }.decaps_cleared(
+                service_gate::admit_kem(),
+                ct,
+                ss,
+            )
+        })
+    }
+
+    fn decaps(
+        &self,
+        ct: &[u8; CT_LEN],
+        _params: RawSharedSecret,
+    ) -> Result<KeyMaterial<SS_LEN>, KEMError> {
+        in_wiped_frame::<DECAPS_PAIR_WIPE_WORDS, _>(|| {
+            let mut ss = KeyMaterial::new();
+            X25519MLKEM768Decapsulator { sk: self }.decaps_cleared(
+                service_gate::admit_kem(),
+                ct,
+                &mut ss,
+            )?;
+            Ok(ss)
+        })
     }
 }

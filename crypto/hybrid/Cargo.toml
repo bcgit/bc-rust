@@ -1,5 +1,8 @@
 [package]
 name = "bouncycastle-hybrid"
+# The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
+# which HMACs its sources. A `links` key allows one copy of the crate per build graph.
+links = "bouncycastle_hybrid"
 version.workspace = true
 edition.workspace = true
 
@@ -14,6 +17,13 @@ workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std", "bouncycastle-symmetric/std", "bouncycastle-ec/std", "bouncycastle-modexp/std", "bouncycastle-pqc/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-symmetric/alloc", "bouncycastle-ec/alloc", "bouncycastle-modexp/alloc", "bouncycastle-pqc/alloc"]
+# `fips` puts X25519MLKEM768, Composite ML-DSA and HPKE behind the FIPS 140-3 module-wide gate of
+# `bouncycastle-digest` (crypto/fips/README.md, "Scope"). None has a self-test of its own, and none
+# is an approved service of the module. It turns on the `fips` features of the crates it depends
+# on, whose own gates and self-tests the algorithms underneath wait for. Off by default, for
+# `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on; the
+# `module_gate_fips_*` tests, one binary per process-global scenario, test the gates.
+fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips", "bouncycastle-symmetric/fips", "bouncycastle-ec/fips", "bouncycastle-modexp/fips", "bouncycastle-pqc/fips"]
 
 [dependencies]
 bouncycastle-symmetric.workspace = true
@@ -40,6 +50,30 @@ harness = false
 [[bench]]
 name = "mldsa_composite_benches"
 harness = false
+
+# The FIPS 140-3 module-wide gate. Each scenario is its own binary, since the module error state
+# is process-global.
+[[test]]
+name = "module_gate_fips_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "module_gate_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+# The same gates in a build with `--cfg bouncycastle_fips_integrity`; empty without. The gate
+# that fails panics once, so the encoding of a private key has a binary of its own.
+[[test]]
+name = "integrity_fips_module_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "integrity_fips_encode_gate_tests"
+required-features = ["fips"]
 
 [[test]]
 name = "hpke_by_value_tests"

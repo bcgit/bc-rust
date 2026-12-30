@@ -12,6 +12,7 @@
 //! (Sections 5.1.3 and 5.1.4), which also take the sender's key pair, are [`HPKEAuthSender`]
 //! and [`HPKEAuthRecipient`], on keys whose KEM has `AuthEncap` and `AuthDecap`.
 
+use crate::service_gate;
 #[cfg(feature = "alloc")]
 use alloc::{vec, vec::Vec};
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, SymmetricCipherError};
@@ -29,6 +30,9 @@ use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 use bouncycastle_symmetric::modes::GCM;
 use bouncycastle_utils::secret::Secret;
 use core::marker::PhantomData;
+
+/// The name of the service in a panic of the FIPS 140-3 module's.
+const HPKE: &str = "HPKE";
 
 /// Nn, the nonce length of every AEAD of RFC 9180 Section 7.3, Table 5.
 pub const NN: usize = 12;
@@ -579,8 +583,8 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
     /// ```
     ///
     /// # Panics
-    /// With `bouncycastle-ec`'s `fips` feature, if the FIPS 140-3 module has entered the error
-    /// state since the context was made. `out` is then zeroized.
+    /// With the `fips` feature, if the FIPS 140-3 module has entered the error state since the
+    /// context was made. `out` is then zeroized.
     pub fn export_out<const L: usize>(
         &self,
         exporter_context: &[u8],
@@ -590,6 +594,7 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             assert!(L <= 255 * <H as HashAlgParams>::OUTPUT_LEN, "L is at most 255*Nh");
         }
         out.zeroize();
+        service_gate::assert_operational(HPKE);
         // return LabeledExpand(self.exporter_secret, "sec", exporter_context, L)
         let mut bytes = Secret::<[u8; L]>::new();
         labeled::labeled_expand::<H>(
@@ -614,6 +619,9 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
     }
 
     /// [`export_out`](Self::export_out) returning the secret.
+    ///
+    /// # Panics
+    /// As [`export_out`](Self::export_out).
     pub fn export<const L: usize>(&self, exporter_context: &[u8]) -> KeyMaterial<L> {
         let mut out = KeyMaterial::<L>::new();
         self.export_out(exporter_context, &mut out);
@@ -667,9 +675,12 @@ impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Sender, H, A> {
     /// # Errors
     /// * [`HPKEError::MessageLimitReached`] after 2^64 - 1 messages.
     /// * [`HPKEError::AEADError`] with [`SymmetricCipherError::OutputBufferTooSmall`] if `ct`
-    ///   is too short, or any other error of the AEAD.
+    ///   is too short, or any other error of the AEAD; with the `fips` feature, its
+    ///   `SelfTestNotPassed` if the FIPS 140-3 module has entered the error state since the
+    ///   context was made.
     pub fn seal_out(&mut self, aad: &[u8], pt: &[u8], ct: &mut [u8]) -> Result<usize, HPKEError> {
         ct.fill(0);
+        service_gate::check_aead()?;
         self.check_seq()?;
         // ct = Seal(self.key, self.ComputeNonce(self.seq), aad, pt)
         let written = self.aead.aead_seal_out(&self.compute_nonce(), aad, pt, ct)?;
@@ -704,9 +715,11 @@ impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Recipient, H, A> {
     /// * [`HPKEError::AEADError`] with [`SymmetricCipherError::AEADTagCheckFailed`] if `ct` is
     ///   not the sender's next message under `aad`, with
     ///   [`SymmetricCipherError::OutputBufferTooSmall`] if `pt` is too short, or any other
-    ///   error of the AEAD, such as the one for a `ct` shorter than a tag.
+    ///   error of the AEAD, such as the one for a `ct` shorter than a tag; with the `fips`
+    ///   feature, its `SelfTestNotPassed` as [`seal_out`](HPKEContext::seal_out)'s.
     pub fn open_out(&mut self, aad: &[u8], ct: &[u8], pt: &mut [u8]) -> Result<usize, HPKEError> {
         pt.fill(0);
+        service_gate::check_aead()?;
         self.check_seq()?;
         // pt = Open(self.key, self.ComputeNonce(self.seq), aad, ct)
         // if pt == OpenError: raise OpenError
@@ -741,7 +754,8 @@ pub trait HPKESender<const N_ENC: usize, const N_SECRET: usize> {
     ///
     /// # Errors
     /// [`HPKEError::KEMError`] as the key's encapsulation; [`HPKEError::AEADError`] if the AEAD
-    /// refuses the derived key.
+    /// refuses the derived key. With the `fips` feature, the first with `SelfTestNotPassed` if the
+    /// FIPS 140-3 module refuses, as every setup's.
     fn setup_sender<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         rng: &mut dyn RNG,
@@ -815,6 +829,7 @@ where
     ) -> Result<([u8; N_ENC], HPKEContext<Sender, H, A>), HPKEError> {
         // The shared secret is the salt of the key schedule's extract, held in a MAX_NH buffer.
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
+        service_gate::admit_kem()?;
         // shared_secret, enc = Encap(pkR)
         let mut enc = [0u8; N_ENC];
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
@@ -910,6 +925,7 @@ where
     ) -> Result<HPKEContext<Recipient, H, A>, HPKEError> {
         // The shared secret is the salt of the key schedule's extract, held in a MAX_NH buffer.
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
+        service_gate::admit_kem()?;
         // shared_secret = Decap(enc, skR)
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.decaps_out(enc, (), &mut shared_secret)?;
@@ -1008,6 +1024,7 @@ where
         params: HPKEParams<'_, H, A>,
     ) -> Result<([u8; N_ENC], HPKEContext<Sender, H, A>), HPKEError> {
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
+        service_gate::admit_kem()?;
         // shared_secret, enc = AuthEncap(pkR, skS)
         let mut enc = [0u8; N_ENC];
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
@@ -1110,6 +1127,7 @@ where
         params: HPKEParams<'_, H, A>,
     ) -> Result<HPKEContext<Recipient, H, A>, HPKEError> {
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
+        service_gate::admit_kem()?;
         // shared_secret = AuthDecap(enc, skR, pkS)
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.auth_decaps_out(enc, pk_s, &mut shared_secret)?;

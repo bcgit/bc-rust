@@ -7,6 +7,7 @@ use crate::mldsa_composite::{
     CompositeMLDSA, CompositeMLDSAPrivateKey, CompositeMLDSAPublicKey, CompositeMaxSignatureLen,
     CompositeSignatureLen,
 };
+use crate::service_gate;
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -175,8 +176,8 @@ fn verify_m_prime<A: CompositeMLDSA>(
 
 /// A component verifier's error as the composite's: what it says of the signature it was given
 /// is "Invalid signature", and anything else is reported as itself. A refusal of the FIPS 140-3
-/// module is the one such case, `SelfTestNotPassed`, a variant `bouncycastle-core` has only
-/// with its `fips` feature and this crate, which has none, cannot name.
+/// module is the one such case, `SelfTestNotPassed`. It is not named here: `bouncycastle-core` has
+/// the variant with its own `fips` feature, which another crate can turn on without this one's.
 fn invalid_signature(error: SignatureError) -> SignatureError {
     match error {
         SignatureError::SignatureVerificationFailed
@@ -212,6 +213,7 @@ impl<'k, A: CompositeMLDSA> CompositeMLDSASigner<'k, A> {
         ctx: &[u8],
         rng: &mut dyn RNG,
     ) -> Result<Self, SignatureError> {
+        service_gate::admit_signature()?;
         let ctx = Ctx::new(ctx)?;
         // Step 3's ML-DSA key is the one `sk` holds, expanded from its seed when the key was
         // made. ML-DSA signs M' under the label (step 4).
@@ -227,6 +229,7 @@ impl<'k, A: CompositeMLDSA> CompositeMLDSASigner<'k, A> {
         token: &FinishToken,
         out: &mut [u8],
     ) -> Result<usize, SignatureError> {
+        service_gate::check_signature()?;
         let mut digest = [0u8; MAX_PH_LEN];
         self.ph.finish(token, &mut digest);
         let m_prime = MessageRepresentative::new::<A>(&self.ctx, &digest[..A::PH_LEN]);
@@ -241,7 +244,10 @@ impl<A, const MAX_SIG_LEN: usize> VariableLengthSignatureSigner<MAX_SIG_LEN>
 where
     A: CompositeMaxSignatureLen<MAX_SIG_LEN>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is in the error state.
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.ph.update(msg_chunk);
     }
 
@@ -271,7 +277,10 @@ impl<A, const SIG_LEN: usize> SignatureSigner<SIG_LEN> for CompositeMLDSAFixedLe
 where
     A: CompositeSignatureLen<SIG_LEN>,
 {
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is in the error state.
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.0.ph.update(msg_chunk);
     }
 
@@ -309,7 +318,10 @@ impl<A: CompositeMLDSA> Algorithm for CompositeMLDSAVerifier<'_, A> {
 /// [`SignatureError::LengthError`]; one that does not split into the two component signatures,
 /// or does not verify, is a [`SignatureError::SignatureVerificationFailed`].
 impl<A: CompositeMLDSA> SignatureVerifier for CompositeMLDSAVerifier<'_, A> {
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module is in the error state.
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.ph.update(msg_chunk);
     }
 
@@ -318,6 +330,7 @@ impl<A: CompositeMLDSA> SignatureVerifier for CompositeMLDSAVerifier<'_, A> {
         token: &FinishToken,
         sig: &[u8],
     ) -> Result<(), SignatureError> {
+        service_gate::check_signature()?;
         let mut digest = [0u8; MAX_PH_LEN];
         self.ph.finish(token, &mut digest);
         let m_prime = MessageRepresentative::new::<A>(&self.ctx, &digest[..A::PH_LEN]);
@@ -337,7 +350,8 @@ impl<A: CompositeMLDSA> SignatureVerifier for CompositeMLDSAVerifier<'_, A> {
 /// strength than the component's curve asks of the RNG that draws `k` (192 bits on P-384 and
 /// brainpoolP384r1, 256 on P-521);
 /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
-/// for a key that was never filled; and a component's signing error.
+/// for a key that was never filled; and a component's signing error. With the `fips` feature, ahead
+/// of all of them, `SignatureError::SelfTestNotPassed` if the FIPS 140-3 module refuses.
 impl<A, const MAX_SIG_LEN: usize> VariableLengthSigningKey<A, MAX_SIG_LEN>
     for CompositeMLDSAPrivateKey<A>
 where
@@ -445,6 +459,7 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
         rng: &mut dyn RNG,
         out: &mut [u8],
     ) -> Result<usize, SignatureError> {
+        service_gate::admit_signature()?;
         let ph = caller_ph::<A>(ph)?;
         check_signature_room::<A>(out)?;
         let ctx = Ctx::new(ctx)?;
@@ -482,7 +497,8 @@ impl<A: CompositeMLDSA> CompositeMLDSAPrivateKey<A> {
 ///
 /// # Errors
 /// [`SignatureError::LengthError`] if `ctx` is longer than [`MAX_CTX_LEN`], and as the verifier's
-/// final (see [`CompositeMLDSAVerifier`]).
+/// final (see [`CompositeMLDSAVerifier`]). With the `fips` feature, ahead of both,
+/// `SignatureError::SelfTestNotPassed` if the FIPS 140-3 module refuses.
 impl<A, const MAX_SIG_LEN: usize> VerifyingKey<A, MAX_SIG_LEN> for CompositeMLDSAPublicKey<A>
 where
     A: CompositeMaxSignatureLen<MAX_SIG_LEN>,
@@ -497,6 +513,7 @@ where
         ctx: A::Context<'_>,
     ) -> Result<CompositeMLDSAVerifier<'k, A>, SignatureError> {
         const { assert!(MAX_SIG_LEN == A::SIG_MAX_LEN) };
+        service_gate::admit_signature()?;
         Ok(CompositeMLDSAVerifier { pk: self, ph: A::PH::default(), ctx: Ctx::new(ctx)? })
     }
 }
@@ -519,6 +536,7 @@ impl<A: CompositeMLDSA> CompositeMLDSAPublicKey<A> {
     /// [`SignatureError::LengthError`] if `ph` is not `A::PH_LEN` bytes; otherwise as
     /// [`verify`](OneShotVerifyingKey::verify).
     pub fn verify_ph(&self, ph: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+        service_gate::admit_signature()?;
         let ph = caller_ph::<A>(ph)?;
         let ctx = Ctx::new(ctx)?;
         let m_prime = MessageRepresentative::new::<A>(&ctx, &ph[..A::PH_LEN]);

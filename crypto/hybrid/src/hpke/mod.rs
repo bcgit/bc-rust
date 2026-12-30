@@ -65,6 +65,10 @@
 //! are a setup and one message, and `send_export_out` and `receive_export_out` a setup and one
 //! export, for which the AEAD can be [`ExportOnly`].
 //!
+//! With the crate's `fips` feature every setup passes the FIPS 140-3 module-wide gate, and a
+//! context stops at its next step once the module has failed; see [the crate docs](crate#features).
+//! HPKE is not an approved service of the module, whatever its suite.
+//!
 //! # Memory Usage
 //!
 //! Nothing here allocates, and there are no lookup tables of this module's own. An

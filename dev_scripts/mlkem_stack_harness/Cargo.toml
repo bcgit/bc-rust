@@ -15,6 +15,7 @@ fips = [
     "bouncycastle-core/fips",
     "bouncycastle-digest/fips",
     "bouncycastle-ec/fips",
+    "bouncycastle-hybrid/fips",
     "bouncycastle-pqc/fips",
 ]
 

@@ -3,6 +3,7 @@
 
 use crate::mldsa_composite::CompositeMLDSA;
 use crate::mldsa_composite::engine::{MAX_PH_LEN, PreHashFunction};
+use crate::service_gate;
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -95,13 +96,22 @@ impl<A: CompositeMLDSA> Default for CompositeMLDSAPreHasher<A> {
 
 impl<A: CompositeMLDSA> CompositeMLDSAPreHasher<A> {
     /// A pre-hash of nothing yet.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module refuses.
     pub fn new() -> Self {
+        service_gate::require(A::ALG_NAME);
         Self { ph: A::PH::default() }
     }
 
     /// Absorbs the next chunk of the message. A sequence of calls is equivalent to one call over
     /// the concatenation.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the FIPS 140-3 module has entered the error state since the
+    /// hasher was made.
     pub fn do_update(&mut self, data: &[u8]) {
+        service_gate::assert_operational(A::ALG_NAME);
         self.ph.update(data);
     }
 
@@ -109,9 +119,12 @@ impl<A: CompositeMLDSA> CompositeMLDSAPreHasher<A> {
     /// first; returns `A::PH_LEN`.
     ///
     /// # Errors
-    /// [`SignatureError::LengthError`] if `out` is shorter than `A::PH_LEN`.
+    /// [`SignatureError::LengthError`] if `out` is shorter than `A::PH_LEN`. With the `fips`
+    /// feature, ahead of it, `SignatureError::SelfTestNotPassed` if the FIPS 140-3 module has
+    /// entered the error state since the hasher was made.
     pub fn do_final_out(self, out: &mut [u8]) -> Result<usize, SignatureError> {
         out.fill(0);
+        service_gate::check_signature()?;
         let len = A::PH_LEN;
         if out.len() < len {
             return Err(SignatureError::LengthError("output buffer is shorter than PH's output"));
@@ -128,8 +141,11 @@ impl<A: CompositeMLDSA> CompositeMLDSAPreHasher<A> {
     /// [`do_final_out`](Self::do_final_out).
     ///
     /// # Errors
-    /// As [`do_final_out`](Self::do_final_out).
+    /// As [`do_final_out`](Self::do_final_out); with the `fips` feature, a refusal of the FIPS
+    /// 140-3 module is always this error and not [`new`](Self::new)'s panic.
     pub fn hash_out(data: &[u8], out: &mut [u8]) -> Result<usize, SignatureError> {
+        out.fill(0);
+        service_gate::admit_signature()?;
         let mut hasher = Self::new();
         hasher.do_update(data);
         hasher.do_final_out(out)
