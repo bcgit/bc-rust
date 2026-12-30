@@ -58,6 +58,7 @@ fn the_fips_cfgs_and_the_rustflags_in_the_record() {
         ("pbkdf2", cfg!(bouncycastle_fips_corrupt_kat = "pbkdf2")),
         ("kbkdf", cfg!(bouncycastle_fips_corrupt_kat = "kbkdf")),
         ("hash_drbg", cfg!(bouncycastle_fips_corrupt_kat = "hash_drbg")),
+        ("hmac_drbg", cfg!(bouncycastle_fips_corrupt_kat = "hmac_drbg")),
         ("ecdsa", cfg!(bouncycastle_fips_corrupt_kat = "ecdsa")),
         ("ed25519", cfg!(bouncycastle_fips_corrupt_kat = "ed25519")),
         ("ed448", cfg!(bouncycastle_fips_corrupt_kat = "ed448")),

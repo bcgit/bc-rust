@@ -56,6 +56,17 @@
 //! # }
 //! ```
 //!
+//! # The DRBGs
+//!
+//! | Type | Mechanism | Hash | Security strength |
+//! |---|---|---|---|
+//! | [`HashDRBG_SHA256`] | Hash_DRBG, SP 800-90A Rev. 1 Section 10.1.1 | SHA-256 | 128 bits |
+//! | [`HashDRBG_SHA512`] | Hash_DRBG | SHA-512 | 256 bits |
+//! | [`HMACDRBG_SHA256`] | HMAC_DRBG, Section 10.1.2 | SHA-256 | 128 bits |
+//! | [`HMACDRBG_SHA512`] | HMAC_DRBG | SHA-512 | 256 bits |
+//!
+//! All four have the same constructors and methods; [`DefaultRNG`] is a Hash_DRBG.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! Misuse of the objects in this crate can lead to output which may appear random, but
@@ -88,21 +99,26 @@
 //! # The `fips` feature
 //!
 //! With the off-by-default `fips` cargo feature, the crate carries the FIPS 140-3 power-on
-//! self-test (CAST) of Hash_DRBG, `self_test()`, and `self_test_status()`. This is a
-//! self-test, not a validated module; the `bouncycastle-fips` crate documents the requirements,
-//! and `self_test()` names the CAVP record it embeds.
+//! self-tests (CASTs) of its two DRBG algorithms: Hash_DRBG's, `hash_drbg_self_test()`, with
+//! `hash_drbg_self_test_status()`, and HMAC_DRBG's, `hmac_drbg_self_test()`, with
+//! `hmac_drbg_self_test_status()`. These are self-tests, not a validated module; the
+//! `bouncycastle-fips` crate documents the requirements, and the source of each self-test names
+//! the CAVP record it embeds.
 //!
-//! * No Hash_DRBG, over SHA-256 or SHA-512, can be created until the self-test has passed. If it
-//!   has not run, the first one created (by `new_from_os`, `Default` or `new_uninitialized`) runs
-//!   it; others created meanwhile wait for that run. The constructors return no `Result`, so a
-//!   refusal is a panic.
-//! * A failure of any self-test, Hash_DRBG's or another algorithm's, puts the module in the error
+//! * No Hash_DRBG, over SHA-256 or SHA-512, can be created until Hash_DRBG's self-test has passed,
+//!   and no HMAC_DRBG until HMAC_DRBG's has. If it has not run, the first DRBG of its kind created
+//!   (by `new_from_os`, `Default` or `new_uninitialized`) runs it; others created meanwhile wait
+//!   for that run. Neither runs the other's. The constructors return no `Result`, so a refusal is
+//!   a panic.
+//! * A failure of any self-test, a DRBG's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
-//!   DRBG panics, and a DRBG that already exists panics on its next output.
-//! * The feature turns on `bouncycastle-digest`'s, whose SHA-2 gates the DRBG's hashes pass
-//!   through as well. An application normally enables it through `bouncycastle-fips`. It may
-//!   leave the self-test to the first DRBG it creates, or run every self-test up front with
-//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!   DRBG panics, and a DRBG that already exists panics when it is next instantiated, reseeded or
+//!   asked for output.
+//! * The feature turns on `bouncycastle-digest`'s, whose SHA-2 gates, and for HMAC_DRBG
+//!   its HMAC gate, a DRBG passes through as well. An application normally enables it through
+//!   `bouncycastle-fips`. It may leave each self-test to the first DRBG of its kind it creates, or
+//!   run every self-test up front with `bouncycastle_fips::power_on_self_tests()` first thing in
+//!   `main`.
 //!
 //! # Features
 //!
@@ -110,7 +126,7 @@
 //!   (`new_from_os` and `Default`) and with them the dependency on `getrandom`. It
 //!   implies `alloc`.
 //! * `alloc` adds `SP800_90A_DRBG::generate`, which returns a `Vec`.
-//! * `fips`, off by default, adds the self-test and its gates (above).
+//! * `fips`, off by default, adds the self-tests and their gates (above).
 //!
 //! With neither (`default-features = false`) the crate links no allocator and draws from no
 //! operating system: a DRBG is made by [`hazmat::NewUninitialized`] and seeded by
@@ -123,6 +139,9 @@
 
 use crate::hash_drbg80090a::{
     HashDRBG80090A, HashDRBG80090AParams_SHA256, HashDRBG80090AParams_SHA512,
+};
+use crate::hmac_drbg80090a::{
+    HMACDRBG80090A, HMACDRBG80090AParams_SHA256, HMACDRBG80090AParams_SHA512,
 };
 use bouncycastle_core::errors::RNGError;
 use bouncycastle_core::key_material::KeyMaterialTrait;
@@ -140,13 +159,18 @@ extern crate alloc;
 extern crate std;
 
 pub mod hash_drbg80090a;
-pub mod hazmat;
-pub mod prelude;
 #[cfg(feature = "fips")]
-mod self_test;
+mod hash_drbg_self_test;
+pub mod hazmat;
+pub mod hmac_drbg80090a;
+#[cfg(feature = "fips")]
+mod hmac_drbg_self_test;
+pub mod prelude;
 
 #[cfg(feature = "fips")]
-pub use self_test::{self_test, self_test_status};
+pub use hash_drbg_self_test::{hash_drbg_self_test, hash_drbg_self_test_status};
+#[cfg(feature = "fips")]
+pub use hmac_drbg_self_test::{hmac_drbg_self_test, hmac_drbg_self_test_status};
 
 /*** pub types ***/
 /// Public type for HashDRBG using SHA256.
@@ -155,6 +179,12 @@ pub type HashDRBG_SHA256 = HashDRBG80090A<HashDRBG80090AParams_SHA256>;
 /// Public type for HashDRBG using SHA512.
 #[allow(non_camel_case_types)]
 pub type HashDRBG_SHA512 = HashDRBG80090A<HashDRBG80090AParams_SHA512>;
+/// Public type for HMAC_DRBG using SHA256.
+#[allow(non_camel_case_types)]
+pub type HMACDRBG_SHA256 = HMACDRBG80090A<HMACDRBG80090AParams_SHA256>;
+/// Public type for HMAC_DRBG using SHA512.
+#[allow(non_camel_case_types)]
+pub type HMACDRBG_SHA512 = HMACDRBG80090A<HMACDRBG80090AParams_SHA512>;
 
 /*** Defaults ***/
 /// The library's default RNG.
@@ -170,7 +200,8 @@ pub const MIN_NONCE_LEN: usize = 8;
 
 /// The DRBG mechanism functions of SP 800-90A Rev. 1 Section 7.4: instantiate, generate and
 /// reseed are the methods below; uninstantiate is Rust's `Drop` on the sensitive working state;
-/// the health test is the `fips` feature's self-test (see the crate docs), not a method.
+/// the health test is the `fips` feature's self-test of each algorithm (see the crate docs), not a
+/// method.
 /// `prediction_resistance` is not supported: only `false` is accepted. A constructor that seeds from the OS (`new_from_os`, `Default`, both
 /// behind the `std` feature) panics if the OS entropy source fails, since it cannot return an
 /// error.
@@ -178,7 +209,7 @@ pub const MIN_NONCE_LEN: usize = 8;
 /// Reseeding is the caller's: after `reseed_interval` (2^48) requests every generating method,
 /// the [`bouncycastle_core::traits::RNG`] ones included, returns [`RNGError::ReseedRequired`] until [`Self::reseed`]
 /// has run (Section 9.3.1 steps 7-8, with the "go back" loop left to the application). It is
-/// the full reseed of Section 10.1.1.3, so the seed it takes must carry at least the
+/// the full reseed of Section 10.1.1.3 or 10.1.2.4, so the seed it takes must carry at least the
 /// instance's security strength, as at instantiation; there is no automatic reseed from the
 /// OS.
 #[allow(non_camel_case_types)]

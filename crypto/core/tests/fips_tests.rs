@@ -174,6 +174,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::PBKDF2,
             SelfTestedAlgorithm::KBKDF,
             SelfTestedAlgorithm::Hash_DRBG,
+            SelfTestedAlgorithm::HMAC_DRBG,
             SelfTestedAlgorithm::ECDSA,
             SelfTestedAlgorithm::Ed25519,
             SelfTestedAlgorithm::Ed448,
@@ -203,6 +204,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::PBKDF2.name(), "PBKDF2");
     assert_eq!(SelfTestedAlgorithm::KBKDF.name(), "KBKDF");
     assert_eq!(SelfTestedAlgorithm::Hash_DRBG.name(), "Hash_DRBG");
+    assert_eq!(SelfTestedAlgorithm::HMAC_DRBG.name(), "HMAC_DRBG");
     assert_eq!(SelfTestedAlgorithm::ECDSA.name(), "ECDSA");
     assert_eq!(SelfTestedAlgorithm::Ed25519.name(), "Ed25519");
     assert_eq!(SelfTestedAlgorithm::Ed448.name(), "Ed448");

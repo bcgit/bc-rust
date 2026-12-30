@@ -1,7 +1,7 @@
 //! After a self-test failure: neither entry point runs anything or clears it, every call names
 //! the algorithm whose failure entered the error state, every self-tested algorithm reports
 //! `Failed`, and no SHA-1, SHA-2, SHA-3 or Ascon hash, no HMAC, KMAC, AES, three-key Triple-DES or
-//! Ascon-AEAD128 key, no KDF output, no Hash_DRBG and no ECDSA, Ed25519, Ed448 or ECC CDH key pair is
+//! Ascon-AEAD128 key, no KDF output, no DRBG and no ECDSA, Ed25519, Ed448 or ECC CDH key pair is
 //! made, and no RSA signature verified nor key encapsulated under RSAES-OAEP
 //! or RSASVE. Nor is a service with no self-test, behind the module-wide gate: one of each crate's
 //! kinds is tried here, and each crate's `module_gate_fips_failure_tests` tries them all. A failing
@@ -49,8 +49,8 @@ use bouncycastle_fips::{
 };
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PSS_SHA256, RSA2048KEMPublicKey};
 use bouncycastle_modexp::rsa::{OAEPParams, RSAPrivateKey, RSAPublicKey};
-use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::{HMACDRBG_SHA512, HashDRBG_SHA512};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256, AsconXOF128};
 use bouncycastle_symmetric::chacha20::ChaCha20Key;
@@ -115,13 +115,16 @@ fn one_failure_stops_the_module_until_restart() {
     let one = core::num::NonZeroU32::MIN;
     assert_eq!(PBKDF2_HMAC_SHA256::derive_key_out(&z, &[0x5a; 16], one, 32, &mut out), kdf_refused);
     assert_eq!(KDF_Counter_HMAC_SHA256::new().derive_key_out(&z, b"", 32, &mut out), kdf_refused);
-    // Every Hash_DRBG constructor comes through `new_uninitialized`; `new_from_os` exists only
+    // Every DRBG constructor comes through `new_uninitialized`; `new_from_os` exists only
     // with `std`.
     assert!(std::panic::catch_unwind(HashDRBG_SHA512::new_uninitialized).is_err());
+    assert!(std::panic::catch_unwind(HMACDRBG_SHA512::new_uninitialized).is_err());
     #[cfg(feature = "std")]
     assert!(std::panic::catch_unwind(HashDRBG_SHA512::new_from_os).is_err());
+    #[cfg(feature = "std")]
+    assert!(std::panic::catch_unwind(HMACDRBG_SHA512::new_from_os).is_err());
 
-    // A Hash_DRBG would panic first, so the key pairs are drawn from a fixed seed.
+    // A DRBG would panic first, so the key pairs are drawn from a fixed seed.
     let mut rng = FixedSeedRNG::new([0x5a; 64]);
     rng.set_security_strength(SecurityStrength::_256bit);
     assert_eq!(

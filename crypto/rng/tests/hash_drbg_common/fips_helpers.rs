@@ -1,10 +1,10 @@
-//! Helpers shared by the `hash_drbg_fips_*` test binaries.
+//! Helpers shared by the `hash_drbg_fips_*` and `hmac_drbg_*fips_*` test binaries.
 
 #![allow(dead_code)]
 
 use bouncycastle_core::traits::RNG;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
+use bouncycastle_rng::{HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The message `f` panicked with, or `None` if it did not panic.
@@ -41,4 +41,29 @@ pub fn assert_every_constructor_refused() {
     refused(panic_message(HashDRBG_SHA512::default));
     refused(panic_message(HashDRBG_SHA256::new_uninitialized));
     refused(panic_message(HashDRBG_SHA512::new_uninitialized));
+}
+
+/// Every constructor of an HMAC_DRBG, over either hash, makes one that generates.
+pub fn assert_every_hmac_drbg_constructor_admitted() {
+    let mut out = [0u8; 16];
+    assert_eq!(HMACDRBG_SHA256::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(HMACDRBG_SHA512::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(HMACDRBG_SHA256::default().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(HMACDRBG_SHA512::default().next_bytes_out(&mut out), Ok(16));
+    let _ = HMACDRBG_SHA256::new_uninitialized();
+    let _ = HMACDRBG_SHA512::new_uninitialized();
+}
+
+/// Every constructor of an HMAC_DRBG, over either hash, panics, naming HMAC_DRBG's self-test.
+pub fn assert_every_hmac_drbg_constructor_refused() {
+    let refused = |message: Option<String>| {
+        let message = message.expect("the constructor panics");
+        assert!(message.contains("HMAC_DRBG cannot be used"), "{message}");
+    };
+    refused(panic_message(HMACDRBG_SHA256::new_from_os));
+    refused(panic_message(HMACDRBG_SHA512::new_from_os));
+    refused(panic_message(HMACDRBG_SHA256::default));
+    refused(panic_message(HMACDRBG_SHA512::default));
+    refused(panic_message(HMACDRBG_SHA256::new_uninitialized));
+    refused(panic_message(HMACDRBG_SHA512::new_uninitialized));
 }

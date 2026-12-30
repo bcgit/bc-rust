@@ -9,19 +9,19 @@ mod fips_helpers;
 use bouncycastle_core::fips::{
     SelfTestError, SelfTestStatus, SelfTestedAlgorithm, enter_error_state,
 };
-use bouncycastle_rng::{self_test, self_test_status};
+use bouncycastle_rng::{hash_drbg_self_test, hash_drbg_self_test_status};
 use fips_helpers::assert_every_constructor_refused;
 
 #[test]
 fn power_on_in_the_error_state_refuses() {
-    assert_eq!(self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::NotRun);
     enter_error_state(SelfTestedAlgorithm::AES);
-    assert_eq!(self_test_status(), SelfTestStatus::Failed);
+    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::Failed);
     // First use does not run the self-test either.
     assert_every_constructor_refused();
     // The refusal names Hash_DRBG, not the SHA-256 self-test it would have run first.
     assert_eq!(
-        self_test(),
+        hash_drbg_self_test(),
         Err(SelfTestError::NotPassed(SelfTestedAlgorithm::Hash_DRBG, SelfTestStatus::Failed))
     );
     assert_every_constructor_refused();

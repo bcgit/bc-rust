@@ -31,7 +31,7 @@ use crate::mldsa_cmd::MLDSAAction;
 use crate::mldsa_composite_cmd::{CompositeAction, CompositeAlg};
 #[cfg(not(bc_approved_only))]
 use crate::ripemd_cmd::RIPEMDVariant;
-use crate::rng_cmd::DrbgHash;
+use crate::rng_cmd::{DrbgHash, DrbgMechanism};
 #[cfg(not(bc_approved_only))]
 use crate::rsa_cmd::{RSAAction, RSAHash, RSAScheme};
 #[cfg(not(bc_approved_only))]
@@ -6292,13 +6292,19 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    /// Generate cryptographically-secure random bytes from a Hash_DRBG (SP 800-90A Rev. 1), seeded
-    /// from the operating system's entropy source (/dev/random or equivalent) unless --seed-file.
-    #[cfg_attr(bc_approved_only, command(about = "Generate cryptographically-secure random bytes from a Hash_DRBG (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent).", long_about = None))]
+    /// Generate cryptographically-secure random bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A
+    /// Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent)
+    /// unless --seed-file.
+    #[cfg_attr(bc_approved_only, command(about = "Generate cryptographically-secure random bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent).", long_about = None))]
     RNG {
         /// Number of bytes to generate. If omitted, it will stream continuously until the process is terminated.
         #[arg(short, long)]
         len: Option<u32>,
+
+        /// The DRBG mechanism: hash is Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1), hmac is
+        /// HMAC_DRBG (Section 10.1.2).
+        #[arg(long, value_enum, default_value_t = DrbgMechanism::Hash)]
+        mechanism: DrbgMechanism,
 
         /// The hash under the DRBG: sha512 is a 256-bit instance, sha256 a 128-bit one.
         #[arg(long, value_enum, default_value_t = DrbgHash::Sha512)]
@@ -11663,11 +11669,13 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
             sha3_cmd::parallelhash_cmd(Strength::Bits256, *length, *block_size, &s, *x)?;
         }
         #[cfg(not(bc_approved_only))]
-        Some(Subcommands::RNG { len, hash, seed_file, x }) => {
-            rng_cmd::rng_cmd(*len, *hash, seed_file, *x)?
+        Some(Subcommands::RNG { len, mechanism, hash, seed_file, x }) => {
+            rng_cmd::rng_cmd(*len, *mechanism, *hash, seed_file, *x)?
         }
         #[cfg(bc_approved_only)]
-        Some(Subcommands::RNG { len, hash, x }) => rng_cmd::rng_cmd(*len, *hash, *x)?,
+        Some(Subcommands::RNG { len, mechanism, hash, x }) => {
+            rng_cmd::rng_cmd(*len, *mechanism, *hash, *x)?
+        }
         #[cfg(not(bc_approved_only))]
         Some(Subcommands::POLY1305 { key, key_file, verify, x }) => {
             mac_cmd::poly1305_cmd(key, key_file, verify, *x)?

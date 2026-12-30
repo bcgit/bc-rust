@@ -1,5 +1,5 @@
 //! With the `fips` feature: a self-test failure after power-on -- another algorithm's, which is
-//! the only one a test outside the crate can force; the unit tests in the crate's `self_test`
+//! the only one a test outside the crate can force; the unit tests in the crate's `hash_drbg_self_test`
 //! module check that a wrong answer fails the Hash_DRBG KAT -- puts the module in the error
 //! state, which refuses every new Hash_DRBG, stops the ones that already exist, and cannot be
 //! left by re-running. Its own test binary, as the error state is process-global and permanent.
@@ -15,13 +15,14 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{
-    HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG, self_test, self_test_status,
+    HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG, hash_drbg_self_test,
+    hash_drbg_self_test_status,
 };
 use fips_helpers::{assert_every_constructor_refused, panic_message};
 
 #[test]
 fn a_failure_stops_new_and_existing_drbgs_for_good() {
-    assert_eq!(self_test(), Ok(()));
+    assert_eq!(hash_drbg_self_test(), Ok(()));
     let mut sha256 = HashDRBG_SHA256::new_from_os();
     let mut sha512 = HashDRBG_SHA512::new_from_os();
     let mut out = [0u8; 16];
@@ -31,11 +32,11 @@ fn a_failure_stops_new_and_existing_drbgs_for_good() {
     enter_error_state(SelfTestedAlgorithm::TDES);
 
     assert_eq!(error_state(), Some(SelfTestedAlgorithm::TDES));
-    assert_eq!(self_test_status(), SelfTestStatus::Failed);
+    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::Failed);
     assert_every_constructor_refused();
     // A re-run does not run and cannot clear it.
     assert_eq!(
-        self_test(),
+        hash_drbg_self_test(),
         Err(SelfTestError::NotPassed(SelfTestedAlgorithm::Hash_DRBG, SelfTestStatus::Failed))
     );
     assert_every_constructor_refused();
@@ -53,8 +54,8 @@ fn a_failure_stops_new_and_existing_drbgs_for_good() {
     stopped(panic_message(|| sha256.fill_keymaterial_out(&mut KeyMaterial256::new())));
 
     // Nor does one take anything in: a reseed and an instantiation stop too, ahead of the
-    // error their arguments or the DRBG's state would otherwise get. Hash_DRBG is the crate's
-    // one service, so nothing of it is left running.
+    // error their arguments or the DRBG's state would otherwise get. HMAC_DRBG, the crate's
+    // other DRBG algorithm, is tested in `hmac_drbg_fips_failure_tests`.
     let seed = KeyMaterial256::from_bytes_as_type(&[0x5A; 32], KeyType::Seed).unwrap();
     let not_a_seed = KeyMaterial256::from_bytes_as_type(&[0x5A; 32], KeyType::MACKey).unwrap();
     stopped(panic_message(|| sha512.reseed(&seed, b"")));

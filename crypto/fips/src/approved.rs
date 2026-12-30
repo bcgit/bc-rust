@@ -32,8 +32,9 @@
 //!   They derive from an approved key of at least 112 bits, not from a shared secret, which is not
 //!   checked: `bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode".
 //! * ECDSA key generation and signing with a random `k`, and ECC CDH key generation, drawing only
-//!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]): [`ApprovedDRBG`] is
-//!   sealed, so the wrappers take no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
+//!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]) or HMAC_DRBG
+//!   ([`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`]): [`ApprovedDRBG`] is sealed, so the wrappers take
+//!   no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
 //!   sealed too, to the key types of the curves the module offers: for ECDSA each curve with the
 //!   SHA-2 hash of its strength ([`ECDSAP256PrivateKey`] is `ECDSAPrivateKey<P256, SHA256>`, and
 //!   so on); for ECC CDH the NIST and Brainpool curves. Deterministic ECDSA, verification and
@@ -150,7 +151,7 @@
 //! * [`mlkem_encaps`] and [`pqc_sign`] and its siblings are sealed on the algorithm marker,
 //!   not on the key type: a key type of the caller's own that names `Algorithm = MLKEM512`, or
 //!   implements the signing traits for `MLDSA44`, passes.
-//! * [`ApprovedDRBG`] restricts the type of the DRBG, not how it was seeded: a Hash_DRBG the
+//! * [`ApprovedDRBG`] restricts the type of the DRBG, not how it was seeded: a DRBG the
 //!   caller instantiated through `bouncycastle_rng::hazmat::NewUninitialized` from a seed of its
 //!   own choosing passes.
 //!
@@ -276,7 +277,7 @@ pub use bouncycastle_modexp::rsa::rsa_8192::{
 pub use bouncycastle_modexp::rsa::{
     OAEPParams, RSAKEMPrivateKey, RSAKEMPublicKey, RSAPrivateKey, RSAPublicKey,
 };
-pub use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
+pub use bouncycastle_rng::{HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512};
 pub use bouncycastle_symmetric::kbkdf::{
     KDF_Counter_CMAC_AES128, KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256,
     KDF_Counter_HMAC_SHA3_256, KDF_Counter_HMAC_SHA256, KDF_Counter_HMAC_SHA384,
@@ -355,14 +356,22 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// An approved random bit generator: an SP 800-90A Hash_DRBG. Sealed; implemented only for
-/// [`HashDRBG_SHA256`] and [`HashDRBG_SHA512`].
+/// An approved random bit generator: a Hash_DRBG or an HMAC_DRBG of SP 800-90A Rev. 1 (Sections
+/// 10.1.1 and 10.1.2), over SHA-256 at 128 bits or SHA-512 at 256. Sealed; implemented only for
+/// [`HashDRBG_SHA256`], [`HashDRBG_SHA512`], [`HMACDRBG_SHA256`] and [`HMACDRBG_SHA512`].
+///
+/// The wrappers' strength checks read the instance, not its mechanism: where their docs say
+/// [`HashDRBG_SHA256`] is refused, [`HMACDRBG_SHA256`], also of 128 bits, is refused too.
 pub trait ApprovedDRBG: RNG + sealed::Sealed {}
 
 impl sealed::Sealed for HashDRBG_SHA256 {}
 impl ApprovedDRBG for HashDRBG_SHA256 {}
 impl sealed::Sealed for HashDRBG_SHA512 {}
 impl ApprovedDRBG for HashDRBG_SHA512 {}
+impl sealed::Sealed for HMACDRBG_SHA256 {}
+impl ApprovedDRBG for HMACDRBG_SHA256 {}
+impl sealed::Sealed for HMACDRBG_SHA512 {}
+impl ApprovedDRBG for HMACDRBG_SHA512 {}
 
 /// An ECDSA private key on a curve the module offers for ECDSA, with the SHA-2 hash of the
 /// curve's strength.

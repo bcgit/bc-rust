@@ -603,7 +603,7 @@ fn self_tests() {
     use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
     use bouncycastle_digest::{hkdf, hmac, sha1, sha2, sha3};
     use bouncycastle_modexp::rsa;
-    use bouncycastle_rng as hash_drbg;
+    use bouncycastle_rng as rng;
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
     let all: [SelfTest; 8] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
@@ -612,7 +612,7 @@ fn self_tests() {
         ("HMAC", hmac::self_test, hmac::self_test_status),
         ("SHA-3", sha3::self_test, sha3::self_test_status),
         ("HKDF", hkdf::self_test, hkdf::self_test_status),
-        ("Hash_DRBG", hash_drbg::self_test, hash_drbg::self_test_status),
+        ("Hash_DRBG", rng::hash_drbg_self_test, rng::hash_drbg_self_test_status),
         ("RSA", rsa::self_test, rsa::self_test_status),
     ];
     for (name, self_test, _) in all {

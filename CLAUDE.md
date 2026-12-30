@@ -482,11 +482,11 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's
   wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and
   `-symmetric`'s test of the modes over a foreign cipher, `-ec`'s of a private key's encoding,
-  `-modexp`'s two of RSA's gate and
+  `-modexp`'s two of RSA's gate, `-rng`'s of HMAC_DRBG's gate and
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
-  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `ecdsa`,
+  'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `hmac_drbg`, `ecdsa`,
   `ed25519`, `ed448`, `rsa`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `sha256` also `bouncycastle-ec`'s
   `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `sha512` the
@@ -613,14 +613,16 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   and recombination, GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
   first three over each block cipher, every way of making a cipher key and its copy (a block
   cipher key over every cipher and key length under a mode of each kind of key state, a
-  Triple-DES, an XTS, the Ascon-AEAD128, a ChaCha20 and a ChaCha20-Poly1305 key), and what hands
+  Triple-DES, an XTS, the Ascon-AEAD128, a ChaCha20 and a ChaCha20-Poly1305 key), HMAC_DRBG's
+  and Hash_DRBG's instantiate, reseed and generate over SHA-256 and SHA-512, and what hands
   a secret over by value in a struct with
   padding (cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
   extract and by-value forms, `KeyMaterial`), the bytes of each value so returned compared over
   the two runs as well,
   searching for
   the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
-  secret, coefficients and shares, and
+  secret, coefficients and shares, and a DRBG's seed material, working state (Key and V, or V and C)
+  and output blocks, and
   comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2,
   the calls of a ChaCha20-Poly1305 worker before its final or drop, which
   wipes for them, CMAC and Poly1305, which wipe nothing, the address of the block TSS1's
@@ -636,7 +638,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `WORKER_WIPED_STACK_WORDS` in `modes/gcm.rs`, `modes/ccm.rs` and
   `crypto/symmetric/src/chacha20_poly1305_aead/mod.rs`, and `KEY_WIPED_STACK_WORDS` in
   `crypto/symmetric/src/chacha20/mod.rs`, `framework/key.rs` (every block cipher key and
-  Triple-DES's: one size, the deepest cipher's and mode's) and `modes/xts.rs`; the Ascon-AEAD128
+  Triple-DES's: one size, the deepest cipher's and mode's) and `modes/xts.rs`, and
+  `SEED_WIPED_STACK_WORDS` in `crypto/rng/src/hash_drbg80090a.rs`; the Ascon-AEAD128
   key is made with no wipe, and its rows say whether it still leaves nothing
   (`STACK_DETAIL=1` prints how far below the call each finding lies). The script builds
   the harness twice, without and with its `fips` feature, the second with every self-test run

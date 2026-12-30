@@ -248,6 +248,64 @@ fn the_drbg_strength_check_still_applies() {
     assert!(insufficient(<ECCDHPrivateKey<P384>>::generate_approved(&mut d)));
 }
 
+/// An HMAC_DRBG instantiated from a fixed seed at `strength`, so two of them produce the same
+/// output.
+fn hmac_drbg<D: NewUninitialized + SP800_90A_DRBG>(seed: u8, strength: SecurityStrength) -> D {
+    let mut drbg = D::new_uninitialized();
+    let seed = KeyMaterial512::from_bytes_as_type(&[seed; 64], KeyType::Seed).unwrap();
+    drbg.instantiate(false, seed, &KeyMaterial0::new(), b"approved_tests", strength).unwrap();
+    drbg
+}
+
+/// An HMAC_DRBG is an approved DRBG as a Hash_DRBG is: the wrappers take it, and do what the
+/// functions they wrap do with the same DRBG state.
+#[test]
+fn the_wrappers_take_an_hmac_drbg() {
+    let drbg = || hmac_drbg::<HMACDRBG_SHA512>(7, SecurityStrength::_256bit);
+    let (mut facade, mut direct) = (drbg(), drbg());
+    let (pk, sk) = ECDSAP384PrivateKey::generate_approved(&mut facade).unwrap();
+    assert_eq!((pk, sk.clone()), ECDSAP384PrivateKey::generate(&mut direct).unwrap());
+    let sig = ecdsa_sign(&sk, b"m", &mut facade).unwrap();
+    assert_eq!(sig, OneShotSigningKey::sign(&sk, b"m", (), &mut direct).unwrap());
+    pk.verify(b"m", (), &sig).unwrap();
+
+    let (pk, sk) = mlkem::MLKEM768PrivateKey::generate_approved(&mut facade).unwrap();
+    assert_eq!((pk.clone(), sk.clone()), mlkem::MLKEM768PrivateKey::generate(&mut direct).unwrap());
+    let (ct, ss) = mlkem_encaps(&pk, (), &mut facade).unwrap();
+    let (direct_ct, direct_ss): ([u8; 1088], KeyMaterial256) = pk.encaps(&mut direct, ()).unwrap();
+    assert_eq!(ct, direct_ct);
+    assert_eq!(ss.ref_to_bytes(), direct_ss.ref_to_bytes());
+
+    Ed448PrivateKey::generate_approved(&mut facade).unwrap();
+    <ECCDHPrivateKey<P521>>::generate_approved(&mut facade).unwrap();
+}
+
+/// The strength checks hold an HMAC_DRBG as they do a Hash_DRBG: the 128-bit one over SHA-256
+/// generates and signs on P-256, and is refused for a P-384 key, for `k` on P-384 by each form
+/// of signing, and for Ed448, ML-KEM-768 and an ECC CDH key on P-384.
+#[test]
+fn the_drbg_strength_check_applies_to_an_hmac_drbg() {
+    let mut weak = hmac_drbg::<HMACDRBG_SHA256>(8, SecurityStrength::_128bit);
+    assert_eq!(bouncycastle_core::traits::RNG::security_strength(&weak), SecurityStrength::_128bit);
+    let (pk, sk) = ECDSAP256PrivateKey::generate_approved(&mut weak).unwrap();
+    pk.verify(b"m", (), &ecdsa_sign(&sk, b"m", &mut weak).unwrap()).unwrap();
+    Ed25519PrivateKey::generate_approved(&mut weak).unwrap();
+
+    assert!(insufficient(ECDSAP384PrivateKey::generate_approved(&mut weak)));
+    let mut strong = hmac_drbg::<HMACDRBG_SHA512>(8, SecurityStrength::_256bit);
+    let (pk, sk) = ECDSAP384PrivateKey::generate_approved(&mut strong).unwrap();
+    assert!(insufficient(ecdsa_create_signer(&sk, &mut weak).map(|_| ())));
+    assert!(insufficient(ecdsa_sign(&sk, b"m", &mut weak)));
+    let mut out = [0xffu8; 96];
+    assert!(insufficient(ecdsa_sign_out(&sk, b"m", &mut weak, &mut out)));
+    assert_eq!(out, [0u8; 96]);
+    pk.verify(b"m", (), &ecdsa_sign(&sk, b"m", &mut strong).unwrap()).unwrap();
+
+    assert!(insufficient(Ed448PrivateKey::generate_approved(&mut weak)));
+    assert!(insufficient(mlkem::MLKEM768PrivateKey::generate_approved(&mut weak)));
+    assert!(insufficient(<ECCDHPrivateKey<P384>>::generate_approved(&mut weak)));
+}
+
 /// One ML-KEM key type through the facade against the same calls made directly on
 /// `bouncycastle-pqc`: the same key pair, ciphertext and shared secret, which the private key
 /// decapsulates.

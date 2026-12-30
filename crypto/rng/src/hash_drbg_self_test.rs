@@ -11,7 +11,8 @@
 //! answer is one CAVP record. Prediction resistance is not implemented, so the record is one
 //! without it. The one CAST, over SHA-256 at 128 bits, a strength available in normal operation
 //! (11.3.2), gates the Hash_DRBG over SHA-256 and over SHA-512: it tests the DRBG's own
-//! construction, and each hash has its own CAST.
+//! construction, and each hash has its own CAST. HMAC_DRBG, another DRBG algorithm, has a CAST of
+//! its own (`hmac_drbg_self_test`).
 //!
 //! # Known-answer vector
 //!
@@ -28,15 +29,15 @@
 //! The KAT drives the same [`SP800_90A_DRBG`] methods an application would, on `HashDRBG_SHA256`,
 //! made through the crate-private `new_uninitialized_ungated`, which skips the gate. It hashes
 //! with SHA-256 from `bouncycastle-digest`, through that crate's public, gated type, since this
-//! crate cannot reach its ungated one; so [`self_test`] runs the SHA-256 self-test first if it has
+//! crate cannot reach its ungated one; so [`hash_drbg_self_test`] runs the SHA-256 self-test first if it has
 //! not passed, and reports a failure of it as SHA-256's. If another thread puts the module in the
 //! error state while the KAT runs, the KAT's next hash or generate panics; the status is
-//! `Failed` either way, and the panic propagates out of [`self_test`] and out of whichever
+//! `Failed` either way, and the panic propagates out of [`hash_drbg_self_test`] and out of whichever
 //! constructor started the run.
 //!
 //! # The status
 //!
-//! [`STATUS`] is private to this module: only [`self_test`] can move it to `Passed`, and only by
+//! [`STATUS`] is private to this module: only [`hash_drbg_self_test`] can move it to `Passed`, and only by
 //! producing the known answer. A failure puts the whole module in the error state through
 //! `bouncycastle_core::fips::enter_error_state`, which every self-tested algorithm's gate reads,
 //! for the life of the process.
@@ -56,21 +57,22 @@ use bouncycastle_digest::sha2::{sha256_self_test, sha256_self_test_status};
 
 use crate::{HashDRBG_SHA256, SP800_90A_DRBG};
 
-/// The Hash_DRBG self-test status. Only [`self_test`] runs it, so only the Hash_DRBG KAT can make
+/// The Hash_DRBG self-test status. Only [`hash_drbg_self_test`] runs it, so only the Hash_DRBG KAT can make
 /// it `Passed`.
 static STATUS: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm::Hash_DRBG);
 
 /// One CAVP record: the inputs of instantiate, reseed and two generates, and the second output.
+/// HMAC_DRBG's self-test holds one of its own in the same shape.
 #[derive(Clone, Copy)]
-struct DrbgKat {
-    entropy: [u8; 32],
-    nonce: [u8; 16],
-    perso: [u8; 32],
-    entropy_reseed: [u8; 32],
-    additional_reseed: [u8; 32],
-    additional_1: [u8; 32],
-    additional_2: [u8; 32],
-    returned: [u8; 128],
+pub(crate) struct DrbgKat {
+    pub(crate) entropy: [u8; 32],
+    pub(crate) nonce: [u8; 16],
+    pub(crate) perso: [u8; 32],
+    pub(crate) entropy_reseed: [u8; 32],
+    pub(crate) additional_reseed: [u8; 32],
+    pub(crate) additional_1: [u8; 32],
+    pub(crate) additional_2: [u8; 32],
+    pub(crate) returned: [u8; 128],
 }
 
 /// CAVP `drbgvectors_pr_false/Hash_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`,
@@ -138,7 +140,7 @@ const KAT: DrbgKat = DrbgKat {
     ],
 };
 
-/// The answers [`self_test`] runs against: [`KAT`], except in a fault-induction build
+/// The answers [`hash_drbg_self_test`] runs against: [`KAT`], except in a fault-induction build
 /// (`--cfg 'bouncycastle_fips_corrupt_kat="hash_drbg"'`, which no cargo feature sets; see the
 /// `bouncycastle-fips` crate docs, "Inducing a self-test failure"), where one bit of the returned
 /// bits is wrong, so that the self-test fails as it would on a fault in the implementation.
@@ -179,12 +181,12 @@ const SELF_TEST_KAT: DrbgKat = {
 ///
 /// ```
 /// use bouncycastle_core::fips::SelfTestStatus;
-/// use bouncycastle_rng::{self_test, self_test_status};
+/// use bouncycastle_rng::{hash_drbg_self_test, hash_drbg_self_test_status};
 ///
-/// self_test().expect("the Hash_DRBG self-test passes");
-/// assert_eq!(self_test_status(), SelfTestStatus::Passed);
+/// hash_drbg_self_test().expect("the Hash_DRBG self-test passes");
+/// assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::Passed);
 /// ```
-pub fn self_test() -> Result<(), SelfTestError> {
+pub fn hash_drbg_self_test() -> Result<(), SelfTestError> {
     // The KAT's hashes go through SHA-256's own gate, which would run that self-test on first use
     // too, but panic inside this KAT if it failed. Run first, its failure is an error naming it.
     // In the error state the cell refuses by itself, naming this algorithm.
@@ -204,7 +206,7 @@ pub fn self_test() -> Result<(), SelfTestError> {
 /// Where the Hash_DRBG self-test stands. A Hash_DRBG can be created only in
 /// [`SelfTestStatus::Passed`], which a re-run of a passed self-test keeps reading while it runs.
 /// [`SelfTestStatus::Failed`] once any self-tested algorithm has failed, not only Hash_DRBG.
-pub fn self_test_status() -> SelfTestStatus {
+pub fn hash_drbg_self_test_status() -> SelfTestStatus {
     STATUS.get()
 }
 
@@ -225,7 +227,7 @@ pub(crate) fn require_passed() {
             Ok(()) => return,
             Err(status) => status,
         },
-        SelfTestStatus::NotRun | SelfTestStatus::Running => match self_test() {
+        SelfTestStatus::NotRun | SelfTestStatus::Running => match hash_drbg_self_test() {
             // It has passed now: the module-wide gate, as in `Passed`.
             Ok(()) => match bouncycastle_digest::integrity::module_gate() {
                 Ok(()) => return,
@@ -242,35 +244,41 @@ pub(crate) fn require_passed() {
     panic!("Hash_DRBG cannot be used: its FIPS 140-3 self-test is {status:?}");
 }
 
-/// [`self_test`]'s known-answer test over the given answers: the CAVP procedure (instantiate,
-/// reseed, generate twice), and whether the second output is `kat.returned`. Separate from the
-/// run so that the unit tests can check that a wrong answer fails without putting the test
-/// process in the error state.
+/// [`hash_drbg_self_test`]'s known-answer test over the given answers. Separate from the run so that the
+/// unit tests can check that a wrong answer fails without putting the test process in the error
+/// state.
 fn kat_matches(kat: &DrbgKat) -> bool {
-    // The entropy inputs are seeds and the nonce is typed as one too, as the CAVP suite in
-    // `tests/` types them. None of these calls can fail on these inputs, but a failure would be a
-    // failed self-test.
-    let seed = |bytes: &[u8]| KeyMaterial::<32>::from_bytes_as_type(bytes, KeyType::Seed);
-    let (Ok(entropy), Ok(nonce), Ok(entropy_reseed)) =
-        (seed(&kat.entropy), seed(&kat.nonce), seed(&kat.entropy_reseed))
-    else {
-        return false;
-    };
-    let mut drbg = HashDRBG_SHA256::new_uninitialized_ungated();
-    let mut first = [0u8; 128];
-    let mut second = [0u8; 128];
-    drbg.instantiate(false, entropy, &nonce, &kat.perso, SecurityStrength::_128bit).is_ok()
-        && drbg.reseed(&entropy_reseed, &kat.additional_reseed).is_ok()
-        && drbg.generate_out(&kat.additional_1, &mut first) == Ok(first.len())
-        && drbg.generate_out(&kat.additional_2, &mut second) == Ok(second.len())
-        && second == kat.returned
+    kat.is_answered_by(HashDRBG_SHA256::new_uninitialized_ungated())
+}
+
+impl DrbgKat {
+    /// The CAVP procedure on `drbg`, which is not yet instantiated: instantiate, reseed, generate
+    /// twice, and whether the second output is `returned`. HMAC_DRBG's self-test runs it too.
+    pub(crate) fn is_answered_by(&self, mut drbg: impl SP800_90A_DRBG) -> bool {
+        // The entropy inputs are seeds and the nonce is typed as one too, as the CAVP suite in
+        // `tests/` types them. None of these calls can fail on these inputs, but a failure would
+        // be a failed self-test.
+        let seed = |bytes: &[u8]| KeyMaterial::<32>::from_bytes_as_type(bytes, KeyType::Seed);
+        let (Ok(entropy), Ok(nonce), Ok(entropy_reseed)) =
+            (seed(&self.entropy), seed(&self.nonce), seed(&self.entropy_reseed))
+        else {
+            return false;
+        };
+        let mut first = [0u8; 128];
+        let mut second = [0u8; 128];
+        drbg.instantiate(false, entropy, &nonce, &self.perso, SecurityStrength::_128bit).is_ok()
+            && drbg.reseed(&entropy_reseed, &self.additional_reseed).is_ok()
+            && drbg.generate_out(&self.additional_1, &mut first) == Ok(first.len())
+            && drbg.generate_out(&self.additional_2, &mut second) == Ok(second.len())
+            && second == self.returned
+    }
 }
 
 // None of these tests touches STATUS or the module error state, which are process-global and
 // shared with every other unit test of the crate. The status, the gate and the error state are
 // tested by the `hash_drbg_fips_*` integration tests, one binary per scenario.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -278,12 +286,16 @@ mod tests {
         assert!(kat_matches(&KAT));
     }
 
-    // Each byte of the record matters, so no byte of the vector is dead weight.
     #[test]
     fn every_changed_byte_fails() {
+        assert_every_byte_matters(&KAT, kat_matches);
+    }
+
+    /// Each byte of the record matters, so no byte of the vector is dead weight.
+    pub(crate) fn assert_every_byte_matters(kat: &DrbgKat, matches: fn(&DrbgKat) -> bool) {
         let len = 32 + 16 + 32 + 32 + 32 + 32 + 32 + 128;
         for i in 0..len {
-            let mut bad = KAT;
+            let mut bad = *kat;
             let fields: [&mut [u8]; 8] = [
                 &mut bad.entropy,
                 &mut bad.nonce,
@@ -302,7 +314,7 @@ mod tests {
                 }
                 j -= field.len();
             }
-            assert!(!kat_matches(&bad), "byte {i}");
+            assert!(!matches(&bad), "byte {i}");
         }
     }
 }

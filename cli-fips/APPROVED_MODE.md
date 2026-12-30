@@ -22,7 +22,7 @@ What remains is:
    HKDF, PBKDF2, the one-step and X9.63 KDFs and the SP 800-108 KDFs over HMAC accept any hash that implements their parameter trait,
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
-   in functions that take only a Hash_DRBG through a sealed `ApprovedDRBG`, for key types sealed
+   in functions that take only a Hash_DRBG or an HMAC_DRBG through a sealed `ApprovedDRBG`, for key types sealed
    to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names scrypt
    beside PBKDF2, as the augmentation of it that waits for its self-test. It names Ed25519,
    Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way
@@ -30,14 +30,14 @@ What remains is:
    4096 and 8192 bits, wrapped in the same way (`ApprovedRSAKey`, for the keys of both signature
    schemes over SHA-2, SHA-3 and, for PSS, SHAKE), and RSA signatures, RSASSA-PKCS1-v1_5
    and RSASSA-PSS over SHA-256, SHA-384 and SHA-512 and PSS over SHAKE, at the
-   same sizes. `rsa_pss_sign` and its siblings draw the salt from a Hash_DRBG, for the algorithms of a sealed trait (`ApprovedRSAPSS`: the conventional mask and salt
+   same sizes. `rsa_pss_sign` and its siblings draw the salt from an approved DRBG, for the algorithms of a sealed trait (`ApprovedRSAPSS`: the conventional mask and salt
    length, over SHA-2, SHA-3 or SHAKE). RSA-1024 and RSA-1536 it names to verify only, as legacy use,
    and no signature over SHA-1. It names RSAES-OAEP at the four larger sizes over the SHA-2 hashes
    (`ApprovedOAEPHash`), and not over SHA-1: `rsa_oaep_encaps`, `rsa_oaep_transport` and their `_out`
-   forms draw from a Hash_DRBG, and `ApprovedRSAKEMKey` generates a key pair and validates it
+   forms draw from an approved DRBG, and `ApprovedRSAKEMKey` generates a key pair and validates it
    (SP 800-56B Rev. 2 Section 6.4.1.1). With those keys it names RSASVE (`ApprovedRSASVE`), raw and
    with HKDF over SHA-256, SHA-384 and SHA-512: `rsasve_encaps` and `rsasve_encaps_out` draw the secret
-   value from a Hash_DRBG. What is claimed of it is the shared secret computation of a key agreement
+   value from an approved DRBG. What is claimed of it is the shared secret computation of a key agreement
    scheme (IG D.F, Scenario 1), not a KEM nor the whole of KAS1. It does the same
    for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
    SLH-DSA signing, through traits sealed to those algorithms and, for the pre-hash forms, to
@@ -45,7 +45,7 @@ What remains is:
    closes nothing:
    the aliases are the algorithm crates' own types, so their other methods stay one call away
    (`ECDSAPrivateKey::with_hash`, `KeyPairGenerator::generate` with any RNG,
-   `HMACKey::from_key_material_allow_weak`, the `hazmat` modules, a Hash_DRBG the caller seeded;
+   `HMACKey::from_key_material_allow_weak`, the `hazmat` modules, a DRBG the caller seeded;
    the module's Security Considerations list them), and an application in approved mode keeps to
    the names. It does not name AES, SHA-2, SHA-3, SHAKE, the SP 800-185 functions or Ascon.
 3. **`cli-fips`**, the approved-mode `bc-rust-fips`, which offers only the subcommands of the
@@ -110,7 +110,7 @@ self-test: AES in every mode but GCM-SIV, SHA-2 and SHA-3 (and SHAKE, cSHAKE, KM
 ParallelHash), HMAC over SHA-2 and SHA-3, HKDF and the X9.63 KDF over SHA-256, SHA-384 and
 SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the Ascon hashes and
 Ascon-AEAD128, PBKDF2 over HMAC with SHA-2 and SHA-3, and scrypt (see below), ECDSA and ECC CDH
-on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG, and ML-KEM,
+on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG and the HMAC_DRBG (`rng --mechanism`), and ML-KEM,
 ML-DSA and SLH-DSA (see below). Not offered although inside
 the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service

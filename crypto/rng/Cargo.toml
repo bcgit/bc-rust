@@ -19,12 +19,13 @@ workspace = true
 default = ["std"]
 std = ["alloc", "dep:getrandom"]
 alloc = []
-# `fips` adds the FIPS 140-3 power-on self-test (CAST) of Hash_DRBG (`self_test`) and gates every
-# Hash_DRBG on it: the first DRBG created runs it if it has not run. It turns on the `fips`
-# features of `bouncycastle-core` and `bouncycastle-digest`, whose SHA-2 gates the DRBG hashes
-# through. Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate
-# passes with it on (`cargo test --all-features`); the `hash_drbg_fips_*` tests, one binary per
-# process-global scenario, test the self-test and the gate.
+# `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of Hash_DRBG (`hash_drbg_self_test`) and of
+# HMAC_DRBG (`hmac_drbg_self_test`) and gates every DRBG on its algorithm's: the first one created
+# runs it if it has not run. It turns on the `fips` features of `bouncycastle-core` and
+# `bouncycastle-digest`, whose SHA-2 and HMAC gates the DRBGs go through. Off by default, for
+# `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on (`cargo test
+# --all-features`); the `hash_drbg_fips_*` and `hmac_drbg_fips_*` tests, one binary per
+# process-global scenario, test the self-tests and the gates.
 fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
@@ -45,6 +46,10 @@ criterion.workspace = true
 name = "hash_drbg_benches"
 harness = false
 
+[[bench]]
+name = "hmac_drbg_benches"
+harness = false
+
 # The FIPS 140-3 Hash_DRBG self-test and gate. Each scenario is its own binary, since the
 # self-test status and the module error state are process-global.
 [[test]]
@@ -63,4 +68,28 @@ required-features = ["fips", "std"]
 
 [[test]]
 name = "hash_drbg_fips_failure_before_power_on_tests"
+required-features = ["fips", "std"]
+
+# The same of HMAC_DRBG, whose self-test is separate.
+[[test]]
+name = "hmac_drbg_fips_power_on_tests"
+required-features = ["fips", "std"]
+
+# As Hash_DRBG's, with `--cfg 'bouncycastle_fips_corrupt_kat="hmac_drbg"'`; empty without.
+[[test]]
+name = "hmac_drbg_fips_corrupt_kat_tests"
+required-features = ["fips", "std"]
+
+[[test]]
+name = "hmac_drbg_fips_failure_tests"
+required-features = ["fips", "std"]
+
+[[test]]
+name = "hmac_drbg_fips_failure_before_power_on_tests"
+required-features = ["fips", "std"]
+
+# The self-test waits for the software integrity test, in a build with
+# `--cfg bouncycastle_fips_integrity`; empty without.
+[[test]]
+name = "hmac_drbg_integrity_fips_gate_tests"
 required-features = ["fips", "std"]

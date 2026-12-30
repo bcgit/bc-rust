@@ -9,13 +9,13 @@ mod fips_helpers;
 use bouncycastle_core::fips::{SelfTestStatus, error_state};
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::sha256_self_test_status;
-use bouncycastle_rng::{HashDRBG_SHA512, self_test, self_test_status};
+use bouncycastle_rng::{HashDRBG_SHA512, hash_drbg_self_test, hash_drbg_self_test_status};
 use fips_helpers::assert_every_constructor_admitted;
 use std::sync::Barrier;
 
 #[test]
 fn drbgs_on_first_use_and_through_re_runs() {
-    assert_eq!(self_test_status(), SelfTestStatus::NotRun);
+    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(sha256_self_test_status(), SelfTestStatus::NotRun);
 
     // First use, from several threads at once: one runs the self-test (the KAT's own DRBG
@@ -27,7 +27,7 @@ fn drbgs_on_first_use_and_through_re_runs() {
             s.spawn(|| {
                 start.wait();
                 assert_every_constructor_admitted();
-                assert_eq!(self_test_status(), SelfTestStatus::Passed);
+                assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::Passed);
             });
         }
     });
@@ -38,8 +38,8 @@ fn drbgs_on_first_use_and_through_re_runs() {
     let mut held = HashDRBG_SHA512::new_from_os();
     let mut out = [0u8; 32];
     assert_eq!(held.next_bytes_out(&mut out), Ok(32));
-    assert_eq!(self_test(), Ok(()));
-    assert_eq!(self_test_status(), SelfTestStatus::Passed);
+    assert_eq!(hash_drbg_self_test(), Ok(()));
+    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::Passed);
     assert_eq!(held.next_bytes_out(&mut out), Ok(32));
 
     // DRBGs stay available while re-runs run on other threads (IG 10.3.E Resolution 5).
@@ -47,7 +47,7 @@ fn drbgs_on_first_use_and_through_re_runs() {
         for _ in 0..2 {
             s.spawn(|| {
                 for _ in 0..50 {
-                    assert_eq!(self_test(), Ok(()));
+                    assert_eq!(hash_drbg_self_test(), Ok(()));
                 }
             });
         }
@@ -57,6 +57,6 @@ fn drbgs_on_first_use_and_through_re_runs() {
             }
         });
     });
-    assert_eq!(self_test_status(), SelfTestStatus::Passed);
+    assert_eq!(hash_drbg_self_test_status(), SelfTestStatus::Passed);
     assert_eq!(error_state(), None);
 }

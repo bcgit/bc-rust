@@ -90,4 +90,29 @@ test_hash_selects_the_drbg() {
     expect_fail "an unknown hash" "$BC_RUST" rng --len 1 --hash md5
 }
 
+# --mechanism selects Hash_DRBG or HMAC_DRBG, each over either hash. A seed file gives each its
+# own reproducible stream: the two mechanisms differ from the same seed, and so do the hashes.
+test_mechanism_selects_the_drbg() {
+    local mechanism hash
+    rng 48 >"$TMP/seed"
+    for mechanism in hash hmac; do
+        for hash in sha256 sha512; do
+            "$BC_RUST" rng --len 100 --mechanism "$mechanism" --hash "$hash" >"$TMP/os"
+            assert_size "$TMP/os" 100 "rng --mechanism $mechanism --hash $hash"
+            "$BC_RUST" rng --len 100 --mechanism "$mechanism" --hash "$hash" --seed-file "$TMP/seed" >"$TMP/$mechanism-$hash"
+            "$BC_RUST" rng --len 100 --mechanism "$mechanism" --hash "$hash" --seed-file "$TMP/seed" >"$TMP/again"
+            assert_same "$TMP/$mechanism-$hash" "$TMP/again" "the same seed file must give the same $mechanism stream"
+        done
+    done
+    "$BC_RUST" rng --len 100 --seed-file "$TMP/seed" >"$TMP/default"
+    assert_same "$TMP/default" "$TMP/hash-sha512" "the default mechanism is Hash_DRBG over SHA-512"
+    assert_differs "$TMP/hash-sha256" "$TMP/hmac-sha256" "Hash_DRBG and HMAC_DRBG over SHA-256"
+    assert_differs "$TMP/hash-sha512" "$TMP/hmac-sha512" "Hash_DRBG and HMAC_DRBG over SHA-512"
+    assert_differs "$TMP/hmac-sha256" "$TMP/hmac-sha512" "HMAC_DRBG over the two hashes"
+    head -c 23 "$TMP/seed" >"$TMP/short"
+    expect_fail "23 bytes is below the 128-bit HMAC_DRBG" "$BC_RUST" rng --len 16 --mechanism hmac --hash sha256 --seed-file "$TMP/short"
+    assert_stderr_has "Error"
+    expect_fail "an unknown mechanism" "$BC_RUST" rng --len 1 --mechanism ctr
+}
+
 run_all

@@ -67,7 +67,8 @@
 //! | ANSI X9.63 KDF | `bouncycastle_digest::x963kdf::self_test` | every derivation of the X9.63 KDF over SHA-2 |
 //! | PBKDF2 | `bouncycastle_digest::pbkdf2::self_test` | every derivation of PBKDF2 over SHA-1, SHA-2 or SHA-3, and of scrypt, whose first and last steps are PBKDF2 |
 //! | KBKDF | `bouncycastle_symmetric::kbkdf::self_test` | every derivation of the SP 800-108 counter, feedback and double-pipeline KDFs over HMAC with SHA-1, SHA-2 or SHA-3, or over CMAC with AES, and of the KDF Using KMAC |
-//! | Hash_DRBG | `bouncycastle_rng::self_test` | every Hash_DRBG, over SHA-256 or SHA-512 |
+//! | Hash_DRBG | `bouncycastle_rng::hash_drbg_self_test` | every Hash_DRBG, over SHA-256 or SHA-512 |
+//! | HMAC_DRBG | `bouncycastle_rng::hmac_drbg_self_test` | every HMAC_DRBG, over SHA-256 or SHA-512 |
 //! | ECDSA | `bouncycastle_ec::ecdsa::self_test` | every ECDSA key generation, public key, signer and verifier with SHA-1 or a SHA-2 or SHA-3 hash, on the NIST and Brainpool curves and secp256k1 |
 //! | Ed25519 | `bouncycastle_ec::ed25519::self_test` | every Ed25519 and Ed25519ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
 //! | Ed448 | `bouncycastle_ec::ed448::self_test` | every Ed448 and Ed448ph key generation, key-pair check, private-key decoding, public key, signer, verifier, signature and verification |
@@ -80,14 +81,14 @@
 //! | ML-DSA (low-memory) | `bouncycastle_pqc::mldsa_lowmemory::self_test` | the same of `pqc::mldsa_lowmemory`, which has no expanded keys, with the encoding of a private key in the form of FIPS 204 |
 //!
 //! SHA-1 and the SHA-2 hashes come first, so that HMAC, and any later self-test built on a hash,
-//! runs over a hash that has passed; the KDFs and Hash_DRBG, built on the hashes and HMAC, come
+//! runs over a hash that has passed; the KDFs and the DRBGs, built on the hashes and HMAC, come
 //! after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, Ed25519, which
 //! hashes with SHA-512, Ed448, which hashes with SHAKE256, ECC CDH, RSA, whose KAT hashes with
 //! SHA-256, and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two
 //! implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every generated
 //! ECDSA, Ed25519, Ed448, ECC CDH, RSA, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
-//! of its CASTs, so every build of this crate runs all twenty-five.
+//! of its CASTs, so every build of this crate runs all twenty-six.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
@@ -109,7 +110,8 @@
 //! traits too: the mode is this module's, so it asks `BlockPermutation::assert_operational` where
 //! it makes a worker and at each step, and the provided body of that hook is the error-state
 //! check. The other crate's permutation is not a service of this module, and its own block
-//! methods run as before. `bouncycastle-rng` has no such service: Hash_DRBG is all it offers.
+//! methods run as before. `bouncycastle-rng` has no such service: Hash_DRBG and HMAC_DRBG are all
+//! it offers, and each is self-tested.
 //!
 //! In the error state every entry point that performs or begins a cryptographic operation, makes
 //! a worker, draws from an RNG, or writes output asks the gate before it can return, so its
@@ -151,8 +153,8 @@
 //! Power on once, first thing in `main`, and stop if it fails (without it, a validated build
 //! refuses every service; in any other, the first use of each
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
-//! Ascon hash or key, a KDF derivation, a Hash_DRBG, an ECDSA, Ed25519, Ed448 or ECC CDH key
-//! pair, signer, verifier or agreement, an RSA key pair, signer, verifier, signature, verification,
+//! Ascon hash or key, a KDF derivation, a Hash_DRBG or HMAC_DRBG, an ECDSA, Ed25519, Ed448 or ECC
+//! CDH key pair, signer, verifier or agreement, an RSA key pair, signer, verifier, signature, verification,
 //! OAEP or RSASVE operation, an SLH-DSA key pair, signature or verification, an ML-KEM key pair,
 //! encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
 //! self-test, and a failure there refuses that use and every later one):
@@ -204,7 +206,7 @@
 //! approved hashes as type aliases, Ed25519, Ed25519ph, Ed448 and Ed448ph with their key
 //! generation, RSA key generation, signatures, RSAES-OAEP and RSASVE, the pairs, the PSS salts,
 //! OAEP's keys and seeds and RSASVE's secret values drawn through wrappers that take only a
-//! Hash_DRBG, and ECDSA and ECC CDH key generation and signing, and ML-KEM, ML-DSA and SLH-DSA key
+//! Hash_DRBG or an HMAC_DRBG, and ECDSA and ECC CDH key generation and signing, and ML-KEM, ML-DSA and SLH-DSA key
 //! generation, encapsulation and hedged signing, through wrappers of the same kind. The aliased
 //! types keep every method they have, so it narrows nothing for a caller who does not keep to those
 //! names; its docs list what stays reachable. The feature is recorded in [`toolchain`]; it adds no
@@ -279,7 +281,7 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has that
 //! algorithm's compiled-in known answer, or answers, wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
-//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature to generate, and an
+//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` or `hmac_drbg` (the returned bits), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature to generate, and an
 //! answer of each of the other two checks of that self-test: the message of the signature to verify, and the signature to reject), `rsa` (the signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
@@ -389,7 +391,7 @@
 //!   sufficient to meet the CAST requirement for Ascon-Hash256 and/or Ascon-XOF128." They share
 //!   one sponge here.
 //!
-//! What, for the KDFs and Hash_DRBG:
+//! What, for the KDFs and the DRBGs:
 //! * IG 10.3.A Resolution 8: "if the module implements an approved KDA (SP 800-56C rev1 or rev2),
 //!   the module shall perform at least one CAST covering a SP 800-56Crev1 Section 4 one-step KDF
 //!   (if implemented) and another CAST covering a SP 800-56Crev1 Section 5 two-step KDF (if
@@ -423,7 +425,9 @@
 //!   specifically require self-testing CVLs (such as in IGs D.F and D.G)." IG D.F Additional
 //!   Comment 11 does: "Self-tests are required for the CVL KDFs used as part of an approved key
 //!   agreement scheme". The ANSI X9.63 KDF is the CVL KDF ECC CDH derives through.
-//! * IG 10.3.A Resolution 6: CASTs "as specified in SP 800-90A Section 11.3" of each DRBG's
+//! * IG 10.3.A Resolution 6: CASTs "as specified in SP 800-90A Section 11.3", which "requires
+//!   separate CASTs for each implemented DRBG algorithm (e.g. separate tests for HMAC_DRBG,
+//!   CTR_DRBG and HASH_DRBG)", so Hash_DRBG and HMAC_DRBG have one each, of the DRBG's
 //!   "instantiate (11.3.2), generate (11.3.3), and reseed (11.3.4) functions", which "may be
 //!   optimized in one sweep ... Instantiate with known data, Reseed with other known data,
 //!   Generate and then compare the result to a pre-computed value." SP 800-90A Rev. 1 Section
@@ -749,6 +753,7 @@
 //! | PBKDF2 | PBKDF2-HMAC-SHA256, 634 iterations: an 87-byte Master Key, three blocks | 8 | ACVP demo server `PBKDF-1.0`, vector set 4241509, `tgId = 2`, `tcId = 20` (bc-test-data `PBKDF-1.0-live`) |
 //! | KBKDF | SP 800-108 Counter Mode over HMAC-SHA-256, a 32-bit counter before the fixed input data, 40 bytes out, two iterations | 8 | CAVP `KDFCTR_gen.rsp` (CAVS 14.4), `[PRF=HMAC_SHA256]`, `[CTRLOCATION=BEFORE_FIXED]`, `[RLEN=32_BITS]`, `COUNT=30` |
 //! | Hash_DRBG | Hash_DRBG over SHA-256: instantiate, reseed, generate twice | 6 | CAVP `drbgvectors_pr_false/Hash_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` |
+//! | HMAC_DRBG | HMAC_DRBG over SHA-256: instantiate, reseed, generate twice | 6 | CAVP `drbgvectors_pr_false/HMAC_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group |
 //! | ECDSA | ECDSA P-256 SHA-256 signature generation with a fixed `k` | 10, Note16, Note17 | ACVP-Server v1.1.0.39 `ECDSA-SigGen-FIPS186-5`, `tgId = 14`, `tcId = 131` |
 //! | | deterministic ECDSA P-256 SHA-256 signature generation | 10, Note10 | ACVP-Server v1.1.0.39 `DetECDSA-SigGen-FIPS186-5`, `tgId = 12`, `tcId = 111` |
 //! | | ECDSA P-256 SHA-256 signature verification: the signature is accepted | 10, Note9 | ACVP-Server v1.1.0.39 `ECDSA-SigVer-FIPS186-5`, `tgId = 8`, `tcId = 54` |
@@ -902,6 +907,7 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::PBKDF2,
     SelfTestedAlgorithm::KBKDF,
     SelfTestedAlgorithm::Hash_DRBG,
+    SelfTestedAlgorithm::HMAC_DRBG,
     SelfTestedAlgorithm::ECDSA,
     SelfTestedAlgorithm::Ed25519,
     SelfTestedAlgorithm::Ed448,
@@ -1029,8 +1035,14 @@ const SELF_TESTS: &[SelfTest] = &[
     },
     SelfTest {
         algorithm: SelfTestedAlgorithm::Hash_DRBG,
-        run: bouncycastle_rng::self_test,
-        status: bouncycastle_rng::self_test_status,
+        run: bouncycastle_rng::hash_drbg_self_test,
+        status: bouncycastle_rng::hash_drbg_self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::HMAC_DRBG,
+        run: bouncycastle_rng::hmac_drbg_self_test,
+        status: bouncycastle_rng::hmac_drbg_self_test_status,
         pre_operational: false,
     },
     SelfTest {
@@ -1129,10 +1141,10 @@ const SELF_TESTS: &[SelfTest] = &[
 ///
 /// # Panics
 ///
-/// If another thread puts the module in the error state while the Hash_DRBG or ECDSA self-test
-/// runs. Those KATs reach SHA-256 (and ECDSA's, HMAC-SHA-256) through their public, gated types,
-/// which panic in the error state; the self-test is recorded as failed and the panic propagates
-/// from this call.
+/// If another thread puts the module in the error state while the Hash_DRBG, HMAC_DRBG or
+/// ECDSA self-test runs. Those KATs reach SHA-256 (and the last two, HMAC-SHA-256) through their
+/// public, gated types, which panic in the error state; the self-test is recorded as failed and
+/// the panic propagates from this call.
 pub fn power_on_self_tests() -> Result<(), SelfTestError> {
     run(Run::PowerOn)
 }

@@ -1,5 +1,5 @@
-//! The `rng` subcommand: bytes from a Hash_DRBG (SP 800-90A Rev. 1), seeded from the operating
-//! system, or (not in the approved-mode CLI) from a file for a reproducible stream.
+//! The `rng` subcommand: bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A Rev. 1 Sections 10.1.1
+//! and 10.1.2), seeded from the operating system, or (not in the approved-mode CLI) from a file for a reproducible stream.
 
 use crate::error::CliError;
 #[cfg(not(bc_approved_only))]
@@ -16,9 +16,17 @@ use bouncycastle::core::traits::{RNG, RNGExt};
 use bouncycastle::rng::SP800_90A_DRBG;
 #[cfg(not(bc_approved_only))]
 use bouncycastle::rng::hazmat::NewUninitialized;
-use bouncycastle::rng::{HashDRBG_SHA256, HashDRBG_SHA512};
+use bouncycastle::rng::{HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512};
 use bouncycastle_utils::secret::Secret;
 use clap::ValueEnum;
+
+/// The DRBG mechanism of SP 800-90A Rev. 1: Hash_DRBG (Section 10.1.1) or HMAC_DRBG (Section
+/// 10.1.2).
+#[derive(ValueEnum, Clone, Copy, Debug)]
+pub(crate) enum DrbgMechanism {
+    Hash,
+    Hmac,
+}
 
 /// The hash under the DRBG: SHA-256 gives a 128-bit instance, SHA-512 a 256-bit one.
 #[derive(ValueEnum, Clone, Copy, Debug)]
@@ -31,33 +39,34 @@ pub(crate) enum DrbgHash {
 /// same stream every run, which is not an approved random bit generation service.
 pub(crate) fn rng_cmd(
     len: Option<u32>,
+    mechanism: DrbgMechanism,
     hash: DrbgHash,
     #[cfg(not(bc_approved_only))] seed_file: &Option<String>,
     output_hex: bool,
 ) -> Result<(), CliError> {
+    use DrbgHash::{Sha256, Sha512};
+    use DrbgMechanism::{Hash, Hmac};
     #[cfg(not(bc_approved_only))]
     if let Some(file) = seed_file {
-        return match hash {
-            DrbgHash::Sha256 => generate(
-                seeded::<HashDRBG_SHA256>(file, SecurityStrength::_128bit)?,
-                len,
-                output_hex,
-            ),
-            DrbgHash::Sha512 => generate(
-                seeded::<HashDRBG_SHA512>(file, SecurityStrength::_256bit)?,
-                len,
-                output_hex,
-            ),
+        const S128: SecurityStrength = SecurityStrength::_128bit;
+        const S256: SecurityStrength = SecurityStrength::_256bit;
+        return match (mechanism, hash) {
+            (Hash, Sha256) => generate(seeded::<HashDRBG_SHA256>(file, S128)?, len, output_hex),
+            (Hash, Sha512) => generate(seeded::<HashDRBG_SHA512>(file, S256)?, len, output_hex),
+            (Hmac, Sha256) => generate(seeded::<HMACDRBG_SHA256>(file, S128)?, len, output_hex),
+            (Hmac, Sha512) => generate(seeded::<HMACDRBG_SHA512>(file, S256)?, len, output_hex),
         };
     }
-    match hash {
-        DrbgHash::Sha256 => generate(HashDRBG_SHA256::new_from_os(), len, output_hex),
-        DrbgHash::Sha512 => generate(HashDRBG_SHA512::new_from_os(), len, output_hex),
+    match (mechanism, hash) {
+        (Hash, Sha256) => generate(HashDRBG_SHA256::new_from_os(), len, output_hex),
+        (Hash, Sha512) => generate(HashDRBG_SHA512::new_from_os(), len, output_hex),
+        (Hmac, Sha256) => generate(HMACDRBG_SHA256::new_from_os(), len, output_hex),
+        (Hmac, Sha512) => generate(HMACDRBG_SHA512::new_from_os(), len, output_hex),
     }
 }
 
 /// A DRBG instantiated from the bytes of `file` as its entropy input, with an empty nonce and
-/// personalization string (SP 800-90A Rev. 1 Section 10.1.1.2): the same file gives the same
+/// personalization string (SP 800-90A Rev. 1 Section 10.1.1.2 or 10.1.2.3): the same file gives the same
 /// stream, which is the point, and the reason the help calls it hazardous. With no nonce, the
 /// seed must carry 3/2 of the instance's strength (Section 9.1), which the library checks by its
 /// length.

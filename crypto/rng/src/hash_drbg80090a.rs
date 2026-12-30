@@ -8,13 +8,14 @@ use crate::hazmat::NewUninitialized;
 use crate::{MIN_NONCE_LEN, SP800_90A_DRBG};
 
 use bouncycastle_core::errors::{KeyMaterialError, RNGError};
-use bouncycastle_core::hazmat::do_hazardous_operations;
+use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token};
 #[cfg(feature = "std")]
 use bouncycastle_core::key_material::KeyMaterial512;
 use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Hash, HashAlgParams, HashOneShot, RNG};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use bouncycastle_utils::{min, secret::Secret};
 
 use core::fmt::{Display, Formatter};
@@ -81,6 +82,14 @@ const LARGEST_SEED_LEN: usize = 888 / 8;
 /// The largest `outlen`, for the hash output buffers that are likewise sliced per hash.
 const LARGEST_HASHER_OUTPUT_LEN: usize = SHA512::OUTPUT_LEN;
 
+/// How much stack is overwritten after V and C are derived from seed material, at instantiation
+/// and at a reseed, in 64-bit words: more than either call uses in all, which in an x86-64
+/// release build is at most 1576 bytes (SHA-512; rustc 1.88, 1.100 and 1.101).
+/// The hashes wipe their own compressions and the scratch values here are zeroized; what this
+/// reaches is what a frame between them saved from a register that had held a piece of the
+/// seed (rustc 1.88 with the `fips` feature left three bytes, 519 bytes down).
+const SEED_WIPED_STACK_WORDS: usize = 320;
+
 #[allow(private_bounds)]
 /// Implementation of the Hash_DRBG algorithm as specified in NIST SP 800-90Ar1.
 pub struct HashDRBG80090A<H: HashDRBG80090AParams> {
@@ -127,7 +136,7 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     ///
     /// # Panics
     /// If the operating system's RNG fails. With the `fips` feature, also if the Hash_DRBG
-    /// self-test (`self_test`) fails or has failed, or the module is in the FIPS 140-3 error
+    /// self-test (`hash_drbg_self_test`) fails or has failed, or the module is in the FIPS 140-3 error
     /// state; see [`NewUninitialized::new_uninitialized`], which this calls.
     /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
     /// instead; see [the `fips` feature](crate#the-fips-feature).
@@ -166,14 +175,14 @@ impl<H: HashDRBG80090AParams> NewUninitialized for HashDRBG80090A<H> {
     /// With the `fips` feature, every constructor comes through here.
     ///
     /// # Panics
-    /// With the `fips` feature, if the Hash_DRBG self-test (`self_test`) fails or has failed, or
+    /// With the `fips` feature, if the Hash_DRBG self-test (`hash_drbg_self_test`) fails or has failed, or
     /// the module is in the FIPS 140-3 error state. The first Hash_DRBG created runs the
     /// self-test if it has not run (see the crate docs).
     /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
     /// instead; see [the `fips` feature](crate#the-fips-feature).
     fn new_uninitialized() -> Self {
         #[cfg(feature = "fips")]
-        crate::self_test::require_passed();
+        crate::hash_drbg_self_test::require_passed();
         Self::new_uninitialized_ungated()
     }
 }
@@ -304,31 +313,33 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         // 1. seed_material = entropy_input || nonce || personalization_string.
         // 2. seed = Hash_df (seed_material, seedlen).
         // 3. V = seed.
-        let v = &mut (*self.state.v)[..H::SEED_LEN];
-        match H::HASH {
-            SupportedHash::SHA256 => hash_df::<SHA256>(
-                seed.ref_to_bytes(),
-                nonce.ref_to_bytes(),
-                personalization_string,
-                &[0u8; 0],
-                v,
-            ),
-            SupportedHash::SHA512 => hash_df::<SHA512>(
-                seed.ref_to_bytes(),
-                nonce.ref_to_bytes(),
-                personalization_string,
-                &[0u8; 0],
-                v,
-            ),
-        }
+        in_wiped_frame::<SEED_WIPED_STACK_WORDS, _>(|| {
+            let v = &mut (*self.state.v)[..H::SEED_LEN];
+            match H::HASH {
+                SupportedHash::SHA256 => hash_df::<SHA256>(
+                    seed.ref_to_bytes(),
+                    nonce.ref_to_bytes(),
+                    personalization_string,
+                    &[0u8; 0],
+                    v,
+                ),
+                SupportedHash::SHA512 => hash_df::<SHA512>(
+                    seed.ref_to_bytes(),
+                    nonce.ref_to_bytes(),
+                    personalization_string,
+                    &[0u8; 0],
+                    v,
+                ),
+            }
 
-        // 4. C = Hash_df ((0x00 || V), seedlen). Comment: Precede V with a byte of zeros.
-        let v = &(*self.state.v)[..H::SEED_LEN];
-        let c = &mut (*self.state.c)[..H::SEED_LEN];
-        match H::HASH {
-            SupportedHash::SHA256 => hash_df::<SHA256>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
-            SupportedHash::SHA512 => hash_df::<SHA512>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
-        }
+            // 4. C = Hash_df ((0x00 || V), seedlen). Comment: Precede V with a byte of zeros.
+            let v = &(*self.state.v)[..H::SEED_LEN];
+            let c = &mut (*self.state.c)[..H::SEED_LEN];
+            match H::HASH {
+                SupportedHash::SHA256 => hash_df::<SHA256>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
+                SupportedHash::SHA512 => hash_df::<SHA512>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
+            }
+        });
 
         // 5. reseed_counter = 1.
         *self.state.reseed_counter = 1;
@@ -390,25 +401,27 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         // 1. seed_material = 0x01 || V || entropy_input || additional_input.
         // 2. seed = Hash_df (seed_material, seedlen).
         // 3. V = seed.
-        let old_v = self.state.v.clone();
-        let old_v = &(*old_v)[..H::SEED_LEN];
-        let v = &mut (*self.state.v)[..H::SEED_LEN];
-        match H::HASH {
-            SupportedHash::SHA256 => {
-                hash_df::<SHA256>(&[0x01], old_v, seed.ref_to_bytes(), additional_input, v)
+        in_wiped_frame::<SEED_WIPED_STACK_WORDS, _>(|| {
+            let old_v = self.state.v.clone();
+            let old_v = &(*old_v)[..H::SEED_LEN];
+            let v = &mut (*self.state.v)[..H::SEED_LEN];
+            match H::HASH {
+                SupportedHash::SHA256 => {
+                    hash_df::<SHA256>(&[0x01], old_v, seed.ref_to_bytes(), additional_input, v)
+                }
+                SupportedHash::SHA512 => {
+                    hash_df::<SHA512>(&[0x01], old_v, seed.ref_to_bytes(), additional_input, v)
+                }
             }
-            SupportedHash::SHA512 => {
-                hash_df::<SHA512>(&[0x01], old_v, seed.ref_to_bytes(), additional_input, v)
-            }
-        }
 
-        // 4. C = Hash_df ((0x00 || V), seedlen). Comment: Preceed with a byte of all zeros.
-        let v = &(*self.state.v)[..H::SEED_LEN];
-        let c = &mut (*self.state.c)[..H::SEED_LEN];
-        match H::HASH {
-            SupportedHash::SHA256 => hash_df::<SHA256>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
-            SupportedHash::SHA512 => hash_df::<SHA512>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
-        }
+            // 4. C = Hash_df ((0x00 || V), seedlen). Comment: Preceed with a byte of all zeros.
+            let v = &(*self.state.v)[..H::SEED_LEN];
+            let c = &mut (*self.state.c)[..H::SEED_LEN];
+            match H::HASH {
+                SupportedHash::SHA256 => hash_df::<SHA256>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
+                SupportedHash::SHA512 => hash_df::<SHA512>(&[0u8], v, &[0u8; 0], &[0u8; 0], c),
+            }
+        });
 
         // 5. reseed_counter = 1.
         *self.state.reseed_counter = 1;
@@ -471,9 +484,9 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
                     h.do_update(v);
                     h.do_update(additional_input);
 
-                    let mut w = [0u8; SHA256::OUTPUT_LEN];
-                    h.do_final_out(&mut w);
-                    add_to_array(v, &w);
+                    let mut w: Secret<[u8; SHA256::OUTPUT_LEN]> = Secret::new();
+                    h.finish_into(&finish_token(), &mut *w);
+                    add_to_array(v, &*w);
                 }
                 SupportedHash::SHA512 => {
                     let mut h = SHA512::new();
@@ -481,9 +494,9 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
                     h.do_update(v);
                     h.do_update(additional_input);
 
-                    let mut w = [0u8; SHA512::OUTPUT_LEN];
-                    h.do_final_out(&mut w);
-                    add_to_array(v, &w);
+                    let mut w: Secret<[u8; SHA512::OUTPUT_LEN]> = Secret::new();
+                    h.finish_into(&finish_token(), &mut *w);
+                    add_to_array(v, &*w);
                 }
             }
         }
@@ -505,20 +518,20 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
 
         // 4. H = Hash (0x03 || V). `h` is sliced to the hash's outlen: H is an outlen-bit
         // integer, added at the low end of V in step 5.
-        let mut h = [0u8; LARGEST_HASHER_OUTPUT_LEN];
+        let mut h: Secret<[u8; LARGEST_HASHER_OUTPUT_LEN]> = Secret::new();
         let h = &mut h[..H::OUTPUT_LEN];
         match H::HASH {
             SupportedHash::SHA256 => {
                 let mut sha = SHA256::default();
                 sha.do_update(&[0x03]);
                 sha.do_update(v);
-                sha.do_final_out(h);
+                sha.finish_into(&finish_token(), h);
             }
             SupportedHash::SHA512 => {
                 let mut sha = SHA512::default();
                 sha.do_update(&[0x03]);
                 sha.do_update(v);
-                sha.do_final_out(h);
+                sha.finish_into(&finish_token(), h);
             }
         };
 
@@ -623,7 +636,10 @@ fn hash_df<H: HashOneShot + HashAlgParams>(
         h.do_update(in2);
         h.do_update(in3);
         h.do_update(in4);
-        h.do_final_out(&mut out[((i - 1) as usize) * H::OUTPUT_LEN..(i as usize) * H::OUTPUT_LEN]);
+        h.finish_into(
+            &finish_token(),
+            &mut out[((i - 1) as usize) * H::OUTPUT_LEN..(i as usize) * H::OUTPUT_LEN],
+        );
 
         counter += 1;
     }
@@ -642,8 +658,8 @@ fn hash_df<H: HashOneShot + HashAlgParams>(
         h.do_update(in3);
         h.do_update(in4);
 
-        let mut temp = [0u8; LARGEST_HASHER_OUTPUT_LEN];
-        h.do_final_out(&mut temp);
+        let mut temp: Secret<[u8; LARGEST_HASHER_OUTPUT_LEN]> = Secret::new();
+        h.finish_into(&finish_token(), &mut *temp);
 
         // Copy only what we need from the last block.
         out[bytes_written..].copy_from_slice(&temp[..remainder]);
@@ -728,7 +744,7 @@ fn hashgen<H: HashOneShot + HashAlgParams>(v: &[u8], out: &mut [u8]) {
     let m = u32::div_ceil(out.len() as u32, H::OUTPUT_LEN as u32);
 
     // requested_no_of_bits = out.len(); `data` is seedlen bytes, as `v` is.
-    let mut data = [0u8; LARGEST_SEED_LEN];
+    let mut data: Secret<[u8; LARGEST_SEED_LEN]> = Secret::new();
     let data = &mut data[..v.len()];
     data.copy_from_slice(v);
     // W = out
@@ -751,8 +767,8 @@ fn hashgen<H: HashOneShot + HashAlgParams>(v: &[u8], out: &mut [u8]) {
     let bytes_written = (m - 1) as usize * H::OUTPUT_LEN;
     let remainder = out.len() - bytes_written;
     if remainder != 0 {
-        let mut temp = [0u8; LARGEST_HASHER_OUTPUT_LEN];
-        H::hash_out(data, &mut temp);
+        let mut temp: Secret<[u8; LARGEST_HASHER_OUTPUT_LEN]> = Secret::new();
+        H::hash_out(data, &mut *temp);
 
         // Copy only what we need from the last block.
         out[bytes_written..].copy_from_slice(&temp[..remainder]);

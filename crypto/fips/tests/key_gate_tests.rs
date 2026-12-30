@@ -1,5 +1,5 @@
 //! Through this crate, SHA-1, SHA-2 and SHA-3 hashes, HMAC keys, AES and three-key Triple-DES keys,
-//! Ascon hashes and keys, KDF derivations, Hash_DRBGs, and ECDSA and ECC CDH key pairs can be made,
+//! Ascon hashes and keys, KDF derivations, DRBGs, and ECDSA and ECC CDH key pairs can be made,
 //! and RSA signatures verified, without calling
 //! `power_on_self_tests` first: the first use of each algorithm runs that
 //! algorithm's self-test, and only that one. `power_on_self_tests` then runs only what has not passed, and keys stay
@@ -33,7 +33,7 @@ use bouncycastle_fips::{
 use bouncycastle_modexp::rsa::RSAPublicKey;
 use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, SP800_90A_DRBG};
+use bouncycastle_rng::{HMACDRBG_SHA256, HashDRBG_SHA256, SP800_90A_DRBG};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::ascon::{AsconAEAD128Key, AsconHash256};
 use bouncycastle_symmetric::kbkdf::KDF_Counter_HMAC_SHA256;
@@ -116,6 +116,7 @@ fn this_build_self_tests_the_hashes_then_hmac_then_the_ciphers() {
             SelfTestedAlgorithm::PBKDF2,
             SelfTestedAlgorithm::KBKDF,
             SelfTestedAlgorithm::Hash_DRBG,
+            SelfTestedAlgorithm::HMAC_DRBG,
             SelfTestedAlgorithm::ECDSA,
             SelfTestedAlgorithm::Ed25519,
             SelfTestedAlgorithm::Ed448,
@@ -170,8 +171,8 @@ fn keys_on_first_use_then_power_on_runs_the_rest() {
     assert_eq!(self_test_status(SelfTestedAlgorithm::AsconAEAD), SelfTestStatus::NotRun);
     assert_eq!(self_test_status(SelfTestedAlgorithm::SHA512), SelfTestStatus::NotRun);
 
-    // The first derivation of each KDF runs its self-test, and the first Hash_DRBG Hash_DRBG's;
-    // none of them runs another's.
+    // The first derivation of each KDF runs its self-test, and the first DRBG of each kind its
+    // own; none of them runs another's.
     assert_eq!(derive(&HKDF_SHA256::new()), Ok(32));
     assert_eq!(self_test_status(SelfTestedAlgorithm::HKDF), SelfTestStatus::Passed);
     assert_eq!(self_test_status(SelfTestedAlgorithm::ConcatKDF), SelfTestStatus::NotRun);
@@ -207,6 +208,9 @@ fn keys_on_first_use_then_power_on_runs_the_rest() {
     )
     .unwrap();
     assert_eq!(self_test_status(SelfTestedAlgorithm::Hash_DRBG), SelfTestStatus::Passed);
+    assert_eq!(self_test_status(SelfTestedAlgorithm::HMAC_DRBG), SelfTestStatus::NotRun);
+    let _ = HMACDRBG_SHA256::new_uninitialized();
+    assert_eq!(self_test_status(SelfTestedAlgorithm::HMAC_DRBG), SelfTestStatus::Passed);
     assert_eq!(self_test_status(SelfTestedAlgorithm::SHA512), SelfTestStatus::NotRun);
 
     // The first ECDSA key pair runs the ECDSA self-test (over the SHA-256 and HMAC ones, which

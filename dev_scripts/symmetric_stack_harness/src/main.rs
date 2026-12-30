@@ -39,6 +39,10 @@
 //! rows an AEAD worker's by-value final, the calls of a ChaCha20-Poly1305 worker before its final
 //! or drop, and CMAC's and Poly1305's.
 //!
+//! [`drbg`] runs HMAC_DRBG and Hash_DRBG (bouncycastle_rng) over SHA-256 and SHA-512:
+//! instantiate, reseed and generate without and with additional input, searched for the seed
+//! material, every value of the working state and the output blocks; those rows fail the check.
+//!
 //! [`cipher_key`] runs every way of making a block cipher, Triple-DES, XTS or Ascon-AEAD128 key,
 //! and its copy; those rows fail the check, as does a byte of a key returned that nothing
 //! wrote.
@@ -100,6 +104,7 @@ mod aead;
 mod blocks;
 mod by_value;
 mod cipher_key;
+mod drbg;
 #[path = "../../stack_public_run.rs"]
 mod public;
 #[path = "../../stack_scrubbed_call.rs"]
@@ -914,7 +919,7 @@ fn self_tests() {
     use bouncycastle_digest::{concatkdf, hkdf, hmac, pbkdf2, sha1, sha2, sha3, x963kdf};
     use bouncycastle_symmetric::{aes, ascon, kbkdf, tdes};
     type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
-    let all: [SelfTest; 15] = [
+    let all: [SelfTest; 16] = [
         ("SHA-1", sha1::self_test, sha1::self_test_status),
         ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
         ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
@@ -929,7 +934,16 @@ fn self_tests() {
         ("the Ascon hashes", ascon::hash_self_test, ascon::hash_self_test_status),
         ("Ascon-AEAD128", ascon::aead_self_test, ascon::aead_self_test_status),
         ("KBKDF", kbkdf::self_test, kbkdf::self_test_status),
-        ("Hash_DRBG", bouncycastle_rng::self_test, bouncycastle_rng::self_test_status),
+        (
+            "Hash_DRBG",
+            bouncycastle_rng::hash_drbg_self_test,
+            bouncycastle_rng::hash_drbg_self_test_status,
+        ),
+        (
+            "HMAC_DRBG",
+            bouncycastle_rng::hmac_drbg_self_test,
+            bouncycastle_rng::hmac_drbg_self_test_status,
+        ),
     ];
     for (name, self_test, _) in all {
         self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));
@@ -1066,6 +1080,8 @@ fn main() {
 
     tss1::<Poly011B>(&mut scan, "TSS1-011B");
     tss1::<Poly011D>(&mut scan, "TSS1-011D");
+
+    drbg::run(&mut scan);
 
     aead::run(&mut scan);
     cipher_key::run(&mut scan);

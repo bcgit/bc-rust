@@ -37,8 +37,8 @@ use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_fips::{SelfTestError, module_info, power_on_self_tests};
 use bouncycastle_modexp::rsa::RSAPublicKey;
 use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
-use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::{HMACDRBG_SHA512, HashDRBG_SHA512};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::ascon::AsconHash256;
@@ -122,7 +122,7 @@ fn derives(kdf: &dyn KDF) -> bool {
 }
 
 /// The services [`service`] asks for.
-const SERVICES: usize = 19;
+const SERVICES: usize = 20;
 
 /// The `n`th service asked for, each through its gate. `true` if it was provided: a gate
 /// returns the refusal or panics on it, and a service already past its gate when the module
@@ -183,6 +183,11 @@ fn service(n: usize) -> bool {
         }
         16 => derives(&KDF_Counter_HMAC_SHA256::new()),
         17 => held().rsa.create_verifier(()).is_ok(),
+        // Unseeded, as the Hash_DRBG: the HMAC_DRBG gate alone.
+        18 => {
+            let _ = HMACDRBG_SHA512::new_uninitialized();
+            true
+        }
         // A key schedule on its own: the AES gate alone, where a key of a mode passes the
         // module-wide gate first.
         _ => AES128Internal::new_from_raw_key(&[0x42; 16]).is_ok(),

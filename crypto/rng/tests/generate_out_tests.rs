@@ -8,20 +8,38 @@ use bouncycastle_core::key_material::{KeyMaterial0, KeyMaterial256, KeyMaterial5
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG};
+use bouncycastle_rng::{
+    HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG,
+};
 
-fn sha256_instance() -> HashDRBG_SHA256 {
-    let mut drbg = HashDRBG_SHA256::new_uninitialized();
+fn sha256_instance_of<D: SP800_90A_DRBG + NewUninitialized>() -> D {
+    let mut drbg = D::new_uninitialized();
     let seed = KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Seed).unwrap();
     drbg.instantiate(false, seed, &KeyMaterial0::new(), &[], SecurityStrength::_128bit).unwrap();
     drbg
 }
 
-fn sha512_instance() -> HashDRBG_SHA512 {
-    let mut drbg = HashDRBG_SHA512::new_uninitialized();
+fn sha512_instance_of<D: SP800_90A_DRBG + NewUninitialized>() -> D {
+    let mut drbg = D::new_uninitialized();
     let seed = KeyMaterial512::from_bytes_as_type(&DUMMY_SEED[..64], KeyType::Seed).unwrap();
     drbg.instantiate(false, seed, &KeyMaterial0::new(), &[], SecurityStrength::_256bit).unwrap();
     drbg
+}
+
+fn sha256_instance() -> HashDRBG_SHA256 {
+    sha256_instance_of()
+}
+
+fn sha512_instance() -> HashDRBG_SHA512 {
+    sha512_instance_of()
+}
+
+fn hmac_sha256_instance() -> HMACDRBG_SHA256 {
+    sha256_instance_of()
+}
+
+fn hmac_sha512_instance() -> HMACDRBG_SHA512 {
+    sha512_instance_of()
 }
 
 /// Lengths below, at and above one hash block of either hash, with the empty request.
@@ -46,41 +64,53 @@ fn generate_and_generate_out_agree() {
     }
     check(sha256_instance(), sha256_instance());
     check(sha512_instance(), sha512_instance());
+    check(hmac_sha256_instance(), hmac_sha256_instance());
+    check(hmac_sha512_instance(), hmac_sha512_instance());
 }
 
 /// The whole buffer is the output: what it held before the call has no effect on it, and the
 /// count returned is the buffer's length.
 #[test]
 fn stale_buffer_contents_do_not_reach_the_output() {
-    for len in LENS {
-        let (mut a, mut b) = (sha256_instance(), sha256_instance());
-        let (mut clean, mut stale) = ([0u8; 1024], [0xAAu8; 1024]);
-        assert_eq!(a.generate_out(&[], &mut clean[..len]).unwrap(), len);
-        assert_eq!(b.generate_out(&[], &mut stale[..len]).unwrap(), len);
-        assert_eq!(clean[..len], stale[..len]);
-        // Nothing past the slice handed in is written.
-        assert!(stale[len..].iter().all(|&byte| byte == 0xAA));
+    fn check<D: SP800_90A_DRBG>(new: fn() -> D) {
+        for len in LENS {
+            let (mut a, mut b) = (new(), new());
+            let (mut clean, mut stale) = ([0u8; 1024], [0xAAu8; 1024]);
+            assert_eq!(a.generate_out(&[], &mut clean[..len]).unwrap(), len);
+            assert_eq!(b.generate_out(&[], &mut stale[..len]).unwrap(), len);
+            assert_eq!(clean[..len], stale[..len]);
+            // Nothing past the slice handed in is written.
+            assert!(stale[len..].iter().all(|&byte| byte == 0xAA));
+        }
     }
+    check(sha256_instance);
+    check(hmac_sha256_instance);
+    check(hmac_sha512_instance);
 }
 
 /// An error leaves the buffer zeroized: Section 9.3.1 returns "a Null string" with any status
 /// other than SUCCESS.
 #[test]
 fn an_error_leaves_the_buffer_zeroized() {
-    // Before instantiation.
-    let mut drbg = HashDRBG_SHA256::new_uninitialized();
-    let mut out = [0xAAu8; 48];
-    assert_eq!(drbg.generate_out(&[], &mut out), Err(RNGError::Uninitialized));
-    assert_eq!(out, [0u8; 48]);
+    fn check<D: SP800_90A_DRBG>(mut uninstantiated: D, mut instance: D) {
+        // Before instantiation.
+        let mut out = [0xAAu8; 48];
+        assert_eq!(uninstantiated.generate_out(&[], &mut out), Err(RNGError::Uninitialized));
+        assert_eq!(out, [0u8; 48]);
 
-    // Over the limit on one request.
-    let mut drbg = sha512_instance();
-    let mut out = vec![0xAAu8; 65537];
-    assert!(matches!(drbg.generate_out(&[], &mut out), Err(RNGError::GenericError(_))));
-    assert!(out.iter().all(|&byte| byte == 0));
+        // Over the limit on one request.
+        let mut out = vec![0xAAu8; 65537];
+        assert!(matches!(instance.generate_out(&[], &mut out), Err(RNGError::GenericError(_))));
+        assert!(out.iter().all(|&byte| byte == 0));
+    }
+    check(HashDRBG_SHA256::new_uninitialized(), sha256_instance());
+    check(HashDRBG_SHA512::new_uninitialized(), sha512_instance());
+    check(HMACDRBG_SHA256::new_uninitialized(), hmac_sha256_instance());
+    check(HMACDRBG_SHA512::new_uninitialized(), hmac_sha512_instance());
 }
 
-/// Table 2: `max_number_of_bits_per_request` is 2^19 bits, 65536 bytes, for both hashes. A
+/// Table 2: `max_number_of_bits_per_request` is 2^19 bits, 65536 bytes, for every
+/// mechanism and hash. A
 /// request at the limit is served in full; one byte more is refused and draws nothing, so the
 /// instance goes on as one that was never asked.
 #[test]
@@ -102,16 +132,23 @@ fn the_per_request_limit_is_on_the_buffer_length() {
     }
     check(sha256_instance(), sha256_instance());
     check(sha512_instance(), sha512_instance());
+    check(hmac_sha256_instance(), hmac_sha256_instance());
+    check(hmac_sha512_instance(), hmac_sha512_instance());
 }
 
-/// A request for no bytes is still a request (Section 10.1.1.4 steps 4 to 6 run): the stream
-/// that follows it differs from the stream without it.
+/// A request for no bytes is still a request (the state is updated: Section 10.1.1.4 steps 4 to
+/// 6, Section 10.1.2.5 steps 6 and 7): the stream that follows it differs from the stream
+/// without it.
 #[test]
 fn an_empty_request_advances_the_state() {
-    let (mut a, mut b) = (sha256_instance(), sha256_instance());
-    assert_eq!(a.generate_out(&[], &mut []).unwrap(), 0);
-    let (mut after_empty, mut first) = ([0u8; 32], [0u8; 32]);
-    a.generate_out(&[], &mut after_empty).unwrap();
-    b.generate_out(&[], &mut first).unwrap();
-    assert_ne!(after_empty, first);
+    fn check<D: SP800_90A_DRBG>(mut a: D, mut b: D) {
+        assert_eq!(a.generate_out(&[], &mut []).unwrap(), 0);
+        let (mut after_empty, mut first) = ([0u8; 32], [0u8; 32]);
+        a.generate_out(&[], &mut after_empty).unwrap();
+        b.generate_out(&[], &mut first).unwrap();
+        assert_ne!(after_empty, first);
+    }
+    check(sha256_instance(), sha256_instance());
+    check(hmac_sha256_instance(), hmac_sha256_instance());
+    check(hmac_sha512_instance(), hmac_sha512_instance());
 }

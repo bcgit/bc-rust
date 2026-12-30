@@ -63,7 +63,7 @@ jobs:
       # and the `ref` in the three .github/workflows files.
       - name: Extract the pinned bc-test-data alongside the checkout
         env:
-          BC_TEST_DATA_COMMIT: efe4d8c7a5fbedb7b128699cd8208bc719792f89
+          BC_TEST_DATA_COMMIT: cdb3b6134e16c986794f61841a9d7079f20e5ab6
         run: |
           # A link left by an earlier job is removed, not followed.
           rm -rf ../bc-test-data
