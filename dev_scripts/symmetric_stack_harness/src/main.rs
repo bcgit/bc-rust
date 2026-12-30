@@ -39,7 +39,8 @@
 //! rows an AEAD worker's by-value final, the calls of a ChaCha20-Poly1305 worker before its final
 //! or drop, and CMAC's and Poly1305's.
 //!
-//! [`drbg`] runs HMAC_DRBG and Hash_DRBG (bouncycastle_rng) over SHA-256 and SHA-512:
+//! [`drbg`] runs HMAC_DRBG and Hash_DRBG (bouncycastle_rng) over SHA-256 and SHA-512, and
+//! CTR_DRBG over AES with and without its derivation function:
 //! instantiate, reseed and generate without and with additional input, searched for the seed
 //! material, every value of the working state and the output blocks; those rows fail the check.
 //!

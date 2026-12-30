@@ -11,15 +11,21 @@
 
 mod cavp_drbg_common;
 
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_rng::{HMACDRBG_SHA256, HMACDRBG_SHA512};
-use cavp_drbg_common::check_file;
+use cavp_drbg_common::{Record, check_file, run};
+
+const SECTIONS: [(&str, fn(&Record) -> Vec<u8>); 2] = [
+    ("SHA-256", |r| run::<HMACDRBG_SHA256>(r, SecurityStrength::_128bit)),
+    ("SHA-512", |r| run::<HMACDRBG_SHA512>(r, SecurityStrength::_256bit)),
+];
 
 #[test]
 fn cavp_hmac_drbg_no_reseed() {
-    check_file::<HMACDRBG_SHA256, HMACDRBG_SHA512>("drbgvectors_no_reseed", "HMAC_DRBG.rsp");
+    check_file("drbgvectors_no_reseed", "HMAC_DRBG.rsp", &SECTIONS);
 }
 
 #[test]
 fn cavp_hmac_drbg_pr_false() {
-    check_file::<HMACDRBG_SHA256, HMACDRBG_SHA512>("drbgvectors_pr_false", "HMAC_DRBG.rsp");
+    check_file("drbgvectors_pr_false", "HMAC_DRBG.rsp", &SECTIONS);
 }

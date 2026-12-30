@@ -1,5 +1,6 @@
 //! The reader of the NIST CAVP DRBG response files and the CAVP procedure, shared by
-//! `cavp_hash_drbg.rs` and `cavp_hmac_drbg.rs`: the two mechanisms' files have one format.
+//! `cavp_hash_drbg.rs`, `cavp_hmac_drbg.rs` and `cavp_ctr_drbg.rs`: the mechanisms' files have one
+//! format.
 
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
@@ -10,7 +11,7 @@ use bouncycastle_rng::hazmat::NewUninitialized;
 
 /// One `COUNT` block: the fields in file order, with the two `AdditionalInput` lines kept apart.
 #[derive(Default)]
-struct Record {
+pub struct Record {
     count: String,
     entropy: Vec<u8>,
     nonce: Vec<u8>,
@@ -21,29 +22,26 @@ struct Record {
     returned_bits: Vec<u8>,
 }
 
-/// The records of every `[SHA-256]` and `[SHA-512]` section, tagged with the section's hash.
-fn parse(contents: &str) -> Vec<(&'static str, Record)> {
+/// Every record, tagged with the name of its section: the hash, or the cipher and whether the
+/// derivation function is used.
+fn parse(contents: &str) -> Vec<(&str, Record)> {
     let mut out = Vec::new();
-    let mut hash: Option<&'static str> = None;
+    let mut name: Option<&str> = None;
     let mut record: Option<Record> = None;
     for line in contents.lines().map(str::trim) {
         if line.starts_with('#') {
             continue;
         }
         if line.is_empty() {
-            if let (Some(h), Some(r)) = (hash, record.take()) {
-                out.push((h, r));
+            if let (Some(n), Some(r)) = (name, record.take()) {
+                out.push((n, r));
             }
             continue;
         }
         if let Some(section) = line.strip_prefix('[') {
             let section = section.trim_end_matches(']');
             if !section.contains('=') {
-                hash = match section {
-                    "SHA-256" => Some("SHA-256"),
-                    "SHA-512" => Some("SHA-512"),
-                    _ => None,
-                };
+                name = Some(section);
             }
             continue;
         }
@@ -66,8 +64,8 @@ fn parse(contents: &str) -> Vec<(&'static str, Record)> {
             other => panic!("unexpected field {other}"),
         }
     }
-    if let (Some(h), Some(r)) = (hash, record.take()) {
-        out.push((h, r));
+    if let (Some(n), Some(r)) = (name, record.take()) {
+        out.push((n, r));
     }
     out
 }
@@ -77,7 +75,10 @@ fn seed(bytes: &[u8]) -> KeyMaterial512 {
 }
 
 /// Drives one record as the CAVP procedure does and returns the second generate's output.
-fn run<D: SP800_90A_DRBG + NewUninitialized>(r: &Record, strength: SecurityStrength) -> Vec<u8> {
+pub fn run<D: SP800_90A_DRBG + NewUninitialized>(
+    r: &Record,
+    strength: SecurityStrength,
+) -> Vec<u8> {
     let mut drbg = D::new_uninitialized();
     drbg.instantiate(false, seed(&r.entropy), &seed(&r.nonce), &r.personalization, strength)
         .unwrap_or_else(|e| panic!("COUNT {}: instantiate: {e:?}", r.count));
@@ -95,29 +96,18 @@ fn run<D: SP800_90A_DRBG + NewUninitialized>(r: &Record, strength: SecurityStren
     out
 }
 
-/// Runs the `[SHA-256]` and `[SHA-512]` sections of `crypto/cavp/drbg/{dir}/{file}` through
-/// `D256` and `D512`, and asserts how many records there were of each.
-pub fn check_file<D256, D512>(dir: &str, file: &str)
-where
-    D256: SP800_90A_DRBG + NewUninitialized,
-    D512: SP800_90A_DRBG + NewUninitialized,
-{
+/// Runs each of `sections`, named as in the file, of `crypto/cavp/drbg/{dir}/{file}` through its
+/// function, a call of [`run`], and asserts that it has 240 records. Other sections are skipped.
+pub fn check_file(dir: &str, file: &str, sections: &[(&str, fn(&Record) -> Vec<u8>)]) {
     let contents = bc_test_data(&format!("crypto/cavp/drbg/{dir}"), file);
     let records = parse(&contents);
-    let (mut sha256, mut sha512) = (0, 0);
-    for (hash, r) in &records {
-        let got = match *hash {
-            "SHA-256" => {
-                sha256 += 1;
-                run::<D256>(r, SecurityStrength::_128bit)
-            }
-            _ => {
-                sha512 += 1;
-                run::<D512>(r, SecurityStrength::_256bit)
-            }
-        };
-        assert_eq!(got, r.returned_bits, "{dir}/{file} {hash} COUNT {}", r.count);
+    for (section, run) in sections {
+        let mut count = 0;
+        for (_, r) in records.iter().filter(|(name, _)| name == section) {
+            assert_eq!(run(r), r.returned_bits, "{dir}/{file} {section} COUNT {}", r.count);
+            count += 1;
+        }
+        println!("{dir}/{file}: {count} {section} vectors passed");
+        assert_eq!(count, 240, "{dir}/{file}: the [{section}] section");
     }
-    println!("{dir}/{file}: {sha256} SHA-256 and {sha512} SHA-512 vectors passed");
-    assert_eq!((sha256, sha512), (240, 240), "{dir}/{file}: the SHA-256 and SHA-512 sections");
 }

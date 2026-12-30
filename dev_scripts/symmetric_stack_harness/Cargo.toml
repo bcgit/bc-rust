@@ -1,5 +1,5 @@
 # HMAC, HKDF, PBKDF2, BLAKE3, cSHAKE and KMAC (bouncycastle-digest), AES-GCM-SIV and TSS1
-# (bouncycastle-symmetric), HMAC_DRBG and Hash_DRBG (bouncycastle-rng) and `KeyMaterial`
+# (bouncycastle-symmetric), HMAC_DRBG, Hash_DRBG and CTR_DRBG (bouncycastle-rng) and `KeyMaterial`
 # (bouncycastle-core), each run over a painted stack
 # that is then searched for what the operation handled, for `../check_symmetric_stack.sh`. Its
 # own workspace, so the root `cargo build --workspace` never builds it.

@@ -127,7 +127,8 @@ services with their self-test, but whose subcommands have not been added either 
 also takes SHA-1).
 An offered subcommand loses the options that would make it a service that is not approved:
 HMAC generation and KMAC refuse a key under 112 bits (SP 800-131A Rev. 2 Table 9; HMAC
-verification under one is legacy use and still offered), `rng` has no `--seed-file`, and AES-GCM
+verification under one is legacy use and still offered), `rng` has no `--seed-file` and no
+`--mechanism ctr` (CTR_DRBG has no self-test yet), and AES-GCM
 encryption and GMAC generation always draw their IV from the DRBG, taking `--iv` and `--iv-file`
 for decryption and verification only (IG C.H), and Ascon-AEAD128 encryption draws its nonce the
 same way, taking `--nonce` and `--nonce-file` for decryption only (SP 800-232 Section 4.3 R3),

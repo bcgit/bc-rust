@@ -30,7 +30,7 @@ jobs:
           path: .ci-data/bc-test-data
           # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
           # holds. Move it on purpose, in the same six files (frodokem-checks.yml as well).
-          ref: cdb3b6134e16c986794f61841a9d7079f20e5ab6
+          ref: faceb9393f55c5a1084785bbb1e2a64bce261481
 
       - name: Check out wycheproof
         uses: actions/checkout@v4
@@ -145,7 +145,7 @@ jobs:
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-modexp --features fips --test rsa_integrity_fips_module_gate_tests --test rsa_integrity_fips_encode_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-hybrid --features fips --test integrity_fips_module_gate_tests --test integrity_fips_encode_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_integrity_fips_gate_tests --test mlkem_integrity_fips_gate_tests --test mlkem_lowmemory_integrity_fips_gate_tests --test mldsa_integrity_fips_gate_tests --test mldsa_lowmemory_integrity_fips_gate_tests --test frodokem_integrity_fips_gate_tests
-          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hmac_drbg_integrity_fips_gate_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hmac_drbg_integrity_fips_gate_tests --test ctr_drbg_integrity_fips_module_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test integrity_unwritten_slot_tests
 
       # A real known-answer mismatch through a gate. `bouncycastle_fips_corrupt_kat="<algorithm>"`

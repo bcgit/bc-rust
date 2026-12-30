@@ -90,8 +90,9 @@ test_hash_selects_the_drbg() {
     expect_fail "an unknown hash" "$BC_RUST" rng --len 1 --hash md5
 }
 
-# --mechanism selects Hash_DRBG or HMAC_DRBG, each over either hash. A seed file gives each its
-# own reproducible stream: the two mechanisms differ from the same seed, and so do the hashes.
+# --mechanism selects Hash_DRBG or HMAC_DRBG, each over either hash, or CTR_DRBG over an AES key
+# size. A seed file gives each its own reproducible stream: the mechanisms differ from the same
+# seed, and so do the hashes and the ciphers.
 test_mechanism_selects_the_drbg() {
     local mechanism hash
     rng 48 >"$TMP/seed"
@@ -109,10 +110,26 @@ test_mechanism_selects_the_drbg() {
     assert_differs "$TMP/hash-sha256" "$TMP/hmac-sha256" "Hash_DRBG and HMAC_DRBG over SHA-256"
     assert_differs "$TMP/hash-sha512" "$TMP/hmac-sha512" "Hash_DRBG and HMAC_DRBG over SHA-512"
     assert_differs "$TMP/hmac-sha256" "$TMP/hmac-sha512" "HMAC_DRBG over the two hashes"
+    local cipher
+    for cipher in aes128 aes192 aes256; do
+        "$BC_RUST" rng --len 100 --mechanism ctr --cipher "$cipher" >"$TMP/os"
+        assert_size "$TMP/os" 100 "rng --mechanism ctr --cipher $cipher"
+        "$BC_RUST" rng --len 100 --mechanism ctr --cipher "$cipher" --seed-file "$TMP/seed" >"$TMP/ctr-$cipher"
+        "$BC_RUST" rng --len 100 --mechanism ctr --cipher "$cipher" --seed-file "$TMP/seed" >"$TMP/again"
+        assert_same "$TMP/ctr-$cipher" "$TMP/again" "the same seed file must give the same CTR_DRBG stream"
+    done
+    "$BC_RUST" rng --len 100 --mechanism ctr --seed-file "$TMP/seed" >"$TMP/default"
+    assert_same "$TMP/default" "$TMP/ctr-aes256" "CTR_DRBG's default cipher is AES-256"
+    assert_differs "$TMP/ctr-aes128" "$TMP/ctr-aes256" "CTR_DRBG over two key sizes"
+    assert_differs "$TMP/ctr-aes256" "$TMP/hmac-sha512" "CTR_DRBG and HMAC_DRBG"
     head -c 23 "$TMP/seed" >"$TMP/short"
     expect_fail "23 bytes is below the 128-bit HMAC_DRBG" "$BC_RUST" rng --len 16 --mechanism hmac --hash sha256 --seed-file "$TMP/short"
     assert_stderr_has "Error"
-    expect_fail "an unknown mechanism" "$BC_RUST" rng --len 1 --mechanism ctr
+    expect_fail "23 bytes is below the 128-bit CTR_DRBG" "$BC_RUST" rng --len 16 --mechanism ctr --cipher aes128 --seed-file "$TMP/short"
+    assert_stderr_has "Error"
+    expect_fail "a hash for CTR_DRBG" "$BC_RUST" rng --len 16 --mechanism ctr --hash sha256
+    expect_fail "a cipher for Hash_DRBG" "$BC_RUST" rng --len 16 --cipher aes256
+    expect_fail "an unknown mechanism" "$BC_RUST" rng --len 1 --mechanism dual-ec
 }
 
 run_all

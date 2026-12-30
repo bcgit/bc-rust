@@ -9,7 +9,8 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{
-    HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG,
+    CTRDRBG_AES128, CTRDRBG_AES192_NoDF, CTRDRBG_AES256, HMACDRBG_SHA256, HMACDRBG_SHA512,
+    HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG,
 };
 
 fn sha256_instance_of<D: SP800_90A_DRBG + NewUninitialized>() -> D {
@@ -42,7 +43,23 @@ fn hmac_sha512_instance() -> HMACDRBG_SHA512 {
     sha512_instance_of()
 }
 
-/// Lengths below, at and above one hash block of either hash, with the empty request.
+fn ctr_aes128_instance() -> CTRDRBG_AES128 {
+    sha256_instance_of()
+}
+
+fn ctr_aes256_instance() -> CTRDRBG_AES256 {
+    sha512_instance_of()
+}
+
+/// Without the derivation function, whose seed is exactly 40 bytes with AES-192.
+fn ctr_aes192_no_df_instance() -> CTRDRBG_AES192_NoDF {
+    let mut drbg = CTRDRBG_AES192_NoDF::new_uninitialized();
+    let seed = KeyMaterial512::from_bytes_as_type(&DUMMY_SEED[..40], KeyType::Seed).unwrap();
+    drbg.instantiate(false, seed, &KeyMaterial0::new(), &[], SecurityStrength::_192bit).unwrap();
+    drbg
+}
+
+/// Lengths below, at and above one output block of either hash, with the empty request.
 const LENS: [usize; 9] = [0, 1, 31, 32, 33, 64, 65, 200, 1024];
 
 /// `generate` is `generate_out` into a fresh buffer: two instances from one seed, driven through
@@ -66,6 +83,9 @@ fn generate_and_generate_out_agree() {
     check(sha512_instance(), sha512_instance());
     check(hmac_sha256_instance(), hmac_sha256_instance());
     check(hmac_sha512_instance(), hmac_sha512_instance());
+    check(ctr_aes128_instance(), ctr_aes128_instance());
+    check(ctr_aes256_instance(), ctr_aes256_instance());
+    check(ctr_aes192_no_df_instance(), ctr_aes192_no_df_instance());
 }
 
 /// The whole buffer is the output: what it held before the call has no effect on it, and the
@@ -86,6 +106,8 @@ fn stale_buffer_contents_do_not_reach_the_output() {
     check(sha256_instance);
     check(hmac_sha256_instance);
     check(hmac_sha512_instance);
+    check(ctr_aes128_instance);
+    check(ctr_aes192_no_df_instance);
 }
 
 /// An error leaves the buffer zeroized: Section 9.3.1 returns "a Null string" with any status
@@ -107,6 +129,8 @@ fn an_error_leaves_the_buffer_zeroized() {
     check(HashDRBG_SHA512::new_uninitialized(), sha512_instance());
     check(HMACDRBG_SHA256::new_uninitialized(), hmac_sha256_instance());
     check(HMACDRBG_SHA512::new_uninitialized(), hmac_sha512_instance());
+    check(CTRDRBG_AES128::new_uninitialized(), ctr_aes128_instance());
+    check(CTRDRBG_AES192_NoDF::new_uninitialized(), ctr_aes192_no_df_instance());
 }
 
 /// Table 2: `max_number_of_bits_per_request` is 2^19 bits, 65536 bytes, for every
@@ -134,10 +158,13 @@ fn the_per_request_limit_is_on_the_buffer_length() {
     check(sha512_instance(), sha512_instance());
     check(hmac_sha256_instance(), hmac_sha256_instance());
     check(hmac_sha512_instance(), hmac_sha512_instance());
+    check(ctr_aes128_instance(), ctr_aes128_instance());
+    check(ctr_aes256_instance(), ctr_aes256_instance());
+    check(ctr_aes192_no_df_instance(), ctr_aes192_no_df_instance());
 }
 
 /// A request for no bytes is still a request (the state is updated: Section 10.1.1.4 steps 4 to
-/// 6, Section 10.1.2.5 steps 6 and 7): the stream that follows it differs from the stream
+/// 6, Section 10.1.2.5 steps 6 and 7, Section 10.2.1.5 likewise): the stream that follows it differs from the stream
 /// without it.
 #[test]
 fn an_empty_request_advances_the_state() {
@@ -151,4 +178,7 @@ fn an_empty_request_advances_the_state() {
     check(sha256_instance(), sha256_instance());
     check(hmac_sha256_instance(), hmac_sha256_instance());
     check(hmac_sha512_instance(), hmac_sha512_instance());
+    check(ctr_aes128_instance(), ctr_aes128_instance());
+    check(ctr_aes256_instance(), ctr_aes256_instance());
+    check(ctr_aes192_no_df_instance(), ctr_aes192_no_df_instance());
 }

@@ -278,8 +278,8 @@ from that:
 - Nothing a crate dev-depends on may turn that crate's own features back on, or its `--no-default-features` test
   build stops being one: check with `cargo tree -p <crate> --no-default-features -e features -i <crate>`, which
   lists the features the crate is built with (the uninverted tree does not show them). `bouncycastle-rng`'s `std`
-  and `alloc` forward to no other crate for that reason: `core` and `digest` dev-depend on it (with `std`, for the
-  OS-seeded DRBG their tests draw from), and it uses nothing that is gated in either.
+  and `alloc` forward to no other crate for that reason: `core`, `digest` and `symmetric` dev-depend on it (with `std`, for the
+  OS-seeded DRBG their tests draw from), and it uses nothing that is gated in any of them.
 - New code gets no `Vec` where a const-sized array would do; what allocates goes behind `alloc` and imports from
   `alloc::`, not `std::`.
 - A new library crate goes in two lists that are kept alike: the `--no-default-features` checks of
@@ -482,7 +482,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-digest` and `bouncycastle-fips`, `bouncycastle-digest`'s test of the SHA-1 gate's
   wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and
   `-symmetric`'s test of the modes over a foreign cipher, `-ec`'s of a private key's encoding,
-  `-modexp`'s two of RSA's gate, `-hybrid`'s two of its three constructions', `-rng`'s of HMAC_DRBG's gate and
+  `-modexp`'s two of RSA's gate, `-hybrid`'s two of its three constructions', `-rng`'s of HMAC_DRBG's and CTR_DRBG's gates and
   `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
@@ -616,14 +616,16 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   first three over each block cipher, every way of making a cipher key and its copy (a block
   cipher key over every cipher and key length under a mode of each kind of key state, a
   Triple-DES, an XTS, the Ascon-AEAD128, a ChaCha20 and a ChaCha20-Poly1305 key), HMAC_DRBG's
-  and Hash_DRBG's instantiate, reseed and generate over SHA-256 and SHA-512, and what hands
+  and Hash_DRBG's instantiate, reseed and generate over SHA-256 and SHA-512, and CTR_DRBG's over
+  each AES key length with its derivation function and over AES-256 without it, and what hands
   a secret over by value in a struct with
   padding (cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
   extract and by-value forms, `KeyMaterial`), the bytes of each value so returned compared over
   the two runs as well,
   searching for
   the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
-  secret, coefficients and shares, and a DRBG's seed material, working state (Key and V, or V and C)
+  secret, coefficients and shares, and a DRBG's seed material, working state (Key and V, or V and C),
+  the chaining values and key of CTR_DRBG's derivation function
   and output blocks, and
   comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2,
   the calls of a ChaCha20-Poly1305 worker before its final or drop, which
@@ -641,7 +643,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `crypto/symmetric/src/chacha20_poly1305_aead/mod.rs`, and `KEY_WIPED_STACK_WORDS` in
   `crypto/symmetric/src/chacha20/mod.rs`, `framework/key.rs` (every block cipher key and
   Triple-DES's: one size, the deepest cipher's and mode's) and `modes/xts.rs`, and
-  `SEED_WIPED_STACK_WORDS` in `crypto/rng/src/hash_drbg80090a.rs`; the Ascon-AEAD128
+  `SEED_WIPED_STACK_WORDS` in `crypto/rng/src/hash_drbg80090a.rs` and `WIPED_STACK_WORDS` in
+  `crypto/rng/src/ctr_drbg80090a.rs`; the Ascon-AEAD128
   key is made with no wipe, and its rows say whether it still leaves nothing
   (`STACK_DETAIL=1` prints how far below the call each finding lies). The script builds
   the harness twice, without and with its `fips` feature, the second with every self-test run

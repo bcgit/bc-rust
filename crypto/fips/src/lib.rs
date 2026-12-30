@@ -96,7 +96,8 @@
 //! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over an HMAC with SM3, RIPEMD-160
 //! or a hash from another crate;
 //! TSS1 secret sharing; the block cipher modes over a permutation from another crate, and the
-//! stream cipher over a keystream from one; and in `bouncycastle-ec`, ECDSA over SM3 or
+//! stream cipher over a keystream from one; in `bouncycastle-rng`, CTR_DRBG, which has no
+//! self-test yet and which `approved` does not take; and in `bouncycastle-ec`, ECDSA over SM3 or
 //! RIPEMD-160, ECC CDH on secp256k1 or the SM2 curve, X25519 and X448, SM2, the
 //! DHKEM (which over P-256, P-384 and P-521 runs ECC CDH, and goes through its gate and pair-wise
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
@@ -112,8 +113,7 @@
 //! traits too: the mode is this module's, so it asks `BlockPermutation::assert_operational` where
 //! it makes a worker and at each step, and the provided body of that hook is the error-state
 //! check. The other crate's permutation is not a service of this module, and its own block
-//! methods run as before. `bouncycastle-rng` has no such service: Hash_DRBG and HMAC_DRBG are all
-//! it offers, and each is self-tested.
+//! methods run as before.
 //!
 //! In the error state every entry point that performs or begins a cryptographic operation, makes
 //! a worker, draws from an RNG, or writes output asks the gate before it can return, so its

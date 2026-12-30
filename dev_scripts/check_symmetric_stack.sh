@@ -20,9 +20,10 @@
 # each kind of key state, a Triple-DES, an XTS, the Ascon-AEAD128, a ChaCha20 and a
 # ChaCha20-Poly1305 key (a block cipher, Triple-DES, XTS or Ascon key returned is also made
 # over two paints, and a byte of it that nothing wrote fails); and HMAC_DRBG and Hash_DRBG over
-# SHA-256 and SHA-512, instantiated, reseeded and generating without and with additional input
-# (the seed material, every value of Key and V or of V and C, each HMAC's pad states and the
-# output blocks). Reported, and not failing the
+# SHA-256 and SHA-512, and CTR_DRBG over AES with and without its derivation function,
+# instantiated, reseeded and generating without and with additional input
+# (the seed material, every value of Key and V or of V and C, each HMAC's pad states, each
+# derivation's chaining values and key, and the output blocks). Reported, and not failing the
 # check: an HMAC or AEAD worker finished by value, PBKDF2, the calls
 # of a ChaCha20-Poly1305 worker before its final or drop, which wipes for them, every row of
 # CMAC and Poly1305, which wipe nothing, and the second line of each AEAD row, `..., its nonce`,

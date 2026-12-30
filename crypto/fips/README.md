@@ -101,7 +101,8 @@ source pin (the module table and module HMAC).
    where it makes a worker and at each step that takes in or gives out data, and the provided
    body of that hook (and of `KeyStream::assert_operational`) is the error-state check. The
    caller's permutation itself is not a service of the module and runs as before.
-   `bouncycastle-rng` offers Hash_DRBG and HMAC_DRBG alone, each of which is self-tested.
+   `bouncycastle-rng`'s Hash_DRBG and HMAC_DRBG are each self-tested; its CTR_DRBG has no
+   self-test yet, so it passes the module-wide gate, and the `approved` module does not take it.
    `bouncycastle-pqc`'s
    FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key-pair
    validation, OAEP and RSASVE, pass the module-wide gate (Scope), and so does everything
@@ -317,8 +318,8 @@ source pin (the module table and module HMAC).
   update, final and suspend; an HMAC worker before it takes data and before it finishes a tag;
   a SHA-3 or Ascon sponge before every absorb, squeeze and suspend; an Ascon-AEAD128 worker
   before it takes associated data or message data and before it computes a tag; a Hash_DRBG or
-  HMAC_DRBG in `instantiate`, `reseed` and `generate_out`, the last under every output method,
-  before it hashes anything; an ECDSA,
+  HMAC_DRBG, and a CTR_DRBG, in `instantiate`, `reseed` and `generate_out`, the last under every
+  output method, before it hashes or encrypts anything; an ECDSA,
   Ed25519 or Ed448 signer or verifier on every update and final, and an ECC CDH
   agreement before it computes `Z`, leaving the output buffer zeroized. A
   panic is the only refusal those calls can give, since they return no `Result`. A KDF holds no
@@ -342,7 +343,8 @@ source pin (the module table and module HMAC).
   `bouncycastle-ec`'s `integrity_fips_encode_gate_tests`, `bouncycastle-modexp`'s
   `rsa_integrity_fips_module_gate_tests` and `rsa_integrity_fips_encode_gate_tests`,
   `bouncycastle-hybrid`'s two of those names without the `rsa_`,
-  `bouncycastle-rng`'s `hmac_drbg_integrity_fips_gate_tests`, and `bouncycastle-pqc`'s
+  `bouncycastle-rng`'s `hmac_drbg_integrity_fips_gate_tests` and
+  `ctr_drbg_integrity_fips_module_gate_tests`, and `bouncycastle-pqc`'s
   `slhdsa_`, `mlkem_`, `mlkem_lowmemory_`, `mldsa_`, `mldsa_lowmemory_` and
   `frodokem_integrity_fips_gate_tests`), the
   `*corrupt_kat_tests` with each value of
@@ -609,6 +611,14 @@ Reading the results:
   implemented DRBG algorithm": the same sweep over SHA-256, from a CAVP record likewise. It gates
   every HMAC_DRBG, over SHA-256 and SHA-512. The `approved` module's `ApprovedDRBG` takes either
   mechanism, over either hash (SP 800-90A Rev. 1 Sections 10.1.1 and 10.1.2).
+* **CTR_DRBG** (SP 800-90A Rev. 1 Section 10.2.1, over AES-128, AES-192 and AES-256): no CAST
+  yet, which Resolution 6 asks of each DRBG algorithm, so its constructors pass the module-wide
+  gate and the `approved` module does not take it. Its AES is self-tested. The types without the
+  derivation function (`_NoDF`) are not approved and cannot be in this module, with or without a
+  CAST: IG D.L Additional Requirement 2 has "An entropy source seeding the CTR_DRBG without a
+  derivation function shall be located inside the TOEPP of the module" and "provide full entropy
+  as evaluated by the CMVP and as reflected on the module's referenced ESV certificate(s)", and
+  the module has no entropy source (Deferred).
 * **ECDSA**: three CASTs on P-256 with SHA-256 (Resolution 10, Notes 9, 10, 16 and 17):
   signature generation with a fixed `k`, deterministic generation, and verification. The
   verification CAST also checks that a signature with a changed `s` is rejected, which
@@ -992,7 +1002,7 @@ Reading the results:
   (see Deferred).
 * **One feature per crate.** `bouncycastle-symmetric` has a single `fips` feature that turns on
   the AES, Triple-DES and Ascon gates, `bouncycastle-digest` one for SHA-1, SHA-2, HMAC, SHA-3 and the
-  KDFs, `bouncycastle-rng` one for Hash_DRBG and HMAC_DRBG, and `bouncycastle-ec` one for ECDSA, Ed25519, Ed448
+  KDFs, `bouncycastle-rng` one for Hash_DRBG, HMAC_DRBG and CTR_DRBG's gates, and `bouncycastle-ec` one for ECDSA, Ed25519, Ed448
   and ECC CDH, `bouncycastle-modexp` one for RSA, and `bouncycastle-hybrid` one for its three constructions, so every build of this crate self-tests all of them. If a module ever needs one without
   another, this can be swapped for per-algorithm features (`fips-aes` and `fips-tdes` in
   `bouncycastle-symmetric`, with `aes` and `tdes` features here). Each gate is in its own algorithm's module, so the split would only
@@ -1179,7 +1189,7 @@ Not in this crate yet, and needed before a validation:
   encryption private keys are range-checked and loaded without one.
 * How a module leaves the error state other than by a restart (AS10.08 to AS10.11, which no
   freely available document quotes).
-* The entropy source. Hash_DRBG and HMAC_DRBG are seeded from the operating system through `getrandom`; the
+* The entropy source. Hash_DRBG, HMAC_DRBG and CTR_DRBG with its derivation function are seeded from the operating system through `getrandom`; the
   module has no SP 800-90B entropy source and so none of the health tests IG 10.3.A Resolution 7
   asks of one ("if the module implements an approved ENT or ESV (SP 800-90B), then the
   health-tests are required"). Which entropy source a validation names, and its certificate, is

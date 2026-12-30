@@ -13,24 +13,28 @@ workspace = true
 # `std` adds the constructors that seed from the operating system (`new_from_os`,
 # `Default`), and `getrandom` with them; without it a DRBG is seeded by the caller alone. `alloc`
 # adds `SP800_90A_DRBG::generate`, which returns a `Vec`; without it the crate links no allocator.
-# Neither forwards to `bouncycastle-core` or `bouncycastle-digest`, which use nothing gated
-# there: those two dev-depend on this crate, and a forward would turn their features on in their
-# own `--no-default-features` test builds.
+# Neither forwards to `bouncycastle-core`, `bouncycastle-digest` or `bouncycastle-symmetric`, where
+# this crate uses nothing they gate: those three dev-depend on this crate, and a forward would turn
+# their features on in their own `--no-default-features` test builds. Nor is there an `asm` to
+# forward to `bouncycastle-symmetric`: CTR_DRBG runs on the AES engine the build has chosen there.
 default = ["std"]
 std = ["alloc", "dep:getrandom"]
 alloc = []
 # `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of Hash_DRBG (`hash_drbg_self_test`) and of
 # HMAC_DRBG (`hmac_drbg_self_test`) and gates every DRBG on its algorithm's: the first one created
-# runs it if it has not run. It turns on the `fips` features of `bouncycastle-core` and
-# `bouncycastle-digest`, whose SHA-2 and HMAC gates the DRBGs go through. Off by default, for
+# runs it if it has not run. CTR_DRBG has no self-test yet and passes the module-wide gate instead.
+# It turns on the `fips` features of `bouncycastle-core`, of `bouncycastle-digest`, whose SHA-2 and
+# HMAC gates the DRBGs go through, and of `bouncycastle-symmetric`, whose AES gate CTR_DRBG goes
+# through. Off by default, for
 # `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on (`cargo test
 # --all-features`); the `hash_drbg_fips_*` and `hmac_drbg_fips_*` tests, one binary per
 # process-global scenario, test the self-tests and the gates.
-fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
+fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips", "bouncycastle-symmetric/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
 bouncycastle-digest.workspace = true
+bouncycastle-symmetric.workspace = true
 bouncycastle-utils.workspace = true
 
 # external: the operating system's entropy, for the `std` constructors
@@ -48,6 +52,10 @@ harness = false
 
 [[bench]]
 name = "hmac_drbg_benches"
+harness = false
+
+[[bench]]
+name = "ctr_drbg_benches"
 harness = false
 
 # The FIPS 140-3 Hash_DRBG self-test and gate. Each scenario is its own binary, since the
@@ -92,4 +100,14 @@ required-features = ["fips", "std"]
 # `--cfg bouncycastle_fips_integrity`; empty without.
 [[test]]
 name = "hmac_drbg_integrity_fips_gate_tests"
+required-features = ["fips", "std"]
+
+# CTR_DRBG has no self-test of its own: the module-wide gate, in the error state and, in a build
+# with `--cfg bouncycastle_fips_integrity` (empty without), before the software integrity test.
+[[test]]
+name = "ctr_drbg_fips_failure_tests"
+required-features = ["fips", "std"]
+
+[[test]]
+name = "ctr_drbg_integrity_fips_module_gate_tests"
 required-features = ["fips", "std"]

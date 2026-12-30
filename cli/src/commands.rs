@@ -31,6 +31,8 @@ use crate::mldsa_cmd::MLDSAAction;
 use crate::mldsa_composite_cmd::{CompositeAction, CompositeAlg};
 #[cfg(not(bc_approved_only))]
 use crate::ripemd_cmd::RIPEMDVariant;
+#[cfg(not(bc_approved_only))]
+use crate::rng_cmd::DrbgCipher;
 use crate::rng_cmd::{DrbgHash, DrbgMechanism};
 #[cfg(not(bc_approved_only))]
 use crate::rsa_cmd::{RSAAction, RSAHash, RSAScheme};
@@ -6292,9 +6294,9 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
-    /// Generate cryptographically-secure random bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A
-    /// Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent)
-    /// unless --seed-file.
+    /// Generate cryptographically-secure random bytes from a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG
+    /// (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or
+    /// equivalent) unless --seed-file.
     #[cfg_attr(bc_approved_only, command(about = "Generate cryptographically-secure random bytes from a Hash_DRBG or an HMAC_DRBG (SP 800-90A Rev. 1), seeded from the operating system's entropy source (/dev/random or equivalent).", long_about = None))]
     RNG {
         /// Number of bytes to generate. If omitted, it will stream continuously until the process is terminated.
@@ -6302,19 +6304,29 @@ pub(crate) enum Subcommands {
         len: Option<u32>,
 
         /// The DRBG mechanism: hash is Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1), hmac is
-        /// HMAC_DRBG (Section 10.1.2).
+        /// HMAC_DRBG (Section 10.1.2), ctr is CTR_DRBG with its derivation function (Section
+        /// 10.2.1).
+        #[cfg_attr(bc_approved_only, arg(help = "The DRBG mechanism: hash is Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1), hmac is HMAC_DRBG (Section 10.1.2)", long_help = None))]
         #[arg(long, value_enum, default_value_t = DrbgMechanism::Hash)]
         mechanism: DrbgMechanism,
 
-        /// The hash under the DRBG: sha512 is a 256-bit instance, sha256 a 128-bit one.
-        #[arg(long, value_enum, default_value_t = DrbgHash::Sha512)]
-        hash: DrbgHash,
+        /// The hash under a Hash_DRBG or an HMAC_DRBG: sha512, the default, is a 256-bit
+        /// instance, sha256 a 128-bit one.
+        #[arg(long, value_enum)]
+        hash: Option<DrbgHash>,
+
+        /// The block cipher under a CTR_DRBG, whose key length is the instance's strength:
+        /// aes256 is the default.
+        // CTR_DRBG is not self-tested, so it is not a service of the approved-mode CLI.
+        #[cfg(not(bc_approved_only))]
+        #[arg(long, value_enum)]
+        cipher: Option<DrbgCipher>,
 
         /// HAZARDOUS: instantiate the DRBG from this file's bytes (raw; hex with --hex-input)
         /// as its entropy input instead of the operating system, so the same file gives the
         /// same stream. There is no nonce, so the file must hold 3/2 of the strength: 48 bytes
-        /// for sha512, 24 for sha256. For reproducible test data only; the output is as secret as
-        /// the file.
+        /// for sha512 or aes256, 36 for aes192, 24 for sha256 or aes128. For reproducible test
+        /// data only; the output is as secret as the file.
         // A DRBG seeded from the caller's file is not an approved RNG service.
         #[cfg(not(bc_approved_only))]
         #[arg(long)]
@@ -11669,8 +11681,8 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
             sha3_cmd::parallelhash_cmd(Strength::Bits256, *length, *block_size, &s, *x)?;
         }
         #[cfg(not(bc_approved_only))]
-        Some(Subcommands::RNG { len, mechanism, hash, seed_file, x }) => {
-            rng_cmd::rng_cmd(*len, *mechanism, *hash, seed_file, *x)?
+        Some(Subcommands::RNG { len, mechanism, hash, cipher, seed_file, x }) => {
+            rng_cmd::rng_cmd(*len, *mechanism, *hash, *cipher, seed_file, *x)?
         }
         #[cfg(bc_approved_only)]
         Some(Subcommands::RNG { len, mechanism, hash, x }) => {

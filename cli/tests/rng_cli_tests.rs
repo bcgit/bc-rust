@@ -1,5 +1,6 @@
-//! The `rng` command's `--mechanism` and `--hash`: each of the four DRBGs, instantiated from a
-//! seed file, writes the stream the library's DRBG of that type gives from the same seed. CI does
+//! The `rng` command's `--mechanism`, `--hash` and `--cipher`: each of the seven DRBGs,
+//! instantiated from a seed file, writes the stream the library's DRBG of that type gives from
+//! the same seed. CI does
 //! not run `test_rng.sh`, which covers the lengths, the hex rendering and the streaming contract.
 
 mod common;
@@ -8,7 +9,8 @@ use bouncycastle::core::security_strength::SecurityStrength;
 use bouncycastle::core::traits::RNG;
 use bouncycastle::rng::hazmat::NewUninitialized;
 use bouncycastle::rng::{
-    HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG,
+    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, HMACDRBG_SHA256, HMACDRBG_SHA512,
+    HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG,
 };
 use common::{run, run_ok};
 
@@ -42,70 +44,103 @@ fn seed_file(test: &str) -> String {
 }
 
 #[test]
-fn each_mechanism_and_hash_gives_its_drbg_s_stream() {
+fn each_mechanism_gives_its_drbg_s_stream() {
     let seed = seed_file("rng-mechanisms");
     let s128 = SecurityStrength::_128bit;
+    let s192 = SecurityStrength::_192bit;
     let s256 = SecurityStrength::_256bit;
     let streams = [
-        ("hash", "sha256", library_stream::<HashDRBG_SHA256>(s128)),
-        ("hash", "sha512", library_stream::<HashDRBG_SHA512>(s256)),
-        ("hmac", "sha256", library_stream::<HMACDRBG_SHA256>(s128)),
-        ("hmac", "sha512", library_stream::<HMACDRBG_SHA512>(s256)),
+        ("hash", "--hash", "sha256", library_stream::<HashDRBG_SHA256>(s128)),
+        ("hash", "--hash", "sha512", library_stream::<HashDRBG_SHA512>(s256)),
+        ("hmac", "--hash", "sha256", library_stream::<HMACDRBG_SHA256>(s128)),
+        ("hmac", "--hash", "sha512", library_stream::<HMACDRBG_SHA512>(s256)),
+        ("ctr", "--cipher", "aes128", library_stream::<CTRDRBG_AES128>(s128)),
+        ("ctr", "--cipher", "aes192", library_stream::<CTRDRBG_AES192>(s192)),
+        ("ctr", "--cipher", "aes256", library_stream::<CTRDRBG_AES256>(s256)),
     ];
-    for (mechanism, hash, stream) in &streams {
-        let args = [
-            "rng", "--len", "1500", "--mechanism", mechanism, "--hash", hash, "--seed-file", &seed,
-        ];
-        assert_eq!(run_ok(&args, b""), *stream, "rng --mechanism {mechanism} --hash {hash}");
+    for (mechanism, option, value, stream) in &streams {
+        let args =
+            ["rng", "--len", "1500", "--mechanism", mechanism, option, value, "--seed-file", &seed];
+        assert_eq!(run_ok(&args, b""), *stream, "rng --mechanism {mechanism} {option} {value}");
     }
-    for (i, (_, _, a)) in streams.iter().enumerate() {
-        for (_, _, b) in &streams[i + 1..] {
+    for (i, (_, _, _, a)) in streams.iter().enumerate() {
+        for (_, _, _, b) in &streams[i + 1..] {
             assert_ne!(a, b);
         }
     }
-    // The defaults are Hash_DRBG and SHA-512.
-    assert_eq!(run_ok(&["rng", "--len", "1500", "--seed-file", &seed], b""), streams[1].2);
-    assert_eq!(
-        run_ok(&["rng", "--len", "1500", "--mechanism", "hmac", "--seed-file", &seed], b""),
-        streams[3].2
-    );
+    // The defaults are Hash_DRBG, SHA-512 and, for CTR_DRBG, AES-256.
+    assert_eq!(run_ok(&["rng", "--len", "1500", "--seed-file", &seed], b""), streams[1].3);
+    for (mechanism, stream) in [("hmac", &streams[3].3), ("ctr", &streams[6].3)] {
+        assert_eq!(
+            run_ok(&["rng", "--len", "1500", "--mechanism", mechanism, "--seed-file", &seed], b""),
+            *stream
+        );
+    }
 }
 
 /// Seeded from the operating system, each mechanism writes the length asked for, and two runs
 /// differ.
 #[test]
 fn each_mechanism_is_seeded_from_the_operating_system() {
-    for mechanism in ["hash", "hmac"] {
-        for hash in ["sha256", "sha512"] {
-            let args = ["rng", "--len", "32", "--mechanism", mechanism, "--hash", hash];
+    let hashes = [("--hash", "sha256"), ("--hash", "sha512")];
+    let ciphers = [("--cipher", "aes128"), ("--cipher", "aes192"), ("--cipher", "aes256")];
+    for (mechanism, choices) in
+        [("hash", &hashes[..]), ("hmac", &hashes[..]), ("ctr", &ciphers[..])]
+    {
+        for (option, value) in choices {
+            let args = ["rng", "--len", "32", "--mechanism", mechanism, option, value];
             let (a, b) = (run_ok(&args, b""), run_ok(&args, b""));
             assert_eq!(a.len(), 32);
-            assert_ne!(a, b, "rng --mechanism {mechanism} --hash {hash}");
+            assert_ne!(a, b, "rng --mechanism {mechanism} {option} {value}");
         }
     }
 }
 
 #[test]
 fn an_unknown_mechanism_is_refused() {
-    let out = run(&["rng", "--len", "1", "--mechanism", "ctr"], b"");
+    let out = run(&["rng", "--len", "1", "--mechanism", "dual-ec"], b"");
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("invalid value 'ctr' for '--mechanism"), "{stderr}");
+    assert!(stderr.contains("invalid value 'dual-ec' for '--mechanism"), "{stderr}");
+}
+
+/// `--hash` is Hash_DRBG's and HMAC_DRBG's and `--cipher` CTR_DRBG's: either with the other's
+/// mechanism is refused, the default mechanism included, and nothing is written.
+#[test]
+fn a_hash_for_ctr_drbg_or_a_cipher_for_the_others_is_refused() {
+    for args in [
+        &["rng", "--len", "16", "--mechanism", "ctr", "--hash", "sha256"][..],
+        &["rng", "--len", "16", "--mechanism", "hash", "--cipher", "aes128"],
+        &["rng", "--len", "16", "--mechanism", "hmac", "--cipher", "aes256"],
+        &["rng", "--len", "16", "--cipher", "aes256"],
+    ] {
+        let out = run(args, b"");
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("--mechanism"), "{args:?}: {stderr}");
+    }
 }
 
 /// With no nonce, a seed file under 3/2 of the instance's strength is refused: 24 bytes seed the
-/// 128-bit HMAC_DRBG and 23 do not.
+/// 128-bit HMAC_DRBG and CTR_DRBG and 23 do not, and 36 the 192-bit CTR_DRBG and 35 do not.
 #[test]
-fn hmac_drbg_refuses_a_short_seed_file() {
+fn a_short_seed_file_is_refused() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rng-short-seed");
     std::fs::create_dir_all(&dir).unwrap();
-    for (len, taken) in [(24, true), (23, false)] {
-        let seed = dir.join(format!("seed{len}.bin"));
-        std::fs::write(&seed, &SEED[..len]).unwrap();
-        let args = ["rng", "--len", "16", "--mechanism", "hmac", "--hash", "sha256", "--seed-file"];
-        let out = run(&[&args[..], &[seed.to_str().unwrap()]].concat(), b"");
-        assert_eq!(out.status.success(), taken, "a seed file of {len} bytes");
-        assert_eq!(out.stdout.len(), if taken { 16 } else { 0 });
+    for (mechanism, option, value, least) in [
+        ("hmac", "--hash", "sha256", 24),
+        ("ctr", "--cipher", "aes128", 24),
+        ("ctr", "--cipher", "aes192", 36),
+    ] {
+        for (len, taken) in [(least, true), (least - 1, false)] {
+            let seed = dir.join(format!("seed{len}.bin"));
+            std::fs::write(&seed, &SEED[..len]).unwrap();
+            let args = ["rng", "--len", "16", "--mechanism", mechanism, option, value];
+            let out = run(&[&args[..], &["--seed-file", seed.to_str().unwrap()]].concat(), b"");
+            assert_eq!(out.status.success(), taken, "{mechanism} {value}: a seed file of {len}");
+            assert_eq!(out.stdout.len(), if taken { 16 } else { 0 });
+        }
     }
 }
