@@ -39,9 +39,24 @@
 //! assert_eq!(client_secret, server_secret);
 //! ```
 //!
-//! With the crate's `fips` feature the keys, workers and one-shots here pass the FIPS 140-3
-//! module-wide gate; see [the crate docs](crate#features). X25519MLKEM768 is not an approved
-//! service of the module.
+//! # In the FIPS 140-3 module
+//!
+//! X25519MLKEM768 is allowed, and not an approved algorithm: it rests on ML-KEM, which is approved
+//! (FIPS 140-3 IG D.S, Scenario 2, quoted in the `bouncycastle-fips` crate docs). X25519 is allowed
+//! inside it only, with no security claimed. With the crate's `fips` feature:
+//!
+//! - Key generation, a private key's `pub_key`, the making of an encapsulator or a decapsulator and
+//!   the one-shots wait for the self-test of [`bouncycastle_pqc::mlkem`], which the first of them
+//!   runs, before anything is drawn from the RNG and whichever half would come first. A failure is
+//!   `KEMError::SelfTestNotPassed`. A public key's decoding passes the module-wide gate.
+//! - ML-KEM's key generation runs its pair-wise consistency test on the ML-KEM half.
+//! - **The X25519 half has no self-test and no pair-wise consistency test**, and neither has the
+//!   combination: none is required.
+//! - The secret is input to an approved key combiner of the module, HKDF, or in TLS 1.3 that
+//!   protocol's key schedule over it, and is used for nothing else.
+//!
+//! `bouncycastle_fips::approved` names it with the RNG restricted to an approved DRBG. See
+//! [the crate docs](crate#features) for the gates.
 //!
 //! # Memory Usage
 //!
@@ -53,7 +68,8 @@
 //!
 //! - The secret stands while either of its two halves' algorithms does, which is the point
 //!   of the hybrid. The strength claimed for it, and typed on it, is 128 bits, X25519's:
-//!   what holds whichever of the two that is.
+//!   what holds whichever of the two that is. FIPS 140-3 IG D.S takes the strength claimed for
+//!   the hybrid from ML-KEM, 192 bits for ML-KEM-768: the type claims less than that.
 //! - Key generation and encapsulation refuse an RNG below [`RNG_STRENGTH`], 192 bits,
 //!   which is ML-KEM-768's requirement and more than the strength the secret claims.
 //! - A key pair is for one exchange. Nothing here stops a second use, and the X25519 half
@@ -277,7 +293,7 @@ impl X25519MLKEM768PrivateKey {
     /// [`KeyPairGenerator::generate_out`] without its wipe, for a caller that wipes.
     #[inline(never)]
     fn generate_cleared(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KEMError> {
-        let generated = service_gate::admit_kem()
+        let generated = service_gate::admit_x25519mlkem768()
             .and_then(|()| MLKEM768PrivateKey::generate_out(rng, &mut sk.mlkem))
             .and_then(|()| {
                 X25519PrivateKey::generate_out(rng, &mut sk.x25519)
@@ -287,6 +303,17 @@ impl X25519MLKEM768PrivateKey {
             *sk = Self::zeroized();
         }
         generated
+    }
+
+    /// [`KeyPairGenerator::pub_key`] without this crate's gate, for a caller that has asked it.
+    /// Inlined, so that it adds no frame below key generation's own: the wipe there is sized over
+    /// that one.
+    #[inline(always)]
+    fn public_half(&self) -> Result<X25519MLKEM768PublicKey, KEMError> {
+        Ok(X25519MLKEM768PublicKey {
+            mlkem: self.mlkem.pk()?.clone(),
+            x25519: self.x25519.pub_key().map_err(|e| kem_error(e, X25519_KEYGEN_FAILED))?,
+        })
     }
 }
 
@@ -311,17 +338,15 @@ impl KeyPairGenerator for X25519MLKEM768PrivateKey {
         in_wiped_frame::<GENERATE_PAIR_WIPE_WORDS, _>(|| {
             let mut sk = Self::zeroized();
             Self::generate_cleared(rng, &mut sk)?;
-            let pk = sk.pub_key()?;
+            // Not `pub_key`, whose gate has just been asked, and whose frame would lie under this one.
+            let pk = sk.public_half()?;
             Ok((pk, sk))
         })
     }
 
     fn pub_key(&self) -> Result<X25519MLKEM768PublicKey, KEMError> {
-        service_gate::admit_kem()?;
-        Ok(X25519MLKEM768PublicKey {
-            mlkem: self.mlkem.pk()?.clone(),
-            x25519: self.x25519.pub_key().map_err(|e| kem_error(e, X25519_KEYGEN_FAILED))?,
-        })
+        service_gate::admit_x25519mlkem768()?;
+        self.public_half()
     }
 }
 
@@ -444,7 +469,7 @@ impl EncapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768PublicK
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Encapsulator<'k>, KEMError> {
-        service_gate::admit_kem()?;
+        service_gate::admit_x25519mlkem768()?;
         Ok(X25519MLKEM768Encapsulator { pk: self })
     }
 
@@ -459,7 +484,7 @@ impl EncapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768PublicK
     ) -> Result<usize, KEMError> {
         in_wiped_frame::<ENCAPS_WIPE_WORDS, _>(|| {
             X25519MLKEM768Encapsulator { pk: self }.encaps_cleared(
-                service_gate::admit_kem(),
+                service_gate::admit_x25519mlkem768(),
                 rng,
                 ct,
                 ss,
@@ -476,7 +501,7 @@ impl EncapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768PublicK
             let mut ct = [0u8; CT_LEN];
             let mut ss = KeyMaterial::new();
             X25519MLKEM768Encapsulator { pk: self }.encaps_cleared(
-                service_gate::admit_kem(),
+                service_gate::admit_x25519mlkem768(),
                 rng,
                 &mut ct,
                 &mut ss,
@@ -563,7 +588,7 @@ impl DecapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768Private
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
-        service_gate::admit_kem()?;
+        service_gate::admit_x25519mlkem768()?;
         Ok(X25519MLKEM768Decapsulator { sk: self })
     }
 
@@ -576,7 +601,7 @@ impl DecapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768Private
     ) -> Result<usize, KEMError> {
         in_wiped_frame::<DECAPS_WIPE_WORDS, _>(|| {
             X25519MLKEM768Decapsulator { sk: self }.decaps_cleared(
-                service_gate::admit_kem(),
+                service_gate::admit_x25519mlkem768(),
                 ct,
                 ss,
             )
@@ -591,7 +616,7 @@ impl DecapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN> for X25519MLKEM768Private
         in_wiped_frame::<DECAPS_PAIR_WIPE_WORDS, _>(|| {
             let mut ss = KeyMaterial::new();
             X25519MLKEM768Decapsulator { sk: self }.decaps_cleared(
-                service_gate::admit_kem(),
+                service_gate::admit_x25519mlkem768(),
                 ct,
                 &mut ss,
             )?;

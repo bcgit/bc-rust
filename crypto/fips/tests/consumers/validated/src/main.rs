@@ -261,8 +261,9 @@ const RETURNING: &[Service] = &[
             other => panic!("{other:?}"),
         }
     }),
-    // The module-wide gate of bouncycastle-hybrid. A decapsulator is made of a key never filled,
-    // whose components are not asked for anything.
+    // The gates of bouncycastle-hybrid, X25519MLKEM768's on ML-KEM's self-test and the others' the
+    // module-wide one. A decapsulator is made of a key never filled, whose components are not asked
+    // for anything.
     ("X25519MLKEM768", || {
         match X25519MLKEM768PrivateKey::zeroized().create_decapsulator(RawSharedSecret) {
             Ok(_) => Ok(()),

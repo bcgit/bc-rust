@@ -105,7 +105,8 @@ source pin (the module table and module HMAC).
    `bouncycastle-pqc`'s
    FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key-pair
    validation, OAEP and RSASVE, pass the module-wide gate (Scope), and so does everything
-   `bouncycastle-hybrid` offers, ahead of the gates of what it is built from. What has no gate produces no
+   `bouncycastle-hybrid` offers, ahead of the gates of what it is built from; its X25519MLKEM768 waits
+   for ML-KEM's self-test besides. What has no gate produces no
    cryptographic output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -146,7 +147,7 @@ source pin (the module table and module HMAC).
    on, which the toolchain record's `crate_features` show. A crate comes in whole or not at
    all, so `bouncycastle-hybrid` brings Composite ML-DSA and HPKE with X25519MLKEM768, and needs
    `bouncycastle-modexp`, for the composites' RSA components, in the boundary before it. None
-   of the three is an approved service. To keep two of them outside, X25519MLKEM768 would have
+   of the three is an approved algorithm; X25519MLKEM768 is allowed (Scope). To keep two of them outside, X25519MLKEM768 would have
    to be in a crate of its own. Each family crate's `links` key and
    `build.rs` hand its source directory and enabled features to this crate's `build.rs`, which
    builds the module table from them and from this crate's own directory
@@ -500,10 +501,10 @@ $M -p bouncycastle-modexp -f crypto/modexp/src/rsa/self_test.rs \
    -f crypto/modexp/src/rsa/service_gate.rs \
    -- --lib --test 'rsa_signature_fips_*' --test 'rsa_keygen_fips_*' \
    --test 'rsa_oaep_fips_*' --test 'rsa_rsasve_fips_*' --test 'rsa_module_gate_fips_*'
-# the module-wide gate of X25519MLKEM768, Composite ML-DSA and HPKE; the services that ask it are
-# in the crate's other files
+# the module-wide gate of X25519MLKEM768, Composite ML-DSA and HPKE, and the first's wait for
+# ML-KEM's self-test; the services that ask them are in the crate's other files
 $M -p bouncycastle-hybrid -f crypto/hybrid/src/service_gate.rs \
-   -- --test 'module_gate_fips_*'
+   -- --test 'module_gate_fips_*' --test 'x25519mlkem768_fips_*'
 # the status cell and error state, under core's tests and this crate's
 $M -p bouncycastle-core -f crypto/core/src/fips.rs \
    --test-package bouncycastle-core --test-package bouncycastle-fips
@@ -844,11 +845,34 @@ Reading the results:
   modulus), EMSA-PKCS1-v1_5's encoding of a hash and the arithmetic below an exponentiation
   have no gate. `--cfg bouncycastle_rsa_ct_harness`, the constant-time check's, exports the
   private-key engine below the gates, and a validated build refuses it.
-* **X25519MLKEM768, Composite ML-DSA and HPKE are in the boundary as non-approved services,
-  behind the module-wide gate**: all that `bouncycastle-hybrid` holds. None has a CAST of its own
-  or is offered in the `approved` module or in `bc-rust-fips`, whatever its components. Nothing
-  refuses one at run time: a build with `approved-only` still runs all three, and refusing them
-  in a module that runs approved-only is outstanding (Deferred). The gate
+* **X25519MLKEM768 is allowed, and not an approved algorithm: it rests on ML-KEM** (IG D.S,
+  Scenario 2, quoted in the crate docs). ML-KEM-768 is approved, and X25519 is a "non-approved but
+  allowed algorithm with no security claimed" inside the hybrid only; alone it stays a non-approved
+  service. The IG's conditions, and how each is met:
+
+  | IG D.S, Scenario 2 | here |
+  |---|---|
+  | "An approved ML-KEM" | `pqc::mlkem`'s ML-KEM-768, with its CASTs, its gates and its encapsulation key check (FIPS 203 Section 7.2) when a public key is decoded. A private key is generated and never decoded |
+  | "One (or more) non-ML-KEM" | X25519, non-approved, "no security claimed" |
+  | "An approved key combiner" | HKDF (SP 800-56C), gated on its own CAST. In TLS 1.3 the protocol's key schedule, which `bouncycastle-tls`, outside the boundary, builds over that HKDF |
+  | "does not offer arbitrary hybrid scheme combinations" | one pair, with no type or value of the caller's to change it |
+  | "controls ... the shared secret sequencing logic" | ML-KEM's secret then X25519's, concatenated before the caller sees either |
+  | the non-approved half "NOT used for other purposes in the approved mode or offered as an independent approved service" | the `approved` module does not name X25519, and the hybrid's private key gives out neither half. `bouncycastle-ec`'s X25519 is there as a non-approved service, which nothing refuses at run time (Deferred) |
+
+  Every service of it but the decoding of a public key waits for the self-test of `pqc::mlkem`, asked
+  by the hybrid itself (`service_gate::admit_x25519mlkem768`) ahead of anything drawn and whichever
+  half runs first, and run by the first use. ML-KEM's key generation runs its pair-wise consistency
+  test. **The X25519 half has no CAST and no pair-wise consistency test, and the combination none of
+  its own**: IG D.S requires neither. The `approved` module offers it from an approved DRBG
+  (`AllowedHybridKEMKey`, `x25519mlkem768_encaps`); `bc-rust-fips` does not offer it. The secret is
+  typed at 128 bits, X25519's strength, where the IG says "The claimed security strength of the
+  hybrid scheme comes from the ML-KEM" (192 bits): the type says what holds if either half fails.
+* **Composite ML-DSA and HPKE are in the boundary as non-approved services,
+  behind the module-wide gate**: the rest of what `bouncycastle-hybrid` holds. Neither has a CAST of
+  its own or is offered in the `approved` module or in `bc-rust-fips`, whatever its components.
+  Nothing refuses either at run time: a build with `approved-only` still runs both, and refusing
+  them in a module that runs approved-only is outstanding (Deferred). The
+  gates of the three, X25519MLKEM768's too, are asked in the same places. The gate
   is asked first by key generation, by the decoding of a key, by a private key's `pub_key` and a
   composite one's `encode` and `encode_out`, by the making of an encapsulator, decapsulator,
   signer, verifier or pre-hasher, by every one-shot and the composite's forms over a digest, and
@@ -1006,7 +1030,8 @@ through a gate.
   `hpke_fips_corrupt_kat_tests` (fips-tests), `rsa_signature_fips_corrupt_kat_tests` (modexp),
   `slhdsa_fips_corrupt_kat_tests`,
   `mlkem_fips_corrupt_kat_tests`, `mlkem_lowmemory_fips_corrupt_kat_tests`,
-  `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), which ask
+  `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), and, for
+  `mlkem`, `x25519mlkem768_fips_corrupt_kat_tests` (hybrid), which ask
   for a service and call neither a self-test nor
   `enter_error_state`; `corrupt_kat_tests` here, for `power_on_self_tests()` under each value;
   and `cli-fips`'s `a_known_answer_mismatch_stops_the_first_command_that_uses_the_algorithm`
@@ -1031,8 +1056,11 @@ Not in this crate yet, and needed before a validation:
   non-approved algorithms inside the boundary are not marked as non-approved services. A module
   whose indicator is the global one has to leave them out or refuse them itself (IG 2.4.C,
   example 2: "the module itself explicitly prevents (via configuration defined in the Security
-  Policy) an operator from using any non-approved service"): X25519MLKEM768, Composite ML-DSA and
-  HPKE in `bouncycastle-hybrid`, with the other non-approved services Scope lists. That refusal is not written. A build
+  Policy) an operator from using any non-approved service"): Composite ML-DSA and HPKE in
+  `bouncycastle-hybrid`, with the other non-approved services Scope lists. X448, X25519 alone and
+  DHKEM over either are among them; for X25519, the hybrid's non-approved half, IG D.S has the
+  restriction "enforced by the module" (the security policy's statements on X25519MLKEM768,
+  below). That refusal is not written. A build
   check (no module crate with a non-approved feature on) has nothing to check while no family
   crate has such a feature.
 * HKDF aliases over SHA-3 in `bouncycastle-digest`, for the `approved` module to name (SP 800-56C
@@ -1084,6 +1112,16 @@ Not in this crate yet, and needed before a validation:
   item above), but a public key takes any odd `e` from 3 and verifies under it: whether verifying a
   signature that exists under a smaller exponent is legacy use is a question for the laboratory, and
   until it is answered the policy has to put the condition on the operator.
+* The security policy's statements on X25519MLKEM768 (IG D.S, Scenario 2; Scope has how each
+  condition is met): that X25519 is a non-approved algorithm allowed with no security claimed, inside
+  the hybrid only; that the operator gives the secret to the module's HKDF, or in TLS 1.3 to that
+  protocol's key schedule, and uses it for nothing else; and that a key pair is for one exchange.
+  For the laboratory: whether X25519's being compiled in as a separate non-approved service meets
+  "This shall be enforced by the module" and "It cannot be enforced by operator guidance", with no
+  service indicator yet; whether the TLS 1.3 KDF outside the boundary, over the module's HKDF, can be
+  the combiner, for which the IG asks CVL testing; and the name of the service, since the IG has "the
+  hybrid scheme service(s) is considered an approved security service (i.e., Group 1 in IG 2.4.C)"
+  where this crate says allowed.
 * The security policy's statements on PBKDF2 and scrypt (IG D.N): that their keys may be used in
   storage applications only; that Option 1a of SP 800-132 Section 5.4 is the one used; the minimum
   length of a password, 14 bytes, with an upper bound on the probability of guessing it and an

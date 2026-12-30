@@ -223,6 +223,7 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-hybrid --features fips --test x25519mlkem768_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem_lowmemory"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_lowmemory_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem_lowmemory"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests

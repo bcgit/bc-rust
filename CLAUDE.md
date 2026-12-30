@@ -489,7 +489,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `hmac_drbg`, `ecdsa`,
   `ed25519`, `ed448`, `rsa`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `sha256` also `bouncycastle-ec`'s
-  `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `sha512` the
+  `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `mlkem` also
+  `bouncycastle-hybrid`'s `x25519mlkem768_fips_corrupt_kat_tests`; for `sha512` the
   crate's test is `bouncycastle-digest`'s `integrity_fips_corrupt_kat_tests`, built with `--cfg bouncycastle_fips_integrity`
   as well; for `aes` also the unit test
   that every check of the AES self-test fails on the corrupted answers at every tier, and for `ed25519` and

@@ -1,4 +1,4 @@
-//! Names for some of the module's approved services, for an approved-mode application (the
+//! Names for some of the module's approved services, and for one it allows, for an approved-mode application (the
 //! `approved-only` feature): type aliases that fix an approved choice, and wrapper functions that
 //! take only an approved DRBG.
 //!
@@ -87,6 +87,14 @@
 //!   and ML-DSA are named, each having its self-test. Decapsulation, verification and the
 //!   deterministic variants (FIPS 204 Section 3.4, FIPS 205 Section 9.2) draw nothing, and are
 //!   used through `bouncycastle-pqc` directly.
+//! * X25519MLKEM768 (RFC 10024), **allowed and not an approved algorithm**, the one name here that
+//!   is not: ML-KEM-768 is approved, and X25519 is a "non-approved but allowed algorithm with no
+//!   security claimed" inside this hybrid only (FIPS 140-3 IG D.S, Scenario 2). Key generation
+//!   ([`AllowedHybridKEMKey`]) and encapsulation ([`x25519mlkem768_encaps`]) draw from an
+//!   [`ApprovedDRBG`]; decapsulation draws nothing, and is the method of
+//!   [`X25519MLKEM768PrivateKey`]. The secret has to go through an approved key combiner, HKDF
+//!   here, before anything is keyed with it: that trait's docs have the conditions. X25519 by
+//!   itself is a non-approved service, and is not named.
 //!
 //! It does not name the other approved services: AES in its modes, SHA-2, SHA-3, SHAKE and the
 //! SP 800-185 functions (cSHAKE, KMAC, TupleHash, ParallelHash), and Ascon. An application uses
@@ -148,6 +156,8 @@
 //!   that the key generation of a validated module produced; the module runs its pair-wise
 //!   consistency test on the pair and cannot check where the seed came from, so that is the
 //!   operator's responsibility.
+//! * `generate` and `encaps` on the X25519MLKEM768 keys, which take any `&mut dyn RNG`, and
+//!   anything done with the secret other than giving it to an approved key combiner.
 //! * [`mlkem_encaps`] and [`pqc_sign`] and its siblings are sealed on the algorithm marker,
 //!   not on the key type: a key type of the caller's own that names `Algorithm = MLKEM512`, or
 //!   implements the signing traits for `MLDSA44`, passes.
@@ -170,7 +180,8 @@
 //! conditions is the application's responsibility.
 //!
 //! This module adds no gate of its own: every service named here is gated on its algorithm's
-//! self-test as it is outside it.
+//! self-test as it is outside it, X25519MLKEM768 on ML-KEM's, there being none of X25519 or of the
+//! combination.
 //!
 //! # Self-test errors
 //!
@@ -202,6 +213,7 @@
 //! ```
 
 use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyTransportError, SignatureError};
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::key_transport_key::KeyTransportEncryptingKey;
@@ -217,6 +229,7 @@ use bouncycastle_ec::ecdsa::{
     ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey, ECDSASigner,
 };
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle_hybrid::x25519mlkem768;
 use bouncycastle_modexp::rsa::{
     OAEPHash, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE, RSASVE_HKDF,
     RSASigner, RSASigningSize, RSASize,
@@ -248,6 +261,7 @@ pub use bouncycastle_ec::ed25519::{
     Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519ph, Ed25519phPrivateKey,
     Ed25519phPublicKey,
 };
+pub use bouncycastle_hybrid::x25519mlkem768::{X25519MLKEM768PrivateKey, X25519MLKEM768PublicKey};
 pub use bouncycastle_modexp::rsa::rsa_1024::{
     RSA1024_PKCS1_v1_5_SHA256, RSA1024_PKCS1_v1_5_SHA384,
 };
@@ -1298,6 +1312,105 @@ where
     K::Algorithm: ApprovedKEM,
 {
     pk.encaps_out(drbg, params, ct, ss)
+}
+
+/// The private key of a hybrid KEM the module allows, of which X25519MLKEM768 (RFC 10024) is the
+/// only one. Sealed. **Allowed, and not an approved algorithm.**
+///
+/// # What is claimed
+///
+/// Scenario 2 of FIPS 140-3 IG D.S, quoted in [the crate docs](crate#requirements): an approved
+/// ML-KEM, and an X25519 that is a "non-approved but allowed algorithm with no security claimed"
+/// within the hybrid. The module fixes the pair and the order of the two secrets, ML-KEM's first.
+///
+/// * **The secret is not a key.** It is the two secrets concatenated, and the application gives it
+///   back to an approved key combiner of the module: [`HKDF_SHA256`] and its siblings (SP 800-56C),
+///   or the TLS 1.3 key schedule over them, in TLS 1.3 only.
+/// * **Its strength.** It is typed at 128 bits, X25519's, which holds whichever of the two
+///   algorithms does. IG D.S takes the strength claimed for the hybrid from ML-KEM, and
+///   ML-KEM-768's is 192 bits. The two differ, the type claiming the less.
+/// * **Its self-test** is ML-KEM's, which every service of the hybrid waits for, and ML-KEM's
+///   pair-wise consistency test in key generation. The X25519 half has neither.
+///
+/// ```
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn main() {
+/// use bouncycastle_core::kdf_params::RawSharedSecret;
+/// use bouncycastle_core::kem_key::DecapsulatingKey;
+/// use bouncycastle_core::traits::KDF;
+/// use bouncycastle_fips::approved::{
+///     AllowedHybridKEMKey, HKDF_SHA256, HashDRBG_SHA512, X25519MLKEM768PrivateKey,
+///     x25519mlkem768_encaps,
+/// };
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let (pk, sk) = X25519MLKEM768PrivateKey::generate_allowed(&mut drbg).unwrap();
+/// let (ct, sent) = x25519mlkem768_encaps(&pk, &mut drbg).unwrap();
+/// let received = sk.decaps(&ct, RawSharedSecret).unwrap();
+///
+/// // Each side, the approved key combiner.
+/// let ours = HKDF_SHA256::new().derive_key::<32>(&sent, b"application key").unwrap();
+/// let theirs = HKDF_SHA256::new().derive_key::<32>(&received, b"application key").unwrap();
+/// assert_eq!(ours, theirs);
+/// # }
+/// # #[cfg(not(feature = "std"))]
+/// # fn main() {}
+/// ```
+///
+/// X25519 alone is not one:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_ec::x25519::X25519PrivateKey;
+/// use bouncycastle_fips::approved::AllowedHybridKEMKey;
+///
+/// fn allowed<K: AllowedHybridKEMKey>() {}
+/// allowed::<X25519PrivateKey>();
+/// ```
+pub trait AllowedHybridKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError> {
+    /// A new key pair, `(pk, sk)`, for one exchange, drawn from `drbg`: the key type's
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// As that function: [`KEMError::RNGError`] if `drbg` offers less than ML-KEM-768's 192 bits
+    /// of security strength (so [`HashDRBG_SHA256`] is refused) or fails. Also the
+    /// [self-test errors](self#self-test-errors), of ML-KEM.
+    fn generate_allowed(drbg: &mut impl ApprovedDRBG) -> Result<(Self::PublicKey, Self), KEMError> {
+        Self::generate(drbg)
+    }
+}
+
+impl sealed::Sealed for X25519MLKEM768PrivateKey {}
+impl AllowedHybridKEMKey for X25519MLKEM768PrivateKey {}
+
+/// A ciphertext for the X25519MLKEM768 public key `pk` and the secret, with the randomness of both
+/// halves drawn from `drbg`: the key's `EncapsulatingKey::encaps`. The secret is input to an
+/// approved key combiner and not a key; [`AllowedHybridKEMKey`] has the conditions and an example.
+///
+/// # Errors
+/// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less than ML-KEM-768's 192 bits of
+/// security strength (so [`HashDRBG_SHA256`] is refused) or fails, and
+/// [`KEMError::InvalidPublicKey`] if the X25519 half of `pk` gives an all-zero secret. Also the
+/// [self-test errors](self#self-test-errors), of ML-KEM.
+pub fn x25519mlkem768_encaps(
+    pk: &X25519MLKEM768PublicKey,
+    drbg: &mut impl ApprovedDRBG,
+) -> Result<([u8; x25519mlkem768::CT_LEN], KeyMaterial<{ x25519mlkem768::SS_LEN }>), KEMError> {
+    pk.encaps(drbg, RawSharedSecret)
+}
+
+/// As [`x25519mlkem768_encaps`], into `ct` and `ss`, both zeroized first; returns the number of
+/// ciphertext bytes written, always `CT_LEN`.
+///
+/// # Errors
+/// As [`x25519mlkem768_encaps`].
+pub fn x25519mlkem768_encaps_out(
+    pk: &X25519MLKEM768PublicKey,
+    drbg: &mut impl ApprovedDRBG,
+    ct: &mut [u8; x25519mlkem768::CT_LEN],
+    ss: &mut KeyMaterial<{ x25519mlkem768::SS_LEN }>,
+) -> Result<usize, KEMError> {
+    pk.encaps_out(drbg, RawSharedSecret, ct, ss)
 }
 
 /// Begins a hedged signature with `sk`, an ML-DSA key or a pre-hash view of an ML-DSA or SLH-DSA

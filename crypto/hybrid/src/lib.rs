@@ -33,8 +33,10 @@
 //!
 //! `fips`, off by default and for `bouncycastle-fips` to turn on, puts the three modules behind the
 //! module-wide gate of the FIPS 140-3 module, and turns on the features of that name in the crates
-//! they are built from. X25519MLKEM768, Composite ML-DSA and HPKE have no self-test of their own
-//! and are not approved services of the module. With the feature:
+//! they are built from. X25519MLKEM768, Composite ML-DSA and HPKE have no self-test of their own,
+//! and Composite ML-DSA and HPKE are not approved services of the module. X25519MLKEM768 is
+//! allowed and not an approved algorithm: see
+//! [its module](x25519mlkem768#in-the-fips-140-3-module). With the feature:
 //!
 //! - **The gate** refuses in the module's error state and, in a program built with
 //!   `--cfg bouncycastle_fips_integrity`, until the software integrity test has passed. It is asked
@@ -42,6 +44,8 @@
 //!   making of an encapsulator, a decapsulator, a signer, a verifier or a pre-hasher, every one-shot
 //!   and `_ph` form, and every HPKE setup. The gates of the algorithms underneath, which wait for
 //!   their own self-tests, come after it.
+//! - **X25519MLKEM768 waits for ML-KEM's self-test** too, as a whole and ahead of anything drawn, in
+//!   all of those but the decoding of a public key. The first use runs it.
 //! - **What was made before a failure** checks for the error state at each later step: an
 //!   encapsulator's `encaps` and a decapsulator's `decaps`, a signer's, a verifier's and a
 //!   pre-hasher's update and final, and an HPKE context's seal, open and export.

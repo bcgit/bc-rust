@@ -1,6 +1,8 @@
 //! The FIPS 140-3 gates, as the crate's three modules ask them. None of X25519MLKEM768, Composite
-//! ML-DSA and HPKE is an approved service of the module or has a self-test of its own, so what
-//! holds them back is `bouncycastle_digest::integrity::module_gate`, asked where a key, a worker
+//! ML-DSA and HPKE is an approved service of the module or has a self-test of its own.
+//! X25519MLKEM768, an allowed one, rests on ML-KEM, and [`admit_x25519mlkem768`] holds the whole
+//! of it back until ML-KEM's self-test has passed. What holds the other two back is
+//! `bouncycastle_digest::integrity::module_gate`, asked where a key, a worker
 //! or an output is made and ahead of the gates of the algorithms underneath, which wait for their
 //! own self-tests besides. At each later step of a worker or an HPKE context it is the
 //! error-state check of `bouncycastle_core::fips`; the rule for which is used where is in that
@@ -13,8 +15,7 @@
 
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, SignatureError, SymmetricCipherError};
 
-/// The gate of a function that makes a KEM key pair, a worker, a ciphertext, a shared secret or
-/// an HPKE context.
+/// The gate of a function that makes an HPKE context.
 ///
 /// # Errors
 /// With the `fips` feature, `KEMError::SelfTestNotPassed` if the gate refuses.
@@ -23,6 +24,35 @@ pub(crate) fn admit_kem() -> Result<(), KEMError> {
     #[cfg(feature = "fips")]
     bouncycastle_digest::integrity::module_gate().map_err(KEMError::SelfTestNotPassed)?;
     Ok(())
+}
+
+/// The gate of every X25519MLKEM768 service but the decoding of a public key: a key pair, a worker,
+/// a ciphertext or a shared secret. It is ML-KEM's own, asked for the combination as a whole:
+/// the self-test of `bouncycastle_pqc::mlkem`, the implementation it is built on, which the first
+/// use runs, and then the module-wide gate. So nothing is drawn, and no X25519 is computed, before
+/// it has passed. X25519 has no self-test, and neither has the combination.
+///
+/// # Errors
+/// With the `fips` feature, `KEMError::SelfTestNotPassed` if ML-KEM's self-test has not passed and
+/// does not pass now, or the module-wide gate refuses.
+#[inline(always)]
+pub(crate) fn admit_x25519mlkem768() -> Result<(), KEMError> {
+    #[cfg(feature = "fips")]
+    if bouncycastle_pqc::mlkem::self_test_status()
+        != bouncycastle_core::fips::SelfTestStatus::Passed
+    {
+        mlkem_first_use()?;
+    }
+    admit_kem()
+}
+
+/// ML-KEM's self-test at a first use, out of line so that its frames are not the gated operation's.
+/// In the error state it runs nothing and fails; while another thread runs it, it waits.
+#[cfg(feature = "fips")]
+#[cold]
+#[inline(never)]
+fn mlkem_first_use() -> Result<(), KEMError> {
+    bouncycastle_pqc::mlkem::self_test().map_err(|e| KEMError::SelfTestNotPassed(e.status()))
 }
 
 /// [`admit_kem`] for a composite key pair, signer, verifier, signature or verification.

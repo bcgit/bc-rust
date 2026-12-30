@@ -5,7 +5,7 @@
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
 //! refusal. For `AnyStrength`, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
-//! doctests of `ApprovedSignature`, `ApprovedKEM`, `ApprovedRSAPSS`, `ApprovedRSAKey`,
+//! doctests of `ApprovedSignature`, `ApprovedKEM`, `AllowedHybridKEMKey`, `ApprovedRSAPSS`, `ApprovedRSAKey`,
 //! `ApprovedOAEPHash` and `ApprovedRSASVE`.
 
 use std::any::TypeId;
@@ -24,7 +24,9 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SigningKey,
 };
-use bouncycastle_core::traits::{CollisionResistantHash, KeyPairGenerator, SignatureSigner};
+use bouncycastle_core::traits::{
+    CollisionResistantHash, KDF, KeyPairGenerator, PublicKey, SignatureSigner,
+};
 use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256};
@@ -368,6 +370,50 @@ fn mlkem_encaps_takes_the_hkdf_pairings() {
     assert_eq!(decapsulated.ref_to_bytes(), key.ref_to_bytes());
 }
 
+/// X25519MLKEM768 through the facade against the same calls made directly on
+/// `bouncycastle-hybrid`: the same key pair, ciphertext and secret, which the private key
+/// decapsulates, ML-KEM's half first; and the secret goes back into the module's HKDF, the
+/// approved key combiner of IG D.S Scenario 2, on both sides.
+#[test]
+fn x25519mlkem768_wrappers_match_bouncycastle_hybrid() {
+    let mut facade = drbg_sha512(4);
+    let mut direct = drbg_sha512(4);
+    let (pk, sk) = X25519MLKEM768PrivateKey::generate_allowed(&mut facade).unwrap();
+    let (direct_pk, direct_sk) = X25519MLKEM768PrivateKey::generate(&mut direct).unwrap();
+    assert_eq!(pk, direct_pk);
+    assert_eq!(sk, direct_sk);
+
+    let (ct, ss) = x25519mlkem768_encaps(&pk, &mut facade).unwrap();
+    let (direct_ct, direct_ss) = pk.encaps(&mut direct, RawSharedSecret).unwrap();
+    assert_eq!(ct, direct_ct);
+    assert_eq!(ss.ref_to_bytes(), direct_ss.ref_to_bytes());
+    let received = sk.decaps(&ct, RawSharedSecret).unwrap();
+    assert_eq!(received.ref_to_bytes(), ss.ref_to_bytes());
+
+    // The first half is what ML-KEM alone encapsulates under the same first draw.
+    let mut mlkem_drbg = drbg_sha512(4);
+    X25519MLKEM768PrivateKey::generate(&mut mlkem_drbg).unwrap();
+    let mlkem_pk = mlkem::MLKEM768PublicKey::from_bytes(&pk.encode()[..1184]).unwrap();
+    let (_, mlkem_ss): ([u8; 1088], KeyMaterial256) = mlkem_pk.encaps(&mut mlkem_drbg, ()).unwrap();
+    assert_eq!(&ss.ref_to_bytes()[..32], mlkem_ss.ref_to_bytes());
+
+    // Raw, it is a shared secret at X25519's strength; combined, a key.
+    assert_eq!(ss.key_type(), KeyType::SharedSecret);
+    assert_eq!(ss.security_strength(), SecurityStrength::_128bit);
+    let sent = HKDF_SHA256::new().derive_key::<32>(&ss, b"approved_tests").unwrap();
+    let combined = HKDF_SHA256::new().derive_key::<32>(&received, b"approved_tests").unwrap();
+    assert_eq!(sent.ref_to_bytes(), combined.ref_to_bytes());
+    assert_eq!(sent.key_type(), KeyType::CryptographicRandom);
+
+    let (mut ct_out, mut ss_out) = ([0xffu8; 1120], KeyMaterial512::new());
+    let written = x25519mlkem768_encaps_out(&pk, &mut facade, &mut ct_out, &mut ss_out);
+    assert_eq!(written, Ok(1120));
+    let (direct_ct, direct_ss) = pk.encaps(&mut direct, RawSharedSecret).unwrap();
+    assert_eq!(ct_out, direct_ct);
+    assert_eq!(ss_out.ref_to_bytes(), direct_ss.ref_to_bytes());
+    assert_ne!(ct, ct_out);
+}
+
 /// One signing key through [`pqc_sign`] and [`pqc_sign_out`] against the key's own one-shots,
 /// each side with its own identically seeded DRBG.
 fn pqc_sign_same_as_direct<A, K, const SIG_LEN: usize>(sk: &K, verify: impl Fn(&[u8], &[u8]))
@@ -514,6 +560,11 @@ fn the_pqc_strength_checks_still_apply() {
     assert!(insufficient(slhdsa::SLHDSA_SHAKE_256fPrivateKey::generate_approved(&mut d)));
     let (pk, _) = mlkem::MLKEM768PrivateKey::generate_approved(&mut drbg_sha512(9)).unwrap();
     assert!(insufficient(mlkem_encaps::<_, _, 1088, 32>(&pk, (), &mut d)));
+
+    // The hybrid asks ML-KEM-768's strength, not the 128 bits its secret is typed at.
+    assert!(insufficient(X25519MLKEM768PrivateKey::generate_allowed(&mut d)));
+    let (pk, _) = X25519MLKEM768PrivateKey::generate_allowed(&mut drbg_sha512(9)).unwrap();
+    assert!(insufficient(x25519mlkem768_encaps(&pk, &mut d)));
 }
 
 /// The key of NIST CAVP's `SigGen15_186-3.txt` at 2048 bits, by its factors

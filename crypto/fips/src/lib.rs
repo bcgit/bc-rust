@@ -102,8 +102,9 @@
 //! consistency test), and the key generation and scalar multiplications of its `Curve` trait and
 //! `hazmat` module; and in `bouncycastle-modexp`, all of RSA but its signatures, key generation,
 //! key-pair validation, OAEP and RSASVE: the making and encoding of a private key, and the bare
-//! modular exponentiation; and all of `bouncycastle-hybrid`: X25519MLKEM768, Composite ML-DSA and
-//! HPKE, which pass it ahead of the gates of the algorithms they are built from. None of them is made in the error state, nor, in a program built with
+//! modular exponentiation; and all of `bouncycastle-hybrid`: Composite ML-DSA and HPKE, which pass
+//! it ahead of the gates of the algorithms they are built from, and X25519MLKEM768, which waits for
+//! ML-KEM's self-test besides. None of them is made in the error state, nor, in a program built with
 //! `--cfg bouncycastle_fips_integrity`, before the software integrity test has passed (nor, in a
 //! validated build, before the module integrity check has), and what
 //! was made before a failure stops at its next step. For a mode over a permutation from another
@@ -148,8 +149,9 @@
 //! RSAES-OAEP and RSASVE wait for too, and the signatures over the approved hashes, the key
 //! generation, OAEP over SHA-2 and RSASVE, raw or with HKDF over SHA-2, are approved services;
 //! the rest of the handling of a private key and the bare exponentiations are not, and pass the
-//! module-wide gate. `bouncycastle-hybrid` is in it for X25519MLKEM768, and whole, so with
-//! Composite ML-DSA and HPKE: none of the three is an approved service, whatever its components.
+//! module-wide gate. `bouncycastle-hybrid` is in it for X25519MLKEM768, which is allowed and not
+//! an approved algorithm, resting on ML-KEM ([below](#requirements)), and whole, so with Composite
+//! ML-DSA and HPKE, neither of which is an approved service, whatever its components.
 //!
 //! # Usage Examples
 //!
@@ -636,6 +638,35 @@
 //!   `new` and `from_keymaterial`); decoding a private key from bytes, the checked import
 //!   `keygen_from_seed_and_encoded` and `decaps_from_seed` do not.
 //!
+//! What, for X25519MLKEM768 (RFC 10024), which is allowed:
+//! * IG D.S, Scenario 2: a "Hybrid scheme that uses an approved ML-KEM (i.e., Scenario 1 in this IG)
+//!   plus one (or more) non-ML-KEM to combine shared secrets via an approved key combiner". "If the
+//!   non-ML-KEM is non-approved, it shall be classified as a “non-approved but allowed algorithm
+//!   with no security claimed” and meet IG 2.4.A": that is X25519. It "shall only be allowed within
+//!   the context of an approved ML-KEM hybrid scheme", and "This shall be enforced by the module in
+//!   that it is NOT used for other purposes in the approved mode or offered as an independent
+//!   approved service to an operator". X25519 alone is a non-approved service here, and the
+//!   `approved` module does not name it.
+//! * The five things a module "shall implement, at minimum": an approved ML-KEM (`pqc::mlkem`); a
+//!   non-ML-KEM (X25519); an approved key combiner (HKDF, below); that it "does not offer arbitrary
+//!   hybrid scheme combinations but instead enforces a pre-defined set(s) of available hybrid
+//!   schemes" (this one, with no parameter to change it); and that it "controls, at minimum, the
+//!   shared secret sequencing logic (e.g., concatenation ordering)" (ML-KEM's secret, then X25519's,
+//!   put together before anything is returned). The module "may pass the concatenated shared secret
+//!   to the operator who will then pass it back to the module’s approved key combiner for further
+//!   processing", which is what the caller of `decaps` or `encaps` does.
+//! * Approved key combiners: the key-derivation methods of SP 800-56C, which "also includes HKDF
+//!   (RFC5869)", and "TLS 1.3 KDF (CVL), which relies on HKDF, may also be used as an approved key
+//!   combiner in the context of the TLS 1.3 protocol". HKDF is the module's. The TLS 1.3 key
+//!   schedule is not: `bouncycastle-tls`, outside the boundary, builds it over the module's HKDF.
+//! * "The claimed security strength of the hybrid scheme comes from the ML-KEM." The secret is typed
+//!   at 128 bits, X25519's strength, and not at ML-KEM-768's 192: what holds if either half fails.
+//! * "All approved schemes of a hybrid ... shall be individually self-tested as specified in IG
+//!   10.3.A", with "no separate self-test requirement for the approved key combiner", whose HKDF has
+//!   its CAST, and "currently no self-test requirement for the non-approved but allowed with no
+//!   security claimed portion". So the hybrid waits for ML-KEM's CASTs, and its ML-KEM key pair
+//!   passes the pair-wise consistency test above; its X25519 half has no test of either kind.
+//!
 //! What, for ML-DSA:
 //! * IG 10.3.A Resolution 15: a signature generation CAST "for either the “hedged” or
 //!   “deterministic” algorithm", which "shall use the ML-DSA signature generation algorithm
@@ -888,7 +919,8 @@ pub use module_table::{
 };
 
 use bouncycastle_core::fips::error_state;
-// Nothing here uses it: it has no self-test. It is a dependency for its row in the module table.
+// It has no self-test, and only the `approved` module uses it. It is a dependency in every build for
+// its row in the module table.
 use bouncycastle_hybrid as _;
 
 /// The algorithms whose self-tests this build runs, in the order they run.

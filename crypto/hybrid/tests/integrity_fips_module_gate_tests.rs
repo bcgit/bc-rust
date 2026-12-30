@@ -26,8 +26,9 @@ fn an_unwritten_slot_fails_before_any_service() {
     assert_eq!(integrity::self_test_status(), SelfTestStatus::NotRun);
     assert_eq!(error_state(), None);
 
-    // The making of a decapsulator reaches no gate of ML-KEM's or X25519's, so it is this
-    // crate's own that runs the integrity test, which fails on the empty slot.
+    // The making of a decapsulator reaches no ML-KEM or X25519, so it is this crate's own gate
+    // that asks for ML-KEM's self-test, which runs the integrity test ahead of its known answers,
+    // and that fails on the empty slot.
     assert_eq!(
         sk.create_decapsulator(RawSharedSecret).err(),
         Some(KEMError::SelfTestNotPassed(SelfTestStatus::Failed))
