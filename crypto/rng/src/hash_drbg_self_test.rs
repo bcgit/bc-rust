@@ -2,17 +2,16 @@
 //! gates every Hash_DRBG on it. Only compiled with the `fips` cargo feature.
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
-//! implements the Hash_DRBG one and nothing else. FIPS 140-3 IG 10.3.A Resolution 6 asks for
-//! CASTs of the instantiate (SP 800-90A Rev. 1 Section 11.3.2), generate (11.3.3) and reseed
-//! (11.3.4) functions, and allows them "in one sweep, since the new working state created by
-//! Reseed() is cryptographically chained to the state created by Instantiate(). A KAT of a DRBG
-//! may be performed by: Instantiate with known data, Reseed with other known data, Generate and
-//! then compare the result to a pre-computed value." That is the CAVP procedure, so the known
-//! answer is one CAVP record. Prediction resistance is not implemented, so the record is one
-//! without it. The one CAST, over SHA-256 at 128 bits, a strength available in normal operation
-//! (11.3.2), gates the Hash_DRBG over SHA-256 and over SHA-512: it tests the DRBG's own
-//! construction, and each hash has its own CAST. HMAC_DRBG, another DRBG algorithm, has a CAST of
-//! its own (`hmac_drbg_self_test`).
+//! implements the Hash_DRBG one and nothing else. FIPS 140-3 IG 10.3.A Resolution 6 asks for CASTs
+//! of the instantiate (SP 800-90A Rev. 1 Section 11.3.2), generate (11.3.3) and reseed (11.3.4)
+//! functions, and allows them "in one sweep, since the new working state created by Reseed() is
+//! cryptographically chained to the state created by Instantiate(). A KAT of a DRBG may be
+//! performed by: Instantiate with known data, Reseed with other known data, Generate and then
+//! compare the result to a pre-computed value." That is the CAVP procedure, so the known answer is
+//! one CAVP record. Prediction resistance is not implemented, so the record is one without it. The
+//! one CAST, over SHA-256 at 128 bits, a strength available in normal operation (11.3.2), gates the
+//! Hash_DRBG over SHA-256 and over SHA-512: it tests the DRBG's own construction, and each hash has
+//! its own CAST. HMAC_DRBG, another DRBG algorithm, has a CAST of its own (`hmac_drbg_self_test`).
 //!
 //! # Known-answer vector
 //!
@@ -27,18 +26,18 @@
 //! # How the KAT reaches Hash_DRBG before it is available
 //!
 //! The KAT drives the same [`SP800_90A_DRBG`] methods an application would, on `HashDRBG_SHA256`,
-//! made through the crate-private `new_uninitialized_ungated`, which skips the gate. It hashes
-//! with SHA-256 from `bouncycastle-digest`, through that crate's public, gated type, since this
-//! crate cannot reach its ungated one; so [`hash_drbg_self_test`] runs the SHA-256 self-test first if it has
-//! not passed, and reports a failure of it as SHA-256's. If another thread puts the module in the
-//! error state while the KAT runs, the KAT's next hash or generate panics; the status is
-//! `Failed` either way, and the panic propagates out of [`hash_drbg_self_test`] and out of whichever
-//! constructor started the run.
+//! made through the crate-private `new_uninitialized_ungated`, which skips the gate. It hashes with
+//! SHA-256 from `bouncycastle-digest`, through that crate's public, gated type, since this crate
+//! cannot reach its ungated one; so [`hash_drbg_self_test`] runs the SHA-256 self-test first if it
+//! has not passed, and reports a failure of it as SHA-256's. If another thread puts the module in
+//! the error state while the KAT runs, the KAT's next hash or generate panics; the status is
+//! `Failed` either way, and the panic propagates out of [`hash_drbg_self_test`] and out of
+//! whichever constructor started the run.
 //!
 //! # The status
 //!
-//! [`STATUS`] is private to this module: only [`hash_drbg_self_test`] can move it to `Passed`, and only by
-//! producing the known answer. A failure puts the whole module in the error state through
+//! [`STATUS`] is private to this module: only [`hash_drbg_self_test`] can move it to `Passed`, and
+//! only by producing the known answer. A failure puts the whole module in the error state through
 //! `bouncycastle_core::fips::enter_error_state`, which every self-tested algorithm's gate reads,
 //! for the life of the process.
 //!
@@ -57,8 +56,8 @@ use bouncycastle_digest::sha2::{sha256_self_test, sha256_self_test_status};
 
 use crate::{HashDRBG_SHA256, SP800_90A_DRBG};
 
-/// The Hash_DRBG self-test status. Only [`hash_drbg_self_test`] runs it, so only the Hash_DRBG KAT can make
-/// it `Passed`.
+/// The Hash_DRBG self-test status. Only [`hash_drbg_self_test`] runs it, so only the Hash_DRBG KAT
+/// can make it `Passed`.
 static STATUS: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm::Hash_DRBG);
 
 /// One CAVP record: the inputs of instantiate, reseed and two generates, and the second output.
@@ -244,9 +243,9 @@ pub(crate) fn require_passed() {
     panic!("Hash_DRBG cannot be used: its FIPS 140-3 self-test is {status:?}");
 }
 
-/// [`hash_drbg_self_test`]'s known-answer test over the given answers. Separate from the run so that the
-/// unit tests can check that a wrong answer fails without putting the test process in the error
-/// state.
+/// [`hash_drbg_self_test`]'s known-answer test over the given answers. Separate from the run so
+/// that the unit tests can check that a wrong answer fails without putting the test process in the
+/// error state.
 fn kat_matches(kat: &DrbgKat) -> bool {
     kat.is_answered_by(HashDRBG_SHA256::new_uninitialized_ungated())
 }

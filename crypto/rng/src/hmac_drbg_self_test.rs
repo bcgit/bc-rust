@@ -3,8 +3,8 @@
 //!
 //! The requirements are in the `bouncycastle-fips` crate docs ("Requirements"); this module
 //! implements the HMAC_DRBG one and nothing else. FIPS 140-3 IG 10.3.A Resolution 6 asks for
-//! "separate CASTs for each implemented DRBG algorithm (e.g. separate tests for HMAC_DRBG,
-//! CTR_DRBG and HASH_DRBG)", so Hash_DRBG's, in `hash_drbg_self_test`, does not cover this one. What it asks
+//! "separate CASTs for each implemented DRBG algorithm (e.g. separate tests for HMAC_DRBG, CTR_DRBG
+//! and HASH_DRBG)", so Hash_DRBG's, in `hash_drbg_self_test`, does not cover this one. What it asks
 //! of each is there: here too the known answer is one CAVP record, which instantiates, reseeds and
 //! generates in one sweep, without prediction resistance, which is not implemented. The one CAST,
 //! over SHA-256 at 128 bits, a strength available in normal operation (SP 800-90A Rev. 1 Section
@@ -59,9 +59,9 @@ use crate::hash_drbg_self_test::DrbgKat;
 static STATUS: SelfTestStatusCell = SelfTestStatusCell::new(SelfTestedAlgorithm::HMAC_DRBG);
 
 /// CAVP `drbgvectors_pr_false/HMAC_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`,
-/// `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group, in the file's order: `EntropyInput`,
-/// `Nonce`, `PersonalizationString`, `EntropyInputReseed`, `AdditionalInputReseed`, the two
-/// `AdditionalInput`s and `ReturnedBits`.
+/// `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group, in the file's order:
+/// `EntropyInput`, `Nonce`, `PersonalizationString`, `EntropyInputReseed`, `AdditionalInputReseed`,
+/// the two `AdditionalInput`s and `ReturnedBits`.
 const KAT: DrbgKat = DrbgKat {
     entropy: [
         0xcd, 0xb0, 0xd9, 0x11, 0x7c, 0xc6, 0xdb, 0xc9, //
@@ -140,7 +140,8 @@ const SELF_TEST_KAT: DrbgKat = {
 /// against its compiled-in output, after the SHA-256 and HMAC self-tests if those have not passed.
 /// If it has not run when the first HMAC_DRBG is created, the constructor runs it, and panics if it
 /// fails. It may be run again at any time; once it has passed, DRBGs stay available while it runs
-/// again. Hash_DRBG has a self-test of its own, [`hash_drbg_self_test`](crate::hash_drbg_self_test()).
+/// again. Hash_DRBG has a self-test of its own,
+/// [`hash_drbg_self_test`](crate::hash_drbg_self_test()).
 ///
 /// An application that wants every self-test run up front, rather than on first use, calls this
 /// through `bouncycastle_fips::power_on_self_tests()`, which also runs the other algorithms'

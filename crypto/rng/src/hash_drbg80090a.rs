@@ -87,7 +87,8 @@ const LARGEST_HASHER_OUTPUT_LEN: usize = SHA512::OUTPUT_LEN;
 /// release build is at most 1576 bytes (SHA-512; rustc 1.88, 1.100 and 1.101).
 /// The hashes wipe their own compressions and the scratch values here are zeroized; what this
 /// reaches is what a frame between them saved from a register that had held a piece of the
-/// seed (rustc 1.88 with the `fips` feature left three bytes, 519 bytes down).
+/// seed (rustc 1.88 with the `fips` feature left three bytes, 519 bytes down). Of the builds the
+/// stack check runs, that is the only one that needs the wipe today.
 const SEED_WIPED_STACK_WORDS: usize = 320;
 
 #[allow(private_bounds)]
@@ -136,10 +137,10 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     ///
     /// # Panics
     /// If the operating system's RNG fails. With the `fips` feature, also if the Hash_DRBG
-    /// self-test (`hash_drbg_self_test`) fails or has failed, or the module is in the FIPS 140-3 error
-    /// state; see [`NewUninitialized::new_uninitialized`], which this calls.
-    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
-    /// instead; see [the `fips` feature](crate#the-fips-feature).
+    /// self-test (`hash_drbg_self_test`) fails or has failed, or the module is in the FIPS 140-3
+    /// error state; see [`NewUninitialized::new_uninitialized`], which this calls.
+    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err` instead;
+    /// see [the `fips` feature](crate#the-fips-feature).
     pub fn new_from_os() -> Self {
         // First, so that with the `fips` feature its gate is asked before any entropy is drawn.
         let mut rng = Self::new_uninitialized();
@@ -175,11 +176,11 @@ impl<H: HashDRBG80090AParams> NewUninitialized for HashDRBG80090A<H> {
     /// With the `fips` feature, every constructor comes through here.
     ///
     /// # Panics
-    /// With the `fips` feature, if the Hash_DRBG self-test (`hash_drbg_self_test`) fails or has failed, or
-    /// the module is in the FIPS 140-3 error state. The first Hash_DRBG created runs the
-    /// self-test if it has not run (see the crate docs).
-    /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
-    /// instead; see [the `fips` feature](crate#the-fips-feature).
+    /// With the `fips` feature, if the Hash_DRBG self-test (`hash_drbg_self_test`) fails or has
+    /// failed, or the module is in the FIPS 140-3 error state. The first Hash_DRBG created runs the
+    /// self-test if it has not run (see the crate docs). `bouncycastle_fips::power_on_self_tests()`
+    /// at startup reports a failure as an `Err` instead; see [the `fips`
+    /// feature](crate#the-fips-feature).
     fn new_uninitialized() -> Self {
         #[cfg(feature = "fips")]
         crate::hash_drbg_self_test::require_passed();
