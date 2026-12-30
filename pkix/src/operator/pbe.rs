@@ -67,7 +67,7 @@ use crate::operator::aes::{
 use crate::operator::mac::{
     DEFAULT_MAX_ITERATIONS, ID_HMAC_WITH_SHA1, ID_PBKDF2, MACHash, MAX_MAC_LEN, MIN_ITERATIONS,
     NamedHash, PBKDF2_params, PBKDF2AlgorithmIdentifier, PBKDF2Salt, creation_iterations,
-    identifier_in, pbkdf2_key, pbkdf2_key_allow_weak, with_null,
+    identifier_in, pbkdf2_key, pbkdf2_key_allow_weak, pbkdf2_key_from_octets, with_null,
 };
 use crate::operator::oid::{
     DES_EDE3_CBC, ID_AES128_CBC, ID_AES128_CCM, ID_AES128_WRAP, ID_AES128_WRAP_PAD, ID_AES192_CBC,
@@ -278,7 +278,7 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        Self::keyed(password, salt, iterations, scratch, |dk| Cipher::cbc(dk, rng))
+        Self::keyed(password.octets(), salt, iterations, scratch, |dk| Cipher::cbc(dk, rng))
     }
 
     /// [`new`](Self::new) in CCM, as `id-aes*-CCM` with `CCMParameters` (RFC 5084 Section
@@ -294,7 +294,7 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        Self::keyed(password, salt, iterations, scratch, |dk| Cipher::ccm(dk, rng))
+        Self::keyed(password.octets(), salt, iterations, scratch, |dk| Cipher::ccm(dk, rng))
     }
 
     /// [`new`](Self::new) under the AES key wrap with padding, as `id-aes*-wrap-pad` (RFC
@@ -308,7 +308,7 @@ where
         iterations: u32,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        Self::keyed(password, salt, iterations, scratch, Cipher::kwp)
+        Self::keyed(password.octets(), salt, iterations, scratch, Cipher::kwp)
     }
 
     /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
@@ -361,15 +361,34 @@ where
         Self::new_kwp(password, salt, iterations, scratch)
     }
 
+    /// [`new_ccm`](Self::new_ccm), or with `key_wrap` [`new_kwp`](Self::new_kwp), keyed from
+    /// the octets a format makes of its password where those are not a [`Password`]'s. The
+    /// derivation asks its rule for a password's length of `octets`: a format that adds to
+    /// the password asks it of the password itself, before this.
+    #[cfg(feature = "bcfks")]
+    pub(crate) fn new_from_octets(
+        octets: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        iterations: u32,
+        key_wrap: bool,
+        rng: &mut dyn RNG,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        Self::keyed(octets, salt, iterations, scratch, |dk| {
+            if key_wrap { Cipher::kwp(dk) } else { Cipher::ccm(dk, rng) }
+        })
+    }
+
+    /// An encryptor keyed from `octets`, a password as PBKDF2 takes it.
     fn keyed(
-        password: &Password,
+        octets: &dyn KeyMaterialTrait,
         salt: &[u8],
         iterations: u32,
         scratch: &'s mut [u8],
         cipher: impl FnOnce(&KeyMaterial<MAX_MAC_LEN>) -> Result<Cipher<KEY_LEN>, PKIXError>,
     ) -> Result<Self, PKIXError> {
         let count = creation_iterations(iterations)?;
-        let cipher = cipher(&pbkdf2_key::<H>(password, salt, count, KEY_LEN)?)?;
+        let cipher = cipher(&pbkdf2_key_from_octets::<H>(octets, salt, count, KEY_LEN)?)?;
         let mut scheme = [0u8; CCM_PARAMS_LEN];
         let parameters = PBES2WithPBKDF2 {
             key_derivation_func: PBKDF2AlgorithmIdentifier {
@@ -436,7 +455,7 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        let dk = scrypt_creation_key(password, salt, params, Some(work), KEY_LEN)?;
+        let dk = scrypt_creation_key(password.octets(), salt, params, Some(work), KEY_LEN)?;
         Self::keyed(Cipher::cbc(&dk, rng)?, salt, params, scratch)
     }
 
@@ -452,7 +471,7 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        let dk = scrypt_creation_key(password, salt, params, Some(work), KEY_LEN)?;
+        let dk = scrypt_creation_key(password.octets(), salt, params, Some(work), KEY_LEN)?;
         Self::keyed(Cipher::ccm(&dk, rng)?, salt, params, scratch)
     }
 
@@ -468,7 +487,7 @@ where
         work: &mut [u8],
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        let dk = scrypt_creation_key(password, salt, params, Some(work), KEY_LEN)?;
+        let dk = scrypt_creation_key(password.octets(), salt, params, Some(work), KEY_LEN)?;
         Self::keyed(Cipher::kwp(&dk)?, salt, params, scratch)
     }
 
@@ -487,7 +506,7 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut alloc::vec::Vec<u8>,
     ) -> Result<Self, PKIXError> {
-        let dk = scrypt_creation_key(password, salt, params, None, KEY_LEN)?;
+        let dk = scrypt_creation_key(password.octets(), salt, params, None, KEY_LEN)?;
         let scratch = crate::operator::mac::params_scratch(salt, scratch);
         Self::keyed(Cipher::cbc(&dk, rng)?, salt, params, scratch)
     }
@@ -505,7 +524,7 @@ where
         rng: &mut dyn RNG,
         scratch: &'s mut alloc::vec::Vec<u8>,
     ) -> Result<Self, PKIXError> {
-        let dk = scrypt_creation_key(password, salt, params, None, KEY_LEN)?;
+        let dk = scrypt_creation_key(password.octets(), salt, params, None, KEY_LEN)?;
         let scratch = crate::operator::mac::params_scratch(salt, scratch);
         Self::keyed(Cipher::ccm(&dk, rng)?, salt, params, scratch)
     }
@@ -522,9 +541,28 @@ where
         params: ScryptParams,
         scratch: &'s mut alloc::vec::Vec<u8>,
     ) -> Result<Self, PKIXError> {
-        let dk = scrypt_creation_key(password, salt, params, None, KEY_LEN)?;
+        let dk = scrypt_creation_key(password.octets(), salt, params, None, KEY_LEN)?;
         let scratch = crate::operator::mac::params_scratch(salt, scratch);
         Self::keyed(Cipher::kwp(&dk)?, salt, params, scratch)
+    }
+
+    /// [`new_ccm`](Self::new_ccm), or with `key_wrap` [`new_kwp`](Self::new_kwp), keyed from
+    /// the octets a format makes of its password, as [`PBES2Encryptor::new_from_octets`] is;
+    /// with no `work`, scrypt's working memory is allocated, and without the `alloc` feature
+    /// refused.
+    #[cfg(feature = "bcfks")]
+    pub(crate) fn new_from_octets(
+        octets: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        params: ScryptParams,
+        work: Option<&mut [u8]>,
+        key_wrap: bool,
+        rng: &mut dyn RNG,
+        scratch: &'s mut [u8],
+    ) -> Result<Self, PKIXError> {
+        let dk = scrypt_creation_key(octets, salt, params, work, KEY_LEN)?;
+        let cipher = if key_wrap { Cipher::kwp(&dk)? } else { Cipher::ccm(&dk, rng)? };
+        Self::keyed(cipher, salt, params, scratch)
     }
 
     fn keyed(
@@ -569,10 +607,10 @@ where
     }
 }
 
-/// The key of `len` octets an encryptor is made with under scrypt, in `work`, or in memory
-/// allocated for the call where there is none.
-fn scrypt_creation_key(
-    password: &Password,
+/// The key of `len` octets an encryptor is made with under scrypt from `octets`, a password as
+/// scrypt takes it, in `work`, or in memory allocated for the call where there is none.
+pub(crate) fn scrypt_creation_key(
+    octets: &dyn KeyMaterialTrait,
     salt: &[u8],
     params: ScryptParams,
     work: Option<&mut [u8]>,
@@ -588,11 +626,9 @@ fn scrypt_creation_key(
     // The parameters are the caller's own, and so is the memory they ask for.
     let scrypt = Scrypt::new(params).with_max_work_len(params.work_len());
     match work {
-        Some(work) => {
-            scrypt.derive_key_with_memory_out(password.octets(), salt, len, work, &mut dk)?
-        }
+        Some(work) => scrypt.derive_key_with_memory_out(octets, salt, len, work, &mut dk)?,
         #[cfg(feature = "alloc")]
-        None => scrypt.derive_key_out(password.octets(), salt, len, &mut dk)?,
+        None => scrypt.derive_key_out(octets, salt, len, &mut dk)?,
         #[cfg(not(feature = "alloc"))]
         None => return Err(PKIXError::NotAcceptedByPolicy),
     };
@@ -613,7 +649,7 @@ pub const MAX_SCRYPT_BLOCK_SIZE: u32 = 1024;
 /// under HMAC with SHA-256. The 5 is its two PBKDF2 steps over `128 * r * p` octets
 /// (RFC 7914 Section 6, steps 1 and 3), and `N / 2` scryptROMix's `2 * N` calls of
 /// scryptBlockMix (Section 5).
-fn scrypt_work(log2_n: u32, r: u32, p: u32) -> u64 {
+pub(crate) fn scrypt_work(log2_n: u32, r: u32, p: u32) -> u64 {
     let work = 1u128
         .checked_shl(log2_n)
         .and_then(|n| (n / 2 + 5).checked_mul(u128::from(r) * u128::from(p)))

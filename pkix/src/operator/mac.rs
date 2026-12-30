@@ -390,8 +390,19 @@ pub(crate) fn pbkdf2_key<H: HMACParams>(
     iterations: NonZeroU32,
     len: usize,
 ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+    pbkdf2_key_from_octets::<H>(password.octets(), salt, iterations, len)
+}
+
+/// [`pbkdf2_key`] over the octets a format makes of its password, which are what the rule is
+/// asked of.
+pub(crate) fn pbkdf2_key_from_octets<H: HMACParams>(
+    octets: &dyn KeyMaterialTrait,
+    salt: &[u8],
+    iterations: NonZeroU32,
+    len: usize,
+) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
     let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-    PBKDF2::<H>::derive_key_out(password.octets(), salt, iterations, len, &mut dk)?;
+    PBKDF2::<H>::derive_key_out(octets, salt, iterations, len, &mut dk)?;
     Ok(dk)
 }
 
@@ -739,6 +750,20 @@ impl NamedHash {
                 pbkdf2_key_from_octets_allow_weak::<SHA3_512>(octets, salt, iterations, len)
             }
         }
+    }
+
+    /// HMAC over this hash of `content` under `dk`, a derived key, at the front of `out`:
+    /// returns its length.
+    #[cfg(feature = "bcfks")]
+    pub(crate) fn hmac_out(
+        self,
+        dk: &mut KeyMaterial<MAX_MAC_LEN>,
+        content: &[u8],
+        out: &mut [u8; MAX_MAC_LEN],
+    ) -> Result<usize, PKIXError> {
+        let mut hmac = self.hmac_from(dk)?;
+        hmac.do_update(content);
+        Ok(hmac.finish_out(out))
     }
 
     /// A verifier of `value` as HMAC over this hash under `dk`, a derived key.

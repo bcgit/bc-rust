@@ -31,4 +31,5 @@ bouncycastle-symmetric.workspace = true
 bouncycastle-tls = { workspace = true, features = ["std"] }
 # tests/pkix_password_minimum_tests.rs: bouncycastle-pkix has no `fips` feature either, and its
 # password-based operators are over the digest crate's PBKDF2 and scrypt.
-bouncycastle-pkix = { workspace = true, features = ["std", "pbe"] }
+# tests/pkix_bcfks_password_minimum_tests.rs: its BCFKS builder likewise.
+bouncycastle-pkix = { workspace = true, features = ["std", "pbe", "bcfks"] }

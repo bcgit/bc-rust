@@ -64,13 +64,14 @@ const MAX_PURPOSE_UNITS: usize = 22;
 
 /// Room for a password of [`MAX_PASSWORD_LEN`] UTF-16 code units and the longest purpose,
 /// each with its terminator.
-const KDF_INPUT_LEN: usize = 2 * MAX_PASSWORD_LEN + 2 + 2 * MAX_PURPOSE_UNITS + 2;
+pub(in crate::bcfks) const KDF_INPUT_LEN: usize =
+    2 * MAX_PASSWORD_LEN + 2 + 2 * MAX_PURPOSE_UNITS + 2;
 
 /// `generateKey`'s `kdfPassword`: `PKCS12PasswordToBytes(password) ||
 /// PKCS12PasswordToBytes(purpose)`, each the UTF-16 code units, high octet first, and two
 /// zero octets, and for an empty password no octets at all. It is the key of the PRF, at
 /// no strength, as a [`Password`](crate::operator::Password)'s octets are.
-fn kdf_input(
+pub(in crate::bcfks) fn kdf_input(
     password: &PKCS12Password,
     purpose: Purpose,
 ) -> Result<KeyMaterial<KDF_INPUT_LEN>, PKIXError> {

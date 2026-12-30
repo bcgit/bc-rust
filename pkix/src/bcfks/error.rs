@@ -3,7 +3,7 @@
 use crate::PKIXError;
 use crate::asn1::Error as Asn1Error;
 
-/// What can go wrong reading a BCFKS key store.
+/// What can go wrong reading or writing a BCFKS key store.
 #[derive(PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum BCFKSError {
@@ -12,6 +12,8 @@ pub enum BCFKSError {
     /// An operator refused, the MAC or the signature did not verify, or a decryption
     /// failed: a wrong password is reported here.
     PKIX(PKIXError),
+    /// A value that cannot go into a store being written; the text says which.
+    InvalidForCreation(&'static str),
     /// `version` is not 1.
     UnsupportedVersion,
     /// The integrity check is not of the kind asked for: a signature where a MAC was to
@@ -55,6 +57,7 @@ impl core::fmt::Display for BCFKSError {
         match self {
             BCFKSError::ASN1(e) => write!(f, "ASN.1: {e}"),
             BCFKSError::PKIX(e) => write!(f, "{e}"),
+            BCFKSError::InvalidForCreation(what) => write!(f, "not valid in a new store: {what}"),
             BCFKSError::UnsupportedVersion => f.write_str("the store's version is not 1"),
             BCFKSError::IntegrityCheckMismatch => {
                 f.write_str("the store's integrity check is not of the kind asked for")

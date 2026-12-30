@@ -81,7 +81,7 @@ impl<'a> ObjectStore<'a> {
 
 /// The most pairs of aliases compared for store data of `len` octets, 16 to an octet:
 /// comparing every alias with every other is quadratic in the number of entries.
-const fn alias_comparisons(len: usize) -> usize {
+pub(in crate::bcfks) const fn alias_comparisons(len: usize) -> usize {
     len.saturating_mul(16)
 }
 

@@ -48,9 +48,9 @@ mac = ["digest", "dep:bouncycastle-utils"]
 # encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292, with RFC 9879's
 # PBMAC1); and reading a CMS password recipient's key (RFC 3211, RFC 3565).
 pbe = ["aes", "mac"]
-# Reading Bouncy Castle's BCFKS key store (the `bcfks` module): its integrity MAC or
-# signature, its encryption under PBES2 with AES-256 in CCM or as the key wrap with padding,
-# and its entries.
+# Reading and writing Bouncy Castle's BCFKS key store (the `bcfks` module): its integrity
+# MAC or signature, its encryption under PBES2 with AES-256 in CCM or as the key wrap with
+# padding, and its entries.
 bcfks = ["pbe"]
 # The PKIXSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
 mldsa = ["dep:bouncycastle-pqc", "dep:bouncycastle-utils", "digest"]
@@ -143,6 +143,10 @@ required-features = ["std", "ecdsa"]
 [[example]]
 name = "ers_round_trip"
 required-features = ["std", "ecdsa"]
+
+[[example]]
+name = "bcfks_round_trip"
+required-features = ["std", "bcfks", "ecdsa"]
 
 [[example]]
 name = "pkcs12_mldsa"

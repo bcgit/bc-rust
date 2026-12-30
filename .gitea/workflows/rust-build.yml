@@ -115,7 +115,8 @@ jobs:
       # "alloc"))`) that no other build runs. Its doc examples use the features and are not run.
       # With `pbe` alone, scrypt as PBES2's key derivation has no memory but what it is lent.
       # With `bcfks` alone, the five tests of `bcfks_samples.rs` read key stores with no
-      # allocation in the library, one of them refusing scrypt with no memory lent.
+      # allocation in the library, one of them refusing scrypt with no memory lent, and
+      # `bcfks_create_no_alloc.rs` builds them so.
       - name: Test bouncycastle-pkix without default features
         run: |
           cargo test -p bouncycastle-pkix --no-default-features --lib --tests
