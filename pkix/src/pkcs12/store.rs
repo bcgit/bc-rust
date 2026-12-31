@@ -68,10 +68,11 @@ impl<D: PasswordDecryptor> PasswordDecryptor for OpenedOnce<'_, '_, D> {
             return Ok(kept.len());
         }
         let len = self.decryptor.decrypt_out(algorithm, ciphertext, out)?;
-        let mut kept = SecretVec::new(len);
-        kept.copy_from_slice(out.get(..len).ok_or(PKIXError::Cipher(
+        let plaintext = out.get(..len).ok_or(PKIXError::Cipher(
             SymmetricCipherError::GenericError("a decryptor that reported more than it was given"),
-        ))?);
+        ))?;
+        let mut kept = SecretVec::new(len);
+        kept.copy_from_slice(plaintext);
         *opened = Some(kept);
         Ok(len)
     }
@@ -285,5 +286,43 @@ impl CredentialStore for PFXCredentialStore {
 impl core::fmt::Debug for PFXCredentialStore {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.aliases()).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A decryptor that reports more than it was given.
+    struct Overlong;
+
+    impl PasswordDecryptor for Overlong {
+        fn decrypt_out(
+            &self,
+            _: &AlgorithmIdentifier<'_>,
+            _: &[u8],
+            out: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            Ok(out.len() + 1)
+        }
+    }
+
+    /// A length past the buffer is an error, and nothing is kept for it.
+    #[test]
+    fn a_length_past_the_buffer_is_refused() {
+        let part = [0u8; 16];
+        let opened = OpenedOnce {
+            decryptor: &Overlong,
+            parts: alloc::vec![(&part[..], RefCell::new(None))],
+        };
+        let algorithm = AlgorithmIdentifier::new(crate::pkcs12::oid::ID_CERT_BAG);
+        let refused = opened.decrypt_out(&algorithm, &part, &mut [0u8; 16]);
+        assert_eq!(
+            refused,
+            Err(PKIXError::Cipher(SymmetricCipherError::GenericError(
+                "a decryptor that reported more than it was given"
+            )))
+        );
+        assert!(opened.parts[0].1.borrow().is_none());
     }
 }

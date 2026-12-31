@@ -59,6 +59,8 @@ use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::secret::Secret;
 
 use crate::PKIXError;
+#[cfg(feature = "alloc")]
+use crate::asn1::{Any, Encode, Tag, encode_to_slice, header_len};
 use crate::asn1::{Asn1, Config, OID, OctetString, oid};
 use crate::operator::aes::{
     AESAlgorithm, AESInputDecryptor, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap, AESMode,
@@ -379,6 +381,62 @@ where
         })
     }
 
+    /// What [`PrivateKeyInfo::encrypt_out_len`](crate::pkcs::PrivateKeyInfo::encrypt_out_len)
+    /// gives for a key whose encoding is `private_key_info_len` octets, under an encryptor
+    /// [`new`](Self::new) makes with a salt of `salt`'s length and `iterations`: the
+    /// length without the encryptor, for sizing a buffer before a key is derived.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn private_key_encrypt_out_len(
+        salt: &[u8],
+        iterations: u32,
+        private_key_info_len: usize,
+    ) -> Result<usize, PKIXError> {
+        // AES's block, and so the IV's length.
+        const BLOCK_LEN: usize = 16;
+        let with_header = |tag, constructed, content: usize| {
+            header_len(tag, constructed, content).saturating_add(content)
+        };
+        // The identifier `keyed` writes, about an IV of zeros.
+        let mut iv = [0u8; BLOCK_LEN + 2];
+        let iv = encode_to_slice(&OctetString::new(&[0u8; BLOCK_LEN]), &mut iv)?;
+        let scheme = AlgorithmIdentifier {
+            algorithm: <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::CBC,
+            parameters: Some(AlgorithmParameters::Unknown(Any::from_der(iv)?)),
+        };
+        let parameters = Self::parameters(salt, iterations, scheme);
+        let algorithm = with_header(
+            Tag::SEQUENCE,
+            true,
+            Encode::encoded_len(&ID_PBES2)?.saturating_add(Encode::encoded_len(&parameters)?),
+        );
+        // RFC 5652 Section 6.3's padding, as the encryptor's `encrypted_len` has it.
+        let encrypted =
+            (private_key_info_len / BLOCK_LEN).saturating_add(1).saturating_mul(BLOCK_LEN);
+        let content = algorithm.saturating_add(with_header(Tag::OCTET_STRING, false, encrypted));
+        Ok(with_header(Tag::SEQUENCE, true, content).saturating_add(private_key_info_len))
+    }
+
+    /// The parameters of PBES2 for a key of `KEY_LEN` octets from PBKDF2 under HMAC with
+    /// `H`.
+    fn parameters<'p>(
+        salt: &'p [u8],
+        iterations: u32,
+        encryption_scheme: AlgorithmIdentifier<'p>,
+    ) -> PBES2WithPBKDF2<'p> {
+        PBES2WithPBKDF2 {
+            key_derivation_func: PBKDF2AlgorithmIdentifier {
+                algorithm: ID_PBKDF2,
+                parameters: PBKDF2_params {
+                    salt: PBKDF2Salt::Specified(OctetString::new(salt)),
+                    iteration_count: iterations,
+                    key_length: Some(KEY_LEN as u32),
+                    prf: Some(with_null(H::HMAC_ID)),
+                },
+            },
+            encryption_scheme,
+        }
+    }
+
     /// An encryptor keyed from `octets`, a password as PBKDF2 takes it.
     fn keyed(
         octets: &dyn KeyMaterialTrait,
@@ -390,18 +448,7 @@ where
         let count = creation_iterations(iterations)?;
         let cipher = cipher(&pbkdf2_key_from_octets::<H>(octets, salt, count, KEY_LEN)?)?;
         let mut scheme = [0u8; CCM_PARAMS_LEN];
-        let parameters = PBES2WithPBKDF2 {
-            key_derivation_func: PBKDF2AlgorithmIdentifier {
-                algorithm: ID_PBKDF2,
-                parameters: PBKDF2_params {
-                    salt: PBKDF2Salt::Specified(OctetString::new(salt)),
-                    iteration_count: iterations,
-                    key_length: Some(KEY_LEN as u32),
-                    prf: Some(with_null(H::HMAC_ID)),
-                },
-            },
-            encryption_scheme: cipher.identifier(&mut scheme)?,
-        };
+        let parameters = Self::parameters(salt, iterations, cipher.identifier(&mut scheme)?);
         let algorithm = identifier_in(ID_PBES2, &parameters, scratch)?;
         Ok(PBES2Encryptor { algorithm, cipher, _hash: PhantomData })
     }
@@ -2159,5 +2206,89 @@ mod tests {
                 self.wrap_out(rng, key, parameters, out).map(|(_, len)| len)
             }
         }
+    }
+
+    /// The length `private_key_encrypt_out_len` gives without an encryptor is the one
+    /// `PrivateKeyInfo::encrypt_out_len` gives with it and the one a key is encrypted in,
+    /// for every hash and key length, at key lengths on each side of a block, at salts of
+    /// two lengths and at counts whose INTEGERs are of two.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn the_length_without_an_encryptor_is_the_encryptors() {
+        use crate::pkcs::PrivateKeyInfo;
+        use bouncycastle_digest::sha2::{SHA224, SHA384, SHA512};
+        use bouncycastle_digest::sha3::SHA3_512;
+
+        fn check<H: MACHash, const KEY_LEN: usize>()
+        where
+            AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
+        {
+            let password = Password::from_bytes(&[0x70; 32]).unwrap();
+            let mut rng = DefaultRNG::default();
+            let mut der_lens = alloc::vec::Vec::new();
+            for salt in [&[7u8; 8][..], &[7u8; 130]] {
+                for iterations in [MIN_ITERATIONS, 128] {
+                    let mut scratch = [0u8; 512];
+                    let encryptor = PBES2Encryptor::<H, KEY_LEN>::new(
+                        &password, salt, iterations, &mut rng, &mut scratch,
+                    )
+                    .unwrap();
+                    // Encodings of 21 to 52 octets: every length within two blocks.
+                    for key_len in 1..=32usize {
+                        let private_key = [0x5Au8; 32];
+                        let info = PrivateKeyInfo {
+                            version: 0,
+                            private_key_algorithm: AlgorithmIdentifier::new(ID_PBKDF2),
+                            private_key: OctetString::new(&private_key[..key_len]),
+                            attributes: None,
+                            public_key: None,
+                        };
+                        let der_len = Encode::encoded_len(&info).unwrap();
+                        der_lens.push(der_len);
+                        let expected = info.encrypt_out_len(&encryptor).unwrap();
+                        let without = PBES2Encryptor::<H, KEY_LEN>::private_key_encrypt_out_len(
+                            salt, iterations, der_len,
+                        );
+                        assert_eq!(without.unwrap(), expected, "{der_len} {iterations}");
+                    }
+                    // And what is written is that less the room for the key.
+                    let info = PrivateKeyInfo {
+                        version: 0,
+                        private_key_algorithm: AlgorithmIdentifier::new(ID_PBKDF2),
+                        private_key: OctetString::new(&[0x5A; 28]),
+                        attributes: None,
+                        public_key: None,
+                    };
+                    let der_len = Encode::encoded_len(&info).unwrap();
+                    assert_eq!(der_len, 48);
+                    let len = PBES2Encryptor::<H, KEY_LEN>::private_key_encrypt_out_len(
+                        salt, iterations, der_len,
+                    )
+                    .unwrap();
+                    let mut out = alloc::vec![0u8; len];
+                    assert_eq!(info.encrypt_out(encryptor, &mut out).unwrap(), len - der_len);
+                }
+            }
+            for multiple in [32, 48] {
+                for len in [multiple - 1, multiple, multiple + 1] {
+                    assert!(der_lens.contains(&len), "{len}");
+                }
+            }
+        }
+        check::<SHA224, 16>();
+        check::<SHA224, 24>();
+        check::<SHA224, 32>();
+        check::<SHA256, 16>();
+        check::<SHA256, 24>();
+        check::<SHA256, 32>();
+        check::<SHA384, 16>();
+        check::<SHA384, 24>();
+        check::<SHA384, 32>();
+        check::<SHA512, 16>();
+        check::<SHA512, 24>();
+        check::<SHA512, 32>();
+        check::<SHA3_512, 16>();
+        check::<SHA3_512, 24>();
+        check::<SHA3_512, 32>();
     }
 }

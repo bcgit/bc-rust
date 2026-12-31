@@ -27,8 +27,8 @@ use crate::x509::AlgorithmIdentifier;
 use crate::pkcs12::kdf::{self, MAX_SALT_LEN};
 use crate::pkcs12::oid::{
     ID_CERT_BAG, ID_CRL_BAG, ID_FRIENDLY_NAME, ID_KEY_BAG, ID_LOCAL_KEY_ID,
-    ID_PKCS8_SHROUDED_KEY_BAG, ID_SAFE_CONTENTS_BAG, ID_SECRET_BAG, ID_X509_CERTIFICATE,
-    ID_X509_CRL,
+    ID_ORACLE_TRUSTED_KEY_USAGE, ID_PKCS8_SHROUDED_KEY_BAG, ID_SAFE_CONTENTS_BAG, ID_SECRET_BAG,
+    ID_X509_CERTIFICATE, ID_X509_CRL,
 };
 use crate::pkcs12::pfx::{DigestInfo, MacData, PFX, READ, SecretBag, encrypted_content};
 use crate::pkcs12::{PKCS12Error, PKCS12Password};
@@ -208,24 +208,27 @@ impl<'s, H: MACHash> PFX_MACCalculator<'s> for PKCS12_PBMAC1<'s, H> {
     }
 }
 
-/// The attributes of a bag being written: the two RFC 7292 names, each optional.
+/// The attributes of a bag being written, each optional: the two RFC 7292 names, and the
+/// one the JDK knows a trusted certificate by.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BagAttributes<'a> {
     friendly_name: Option<&'a str>,
     local_key_id: Option<&'a [u8]>,
+    trusted_key_usage: Option<&'a [OID<'a>]>,
 }
 
-/// The encoded length of either attribute's identifier.
+/// The encoded length of either PKCS #9 attribute's identifier.
 const ATTRIBUTE_ID_LEN: usize = 11;
 
 impl<'a> BagAttributes<'a> {
     /// No attributes.
     pub const fn none() -> Self {
-        BagAttributes { friendly_name: None, local_key_id: None }
+        BagAttributes { friendly_name: None, local_key_id: None, trusted_key_usage: None }
     }
 
     /// With `friendlyName`, the name a user knows the entry by: a BMPString of at least
-    /// one character.
+    /// one character and without U+0000, at which a reader that takes the name for a C
+    /// string ends it.
     pub const fn with_friendly_name(mut self, name: &'a str) -> Self {
         self.friendly_name = Some(name);
         self
@@ -237,11 +240,20 @@ impl<'a> BagAttributes<'a> {
         self
     }
 
-    /// The lengths of the two attributes' encodings, zero for one that is absent.
-    fn lens(&self) -> Result<(usize, usize), PKCS12Error> {
-        let attribute = |value_len: usize| {
+    /// With Oracle's trusted-key-usage attribute
+    /// ([`ID_ORACLE_TRUSTED_KEY_USAGE`](crate::pkcs12::oid::ID_ORACLE_TRUSTED_KEY_USAGE)),
+    /// whose values are `purposes`, at least one key purpose: the JDK's PKCS #12 key store
+    /// lists a certificate that is no key's as an entry only if its bag has this.
+    pub const fn with_trusted_key_usage(mut self, purposes: &'a [OID<'a>]) -> Self {
+        self.trusted_key_usage = Some(purposes);
+        self
+    }
+
+    /// The lengths of the three attributes' encodings, zero for one that is absent.
+    fn lens(&self) -> Result<[usize; 3], PKCS12Error> {
+        let attribute = |id_len: usize, value_len: usize| {
             let set = with_header(Tag::SET, true, value_len);
-            with_header(Tag::SEQUENCE, true, ATTRIBUTE_ID_LEN.saturating_add(set))
+            with_header(Tag::SEQUENCE, true, id_len.saturating_add(set))
         };
         let name = match self.friendly_name {
             None => 0,
@@ -251,30 +263,48 @@ impl<'a> BagAttributes<'a> {
                         "a friendlyName that is empty or not a BMPString",
                     ));
                 }
-                attribute(with_header(Tag::BMP_STRING, false, name.chars().count() * 2))
+                if name.contains('\0') {
+                    return Err(PKCS12Error::InvalidForCreation("a friendlyName with U+0000"));
+                }
+                let units = name.chars().count() * 2;
+                attribute(ATTRIBUTE_ID_LEN, with_header(Tag::BMP_STRING, false, units))
             }
         };
-        let id = self
-            .local_key_id
-            .map_or(0, |id| attribute(with_header(Tag::OCTET_STRING, false, id.len())));
-        Ok((name, id))
+        let id = self.local_key_id.map_or(0, |id| {
+            attribute(ATTRIBUTE_ID_LEN, with_header(Tag::OCTET_STRING, false, id.len()))
+        });
+        let usage = match self.trusted_key_usage {
+            None => 0,
+            Some([]) => {
+                return Err(PKCS12Error::InvalidForCreation("a trusted key usage of no purpose"));
+            }
+            Some(purposes) => {
+                let mut values = 0usize;
+                for purpose in purposes {
+                    values = values.saturating_add(Encode::encoded_len(purpose)?);
+                }
+                attribute(Encode::encoded_len(&ID_ORACLE_TRUSTED_KEY_USAGE)?, values)
+            }
+        };
+        Ok([name, id, usage])
     }
 
     /// The length of `bagAttributes`, zero if there are none.
     fn encoded_len(&self) -> Result<usize, PKCS12Error> {
-        let (name, id) = self.lens()?;
-        Ok(if name + id == 0 { 0 } else { with_header(Tag::SET, true, name + id) })
+        let content: usize = self.lens()?.iter().sum();
+        Ok(if content == 0 { 0 } else { with_header(Tag::SET, true, content) })
     }
 
     /// Writes `bagAttributes` to the front of `out`, in DER's order for a SET OF, and
     /// returns its length.
     fn write(&self, out: &mut [u8]) -> Result<usize, PKCS12Error> {
-        let (name_len, id_len) = self.lens()?;
-        if name_len + id_len == 0 {
+        let lens = self.lens()?;
+        let content: usize = lens.iter().sum();
+        if content == 0 {
             return Ok(0);
         }
         let mut writer = Writer::new(&mut *out);
-        writer.write_header(SET, (name_len + id_len) as u64)?;
+        writer.write_header(SET, content as u64)?;
         let start = writer.position();
         if let Some(name) = self.friendly_name {
             let units = name.chars().count() * 2;
@@ -304,17 +334,51 @@ impl<'a> BagAttributes<'a> {
             writer.write_header(SET, set_len as u64)?;
             writer.write(&value)?;
         }
-        let end = writer.position();
-        // DER orders a SET OF by its elements' encodings: the two change places if they
-        // must.
-        let both = out.get_mut(start..end).unwrap_or_default();
-        if let Some((name, id)) = both.split_at_checked(name_len)
-            && name_len != 0
-            && id_len != 0
-            && name > id
-        {
-            both.rotate_left(name_len);
+        if let Some(purposes) = self.trusted_key_usage {
+            let id_len = Encode::encoded_len(&ID_ORACLE_TRUSTED_KEY_USAGE)?;
+            let mut set_len = 0usize;
+            for purpose in purposes {
+                set_len = set_len.saturating_add(Encode::encoded_len(purpose)?);
+            }
+            writer
+                .write_header(SEQUENCE, (id_len + with_header(Tag::SET, true, set_len)) as u64)?;
+            writer.write(&ID_ORACLE_TRUSTED_KEY_USAGE)?;
+            writer.write_header(SET, set_len as u64)?;
+            // In DER's order for a SET OF, which for identifiers is by length and then
+            // by content: each time the least of those after the last written, one of two
+            // that are the same by its place.
+            let key = |at: usize| {
+                let purpose = purposes.get(at)?.as_bytes();
+                Some((purpose.len(), purpose, at))
+            };
+            let mut last = None;
+            for _ in purposes {
+                let next = (0..purposes.len()).filter_map(key).filter(|k| Some(*k) > last).min();
+                if let Some((_, _, at)) = next
+                    && let Some(purpose) = purposes.get(at)
+                {
+                    writer.write(purpose)?;
+                }
+                last = next;
+            }
         }
+        let end = writer.position();
+        // DER orders a SET OF by its elements' encodings: neighbours change places until
+        // none must, which three passes over the three see to. One that is absent is
+        // empty, and goes to the front.
+        fn in_order(pair: &mut [u8], first: &mut usize, second: &mut usize) {
+            if let Some((one, other)) = pair.split_at_checked(*first)
+                && one > other
+            {
+                pair.rotate_left(*first);
+                core::mem::swap(first, second);
+            }
+        }
+        let all = out.get_mut(start..end).unwrap_or_default();
+        let [mut first, mut second, mut third] = lens;
+        in_order(all.get_mut(..first + second).unwrap_or_default(), &mut first, &mut second);
+        in_order(all.get_mut(first..).unwrap_or_default(), &mut second, &mut third);
+        in_order(all.get_mut(..first + second).unwrap_or_default(), &mut first, &mut second);
         Ok(end)
     }
 }
@@ -435,15 +499,7 @@ impl<'s> SafeContentsBuilder<'s> {
         attributes: &BagAttributes<'_>,
     ) -> Self {
         // The encrypted key, and after it the encoding that is encrypted.
-        let plain = key.encoded_len().unwrap_or(0);
-        let algorithm = Encode::encoded_len(&encryptor.algorithm_identifier()).unwrap_or(0);
-        let encrypted = encryptor.encrypted_len(plain);
-        let room = with_header(
-            Tag::SEQUENCE,
-            true,
-            algorithm.saturating_add(with_header(Tag::OCTET_STRING, false, encrypted)),
-        )
-        .saturating_add(plain);
+        let room = key.encrypt_out_len(&encryptor).unwrap_or(0);
         self.bag(&ID_PKCS8_SHROUDED_KEY_BAG, attributes, room, |out| {
             Ok(key.encrypt_out(encryptor, out.get_mut(..room).ok_or_else(|| too_small(room))?)?)
         })
@@ -459,6 +515,44 @@ impl<'s> SafeContentsBuilder<'s> {
         self.bag(&ID_PKCS8_SHROUDED_KEY_BAG, attributes, room, |out| {
             Ok(encode_to_slice(key, out)?.len())
         })
+    }
+
+    /// The octets of a fixed scratch that [`with_shrouded_key`](Self::with_shrouded_key)
+    /// needs past the bags before it, for `key` under an encryptor made as `encryptor`
+    /// was: the bag, and the room it is put together in. A scratch of the sum over its
+    /// bags holds a `SafeContents` of one bag or more; one of none is two octets.
+    ///
+    /// # Errors
+    /// [`PKCS12Error::ASN1`] if a value cannot be encoded, and
+    /// [`PKCS12Error::InvalidForCreation`] for attributes that cannot be written.
+    pub fn shrouded_key_scratch_len<'e>(
+        key: &PrivateKeyInfo<'_>,
+        encryptor: &impl PasswordEncryptor<'e>,
+        attributes: &BagAttributes<'_>,
+    ) -> Result<usize, PKCS12Error> {
+        Self::bag_scratch_len(key.encrypt_out_len(encryptor)?, attributes)
+    }
+
+    /// As [`shrouded_key_scratch_len`](Self::shrouded_key_scratch_len), for
+    /// [`with_certificate`](Self::with_certificate).
+    ///
+    /// # Errors
+    /// As [`shrouded_key_scratch_len`](Self::shrouded_key_scratch_len).
+    pub fn certificate_scratch_len(
+        certificate_der: &[u8],
+        attributes: &BagAttributes<'_>,
+    ) -> Result<usize, PKCS12Error> {
+        let bag = OctetsBag { id: ID_X509_CERTIFICATE, value: OctetString::new(certificate_der) };
+        Self::bag_scratch_len(Encode::encoded_len(&bag)?, attributes)
+    }
+
+    /// The octets of a fixed scratch that a bag needs past the bags before it, its value
+    /// asking for `room`.
+    pub(in crate::pkcs12) fn bag_scratch_len(
+        room: usize,
+        attributes: &BagAttributes<'_>,
+    ) -> Result<usize, PKCS12Error> {
+        Ok(BAG_GAP.saturating_add(room).saturating_add(attributes.encoded_len()?))
     }
 
     fn octets_bag(
@@ -526,7 +620,8 @@ impl<'s> SafeContentsBuilder<'s> {
     /// # Errors
     /// The first step's that failed: [`PKCS12Error::ASN1`] if the scratch is too small or a
     /// value cannot be encoded, [`PKCS12Error::InvalidForCreation`] for a `friendlyName`
-    /// that is not a BMPString, and an encryptor's errors as [`PKCS12Error::PKIX`].
+    /// that is not a BMPString or has U+0000 in it, and an encryptor's errors as
+    /// [`PKCS12Error::PKIX`].
     pub fn finish(mut self) -> Result<&'s [u8], PKCS12Error> {
         if let Some(e) = self.error {
             self.scratch.fill(0);

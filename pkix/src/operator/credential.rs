@@ -364,7 +364,8 @@ impl ContentSigner for HandleSigner<'_> {
     /// what was signed, [`SignatureError::LengthError`] in a [`PKIXError::Signature`] if the
     /// key reports a signature longer than `out` or than its
     /// [`max_signature_len`](PrivateKeyHandle::max_signature_len), and otherwise as
-    /// [`PrivateKeyHandle::sign_out`]. `out` is zero after any of them.
+    /// [`PrivateKeyHandle::sign_out`]. `out` is zero after any of them, and past the
+    /// signature otherwise.
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         out.fill(0);
         let required = self.len;

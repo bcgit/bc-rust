@@ -24,6 +24,10 @@ pub const ID_X509_CRL: OID<'static> = oid!("1.2.840.113549.1.9.23.1");
 pub const ID_FRIENDLY_NAME: OID<'static> = oid!("1.2.840.113549.1.9.20");
 /// `pkcs-9-at-localKeyId ::= {pkcs-9 21}` (RFC 2985).
 pub const ID_LOCAL_KEY_ID: OID<'static> = oid!("1.2.840.113549.1.9.21");
+/// Oracle's trusted-key-usage attribute, by which the JDK's PKCS #12 key store knows a
+/// certificate bag as a trusted certificate: Bouncy Castle Java's
+/// `MiscObjectIdentifiers.id_oracle_pkcs12_trusted_key_usage`.
+pub const ID_ORACLE_TRUSTED_KEY_USAGE: OID<'static> = oid!("2.16.840.1.113894.746875.1.1");
 
 /// `pbeWithSHAAnd3-KeyTripleDES-CBC ::= {pkcs-12PbeIds 3}`, with `pkcs-12PbeIds ::=
 /// {pkcs-12 1}` (RFC 7292 Appendix C).

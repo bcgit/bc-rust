@@ -3,6 +3,9 @@
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar Pkcs12Interop.java read <pfx hex> <password>
 //       loads the key store and, for each key entry, verifies the certificate with its own
 //       key and a signature the private key makes; prints "KEY <alias> <algorithm>".
+//   java -cp ... Pkcs12Interop.java list <pfx hex> <password> <BC|JDK>
+//       loads the key store with the BC provider's PKCS12 or the JDK's own and prints
+//       "KEY <alias>" or "CERT <alias>" for each entry.
 //   java -cp ... Pkcs12Interop.java write <type> <password> [ber]
 //       makes an ML-DSA-65 key and certificate, stores them in a key store of the BC type
 //       named, in DER or as the provider writes by default, and prints the store, the key's PKCS #8 encoding and the certificate,
@@ -41,9 +44,29 @@ public class Pkcs12Interop
         {
             read(Hex.decode(args[1]), args[2].toCharArray());
         }
+        else if (args[0].equals("list"))
+        {
+            list(Hex.decode(args[1]), args[2].toCharArray(), args[3]);
+        }
         else
         {
             write(args[1], args[2].toCharArray(), args.length < 4);
+        }
+    }
+
+    private static void list(byte[] pfx, char[] password, String provider)
+        throws Exception
+    {
+        // The JDK's own PKCS12 key store is the one of the highest preference: BC was added last.
+        KeyStore store = provider.equals("BC") ? KeyStore.getInstance("PKCS12", "BC") : KeyStore.getInstance("PKCS12");
+        if (provider.equals("BC") != store.getProvider().getName().equals("BC"))
+        {
+            throw new IllegalStateException("the key store is " + store.getProvider().getName() + "'s");
+        }
+        store.load(new ByteArrayInputStream(pfx), password);
+        for (String alias : Collections.list(store.aliases()))
+        {
+            System.out.println((store.isKeyEntry(alias) ? "KEY " : "CERT ") + alias);
         }
     }
 

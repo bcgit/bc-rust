@@ -153,6 +153,10 @@ name = "pkcs12_mldsa"
 required-features = ["std", "mldsa", "pbe"]
 
 [[example]]
+name = "pkcs12_store"
+required-features = ["std", "mldsa", "pbe"]
+
+[[example]]
 name = "tsp_round_trip"
 required-features = ["std", "ecdsa"]
 

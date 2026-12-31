@@ -99,10 +99,14 @@
 //! the `alloc` feature the builders take a `Vec` for their scratch (`new_vec_backed`) and
 //! `PFXBuilder::finish` returns one.
 //!
+//! With `alloc`, `PFXCredentialStoreBuilder` writes that layout from keys, chains and
+//! certificates under their aliases, and `PFXCredentialStore`, which needs `alloc` and one
+//! of `ecdsa`, `mldsa`, `rsa` and `slhdsa`, reads it back (`examples/pkcs12_store.rs`).
+//!
 //! # Memory Usage
 //!
-//! Nothing allocates unless a `Vec`-backed builder or `PFXBuilder::finish` is used. Sizes
-//! on a 64-bit target:
+//! Nothing allocates unless a `Vec`-backed builder, `PFXBuilder::finish`,
+//! `PFXCredentialStore` or `PFXCredentialStoreBuilder` is used. Sizes on a 64-bit target:
 //!
 //! | Type | Bytes |
 //! | --- | --- |
@@ -165,6 +169,8 @@ mod pfx;
     any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")
 ))]
 mod store;
+#[cfg(feature = "alloc")]
+mod store_builder;
 
 pub use crate::operator::MAX_PASSWORD_LEN;
 pub use create::{
@@ -183,3 +189,5 @@ pub use pfx::{
     any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")
 ))]
 pub use store::PFXCredentialStore;
+#[cfg(feature = "alloc")]
+pub use store_builder::{DEFAULT_STORE_ITERATIONS, PFXCredentialStoreBuilder};
