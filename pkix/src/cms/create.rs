@@ -200,13 +200,14 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
         Ok(())
     }
 
-    /// Writes the DER `ContentInfo` into the front of `out`, zeroized first and left so on
-    /// every error, and returns its length.
+    /// Writes the `ContentInfo` into the front of `out`, zeroized first and left so on
+    /// every error, and returns its length. It is DER but for the certificates and the
+    /// CRLs, which are in the order given.
     ///
     /// # Errors
     /// [`CMSError::ASN1`] if `out` is too small
-    /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), the
-    /// certificates are out of order, or a value cannot be encoded.
+    /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize))
+    /// or a value cannot be encoded.
     pub fn finish_out(self, out: &mut [u8]) -> Result<usize, CMSError> {
         zeroized_on_error(out, |out| {
             // Section 11.1: "The content-type attribute value MUST match the
@@ -219,7 +220,7 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
         })
     }
 
-    /// Returns the DER `ContentInfo`: [`finish_out`](Self::finish_out) into a buffer sized
+    /// Returns the `ContentInfo`: [`finish_out`](Self::finish_out) into a buffer sized
     /// here.
     ///
     /// # Errors

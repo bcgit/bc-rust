@@ -132,8 +132,9 @@ impl<'a> ContentInfo<'a> {
     /// content of any length, is written again into `scratch` with its strings whole and
     /// read there: [`definite_len`](crate::asn1::definite_len) of the message's length
     /// serves. `scratch` is zeroized first. A signer's signed attributes and the
-    /// authenticated attributes are not written again: they are DER or the message is
-    /// refused.
+    /// authenticated attributes are not written again but copied as they were read: what
+    /// a sender wrote there that is not DER is verified over its DER form
+    /// ([`SignedAttributes::is_der_form`] says whether it was).
     ///
     /// # Errors
     /// [`CMSError::ASN1`] for anything the BER rules refuse and trailing bytes, with
