@@ -18,6 +18,8 @@
 //!   A key whose signatures vary in length signs through [`VariableLengthKeySigner`] and
 //!   verifies through [`VariableLengthKeyVerifierProvider`].
 //! - With a key in a store or on a token: [`HandleSigner`] over its [`PrivateKeyHandle`].
+//!   With a key in a `PrivateKeyInfo` and nowhere to keep it: `OwnedKeySigner` (feature
+//!   `alloc`), which holds the key it signs with.
 
 #[cfg(feature = "aes")]
 pub mod aes;
@@ -41,6 +43,11 @@ pub mod key_agree;
 pub mod mac;
 mod named_signature;
 pub mod oid;
+#[cfg(all(
+    feature = "alloc",
+    any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")
+))]
+mod owned_key_signer;
 #[cfg(feature = "mac")]
 mod password;
 #[cfg(feature = "pbe")]
@@ -75,6 +82,11 @@ pub use encryption::{
     KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAEADEncryptor, OutputEncryptor,
     PasswordDecryptor, PasswordEncryptor,
 };
+#[cfg(all(
+    feature = "alloc",
+    any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")
+))]
+pub use owned_key_signer::OwnedKeySigner;
 #[cfg(feature = "mac")]
 pub use password::{MAX_PASSWORD_LEN, Password};
 pub(crate) use signer::digest_written;

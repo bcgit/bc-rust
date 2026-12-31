@@ -372,19 +372,7 @@ impl ContentSigner for HandleSigner<'_> {
             .message
             .get(..required)
             .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
-        let signed = self.key.sign_out(message, &self.named.algorithm_identifier(), self.rng, out);
-        // The length is the key's word, and a caller slices `out` by it.
-        let within = |len: &usize| *len <= out.len() && *len <= self.key.max_signature_len();
-        let result = match signed {
-            Ok(len) if within(&len) => return Ok(len),
-            Ok(_) => Err(PKIXError::Signature(SignatureError::LengthError(
-                "the key reported a signature longer than its buffer or its longest",
-            ))),
-            Err(e) => Err(e),
-        };
-        // What a key that failed, or misreported, wrote is not a signature.
-        out.fill(0);
-        result
+        sign_whole(self.key, &self.named, self.rng, message, out)
     }
 
     fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
@@ -398,6 +386,30 @@ impl ContentSigner for HandleSigner<'_> {
     ) -> Result<usize, PKIXError> {
         Ok(self.named.content_digest_out(content, out))
     }
+}
+
+/// Has `key` sign `message`, the whole of what is signed, under `named`: the final call of
+/// a signer that gathers what it signs. `out` is zero after any error.
+pub(in crate::operator) fn sign_whole(
+    key: &dyn PrivateKeyHandle,
+    named: &NamedSignature,
+    rng: &mut dyn RNG,
+    message: &[u8],
+    out: &mut [u8],
+) -> Result<usize, PKIXError> {
+    let signed = key.sign_out(message, &named.algorithm_identifier(), rng, out);
+    // The length is the key's word, and a caller slices `out` by it.
+    let within = |len: &usize| *len <= out.len() && *len <= key.max_signature_len();
+    let result = match signed {
+        Ok(len) if within(&len) => return Ok(len),
+        Ok(_) => Err(PKIXError::Signature(SignatureError::LengthError(
+            "the key reported a signature longer than its buffer or its longest",
+        ))),
+        Err(e) => Err(e),
+    };
+    // What a key that failed, or misreported, wrote is not a signature.
+    out.fill(0);
+    result
 }
 
 /// A [`PrivateKeyHandle`] that also signs what it is given in pieces, as a
