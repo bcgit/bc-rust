@@ -607,3 +607,95 @@ fn any_decode_as_reads_the_whole_tlv_at_absolute_offsets() {
         (&ErrorKind::InvalidValue(ValueError::IntegerNotMinimal), 9)
     );
 }
+
+// --- The DER form of a value read with its encoding -----------------------------------------
+
+/// Under DER a value read with its encoding, as what is signed is, is held to the DER form
+/// in the members that are not read as it is decoded: here the second component, an
+/// `Any`. BER reads each, and so does DER of a value read without its encoding.
+#[test]
+fn with_raw_holds_its_encoding_to_the_der_form_under_der() {
+    let found = |bytes: &'static [u8], config| {
+        dec::<WithRaw<Atv>>(bytes, config).map(drop).map_err(|e| (e.kind().clone(), e.offset()))
+    };
+    let not_ff = ErrorKind::InvalidValue(ValueError::BooleanNotDER);
+    for (bytes, kind, at) in [
+        // A length in the long form, two values down.
+        ("30 0A 06 01 2A 30 05 0C 81 02 61 62", ErrorKind::NonMinimalLength, 8),
+        // An indefinite length.
+        ("30 0C 06 01 2A 30 07 30 80 0C 01 61 00 00", ErrorKind::IndefiniteNotAllowed, 8),
+        // A string in segments.
+        ("30 0A 06 01 2A 30 05 2C 03 04 01 61", ErrorKind::ConstructedNotAllowed, 7),
+        // A SET with its members out of order, and one inside a member of another.
+        ("30 0B 06 01 2A 31 06 02 01 02 02 01 01", ErrorKind::SetOfNotSorted, 10),
+        ("30 0F 06 01 2A 31 0A 30 08 31 06 04 01 02 04 01 01", ErrorKind::SetOfNotSorted, 14),
+        // A BOOLEAN that is true in another octet than FF, after a string that holds one.
+        ("30 0D 06 01 2A 30 08 04 03 01 01 FE 01 01 FE", not_ff.clone(), 14),
+        ("30 06 06 01 2A 01 01 01", not_ff, 7),
+        // Members that are not values.
+        ("30 08 06 01 2A 30 03 02 05 01", ErrorKind::ChildOverrunsParent, 7),
+    ] {
+        assert_eq!(found(h(bytes), &Config::DER), Err((kind, at)), "{bytes}");
+        found(h(bytes), &Config::BER).unwrap();
+        // The same value read without its encoding is held as it is.
+        dec::<Atv>(h(bytes), &Config::DER).unwrap();
+    }
+
+    // What is no part of the form: the contents of a string, a BOOLEAN under an IMPLICIT
+    // tag or of another length, an INTEGER with an octet too many, and a SET in order.
+    for bytes in [
+        "30 0A 06 01 2A 04 05 30 80 01 01 FE",
+        "30 08 06 01 2A 30 03 81 01 FE",
+        "30 07 06 01 2A 30 02 01 00",
+        "30 07 06 01 2A 02 02 00 01",
+        "30 0B 06 01 2A 31 06 02 01 01 02 01 02",
+    ] {
+        found(h(bytes), &Config::DER).unwrap();
+    }
+
+    // With the tolerance of a SET OF out of order, the order is left to the types that
+    // read the SETs, and the rest of the form is asked for still.
+    let tolerant = Config::DER.with_tolerances(Tolerances::NONE.with(Tolerance::UnsortedSetOf));
+    found(h("30 0B 06 01 2A 31 06 02 01 02 02 01 01"), &tolerant).unwrap();
+    let refused = found(h("30 0A 06 01 2A 30 05 0C 81 02 61 62"), &tolerant);
+    assert_eq!(refused, Err((ErrorKind::NonMinimalLength, 8)));
+
+    // Under rules tightened to DER for one value of a BER message, at its place in it.
+    for (message, kind, at) in [
+        (
+            "30 80 30 06 06 01 2A 01 01 01 00 00",
+            ErrorKind::InvalidValue(ValueError::BooleanNotDER),
+            9,
+        ),
+        ("30 80 30 0A 06 01 2A 30 05 0C 81 02 61 62 00 00", ErrorKind::NonMinimalLength, 10),
+        ("30 80 30 0A 06 01 2A 30 05 2C 03 04 01 61 00 00", ErrorKind::ConstructedNotAllowed, 9),
+    ] {
+        let mut reader = SliceReader::new(h(message), &Config::BER);
+        let e = reader
+            .read_sequence(|s| s.tighten_rules(Rules::DER, |r| r.read::<WithRaw<Atv>>()))
+            .unwrap_err();
+        assert_eq!((e.kind(), e.offset()), (&kind, at), "{message}");
+    }
+
+    // The limits are the reader's: a tag number past the default's is read where the
+    // configuration allows it, in a member that is not read as its type as well.
+    let tagged = "30 0B 06 01 2A 30 06 9F 81 80 00 01 00";
+    assert_eq!(found(h(tagged), &Config::DER), Err((ErrorKind::TagNumberTooLarge, 7)));
+    found(h(tagged), &Config::DER.with_max_tag_number(16_384)).unwrap();
+}
+
+/// A value nested deeper than the form is followed is not refused for it: DER as far as
+/// it was read.
+#[test]
+fn with_raw_does_not_refuse_nesting_past_the_depth_followed() {
+    let mut value = vec![0x05, 0x00];
+    for _ in 0..40 {
+        value = [&[0x30, u8::try_from(value.len()).unwrap()][..], &value].concat();
+    }
+    let bytes = leak(
+        [&[0x30, u8::try_from(value.len() + 3).unwrap(), 0x06, 0x01, 0x2A][..], &value].concat(),
+    );
+    assert!(!is_der_form(bytes, &Config::BER));
+    let read = dec::<WithRaw<Atv>>(bytes, &Config::DER).unwrap();
+    assert_eq!(read.raw, bytes);
+}

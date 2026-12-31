@@ -54,7 +54,8 @@ impl<'a> CertReqMessages<'a> {
         CertReqMessages(SequenceOf::from_slice(messages))
     }
 
-    /// Decodes a DER `CertReqMessages`, the whole of `der`.
+    /// Decodes a DER `CertReqMessages`, the whole of `der`. Each message is decoded, and its
+    /// request held to the DER form, as it is read from the list.
     ///
     /// # Errors
     /// [`CRMFError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
@@ -112,7 +113,8 @@ pub struct CertReqMsg<'a> {
 }
 
 impl<'a> CertReqMsg<'a> {
-    /// Decodes a DER `CertReqMsg`, the whole of `der`.
+    /// Decodes a DER `CertReqMsg`, the whole of `der`, its request, which the proof of
+    /// possession is over, held to the DER form ([`WithRaw`](crate::asn1::WithRaw)).
     ///
     /// # Errors
     /// [`CRMFError::ASN1`] for anything the strict DER rules refuse and trailing bytes.

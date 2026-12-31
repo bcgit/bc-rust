@@ -266,7 +266,7 @@ collection!(
     SequenceOfIter,
     Tag::SEQUENCE,
     false,
-    "A SEQUENCE OF.\n\nDecoding validates every element's TLV structure up front; iteration decodes each element as `T`."
+    "A SEQUENCE OF.\n\nDecoding validates every element's TLV structure up front; iteration decodes each element as `T`, which is where the rules are held to inside it, but for an element of a value read as a [`WithRaw`](crate::asn1::WithRaw) under DER."
 );
 collection!(
     SetOf,

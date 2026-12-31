@@ -10,7 +10,9 @@
 //! Nothing allocates: a decoded [`Certificate`] borrows the DER it was read from, and a
 //! certificate being built is written into buffers the caller owns. The distinguished names
 //! and the extension list are read lazily, so a certificate decodes in one pass and its
-//! pieces are decoded as they are asked for; what is not asked for is never decoded.
+//! pieces are decoded as they are asked for. What is not asked for is never decoded as its
+//! type; under DER the encoding of the signed part is checked throughout as it is read
+//! ([`WithRaw`](crate::asn1::WithRaw)).
 //!
 //! # Usage Examples
 //!

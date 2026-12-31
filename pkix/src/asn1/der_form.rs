@@ -8,7 +8,9 @@ use crate::asn1::codec::{Identifier, Length};
 use crate::asn1::header::{is_string_type, segment_tag};
 use crate::asn1::tokenizer::{EventSource, StepKind, Tokenizer};
 use crate::asn1::util::{saturating_to_u64, tail};
-use crate::asn1::{Any, Class, Config, Error, ErrorKind, Rules, SliceReader, Tag, ValueCount};
+use crate::asn1::{
+    Any, Class, Config, Error, ErrorKind, Rules, SliceReader, Tag, ValueCount, ValueError,
+};
 
 /// The nesting followed. A value's length is found again at each level above it, so the
 /// time a step of work takes grows with the nesting, to this bound.
@@ -58,7 +60,7 @@ pub(crate) fn is_der_form_with(encoding: &[u8], config: &Config, sets: ImplicitS
     }
     // The value itself is at depth 0, so what holds it is one above.
     let top = Members { bytes: encoding, base: 0 };
-    members_sorted(false, top, &config, sets, None).unwrap_or(false)
+    members_in_form(false, top, &config, sets, None, true).is_ok()
 }
 
 /// The identifier octet of a member as it is ordered by: without the bit that says
@@ -141,16 +143,22 @@ impl<'a> Members<'a> {
     }
 }
 
-/// Whether `members`, of a SET if `set`, are in order, with every BOOLEAN that is true
-/// `FF`, and the members of every SET in them; they are in the DER form but for that.
-/// `depth` is that of the value that holds them, `None` for the value written itself.
-fn members_sorted(
+/// Refuses `members`, of a SET if `set`, unless they are in order, as are the members of
+/// every SET in them, and every BOOLEAN in them that is true is `FF`; they are in the DER
+/// form but for that. `depth` is that of the value that holds them, `None` for the value
+/// written itself. With `ordered` false the order of a SET's members is not looked at.
+///
+/// # Errors
+/// [`ValueError::BooleanNotDER`] at the BOOLEAN's contents, [`ErrorKind::SetOfNotSorted`]
+/// at the member that is before its place, and [`ErrorKind::DepthExceeded`].
+fn members_in_form(
     set: bool,
     members: Members<'_>,
     config: &Config,
     sets: ImplicitSets<'_>,
     depth: Option<usize>,
-) -> Result<bool, Error> {
+    ordered: bool,
+) -> Result<(), Error> {
     let child_depth = depth.map_or(0, |depth| depth + 1);
     let mut previous: Option<Any<'_>> = None;
     let mut in_order = InOrder::new();
@@ -162,26 +170,56 @@ fn members_sorted(
                 return Err(too_deep(&child));
             }
             let inner = child.tag() == Tag::SET || sets(child_depth, child.tag());
-            if !members_sorted(inner, Members::of(&child), config, sets, Some(child_depth))? {
-                return Ok(false);
-            }
+            members_in_form(inner, Members::of(&child), config, sets, Some(child_depth), ordered)?;
         } else if child.tag() == Tag::BOOLEAN
             && matches!(child.contents(), [octet] if !matches!(octet, 0x00 | 0xFF))
         {
-            return Ok(false);
+            // X.690 11.1: "If the encoding represents the boolean value TRUE, its single
+            // contents octet shall have all eight bits set to one."
+            return Err(Error::value(ValueError::BooleanNotDER, child.header().content_offset()));
         }
         if set
+            && ordered
             && let Some(p) = &previous
             && !in_order.pair(
                 (der_first_octet(p), der_first_octet(&child)),
                 padded_order(p.raw(), child.raw()),
             )
         {
-            return Ok(false);
+            return Err(Error::new(ErrorKind::SetOfNotSorted, child.header().offset()));
         }
         previous = Some(child);
     }
-    Ok(true)
+    Ok(())
+}
+
+/// Refuses `encoding`, one value that begins at `base`, unless it is in the form
+/// [`is_der_form`] asks for under `config`, with the order of the members of its SETs
+/// looked at only if `ordered`: what a reader under DER holds a value to whose signature
+/// is over its DER form, so that verifying one it has read never writes it again. What
+/// the values hold is not judged, nor the contents of a string, nor a component encoded at
+/// its DEFAULT. A value nested past 32 levels is not refused: its form is not followed
+/// that far, here or by [`write_der_form`], which refuses it.
+///
+/// # Errors
+/// What the DER rules refuse of the structure of `encoding`, at the place:
+/// [`ErrorKind::NonMinimalLength`], [`ErrorKind::IndefiniteNotAllowed`] and
+/// [`ErrorKind::ConstructedNotAllowed`] among them, [`ValueError::BooleanNotDER`] and
+/// [`ErrorKind::SetOfNotSorted`].
+pub(in crate::asn1) fn require_der_form(
+    encoding: &[u8],
+    base: u64,
+    config: &Config,
+    ordered: bool,
+) -> Result<(), Error> {
+    let config = config.clone().with_rules(Rules::DER);
+    let top = Members { bytes: encoding, base: 0 };
+    let found = check(encoding, config.clone())
+        .and_then(|()| members_in_form(false, top, &config, NO_IMPLICIT_SETS, None, ordered));
+    match found {
+        Err(e) if *e.kind() != ErrorKind::DepthExceeded => Err(e.shifted(base)),
+        _ => Ok(()),
+    }
 }
 
 /// Whether `contents`, the members of a SET, are as [`write_der_form_of_set`] writes them.
@@ -191,7 +229,7 @@ pub(crate) fn is_der_form_of_set(contents: &[u8], config: &Config) -> bool {
         return false;
     }
     let members = Members { bytes: contents, base: 0 };
-    members_sorted(true, members, &config, NO_IMPLICIT_SETS, Some(0)).unwrap_or(false)
+    members_in_form(true, members, &config, NO_IMPLICIT_SETS, Some(0), true).is_ok()
 }
 
 fn universal_string(any: &Any<'_>) -> bool {

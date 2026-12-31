@@ -123,7 +123,8 @@ struct AttributeOut<'a> {
 }
 
 impl<'a> CertificationRequest<'a> {
-    /// Decodes a DER certification request, the whole of `der`.
+    /// Decodes a DER certification request, the whole of `der`, its signed part held to
+    /// the DER form ([`WithRaw`](crate::asn1::WithRaw)).
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a version that is not

@@ -7,7 +7,7 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{Config, Int, SequenceOf, UTF8String};
+use bouncycastle_pkix::asn1::{Config, ErrorKind, Int, SequenceOf, UTF8String};
 use bouncycastle_pkix::operator::{
     AcceptAsRead, ContentSigner, DeterministicKeySigner, KeySigner, KeyVerifierProvider,
 };
@@ -321,9 +321,9 @@ fn an_unsorted_name_verifies_either_way() {
         }
     }
     assert_eq!(places, 2);
-    // A name's sets are checked as they are read, which is past `from_der`.
-    let strict = Certificate::from_der(&swapped).unwrap();
-    assert!(strict.tbs().issuer.iter().next().unwrap().is_err());
+    // The signed part is held to the DER form by `from_der`.
+    let strict = Certificate::from_der(&swapped).unwrap_err();
+    assert!(matches!(&strict, PKIXError::ASN1(e) if e.kind() == &ErrorKind::SetOfNotSorted));
     let read = Certificate::from_ber(&swapped, &mut []).unwrap();
     read.verify_signature(&KeyVerifierProvider::new(&pk)).unwrap();
 

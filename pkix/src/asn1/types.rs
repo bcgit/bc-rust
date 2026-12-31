@@ -1,10 +1,11 @@
 //! Wrapper and open types.
 
 use crate::asn1::codec::{Header, Identifier, Length};
+use crate::asn1::der_form::require_der_form;
 use crate::asn1::util::{head, saturating_to_u64, tail};
 use crate::asn1::{
     Class, Decode, DecodeValue, Encode, EncodeValue, Error, ErrorKind, FixedTag, MatchTag, OID,
-    SliceReader, Tag, Writer, header_len,
+    Rules, SliceReader, Tag, Tolerance, Writer, header_len,
 };
 
 /// One raw TLV: the decoded form of open types such as AlgorithmIdentifier parameters,
@@ -244,6 +245,24 @@ implicit_impls!(ImplicitTagged [const CLASS: u8, const N: u32] [CLASS, N] Tag { 
 
 /// A decoded value together with the exact bytes it was decoded from, for anything signed or
 /// hashed.
+///
+/// Under DER the whole encoding is held to the DER form, as [`is_der_form`] has it, when it
+/// is decoded, and not only the parts that are read as their types then: a member of a
+/// SEQUENCE OF or SET OF in it, or an `Any`, with a length that is not minimal or not
+/// definite, a string in segments, a BOOLEAN that is true in an octet other than `FF` or a
+/// SET out of order is refused. A signature is verified over the DER form of what was
+/// read, so what is read under DER is what was signed. The order of a SET is left to the
+/// types where the configuration has [`Tolerance::UnsortedSetOf`]. The contents of an
+/// OCTET STRING, as an extension's value is, are no part of the form and are checked when
+/// they are read as their type, as are a component encoded at its DEFAULT and a BOOLEAN,
+/// a string or a SET under an IMPLICIT tag, which its encoding does not show for what it
+/// is. In an encoding nested more than 32 deep, the lengths and strings are checked as far
+/// as the first value that is too deep, and the BOOLEANs and SETs not at all; its DER form
+/// is not written, so a signature over it verifies only with a provider that accepts the
+/// encoding as it was read.
+///
+/// [`is_der_form`]: crate::asn1::is_der_form
+/// [`Tolerance::UnsortedSetOf`]: crate::asn1::Tolerance::UnsortedSetOf
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct WithRaw<'a, T> {
     /// The decoded value.
@@ -254,7 +273,12 @@ pub struct WithRaw<'a, T> {
 
 impl<'a, T: Decode<'a>> Decode<'a> for WithRaw<'a, T> {
     fn decode(r: &mut SliceReader<'a>) -> Result<Self, Error> {
+        let at = r.offset();
         let (raw, value) = r.read_with_raw(|r| r.read::<T>())?;
+        if r.rules() == Rules::DER {
+            let ordered = !r.config().tolerances().contains(Tolerance::UnsortedSetOf);
+            require_der_form(raw, at, r.config(), ordered)?;
+        }
         Ok(WithRaw { value, raw })
     }
 }

@@ -3609,6 +3609,70 @@ fn the_clients_certificates_are_shown_as_they_came_and_the_first_is_the_authenti
     });
 }
 
+/// `certificate` with the first `critical TRUE` of an extension in the octet 01: BER, which
+/// is not read as DER.
+fn with_critical_01(certificate: &[u8]) -> Vec<u8> {
+    let at = certificate.windows(3).position(|w| w == [0x01, 0x01, 0xFF]).unwrap();
+    let mut changed = certificate.to_vec();
+    changed[at + 2] = 0x01;
+    assert!(X509Certificate::from_der(&changed).is_err());
+    X509Certificate::from_ber(&changed, &mut []).unwrap();
+    changed
+}
+
+/// An entry after the first that is not a DER certificate is passed over as an extraneous
+/// one is: before the CA or after it, the client is authenticated, and where it was the
+/// CA, there is no path, as if it had not been sent. It is one of the entries looked at.
+/// The first, the client's own, is refused.
+#[test]
+fn a_clients_extra_entry_that_is_not_a_der_certificate_is_passed_over() {
+    let p256 = &pki().p256;
+    let (leaf, ca) = (p256.chain[0].clone(), p256.chain[1].clone());
+    let not_der = with_critical_01(&pki().other_root);
+    let garbage = vec![0x30, 0x03, 1, 1, 0];
+    let not_one = TLSError::BadCertificate("not a DER certificate");
+    let mut cases = Vec::new();
+    for bad in [&not_der, &garbage] {
+        cases.push((vec![leaf.clone(), bad.clone(), ca.clone()], Ok(())));
+        cases.push((vec![leaf.clone(), ca.clone(), bad.clone()], Ok(())));
+        cases.push((vec![leaf.clone(), bad.clone()], Err(TLSError::UnknownCA)));
+        // As many as leave the CA among those looked at, and one more.
+        let mut most = vec![leaf.clone()];
+        most.resize(MAX_CERTIFICATES - 1, bad.clone());
+        let mut past = most.clone();
+        most.push(ca.clone());
+        cases.push((most, Ok(())));
+        past.extend([bad.clone(), ca.clone()]);
+        cases.push((past, Err(TLSError::UnknownCA)));
+        cases.push((vec![bad.clone(), ca.clone()], Err(not_one)));
+    }
+    // The CA itself, in an encoding that is not DER, is no candidate.
+    cases.push((vec![leaf.clone(), with_critical_01(&ca)], Err(TLSError::UnknownCA)));
+    cases.push((vec![with_critical_01(&leaf), ca.clone()], Err(not_one)));
+    trusting_clients(|verifier| {
+        asking(Asks::Required, verifier, |config| {
+            for (chain, expected) in &cases {
+                let mut buffers = Buffers::new();
+                buffers.handshake.resize(16384, 0);
+                let mut server = serve(config, &mut buffers);
+                let (mut client, _, _) = accept(&mut server, &Hello::default()).unwrap();
+                let mut input = client.handshake(&certificate_message(chain, &[], false));
+                let scheme = SignatureScheme::ECDSA_SECP256R1_SHA256;
+                let verify = client.certificate_verify(&p256.key, scheme, CLIENT_CONTEXT);
+                input.extend(client.handshake(&verify));
+                let finished = client.finished();
+                let taken = give(&mut server, &input).map(drop);
+                assert_eq!(taken, *expected, "{} entries", chain.len());
+                if expected.is_ok() {
+                    let taken = give(&mut server, &finished).unwrap();
+                    assert_eq!(taken.statuses.last(), Some(&Status::Established));
+                    assert_eq!(peer_chain(&server).as_ref(), Some(chain));
+                }
+            }
+        });
+    });
+}
+
 /// A credential whose key is not its certificate's, though of its algorithm, is taken by
 /// a configuration, which cannot see the key, and refused by the peer: a client's
 /// handshake is complete by then, and what it has is the server's `decrypt_error`.

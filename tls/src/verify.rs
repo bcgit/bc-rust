@@ -462,7 +462,8 @@ pub trait ClientCertificateVerifier: Sync {
 }
 
 /// The most certificates of a Certificate message that are looked at, the server's own
-/// included; any after them are ignored. It is also the longest path that is built.
+/// included; any after them are ignored. One after the first that is not a DER certificate
+/// is passed over, and is one of them. It is also the longest path that is built.
 pub const MAX_CERTIFICATES: usize = 8;
 
 // The verifiers are shared between threads; see `Clock` for what is not.
@@ -752,13 +753,17 @@ impl Path<'_> {
         let end_entity = parse(first.cert_data)?;
         // "all implementations SHOULD be prepared to handle potentially extraneous
         // certificates and arbitrary orderings" (Section 4.5.1): the rest are candidates,
-        // not a path.
+        // not a path, and one that is not a DER certificate is no candidate. It is one of
+        // the `MAX_CERTIFICATES` looked at all the same, and the first `count` of `others`
+        // are the ones that were read.
         let mut others: [Certificate<'_>; MAX_CERTIFICATES - 1] =
             core::array::from_fn(|_| end_entity.clone());
         let mut count = 0;
-        for (slot, entry) in others.iter_mut().zip(entries) {
-            *slot = parse(entry.cert_data)?;
-            count += 1;
+        for entry in entries.take(MAX_CERTIFICATES - 1) {
+            if let (Ok(certificate), Some(slot)) = (parse(entry.cert_data), others.get_mut(count)) {
+                *slot = certificate;
+                count += 1;
+            }
         }
         let others = others.get(..count).unwrap_or(&[]);
 

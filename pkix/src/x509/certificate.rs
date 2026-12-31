@@ -77,7 +77,12 @@ impl<'a> Certificate<'a> {
         }
     }
 
-    /// Decodes a DER certificate, the whole of `der`.
+    /// Decodes a DER certificate, the whole of `der`. The signed part is held to the DER
+    /// form ([`WithRaw`](crate::asn1::WithRaw)) in the names and the extension list too,
+    /// which are otherwise read as they are asked for, so what is read here is what was
+    /// signed; [`from_ber`](Self::from_ber) reads a certificate in another encoding and
+    /// verifies it over its DER form. An extension's value, the contents of an OCTET
+    /// STRING, and an encoded DEFAULT are checked when the extension is read.
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a profile constraint

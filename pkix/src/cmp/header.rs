@@ -210,7 +210,8 @@ impl<'a> InfoTypeAndValue<'a> {
         Ok(InfoTypeAndValue { info_type, info_value: Some(value) })
     }
 
-    /// The value decoded as a `T`, if there is one.
+    /// The value decoded as a `T` under DER, however the message was read, if there is one.
+    /// [`Any::decode_as`] of `info_value` reads it under another configuration.
     ///
     /// # Errors
     /// [`CMPError::ASN1`] if the value is not a DER `T`.

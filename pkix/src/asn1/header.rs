@@ -39,8 +39,12 @@ fn fixed_form(tag: Tag) -> Option<bool> {
     }
 }
 
+/// Whether `tag` is of a type whose constructed form is a string in segments: the
+/// bitstring, octetstring and restricted character string types (X.690 8.6, 8.7, 8.23),
+/// the times among them. Not universal 29, the unrestricted character string, whose
+/// encoding is a SEQUENCE's (X.690 8.24.1).
 pub(in crate::asn1) fn is_string_type(tag: Tag) -> bool {
-    tag.class == Class::Universal && matches!(tag.number, 3 | 4 | 7 | 12 | 18..=30)
+    tag.class == Class::Universal && matches!(tag.number, 3 | 4 | 7 | 12 | 18..=28 | 30)
 }
 
 /// The tag of each segment of a constructed `outer` string: BIT STRING for BIT STRING, else

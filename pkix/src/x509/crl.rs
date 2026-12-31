@@ -178,7 +178,8 @@ impl<'a> CertificateList<'a> {
         }
     }
 
-    /// Decodes a DER CRL, the whole of `der`.
+    /// Decodes a DER CRL, the whole of `der`, its signed part held to the DER form as a
+    /// certificate's is ([`Certificate::from_der`](crate::x509::Certificate::from_der)).
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a constraint of

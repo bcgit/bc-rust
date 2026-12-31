@@ -405,3 +405,126 @@ fn an_algorithm_protection_attribute_is_held_to_the_signer() {
         Err(TSPError::CMS(CMSError::AlgorithmProtectionMismatch))
     );
 }
+
+/// The TLVs of `contents`, each with a definite length.
+fn parts(contents: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest = contents;
+    while !rest.is_empty() {
+        let (header, len) = match rest[1] {
+            short if short < 0x80 => (2, usize::from(short)),
+            0x81 => (3, usize::from(rest[2])),
+            _ => (4, usize::from(rest[2]) << 8 | usize::from(rest[3])),
+        };
+        out.push(rest[..header + len].to_vec());
+        rest = &rest[header + len..];
+    }
+    out
+}
+
+/// The contents of a TLV with a definite length.
+fn contents(tlv: &[u8]) -> &[u8] {
+    match tlv[1] {
+        short if short < 0x80 => &tlv[2..],
+        0x81 => &tlv[3..],
+        _ => &tlv[4..],
+    }
+}
+
+/// `certificate` with member `index` of its `TBSCertificate` given by `change`.
+fn with_tbs_member(certificate: &[u8], index: usize, change: impl Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    let mut outer = parts(contents(certificate));
+    let mut tbs = parts(contents(&outer[0]));
+    tbs[index] = change(&tbs[index]);
+    outer[0] = tlv(0x30, &tbs.concat());
+    tlv(0x30, &outer.concat())
+}
+
+/// The TSA's certificate need not be in DER (it is read as `Certificate::from_ber` reads
+/// one with no scratch), and it is hashed as it was given. The certificate's own signature
+/// is no part of the check, so the name of the fourth form is another name.
+#[test]
+fn a_certificate_that_is_not_in_der_is_read() {
+    const ISSUER: usize = 3;
+    const EXTENSIONS: usize = 7;
+    let original = tsa();
+    let cn = |value: &[u8]| seq(&[&common::oid(&x509_oid::ID_AT_COMMON_NAME), &tlv(0x0C, value)]);
+    let forms: [(&str, Vec<u8>); 4] = [
+        (
+            "a length in the long form",
+            with_tbs_member(&original.certificate, ISSUER, |name| {
+                let mut out = vec![0x30, 0x81, contents(name).len() as u8];
+                out.extend_from_slice(contents(name));
+                out
+            }),
+        ),
+        (
+            "an indefinite length",
+            with_tbs_member(&original.certificate, ISSUER, |name| {
+                [&[0x30, 0x80][..], contents(name), &[0, 0]].concat()
+            }),
+        ),
+        (
+            "a TRUE that is not FF",
+            with_tbs_member(&original.certificate, EXTENSIONS, |extensions| {
+                let at = extensions.windows(3).position(|w| w == [0x01, 0x01, 0xFF]).unwrap();
+                let mut out = extensions.to_vec();
+                out[at + 2] = 0x01;
+                out
+            }),
+        ),
+        (
+            "a SET OF out of order",
+            with_tbs_member(&original.certificate, ISSUER, |_| {
+                seq(&[&tlv(0x31, &[cn(b"b"), cn(b"a")].concat())])
+            }),
+        ),
+    ];
+    let content = info_der();
+    for (form, certificate) in forms {
+        assert!(Certificate::from_der(&certificate).is_err(), "{form}");
+        let tsa = Tsa { certificate, pk: original.pk, sk: original.sk.clone() };
+        let signed = |named: &[u8]| {
+            handmade_token(
+                &tsa,
+                &Handmade {
+                    e_content_type: tsp_oid::ID_CT_TST_INFO,
+                    content: Some(&content),
+                    attributes: Some(vec![signing_certificate_v2(named)]),
+                    signers: 1,
+                },
+            )
+        };
+        let token = signed(&tsa.certificate);
+        let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
+        let provider = KeyVerifierProvider::new(&tsa.pk);
+        assert_eq!(token.verify(&tsa.certificate, &provider), Ok(()), "{form}");
+        assert_eq!(token.verify_as::<SHA256, _>(&tsa.certificate, &provider), Ok(()), "{form}");
+        assert_eq!(token.verify_by_certificate(&tsa.certificate), Ok(()), "{form}");
+        // A token that names the certificate's DER form does not name this one.
+        let token = signed(&original.certificate);
+        let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
+        assert_eq!(
+            token.verify(&tsa.certificate, &provider),
+            Err(TSPError::SigningCertificateMismatch),
+            "{form}"
+        );
+    }
+
+    // A string in segments needs a scratch, which `verify` has none of.
+    let segmented = with_tbs_member(&original.certificate, EXTENSIONS, |extensions| {
+        let mut list = parts(contents(&parts(contents(extensions))[0]));
+        let mut extension = parts(contents(&list[0]));
+        let value = extension.pop().unwrap();
+        extension.push(tlv(0x24, &value));
+        list[0] = tlv(0x30, &extension.concat());
+        tlv(0xA3, &tlv(0x30, &list.concat()))
+    });
+    let mut scratch = vec![0u8; bouncycastle_pkix::asn1::definite_len(segmented.len())];
+    check_tsa_certificate(&Certificate::from_ber(&segmented, &mut scratch).unwrap()).unwrap();
+    let token = token::<SHA256>(&original, &info(), false);
+    let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
+    let provider = KeyVerifierProvider::new(&original.pk);
+    assert!(matches!(token.verify(&segmented, &provider), Err(TSPError::ASN1(_))));
+    assert!(matches!(token.verify_by_certificate(&segmented), Err(TSPError::ASN1(_))));
+}

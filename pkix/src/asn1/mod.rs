@@ -91,9 +91,9 @@
 //! | `Config` | 16 |
 //! | `Error` | 24 |
 //!
-//! Reading an indefinite-length value or a constructed time with a `SliceReader` briefly uses
-//! one `Tokenizer<32>` on the stack. A `const` constraint is an [`IntervalSet`] of 1 040 bytes
-//! in the binary's read-only data, not on the stack.
+//! Reading an indefinite-length value, a constructed time or, under DER, a [`WithRaw`] with a
+//! `SliceReader` briefly uses one `Tokenizer<32>` on the stack. A `const` constraint is an
+//! [`IntervalSet`] of 1 040 bytes in the binary's read-only data, not on the stack.
 //!
 //! # Features
 //!

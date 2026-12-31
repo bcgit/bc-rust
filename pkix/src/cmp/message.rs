@@ -60,7 +60,8 @@ pub struct ProtectedPart<'a> {
 const SEQUENCE: Identifier = Identifier { tag: Tag::SEQUENCE, constructed: true };
 
 impl<'a> PKIMessage<'a> {
-    /// Decodes a DER `PKIMessage`, the whole of `der`.
+    /// Decodes a DER `PKIMessage`, the whole of `der`, its header and body, the protected
+    /// part, held to the DER form ([`WithRaw`](crate::asn1::WithRaw)).
     ///
     /// # Errors
     /// [`CMPError::ASN1`] for anything the strict DER rules refuse and trailing bytes.

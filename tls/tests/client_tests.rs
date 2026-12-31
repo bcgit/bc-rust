@@ -12,7 +12,9 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::KeyPairGenerator;
+use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sha2::SHA512;
+use bouncycastle_ec::P256;
 use bouncycastle_ec::P521;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_pkix::certpath::TrustAnchor;
@@ -37,7 +39,7 @@ use bouncycastle_tls::handshake::messages::{
     Certificate, ClientHello, KeyUpdate, NewSessionTicket,
 };
 use bouncycastle_tls::record::{self, ContentType};
-use bouncycastle_tls::verify::MAX_SIGNATURE_LEN;
+use bouncycastle_tls::verify::{MAX_CERTIFICATES, MAX_SIGNATURE_LEN};
 use bouncycastle_tls::verify::{PKIXServerVerifier, ServerCertificateVerifier};
 use client_common::*;
 use server_common::Held;
@@ -1381,6 +1383,74 @@ fn a_flight_that_breaks_a_rule_is_refused_with_the_rules_alert() {
         assert!(same(error, kind), "{tweak:?}: {error:?}");
         assert_eq!(error.alert(), Some(alert), "{tweak:?}");
     }
+}
+
+/// `certificate` with the first `critical TRUE` of an extension in the octet 01: BER, which
+/// is not read as DER.
+fn with_critical_01(certificate: &[u8]) -> Vec<u8> {
+    let at = certificate.windows(3).position(|w| w == [0x01, 0x01, 0xFF]).unwrap();
+    let mut changed = certificate.to_vec();
+    changed[at + 2] = 0x01;
+    assert!(X509Certificate::from_der(&changed).is_err());
+    X509Certificate::from_ber(&changed, &mut []).unwrap();
+    changed
+}
+
+/// An entry after the first that is not a DER certificate is passed over as an extraneous
+/// one is: before the CA or after it, the server is authenticated, and where it was the
+/// CA, there is no path, as if it had not been sent. It is one of the entries looked at.
+/// The first, the server's own, is refused.
+#[test]
+fn an_extra_entry_that_is_not_a_der_certificate_is_passed_over() {
+    let pki = pki();
+    let (leaf, ca) = (pki.p256.chain[0].clone(), pki.ca.clone());
+    let not_der = with_critical_01(&pki.other_root);
+    let garbage = vec![0x30, 0x03, 1, 1, 0];
+    let not_one = TLSError::BadCertificate("not a DER certificate");
+    let mut cases = Vec::new();
+    for bad in [&not_der, &garbage] {
+        cases.push((vec![leaf.clone(), bad.clone(), ca.clone()], Ok(())));
+        cases.push((vec![leaf.clone(), ca.clone(), bad.clone()], Ok(())));
+        cases.push((vec![leaf.clone(), bad.clone()], Err(TLSError::UnknownCA)));
+        // As many as leave the CA among those looked at, and one more.
+        let mut most = vec![leaf.clone()];
+        most.resize(MAX_CERTIFICATES - 1, bad.clone());
+        let mut past = most.clone();
+        most.push(ca.clone());
+        cases.push((most, Ok(())));
+        past.extend([bad.clone(), ca.clone()]);
+        cases.push((past, Err(TLSError::UnknownCA)));
+        cases.push((vec![bad.clone(), ca.clone()], Err(not_one)));
+    }
+    // The CA itself, in an encoding that is not DER, is no candidate.
+    cases.push((vec![leaf.clone(), with_critical_01(&ca)], Err(TLSError::UnknownCA)));
+    cases.push((vec![with_critical_01(&leaf), ca.clone()], Err(not_one)));
+    trusting(|verifier| {
+        let config = ClientConfig::new(HOST, verifier).unwrap();
+        for (chain, expected) in cases {
+            let entries = chain.len();
+            let credential = Credential { chain, key: LeafKey::P256(p256_key(&pki.p256)) };
+            match expected {
+                Ok(()) => {
+                    let mut buffers = Buffers::new();
+                    let mut client = connect(&config, &mut buffers);
+                    let flight = Flight::new(P256_SHA256);
+                    establish(&mut client, AES128, SupportedGroup::X25519, &credential, flight);
+                }
+                Err(expected) => {
+                    let flight = Flight::new(P256_SHA256);
+                    let error = refused_with(&config, AES128, &credential, flight, Tweak::None);
+                    assert_eq!(error, expected, "{entries} entries");
+                }
+            }
+        }
+    });
+}
+
+/// The key of a P-256 credential.
+fn p256_key(credential: &Credential) -> ECDSAPrivateKey<P256, SHA256> {
+    let LeafKey::P256(key) = &credential.key else { panic!("not a P-256 credential") };
+    key.clone()
 }
 
 #[test]

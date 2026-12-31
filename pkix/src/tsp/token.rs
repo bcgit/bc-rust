@@ -127,7 +127,7 @@ impl<'a> TimeStampToken<'a> {
         Ok(Some(value.decode_as::<T>(&ESS_CONFIG)?))
     }
 
-    /// Verifies the token against the TSA's certificate, `tsa_certificate` in DER, with a
+    /// Verifies the token against the TSA's certificate, `tsa_certificate`, with a
     /// verifier from `provider`, which holds that certificate's key:
     ///
     /// - the certificate's extended key usage is critical and is `id-kp-timeStamping` alone
@@ -146,6 +146,10 @@ impl<'a> TimeStampToken<'a> {
     /// Not checked: that the certificate is one the caller should trust, is within its
     /// validity or is unrevoked, the `tsa` name hint, and the time itself. A certificate
     /// taken from the token is given here as [`Certificate::encode_out`] writes it.
+    ///
+    /// The certificate is read as [`Certificate::from_ber`] reads one with no scratch, so
+    /// one that is not in DER is read unless it has a string in segments, and it is hashed
+    /// as it was given.
     ///
     /// # Errors
     /// [`TSPError::PKIX`] or [`TSPError::ASN1`] if the certificate does not decode,
@@ -179,7 +183,7 @@ impl<'a> TimeStampToken<'a> {
     /// as [`TSPError::PKIX`].
     #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
     pub fn verify_by_certificate(&self, tsa_certificate: &[u8]) -> Result<(), TSPError> {
-        let certificate = Certificate::from_der(tsa_certificate)?;
+        let certificate = Certificate::from_ber(tsa_certificate, &mut [])?;
         let provider = crate::operator::AnyKeyVerifierProvider::from_certificate(&certificate)?;
         self.verify(tsa_certificate, &provider)
     }
@@ -211,7 +215,7 @@ impl<'a> TimeStampToken<'a> {
             &mut [u8; MAX_DIGEST_LEN],
         ) -> Result<usize, PKIXError>,
     ) -> Result<(), TSPError> {
-        let certificate = Certificate::from_der(tsa_certificate)?;
+        let certificate = Certificate::from_ber(tsa_certificate, &mut [])?;
         check_tsa_certificate(&certificate)?;
         self.signed_data.verify_signer(&self.signer, provider)?;
 

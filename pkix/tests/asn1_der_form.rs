@@ -1,7 +1,7 @@
 //! `write_der_form`: the DER form of a BER value, written without a buffer.
 
 use bouncycastle_pkix::asn1::{
-    Config, ErrorKind, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, definite_len, definite_out,
+    Any, Config, ErrorKind, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, definite_len, definite_out,
     is_der_form, write_der_form,
 };
 
@@ -272,4 +272,36 @@ fn relative_distinguished_names_are_put_in_order() {
     let name = [&[0x30, 0x80][..], &rdn(&[&long, &cn]), &rdn(&[&short, &cn]), &[0, 0]].concat();
     let der = [&[0x30, 0x30][..], &rdn(&[&cn, &long]), &rdn(&[&short, &cn])].concat();
     assert_eq!(der_form(&name).unwrap(), der);
+}
+
+/// A CHARACTER STRING, universal 29, is no string in segments: its encoding is "the BER
+/// encoding of the type as defined in 44.5 of Rec. ITU-T X.680" (X.690 8.24.1), a SEQUENCE,
+/// and X.690 10.2 keeps the constructed form from "bitstring, octetstring and restricted
+/// character string types". So one is read under DER, is in the DER form, and is written
+/// in it with its members as they are.
+#[test]
+fn an_unrestricted_character_string_is_a_constructed_value() {
+    // { identification [0] { fixed [5] NULL }, string-value [1] "abc" }
+    let der = [0x3D, 0x09, 0xA0, 0x02, 0x85, 0x00, 0x81, 0x03, b'a', b'b', b'c'];
+    let read = Any::from_der(&der).unwrap();
+    assert_eq!((read.tag().number, read.contents()), (29, &der[2..]));
+    assert!(is_der_form(&der, &Config::BER));
+    assert_eq!(der_form(&der).unwrap(), der);
+    let mut out = vec![0u8; definite_len(der.len())];
+    let len = definite_out(&der, &mut out, &Config::BER, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ);
+    assert_eq!(out[..len.unwrap()], der);
+
+    // With an indefinite length it takes the DER form as any constructed value does, and
+    // its members are not taken for an OCTET STRING's segments.
+    let ber = [0x3D, 0x80, 0xA0, 0x02, 0x85, 0x00, 0x81, 0x03, b'a', b'b', b'c', 0x00, 0x00];
+    assert!(Any::from_der(&ber).is_err());
+    assert_eq!(der_form(&ber).unwrap(), der);
+
+    // A restricted character string in segments is refused under DER as before.
+    for tag in [0x2C, 0x33, 0x36, 0x3C, 0x3E] {
+        let segments = [tag, 0x03, 0x04, 0x01, b'a'];
+        let refused = Any::from_der(&segments).unwrap_err();
+        assert_eq!(refused.kind(), &ErrorKind::ConstructedNotAllowed, "{tag:02x}");
+        assert_eq!(der_form(&segments).unwrap(), [tag & !0x20, 0x01, b'a']);
+    }
 }
