@@ -50,7 +50,7 @@
 //!   second of the two choices FIPS 140-3 IG C.F recommends (quoted in
 //!   [the crate docs](crate#requirements)).
 //! * RSA signatures (FIPS 186-5 Section 5) at 2048, 3072, 4096 and 8192 bits, signing and
-//!   verifying: [`RSAPrivateKey`] and [`RSAPublicKey`] over
+//!   verifying: [`RSAPrivateKey`] and [`ApprovedRSAPublicKey`] over
 //!   RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512 ([`RSA2048_PKCS1_v1_5_SHA256`] and
 //!   siblings) and RSASSA-PSS with those or, at the three smaller sizes, the SHAKE the size has
 //!   an alias for ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 signing draws
@@ -62,7 +62,10 @@
 //!   [`ApprovedRSAPublicKey`]**, which a public key that was received becomes by the
 //!   validation of its modulus where it is made, and which
 //!   [`ApprovedRSAKey::generate_approved`] returns, for the algorithms of the sealed
-//!   [`ApprovedRSAVerification`]. **CAVP tests no RSA signature at
+//!   [`ApprovedRSAVerification`]. This module names only validated RSA public keys, that one
+//!   and [`ApprovedRSAKEMPublicKey`]: the plain `RSAPublicKey` and `RSAKEMPublicKey` that their
+//!   `from_public_key` takes, for a key decoded elsewhere, are imported from
+//!   `bouncycastle-modexp`. **CAVP tests no RSA signature at
 //!   8192 bits**, so the Security Policy has to say that size is untested (IG C.F).
 //! * RSAES-OAEP (SP 800-56B Rev. 2 Section 7.2.2; FIPS 140-3 IG D.G) at 2048, 3072, 4096 and 8192
 //!   bits, over the SHA-2 hashes for the label and under MGF1 ([`ApprovedOAEPHash`]), which may
@@ -134,7 +137,7 @@
 //!   caller's, which may have a salt longer than the hash (FIPS 186-5 Section 5.4 allows none) or a
 //!   mask over a hash that is not approved. Each waits for the RSA self-test like the approved
 //!   ones, and passing it does not make it approved.
-//! * `verify` and `create_verifier` on an [`RSAPublicKey`], the one
+//! * `verify` and `create_verifier` on an [`RSAPublicKey`], the one `pub_key` or
 //!   [`ApprovedRSAPublicKey::as_public_key`] gives included, and `verify_from_hash`, which
 //!   validate nothing; and `validate` on it, which takes any `&mut dyn RNG`.
 //! * `bouncycastle-modexp`'s own `ValidatedRSAPublicKey` and `ValidatedRSAKEMPublicKey`, which
@@ -153,7 +156,7 @@
 //!   on the RSA public key and `generate_validated` and `validate` on the private key, which
 //!   take any `&mut dyn RNG`; and `generate` on the private key, which
 //!   does not validate the pair. `encaps` and `transport` on an [`RSAKEMPublicKey`], the one
-//!   [`ApprovedRSAKEMPublicKey::as_public_key`] gives included, validate nothing either.
+//!   `pub_key` or [`ApprovedRSAKEMPublicKey::as_public_key`] gives included, validate nothing either.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
@@ -250,9 +253,9 @@ use bouncycastle_ec::ecdsa::{
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_hybrid::x25519mlkem768;
 use bouncycastle_modexp::rsa::{
-    OAEPHash, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE, RSASVE_HKDF,
-    RSASignatureAlgorithm, RSASigner, RSASigningSize, RSASize, RSAVerifier,
-    ValidatedRSAKEMPublicKey, ValidatedRSAPublicKey,
+    OAEPHash, RSAKEMPublicKey, RSAPublicKey, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5,
+    RSASSA_PSS, RSASVE, RSASVE_HKDF, RSASignatureAlgorithm, RSASigner, RSASigningSize, RSASize,
+    RSAVerifier, ValidatedRSAKEMPublicKey, ValidatedRSAPublicKey,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
@@ -291,26 +294,23 @@ pub use bouncycastle_modexp::rsa::rsa_1536::{
 pub use bouncycastle_modexp::rsa::rsa_2048::{
     RSA2048_PKCS1_v1_5_SHA256, RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512,
     RSA2048_PSS_SHA256, RSA2048_PSS_SHA384, RSA2048_PSS_SHA512, RSA2048_PSS_SHAKE128,
-    RSA2048KEMPrivateKey, RSA2048KEMPublicKey,
+    RSA2048KEMPrivateKey,
 };
 pub use bouncycastle_modexp::rsa::rsa_3072::{
     RSA3072_PKCS1_v1_5_SHA256, RSA3072_PKCS1_v1_5_SHA384, RSA3072_PKCS1_v1_5_SHA512,
     RSA3072_PSS_SHA256, RSA3072_PSS_SHA384, RSA3072_PSS_SHA512, RSA3072_PSS_SHAKE128,
-    RSA3072KEMPrivateKey, RSA3072KEMPublicKey,
+    RSA3072KEMPrivateKey,
 };
 pub use bouncycastle_modexp::rsa::rsa_4096::{
     RSA4096_PKCS1_v1_5_SHA256, RSA4096_PKCS1_v1_5_SHA384, RSA4096_PKCS1_v1_5_SHA512,
     RSA4096_PSS_SHA256, RSA4096_PSS_SHA384, RSA4096_PSS_SHA512, RSA4096_PSS_SHAKE256,
-    RSA4096KEMPrivateKey, RSA4096KEMPublicKey,
+    RSA4096KEMPrivateKey,
 };
 pub use bouncycastle_modexp::rsa::rsa_8192::{
     RSA8192_PKCS1_v1_5_SHA256, RSA8192_PKCS1_v1_5_SHA384, RSA8192_PKCS1_v1_5_SHA512,
     RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, RSA8192KEMPrivateKey,
-    RSA8192KEMPublicKey,
 };
-pub use bouncycastle_modexp::rsa::{
-    OAEPParams, RSAKEMPrivateKey, RSAKEMPublicKey, RSAPrivateKey, RSAPublicKey,
-};
+pub use bouncycastle_modexp::rsa::{OAEPParams, RSAKEMPrivateKey, RSAPrivateKey};
 pub use bouncycastle_rng::{
     CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, HMACDRBG_SHA256, HMACDRBG_SHA512,
     HashDRBG_SHA256, HashDRBG_SHA512,
@@ -791,18 +791,26 @@ pub trait ApprovedRSAVerification: RSASignatureAlgorithm + sealed::Sealed {}
 /// An [`RSAPublicKey`] is not made into one without the validation, the field being private:
 ///
 /// ```compile_fail,E0423
-/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256, RSAPublicKey};
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256};
+/// use bouncycastle_modexp::rsa::RSAPublicKey;
 ///
 /// fn unvalidated(pk: RSAPublicKey<RSA2048_PSS_SHA256>) {
 ///     let _ = ApprovedRSAPublicKey(pk);
 /// }
 /// ```
 ///
+/// Nor is the plain key, which verifies without it, a name of this module:
+///
+/// ```compile_fail,E0603
+/// use bouncycastle_fips::approved::RSAPublicKey;
+/// ```
+///
 /// The validation draws from an [`ApprovedDRBG`] alone:
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::hazmat::FixedSeedRNG;
-/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256, RSAPublicKey};
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256};
+/// use bouncycastle_modexp::rsa::RSAPublicKey;
 ///
 /// fn validated(pk: RSAPublicKey<RSA2048_PSS_SHA256>, rng: &mut FixedSeedRNG<[u8; 64]>) {
 ///     let _ = ApprovedRSAPublicKey::from_public_key(pk, rng);
@@ -824,8 +832,8 @@ pub trait ApprovedRSAVerification: RSASignatureAlgorithm + sealed::Sealed {}
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_digest::sha1::SHA1;
-/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, HashDRBG_SHA512, RSAPublicKey};
-/// use bouncycastle_modexp::rsa::{RSA2048, RSASSA_PKCS1_v1_5};
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, HashDRBG_SHA512};
+/// use bouncycastle_modexp::rsa::{RSA2048, RSAPublicKey, RSASSA_PKCS1_v1_5};
 ///
 /// fn validated(pk: RSAPublicKey<RSASSA_PKCS1_v1_5<RSA2048, SHA1>>, drbg: &mut HashDRBG_SHA512) {
 ///     let _ = ApprovedRSAPublicKey::from_public_key(pk, drbg);
@@ -1143,9 +1151,8 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 ///
 /// ```compile_fail,E0308
 /// use bouncycastle_digest::sha2::SHA256;
-/// use bouncycastle_fips::approved::{
-///     HashDRBG_SHA512, OAEPParams, RSA2048KEMPublicKey, rsa_oaep_encaps,
-/// };
+/// use bouncycastle_fips::approved::{HashDRBG_SHA512, OAEPParams, rsa_oaep_encaps};
+/// use bouncycastle_modexp::rsa::rsa_2048::RSA2048KEMPublicKey;
 ///
 /// fn send(pk: &RSA2048KEMPublicKey, drbg: &mut HashDRBG_SHA512) {
 ///     let _ = rsa_oaep_encaps(pk, OAEPParams::<SHA256>::new(b""), drbg);
@@ -1155,18 +1162,30 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 /// Nor is it made into one without the validation, the field being private:
 ///
 /// ```compile_fail,E0423
-/// use bouncycastle_fips::approved::{ApprovedRSAKEMPublicKey, RSA2048KEMPublicKey};
+/// use bouncycastle_fips::approved::ApprovedRSAKEMPublicKey;
+/// use bouncycastle_modexp::rsa::rsa_2048::RSA2048KEMPublicKey;
 ///
 /// fn unvalidated(pk: RSA2048KEMPublicKey) {
 ///     let _ = ApprovedRSAKEMPublicKey(pk);
 /// }
 /// ```
 ///
+/// Nor is the plain key, by either of its names, a name of this module:
+///
+/// ```compile_fail,E0603
+/// use bouncycastle_fips::approved::RSAKEMPublicKey;
+/// ```
+///
+/// ```compile_fail,E0432
+/// use bouncycastle_fips::approved::RSA2048KEMPublicKey;
+/// ```
+///
 /// And the validation draws from an [`ApprovedDRBG`] alone:
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::hazmat::FixedSeedRNG;
-/// use bouncycastle_fips::approved::{ApprovedRSAKEMPublicKey, RSA2048KEMPublicKey};
+/// use bouncycastle_fips::approved::ApprovedRSAKEMPublicKey;
+/// use bouncycastle_modexp::rsa::rsa_2048::RSA2048KEMPublicKey;
 ///
 /// fn validated(pk: RSA2048KEMPublicKey, rng: &mut FixedSeedRNG<[u8; 64]>) {
 ///     let _ = ApprovedRSAKEMPublicKey::from_public_key(pk, rng);

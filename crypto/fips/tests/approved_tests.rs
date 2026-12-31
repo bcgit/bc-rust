@@ -37,9 +37,10 @@ use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521};
 use bouncycastle_fips::approved::*;
+use bouncycastle_modexp::rsa::rsa_2048::RSA2048KEMPublicKey;
 use bouncycastle_modexp::rsa::{
-    RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE,
-    RSASVE_HKDF, RSASignatureAlgorithm, RSASigningSize, RSASize,
+    RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSAPublicKey, RSASSA_PKCS1_v1_5,
+    RSASSA_PSS, RSASVE, RSASVE_HKDF, RSASignatureAlgorithm, RSASigningSize, RSASize,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 use bouncycastle_rng::SP800_90A_DRBG;

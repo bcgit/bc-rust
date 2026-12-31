@@ -41,7 +41,10 @@ What remains is:
    forms draw from an approved DRBG, `ApprovedRSAKEMKey` generates a key pair and validates it
    (SP 800-56B Rev. 2 Section 6.4.1.1), and a public key that was received is validated where it
    is constructed, as an `ApprovedRSAKEMPublicKey` (Section 6.4.2.2), the only key those
-   functions take. With those keys it names RSASVE (`ApprovedRSASVE`), raw and
+   functions take. `ApprovedRSAPublicKey` and `ApprovedRSAKEMPublicKey` are the only RSA public
+   keys it names: the plain `RSAPublicKey` and `RSAKEMPublicKey`, which their `from_public_key`
+   takes for a key decoded elsewhere, are imported from `bouncycastle-modexp`. With
+   `ApprovedRSAKEMPublicKey` it names RSASVE (`ApprovedRSASVE`), raw and
    with HKDF over SHA-256, SHA-384 and SHA-512: `rsasve_encaps` and `rsasve_encaps_out` draw the secret
    value from an approved DRBG. What is claimed of it is the shared secret computation of a key agreement
    scheme (IG D.F, Scenario 1), not a KEM nor the whole of KAS1. It does the same
