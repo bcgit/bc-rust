@@ -358,7 +358,8 @@ pub trait InputAEADDecryptorProvider {
     /// Whether a message whose tag does not verify over the DER form of authenticated
     /// attributes that were read in another encoding is also tried over the attributes as
     /// they were read. Not unless the provider says so;
-    /// [`AcceptAsRead`](crate::operator::AcceptAsRead) makes any provider say so.
+    /// [`AcceptAsRead`](crate::operator::AcceptAsRead) makes any provider say so. A message
+    /// read a piece at a time is checked over the DER form alone.
     fn accepts_aad_as_read(&self) -> bool {
         false
     }

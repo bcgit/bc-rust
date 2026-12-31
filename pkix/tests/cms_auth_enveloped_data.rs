@@ -7,6 +7,9 @@
 #[path = "cms_common/mod.rs"]
 mod common;
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
+
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_pkix::PKIXError;
@@ -20,7 +23,7 @@ use bouncycastle_pkix::operator::aes::{
     AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
-    InputAEADDecryptor, InputAEADDecryptorProvider, OutputAEADEncryptor, oid,
+    AcceptAsRead, InputAEADDecryptor, InputAEADDecryptorProvider, OutputAEADEncryptor, oid,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use bouncycastle_rng::DefaultRNG;
@@ -158,6 +161,140 @@ fn an_altered_message_is_refused_and_nothing_is_released() {
     let (result, out) = open(&altered);
     assert_eq!(result, Err(CMSError::ContentTypeMismatch));
     assert!(out.iter().all(|b| *b == 0));
+}
+
+/// An encryptor that authenticates `aad` whatever it is given: a sender that takes the
+/// attributes as it wrote them.
+struct Authenticating<'a> {
+    inner: AES_GCMOutputEncryptor<32>,
+    aad: &'a [u8],
+}
+
+impl OutputAEADEncryptor for Authenticating<'_> {
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'_> {
+        self.inner.algorithm_identifier()
+    }
+
+    fn key(&self) -> &[u8] {
+        self.inner.key()
+    }
+
+    fn encrypted_len(&self, plaintext_len: usize) -> usize {
+        self.inner.encrypted_len(plaintext_len)
+    }
+
+    fn mac_len(&self) -> usize {
+        self.inner.mac_len()
+    }
+
+    fn encrypt_out(
+        self,
+        _aad: &[&[u8]],
+        plaintext: &[u8],
+        out: &mut [u8],
+        mac: &mut [u8],
+    ) -> Result<usize, PKIXError> {
+        self.inner.encrypt_out(&[self.aad], plaintext, out, mac)
+    }
+
+    type StreamKey = <AES_GCMOutputEncryptor<32> as OutputAEADEncryptor>::StreamKey;
+
+    fn stream_key(&self) -> Result<Self::StreamKey, PKIXError> {
+        self.inner.stream_key()
+    }
+}
+
+/// Attributes that are not DER, in the length they are under or within, open over their DER
+/// form, and authenticated as they were written only for a provider that accepts that.
+#[test]
+fn attributes_authenticated_as_written_need_a_provider_that_accepts_it() {
+    /// `authAttrs` in a message without originator information.
+    const AUTH_ATTRS: [usize; 3] = [1, 0, 3];
+
+    // The content-type attribute.
+    let der = {
+        let message = build::<32>(CONTENT, true);
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
+        let enveloped = info.auth_enveloped_data().unwrap();
+        enveloped.auth_attrs.as_ref().unwrap().contents().to_vec()
+    };
+    assert_eq!((der.len(), der[0], der[1]), (26, 0x30, 24));
+    let long = [&[0x81, 26][..], &der].concat();
+    let indefinite = [&[0x80][..], &der, &[0, 0]].concat();
+    let within = [&[27, 0x30, 0x81, 24][..], &der[2..]].concat();
+
+    for (form, contents_are_der) in [(&long, true), (&indefinite, true), (&within, false)] {
+        // A message with the attributes so written and its tag over `aad`.
+        let message = |aad: &[u8]| {
+            let mut rng = DefaultRNG::default();
+            let inner = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
+            let mut scratch = [0u8; 512];
+            let encryptor = Authenticating { inner, aad };
+            let mut builder =
+                AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor)
+                    .with_content_type_attribute();
+            builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
+            let mut message = [0u8; 512];
+            let len = builder.finish_out(CONTENT, &mut message).unwrap();
+            ber_common::replace_member(&message[..len], &AUTH_ATTRS, &|_| {
+                [&[0xA1][..], form].concat()
+            })
+        };
+        let open = |message: &[u8], as_read: bool| {
+            let info = ContentInfo::from_ber(message, &mut []).unwrap();
+            let enveloped = info.auth_enveloped_data().unwrap();
+            let attributes = enveloped.auth_attrs.as_ref().unwrap();
+            assert_eq!(attributes.is_der_form(), contents_are_der);
+            let recipient = enveloped.recipients().next().unwrap().unwrap().into();
+            // Room for the DER form only where it has to be written.
+            let room = if contents_are_der { 0 } else { 2 + der.len() };
+            let mut out = vec![0xAA; CONTENT.len() + room];
+            let provider = AESInputDecryptorProvider::new();
+            let result = if as_read {
+                let provider = AcceptAsRead::new(provider);
+                enveloped.decrypt_with_out(&recipient, &key_wrap(), &provider, &mut out)
+            } else {
+                enveloped.decrypt_with_out(&recipient, &key_wrap(), &provider, &mut out)
+            };
+            match result {
+                Ok(len) => {
+                    assert_eq!(&out[..len], CONTENT);
+                    true
+                }
+                Err(error) => {
+                    let failed = SymmetricCipherError::AEADTagCheckFailed;
+                    assert_eq!(error, CMSError::PKIX(PKIXError::Cipher(failed)));
+                    assert!(out.iter().all(|b| *b == 0));
+                    false
+                }
+            }
+        };
+        let over_der = message(&[&[0x31, 26][..], &der].concat());
+        assert!(open(&over_der, false));
+        assert!(open(&over_der, true));
+
+        let as_written = message(&[&[0x31][..], form].concat());
+        assert!(!open(&as_written, false));
+        assert!(open(&as_written, true));
+
+        // Over neither, and with an octet of the tag or of the encrypted content changed.
+        let neither = message(b"neither");
+        assert!(!open(&neither, false));
+        assert!(!open(&neither, true));
+        let content_at = {
+            let info = ContentInfo::from_ber(&as_written, &mut []).unwrap();
+            let enveloped = info.auth_enveloped_data().unwrap();
+            let content = enveloped.auth_encrypted_content_info.encrypted_content.unwrap();
+            let content = content.as_bytes();
+            as_written.windows(content.len()).position(|w| w == content).unwrap()
+        };
+        for at in [as_written.len() - 1, content_at] {
+            let mut altered = as_written.clone();
+            altered[at] ^= 1;
+            assert!(!open(&altered, false));
+            assert!(!open(&altered, true));
+        }
+    }
 }
 
 /// What the provider takes as `id-aes*-GCM`: `GCMParameters` with a 12-octet nonce and a

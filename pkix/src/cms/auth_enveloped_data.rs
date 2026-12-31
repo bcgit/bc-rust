@@ -289,10 +289,22 @@ impl<'a> AuthEnvelopedData<'a> {
         };
         // RFC 5083 Section 2.2: the AAD is the attributes' DER encoding under "a universal
         // SET OF tag", not the `[1]` the message carries.
+        let as_read = |out: &mut [u8]| {
+            // A sender that wrote another encoding and authenticated that.
+            let decryptor = provider.get(algorithm, key)?;
+            let aad = attributes.as_read_for_signature();
+            Ok(decryptor.decrypt_out(&aad, ciphertext, mac, out)?)
+        };
         if attributes.is_der_form() {
             let (header, header_len) = attributes.header_for_signature();
             let aad = [header.get(..header_len).unwrap_or(&[]), attributes.contents()];
-            return Ok(decryptor.decrypt_out(&aad, ciphertext, mac, out)?);
+            return match decryptor.decrypt_out(&aad, ciphertext, mac, out) {
+                // The length they were read under may still not be DER's.
+                Err(_) if !attributes.is_der_as_read() && provider.accepts_aad_as_read() => {
+                    as_read(out)
+                }
+                result => Ok(result?),
+            };
         }
         // Read in another encoding, their DER form is written after the content's place.
         let required = ciphertext.len().saturating_add(aad_room(attributes));
@@ -304,12 +316,7 @@ impl<'a> AuthEnvelopedData<'a> {
             decryptor.decrypt_out(&[room.get(..aad_len).unwrap_or(&[])], ciphertext, mac, content);
         room.fill(0);
         match over_der {
-            Err(_) if provider.accepts_aad_as_read() => {
-                // A sender that wrote another encoding and authenticated that.
-                let decryptor = provider.get(algorithm, key)?;
-                let aad = attributes.as_read_for_signature();
-                Ok(decryptor.decrypt_out(&aad, ciphertext, mac, content)?)
-            }
+            Err(_) if provider.accepts_aad_as_read() => as_read(content),
             result => Ok(result?),
         }
     }
