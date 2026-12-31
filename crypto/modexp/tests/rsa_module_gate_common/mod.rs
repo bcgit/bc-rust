@@ -43,8 +43,9 @@ use bouncycastle_modexp::rsa::rsa_2048::{
 use bouncycastle_modexp::rsa::{
     NoSalt, OAEPParams, RSA2048, RSADeterministicSignatureAlgorithm, RSAPrivateComponents,
     RSAPrivateKey, RSAPublicComponents, RSAPublicKey, RSARandomizedSignatureAlgorithm, RSASSA_PSS,
-    RSASignatureAlgorithm, RSASigningSize, RSASize, sign_from_hash, sign_from_hash_deterministic,
-    sign_from_hash_with_salt, verify_from_hash,
+    RSASignatureAlgorithm, RSASigningSize, RSASize, ValidatedRSAKEMPublicKey,
+    ValidatedRSAPublicKey, sign_from_hash, sign_from_hash_deterministic, sign_from_hash_with_salt,
+    verify_from_hash,
 };
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_utils::secret::Secret;
@@ -81,10 +82,8 @@ pub const Q: [u64; 16] = [
 ];
 /// Even, so no prime of a key.
 const EVEN: [u64; 16] = [2; 16];
-/// Odd and of full length, so the modulus of a public key, whoever has its factors.
-const N: [u64; 32] = [u64::MAX; 32];
 
-/// The encoding of a key-establishment public key, whoever has its factors: `E` under the largest
+/// The encoding of a public key of either kind, whoever has its factors: `E` under the largest
 /// 2048-bit modulus that the decoder takes, which is the largest that no prime below 1024 divides.
 pub fn kem_public_key_bytes() -> [u8; PK_LEN] {
     let mut bytes = [0xFFu8; PK_LEN];
@@ -255,8 +254,7 @@ pub fn make_every_service() -> Made {
 /// arguments would otherwise get, or panics naming the service.
 pub fn assert_no_service_is_made() {
     // Public keys are decoded and encoded, and `Debug` works.
-    let mut pk_bytes = [0xFFu8; PK_LEN];
-    pk_bytes[SIG_LEN..].copy_from_slice(&E.to_be_bytes());
+    let pk_bytes = kem_public_key_bytes();
     let pss_pk = RSAPublicKey::<Pss>::from_bytes(&pk_bytes).unwrap();
     assert_eq!(PublicKey::encode(&pss_pk), pk_bytes);
     let kem_pk = RSA2048KEMPublicKey::from_bytes(&kem_public_key_bytes()).unwrap();
@@ -327,8 +325,8 @@ pub fn assert_no_service_is_made() {
 /// No RSA signature is made or verified, nor encoded, and no key pair is generated or validated:
 /// the services behind the RSA self-test.
 pub fn assert_no_signature_service_is_made() {
-    let pss_pk = RSAPublicKey::<Pss>::new(&N, E).unwrap();
-    let pkcs1_pk = RSAPublicKey::<Pkcs1>::new(&N, E).unwrap();
+    let pss_pk = RSAPublicKey::<Pss>::from_bytes(&kem_public_key_bytes()).unwrap();
+    let pkcs1_pk = pss_pk.components().key::<Pkcs1>();
     let (pss, pkcs1) = (RSAPrivateKey::<Pss>::zeroized(), RSAPrivateKey::<Pkcs1>::zeroized());
     assert_signing_refused(&pss, &pkcs1);
     assert_verifying_refused(&pss_pk, &pkcs1_pk);
@@ -355,19 +353,29 @@ pub fn assert_no_signature_service_is_made() {
     assert_eq!(kem_pk.validate(&mut weak_rng()), Err(KEM));
     // The validating constructors, on a key the plain ones make: malformed, it is refused by
     // the decoding, which is not gated.
-    let made = RSA2048KEMPublicKey::new_validated(kem_pk.n(), kem_pk.e(), &mut weak_rng());
+    type ValidatedKEM = ValidatedRSAKEMPublicKey<RSA2048>;
+    let made = ValidatedKEM::new(kem_pk.n(), kem_pk.e(), &mut weak_rng());
     assert_eq!(made, Err(KEM));
     let n_be = &kem_public_key_bytes()[..SIG_LEN];
-    let made = RSA2048KEMPublicKey::from_be_validated(n_be, &E.to_be_bytes(), &mut weak_rng());
+    let made = ValidatedKEM::from_be(n_be, &E.to_be_bytes(), &mut weak_rng());
     assert_eq!(made, Err(KEM));
+    assert_eq!(ValidatedKEM::from_public_key(kem_pk.clone(), &mut weak_rng()), Err(KEM));
     assert_eq!(pss.components().validate(&mut weak_rng()), Err(SIGNATURE));
     assert_eq!(RSA2048KEMPrivateKey::zeroized().validate(&mut weak_rng()), Err(KEM));
+    // The same of a signature public key, by the components, the key over them and the type.
+    type Validated = ValidatedRSAPublicKey<Pss>;
+    assert_eq!(pss_pk.validate(&mut weak_rng()), Err(SIGNATURE));
+    assert_eq!(pss_pk.components().validate(&mut weak_rng()), Err(SIGNATURE));
+    assert_eq!(Validated::new(pss_pk.n(), E, &mut weak_rng()), Err(SIGNATURE));
+    assert_eq!(Validated::from_be(n_be, &E.to_be_bytes(), &mut weak_rng()), Err(SIGNATURE));
+    assert_eq!(Validated::from_public_key(pss_pk.clone(), &mut weak_rng()), Err(SIGNATURE));
 }
 
 /// No route generates a key pair, and a held key is left zeroized.
 fn assert_no_key_is_generated() {
     // Key generation, the RNG being too weak for it.
     assert_eq!(RSAPrivateKey::<Pss>::generate(&mut weak_rng()).err(), Some(SIGNATURE));
+    assert_eq!(ValidatedRSAPublicKey::<Pss>::generate(&mut weak_rng()).err(), Some(SIGNATURE));
     assert_eq!(RSA2048KEMPrivateKey::generate(&mut weak_rng()).err(), Some(KEM));
     assert_eq!(RSA2048KEMPrivateKey::generate_validated(&mut weak_rng()).err(), Some(KEM));
     assert_eq!(RSA2048::keygen(&mut weak_rng()).err(), Some(SIGNATURE));

@@ -752,10 +752,17 @@ fn public_key_rejects_a_modulus_that_is_not_full_length() {
             KeyDecodingError(TOP_BIT_CLEAR)
         );
     }
-    // The 2047-bit modulus is the largest that is refused: with its top bit set it is taken.
+    // The 2047-bit modulus is the largest that is refused for its length: with its top bit set
+    // it is refused for a small factor, and the first odd number above it that has none is taken.
     let mut full = SHORT_2047_N;
     full[31] |= 1 << 63;
-    assert!(RSAPublicComponents::<RSA2048>::new(&full, 0x10001).is_ok());
+    let mut steps = 0;
+    while let Err(e) = RSAPublicComponents::<RSA2048>::new(&full, 0x10001) {
+        assert_eq!(e, SignatureError::DecodingError("the modulus has a small factor"));
+        full[0] += 2;
+        steps += 1;
+    }
+    assert!((1..100).contains(&steps), "{steps}");
 }
 
 /// The private key's check is on `p * q`. The genuine keys pass every other check, so the

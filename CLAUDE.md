@@ -528,7 +528,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
   without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
   `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key
-  generation (`--test rsa_keygen_tests --test rsa_rsasve_tests -- --ignored`),
+  generation and RSA-8192 public key validation (`--test rsa_keygen_tests --test rsa_rsasve_tests
+  --test rsa_public_key_validation_tests -- --ignored`),
   `bouncycastle-hybrid`'s RSA-4096 composites (`--test mldsa_composite_suite_tests`), the rest
   of SLH-DSA's vectors (`--test slhdsa_slhdsa_bc-test-data --test slhdsa_hash_slhdsa_acvp_tests`)
   and `pkix`'s decryption of RFC 7914's private key, scrypt in 1 GiB (`--test operator_pbes2`).
@@ -579,8 +580,9 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   memcheck with the key undefined, with controls that must
   be reported. `dev_scripts/check_rsa_stack.sh` runs `dev_scripts/rsa_stack_harness`, which paints the stack, runs
   each private-key operation, key generation with the validation of the new pair among them, and the KEMs' by-value forms, and searches what it used for the key and what was derived from it,
-  building and running it twice, without and with its `fips` feature (the gates, and key generation's pair-wise
-  consistency test under its wipe, whose size is that build's own). The stack check is
+  building and running it twice, without and with its `fips` feature (the gates, key generation's pair-wise
+  consistency test under its wipe, whose size is that build's own, and the two `generate_approved` of
+  `bouncycastle_fips::approved`, that build depending on `bouncycastle-fips`). The stack check is
   sized by measurement for an x86-64 release build, so a new compiler that lays frames out deeper fails it: that
   is the check working, and the fix is to re-measure the wipe sizes, not to drop the step.
 - `sm2-stack.yml`: `dev_scripts/check_sm2_stack.sh` on stable, as a matrix over an x86-64 and an arm64 runner

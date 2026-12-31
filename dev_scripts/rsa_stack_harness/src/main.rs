@@ -327,6 +327,12 @@ macro_rules! scan_size {
                 "key generation (RSAPrivateKey::generate)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
+            let pair = scan.run(|| rsa::ValidatedRSAPublicKey::<Pss>::generate(&mut *rng));
+            let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
+            scan.clean(
+                "key generation (ValidatedRSAPublicKey::generate)",
+                &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
+            );
             let pair = scan.run(|| RSAKEMPrivateKey::<$K>::generate(&mut *rng));
             let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
             scan.clean(
@@ -340,6 +346,26 @@ macro_rules! scan_size {
                 "key generation (RSAKEMPrivateKey::generate_validated)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
+            // The approved module's forms, which wrap the public key of the two above.
+            #[cfg(feature = "fips")]
+            {
+                use bouncycastle_fips::approved::{
+                    ApprovedRSAKEMKey, ApprovedRSAKey, HashDRBG_SHA512,
+                };
+                let mut drbg = Box::new(HashDRBG_SHA512::new_from_os());
+                let pair = scan.run(|| RSAPrivateKey::<Pss>::generate_approved(&mut *drbg));
+                let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
+                scan.clean(
+                    "key generation (ApprovedRSAKey::generate_approved)",
+                    &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
+                );
+                let pair = scan.run(|| RSAKEMPrivateKey::<$K>::generate_approved(&mut *drbg));
+                let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
+                scan.clean(
+                    "key generation (ApprovedRSAKEMKey::generate_approved)",
+                    &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
+                );
+            }
             let mut held: Box<RSAPrivateKey<Pss>> = Box::new(RSAPrivateKey::zeroized());
             scan.run(|| RSAPrivateKey::<Pss>::generate_out(&mut *rng, &mut held)).unwrap();
             let other: Box<[u8; SK_LEN]> = Box::new(held.encode());

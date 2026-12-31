@@ -400,24 +400,70 @@ fn messages_built_here_open_here_and_with_openssl() {
     }
 }
 
-/// A `SubjectPublicKeyInfo` whose modulus a small prime divides is no key-establishment key
-/// (SP 800-89 Section 5.3.3, test 5), though it is a signature key: `2^2048 - 1` is of full
-/// length, odd and divisible by 3.
+/// A `SubjectPublicKeyInfo` whose modulus a small prime divides is no key, of signatures or of
+/// key establishment (SP 800-89 Section 5.3.3, test 5): `2^2048 - 1` is of full length, odd and
+/// divisible by 3.
 #[test]
 fn a_modulus_with_a_small_factor_is_refused_at_decode() {
     use bouncycastle_core::errors::SignatureError;
     use bouncycastle_modexp::rsa::RSAPublicKey;
     use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+    use bouncycastle_pkix::asn1::BitString;
+    use bouncycastle_pkix::x509::SubjectPublicKeyInfo;
     use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 
-    let signing = RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::new(&[u64::MAX; 32], 65537).unwrap();
+    // The largest modulus with no prime factor below 1024, which both key types decode.
+    let mut n = [u64::MAX; 32];
+    let signing = loop {
+        match RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::new(&n, 65537) {
+            Ok(key) => break key,
+            Err(_) => n[0] -= 2,
+        }
+    };
     let mut scratch = Vec::new();
     let spki = signing.to_spki_vec_backed(&mut scratch).unwrap();
     assert_eq!(spki.algorithm.algorithm, oid::RSA_ENCRYPTION);
     assert_eq!(RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_spki(&spki), Ok(signing));
+    assert!(RSAKEMPublicKey::<RSA2048>::from_spki(&spki).is_ok());
+
+    // The same `RSAPublicKey` with the modulus's last two bytes set, ahead of the INTEGER `e`
+    // of five bytes: `2^2048 - 1`.
+    let mut key = spki.subject_public_key.data().to_vec();
+    let end = key.len() - 5;
+    key[end - 2..end].fill(0xFF);
+    let spki = SubjectPublicKeyInfo {
+        algorithm: spki.algorithm,
+        subject_public_key: BitString::new(0, &key).unwrap(),
+    };
+    let refused =
+        Err(PKIXError::Signature(SignatureError::DecodingError("the modulus has a small factor")));
+    assert_eq!(RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_spki(&spki), refused);
+    assert_eq!(RSAKEMPublicKey::<RSA2048>::from_spki(&spki).err(), refused.err());
+}
+
+/// A sound modulus under `e = 17` is a signature key and no key-establishment key, whose
+/// exponent is at least 65537 (SP 800-56B Rev. 2 Section 6.2.1).
+#[test]
+fn a_small_exponent_is_no_key_establishment_key() {
+    use bouncycastle_core::errors::SignatureError;
+    use bouncycastle_modexp::rsa::RSAPublicKey;
+    use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+    use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+
+    // The largest modulus with no prime factor below 1024.
+    let mut n = [u64::MAX; 32];
+    let signing = loop {
+        match RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::new(&n, 17) {
+            Ok(key) => break key,
+            Err(_) => n[0] -= 2,
+        }
+    };
+    let mut scratch = Vec::new();
+    let spki = signing.to_spki_vec_backed(&mut scratch).unwrap();
+    assert_eq!(RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_spki(&spki), Ok(signing));
     assert_eq!(
-        RSAKEMPublicKey::<RSA2048>::from_spki(&spki),
-        Err(PKIXError::Signature(SignatureError::DecodingError(
+        RSAKEMPublicKey::<RSA2048>::from_spki(&spki).err(),
+        Some(PKIXError::Signature(SignatureError::DecodingError(
             "not an RSA key-establishment key"
         )))
     );

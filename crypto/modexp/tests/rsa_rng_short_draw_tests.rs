@@ -24,6 +24,7 @@ use bouncycastle_modexp::rsa::OAEPParams;
 use bouncycastle_modexp::rsa::RSA2048;
 use bouncycastle_modexp::rsa::RSAPrivateComponents;
 use bouncycastle_modexp::rsa::RSASigningSize;
+use bouncycastle_modexp::rsa::ValidatedRSAKEMPublicKey;
 use bouncycastle_modexp::rsa::keygen::is_probable_prime;
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PSS_SHA256, RSA2048KEMPublicKey};
 use bouncycastle_modexp::rsa::sign_from_hash;
@@ -180,6 +181,8 @@ fn oaep_refuses_a_short_key_and_a_short_seed() {
     );
 }
 
+type ValidatedKEM = ValidatedRSAKEMPublicKey<RSA2048>;
+
 /// An RNG that fails.
 struct Fails;
 
@@ -214,22 +217,48 @@ fn public_key_validation_refuses_a_short_draw() {
     assert_eq!(pk.validate(&mut rng), Err(KEMError::RNGError(SHORT)));
     assert_eq!(rng.draws, 1);
     let mut rng = WritesHalf { draws: 0 };
-    assert_eq!(
-        RSA2048KEMPublicKey::new_validated(sk.n(), 65537, &mut rng),
-        Err(KEMError::RNGError(SHORT))
-    );
+    assert_eq!(ValidatedKEM::new(sk.n(), 65537, &mut rng), Err(KEMError::RNGError(SHORT)));
     assert_eq!(rng.draws, 1);
     let mut rng = WritesHalf { draws: 0 };
-    assert_eq!(
-        RSA2048KEMPublicKey::from_be_validated(&n_be, &[1, 0, 1], &mut rng),
-        Err(KEMError::RNGError(SHORT))
-    );
+    assert_eq!(ValidatedKEM::from_be(&n_be, &[1, 0, 1], &mut rng), Err(KEMError::RNGError(SHORT)));
     assert_eq!(rng.draws, 1);
 
     const FAILED: KEMError = KEMError::RNGError(RNGError::GenericError("the RNG failed"));
     assert_eq!(pk.validate(&mut Fails), Err(FAILED));
-    assert_eq!(RSA2048KEMPublicKey::new_validated(sk.n(), 65537, &mut Fails), Err(FAILED));
-    assert_eq!(RSA2048KEMPublicKey::from_be_validated(&n_be, &[1, 0, 1], &mut Fails), Err(FAILED));
+    assert_eq!(ValidatedKEM::new(sk.n(), 65537, &mut Fails), Err(FAILED));
+    assert_eq!(ValidatedKEM::from_be(&n_be, &[1, 0, 1], &mut Fails), Err(FAILED));
+}
+
+/// The same of a signature public key, by the components and by the key over them.
+#[test]
+fn signature_public_key_validation_refuses_a_short_draw() {
+    type PK = bouncycastle_modexp::rsa::RSAPublicKey<RSA2048_PSS_SHA256>;
+    let sk =
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+            .unwrap();
+    let pk = PK::new(sk.n(), 65537).unwrap();
+    let n_be: Vec<u8> = sk.n().iter().rev().flat_map(|limb| limb.to_be_bytes()).collect();
+    let e_be = [1, 0, 1];
+    const FAILED: SignatureError =
+        SignatureError::RNGError(RNGError::GenericError("the RNG failed"));
+
+    let mut rng = WritesHalf { draws: 0 };
+    assert_eq!(pk.validate(&mut rng), Err(SignatureError::RNGError(SHORT)));
+    assert_eq!(pk.components().validate(&mut rng), Err(SignatureError::RNGError(SHORT)));
+    assert_eq!(rng.draws, 2);
+    assert_eq!(pk.validate(&mut Fails), Err(FAILED));
+    assert_eq!(pk.components().validate(&mut Fails), Err(FAILED));
+
+    type Validated = bouncycastle_modexp::rsa::ValidatedRSAPublicKey<RSA2048_PSS_SHA256>;
+    let mut rng = WritesHalf { draws: 0 };
+    let short = Some(SignatureError::RNGError(SHORT));
+    assert_eq!(Validated::new(sk.n(), 65537, &mut rng).err(), short);
+    assert_eq!(Validated::from_be(&n_be, &e_be, &mut rng).err(), short);
+    assert_eq!(Validated::from_public_key(pk.clone(), &mut rng).err(), short);
+    assert_eq!(rng.draws, 3);
+    assert_eq!(Validated::new(sk.n(), 65537, &mut Fails).err(), Some(FAILED));
+    assert_eq!(Validated::from_be(&n_be, &e_be, &mut Fails).err(), Some(FAILED));
+    assert_eq!(Validated::from_public_key(pk, &mut Fails).err(), Some(FAILED));
 }
 
 /// RSASVE draws the secret value: a short draw is the RNG's error at once, not a value to

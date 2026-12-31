@@ -1,7 +1,7 @@
 //! RSASVE (SP 800-56B Rev. 2 §7.2.1): the algorithm marker, the key-establishment key types and
 //! their workers. The scheme is described on [`RSASVE`], the keys' rules on [`RSAKEMPublicKey`].
 
-use crate::rsa::keygen::{fill_bytes, keygen_as, keygen_validated_as};
+use crate::rsa::keygen::{fill_bytes, keygen_as};
 use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents, decoding_error};
 use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
@@ -25,10 +25,6 @@ use core::marker::PhantomData;
 
 /// The smallest public exponent SP 800-56B Rev. 2 §6.2.1 item 2 allows a key-establishment key.
 pub const MIN_PUBLIC_EXPONENT: u64 = 65537;
-
-/// What a public key's constructors return for a modulus that a prime below
-/// [`SMALL_PRIME_LIMIT`](crate::rsa::keygen::SMALL_PRIME_LIMIT) divides.
-const SMALL_FACTOR: KEMError = KEMError::DecodingError("the modulus has a small factor");
 
 /// What both key types return for an `e` below [`MIN_PUBLIC_EXPONENT`].
 const EXPONENT_TOO_SMALL: KEMError =
@@ -125,16 +121,17 @@ pub(in crate::rsa) fn in_open_range<K: RSASize>(x: &K::Limbs, n: &K::Limbs) -> b
 /// above one half.
 ///
 /// With `n` and `e` odd, those are tests 1 to 3 of the five plausibility tests of SP 800-89
-/// §5.3.3, which §6.4.2.2 requires. Every constructor of a public key makes test 5 as well, "The
-/// modulus has no factors smaller than 752. Testing for additional factors is allowed": a modulus
-/// that a prime below 1024 divides makes no key, whether it came from elsewhere or from a private
-/// key. Test 4, that `n` is composite and not a power of a prime, takes an RNG and the time of a
-/// private-key operation or more. **A public key that was received is made with
-/// [`new_validated`](Self::new_validated) or [`from_be_validated`](Self::from_be_validated)**,
-/// which run all five, so that a key that fails one never exists. [`new`](Self::new),
+/// §5.3.3, which §6.4.2.2 requires. Every constructor of a public key makes test 5, of small
+/// factors, as well: a modulus that a prime below 1024 divides makes no key, whether it came
+/// from elsewhere or from a private key. Test 4, that `n` is composite and not a power of a
+/// prime, takes an RNG and the time of a private-key operation or more. **A public key that
+/// was received is made as a
+/// [`ValidatedRSAKEMPublicKey`](crate::rsa::ValidatedRSAKEMPublicKey)**, whose constructors run
+/// all five, so that a key that fails one never exists. [`new`](Self::new),
 /// [`from_be`](Self::from_be) and `PublicKey::from_bytes` take no RNG and leave test 4 out, and
 /// no encapsulation makes it: a key from one of those has [`validate`](Self::validate) called on
-/// it before its first use, unless a third party the sender trusts has validated it (§6.4.2.1).
+/// it before its first use, or is made into the validated type, unless a third party the sender
+/// trusts has validated it (§6.4.2.1). `RSAPublicComponents`'s `# Key validation` has the types.
 /// Nothing here amounts to full public-key validation, which §6.4.2.2 notes "is not specified in
 /// this Recommendation".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,14 +164,11 @@ impl<K: RSASize> RSAKEMPublicKey<K> {
         Self::from_rsa_key(RSAPublicComponents::from_be(n, e).map_err(kem_error)?)
     }
 
-    /// The one place a public key is made from numbers that came from elsewhere, a private
-    /// key's among them: the exponent's bound, and SP 800-89 §5.3.3's test 5.
+    /// The one place a key-establishment public key is made: the exponent's bound, on components
+    /// whose constructor made SP 800-89 §5.3.3's test 5.
     pub(in crate::rsa) fn from_rsa_key(pk: RSAPublicComponents<K>) -> Result<Self, KEMError> {
         if pk.e() < MIN_PUBLIC_EXPONENT {
             return Err(EXPONENT_TOO_SMALL);
-        }
-        if K::has_small_factor(pk.n(), crate::rsa::size::sealed::EngineToken::new()) {
-            return Err(SMALL_FACTOR);
         }
         Ok(Self(pk))
     }
@@ -191,32 +185,6 @@ impl<K: RSASize> RSAKEMPublicKey<K> {
 }
 
 impl<K: RSASigningSize> RSAKEMPublicKey<K> {
-    /// [`Self::new`] for a public key from elsewhere, and then [`validate`](Self::validate) with
-    /// bases from `rng`: a key that fails a test is not returned.
-    ///
-    /// # Errors
-    /// Those of [`Self::new`], and then those of [`validate`](Self::validate), whose Security
-    /// Considerations apply.
-    pub fn new_validated(n: &K::Limbs, e: u64, rng: &mut dyn RNG) -> Result<Self, KEMError> {
-        Self::new(n, e)?.validated(rng)
-    }
-
-    /// [`Self::from_be`] for a public key from elsewhere, and then [`validate`](Self::validate)
-    /// with bases from `rng`: a key that fails a test is not returned.
-    ///
-    /// # Errors
-    /// Those of [`Self::from_be`], and then those of [`validate`](Self::validate), whose Security
-    /// Considerations apply.
-    pub fn from_be_validated(n: &[u8], e: &[u8], rng: &mut dyn RNG) -> Result<Self, KEMError> {
-        Self::from_be(n, e)?.validated(rng)
-    }
-
-    /// The key, if it passes [`validate`](Self::validate).
-    fn validated(self, rng: &mut dyn RNG) -> Result<Self, KEMError> {
-        self.validate(rng)?;
-        Ok(self)
-    }
-
     /// The partial validation of a public key from elsewhere, SP 800-56B Rev. 2 §6.4.2.2: the
     /// plausibility tests of SP 800-89 §5.3.3 on the modulus, the others being true of every key
     /// of this type. It has no prime factor below 1024 (the specification asks for 752), which
@@ -225,8 +193,9 @@ impl<K: RSASigningSize> RSAKEMPublicKey<K> {
     /// `rng`, which [`Self::new`] and [`Self::from_be`] do not run.
     ///
     /// It is for a key that exists: one decoded by `PublicKey::from_bytes` or handed over by
-    /// another layer, once, before its first use. [`Self::new_validated`] and
-    /// [`Self::from_be_validated`] run it where the key is made. A sound modulus nearly always
+    /// another layer, once, before its first use. The constructors of a
+    /// [`ValidatedRSAKEMPublicKey`](crate::rsa::ValidatedRSAKEMPublicKey) run it where the key
+    /// is made, and keep the result in the type. A sound modulus nearly always
     /// passes in the first round, which costs one exponentiation at the modulus's full width; a
     /// prime one takes all 25.
     ///
@@ -383,20 +352,6 @@ impl<K: RSASigningSize> RSAKEMPrivateKey<K> {
     /// Those of [`RSAPrivateComponents::validate`], as the [`KEMError`] of the same name.
     pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), KEMError> {
         self.0.validate(rng).map_err(kem_error)
-    }
-
-    /// A new key pair, `(pk, sk)`, generated as
-    /// [`generate`](bouncycastle_core::traits::KeyPairGenerator::generate) does and then
-    /// validated as [`validate`](Self::validate) does, with the Miller-Rabin bases drawn from
-    /// `rng` as well: the generation, pair-wise consistency test (with the `fips` feature) and
-    /// validation SP 800-56B Rev. 2 §6.4.1.1 asks of the owner of a key pair before its first
-    /// use in key establishment. The stack all of it used is wiped before the pair is returned.
-    ///
-    /// # Errors
-    /// Those of `generate`, and those of [`validate`](Self::validate), which a pair this
-    /// generator makes passes.
-    pub fn generate_validated(rng: &mut dyn RNG) -> Result<(RSAKEMPublicKey<K>, Self), KEMError> {
-        keygen_validated_as::<K, _, _>(rng, keygen_from::<K>)
     }
 }
 

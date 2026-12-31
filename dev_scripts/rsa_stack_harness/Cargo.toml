@@ -9,9 +9,11 @@ publish = false
 
 # `fips` builds the crate with its FIPS 140-3 gates, whose frames the wipes must cover
 # as well, and the hashes and the DRBG below it with their self-tests; `../check_rsa_stack.sh`
-# runs both builds.
+# runs both builds. It brings in `bouncycastle-fips` as well, for the rows of its `approved`
+# module's key generation.
 [features]
 fips = [
+    "dep:bouncycastle-fips",
     "bouncycastle-core/fips",
     "bouncycastle-digest/fips",
     "bouncycastle-modexp/fips",
@@ -23,6 +25,7 @@ bouncycastle-core = { path = "../../crypto/core" }
 bouncycastle-digest = { path = "../../crypto/digest" }
 bouncycastle-rng = { path = "../../crypto/rng" }
 bouncycastle-modexp = { path = "../../crypto/modexp" }
+bouncycastle-fips = { path = "../../crypto/fips", features = ["approved-only"], optional = true }
 
 # The root workspace's release profile: the wipes are sized for the frames it lays out.
 [profile.release]

@@ -53,13 +53,17 @@
 //!   verifying: [`RSAPrivateKey`] and [`RSAPublicKey`] over
 //!   RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512 ([`RSA2048_PKCS1_v1_5_SHA256`] and
 //!   siblings) and RSASSA-PSS with those or, at the three smaller sizes, the SHAKE the size has
-//!   an alias for ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 and verification draw
-//!   nothing, and are the keys' own methods. RSASSA-PSS draws its salt from an [`ApprovedDRBG`]
+//!   an alias for ([`RSA2048_PSS_SHA256`] and siblings). RSASSA-PKCS1-v1_5 signing draws
+//!   nothing, and is the key's own method. RSASSA-PSS draws its salt from an [`ApprovedDRBG`]
 //!   through [`rsa_pss_sign`] and its siblings, for the algorithms of the sealed
 //!   [`ApprovedRSAPSS`]: over SHA-2, SHA-3 and both SHAKEs at each of the four sizes, 8192 bits
 //!   included, with an alias or not. RSASSA-PKCS1-v1_5 with another SHA-2 hash or with SHA-3 is
-//!   approved too, and only has no name here. **CAVP tests no RSA signature at 8192 bits**, so the Security Policy has to say that size
-//!   is untested (IG C.F).
+//!   approved too, and only has no name here. **Verification is of an
+//!   [`ApprovedRSAPublicKey`]**, which a public key that was received becomes by the
+//!   validation of its modulus where it is made, and which
+//!   [`ApprovedRSAKey::generate_approved`] returns, for the algorithms of the sealed
+//!   [`ApprovedRSAVerification`]. **CAVP tests no RSA signature at
+//!   8192 bits**, so the Security Policy has to say that size is untested (IG C.F).
 //! * RSAES-OAEP (SP 800-56B Rev. 2 Section 7.2.2; FIPS 140-3 IG D.G) at 2048, 3072, 4096 and 8192
 //!   bits, over the SHA-2 hashes for the label and under MGF1 ([`ApprovedOAEPHash`]), which may
 //!   differ: encapsulating a key drawn from an [`ApprovedDRBG`] ([`rsa_oaep_encaps`]) and
@@ -67,7 +71,7 @@
 //!   [`OAEPParams`]. Decapsulation and recovery draw nothing, and are the methods of
 //!   [`RSAKEMPrivateKey`]. Its key pairs are generated and validated through
 //!   [`ApprovedRSAKEMKey`], and a public key that was received is validated where it is made, as
-//!   a [`ValidatedRSAKEMPublicKey`], the only key the encapsulations take; what else SP 800-56B
+//!   an [`ApprovedRSAKEMPublicKey`], the only key the encapsulations take; what else SP 800-56B
 //!   asks of a key is in those items' docs.
 //! * RSASVE (SP 800-56B Rev. 2 Section 7.2.1; FIPS 140-3 IG D.F, Scenario 1) at 2048, 3072, 4096
 //!   and 8192 bits, raw and with HKDF over SHA-256, SHA-384 or SHA-512 ([`ApprovedRSASVE`]), with
@@ -77,8 +81,9 @@
 //!   and not a key encapsulation mechanism or a whole key agreement scheme: that trait's docs say
 //!   why, and what is left to the application.
 //! * RSA verification at 1024 and 1536 bits, for legacy use only: signatures that already exist
-//!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings). There is no
-//!   private key of either size.
+//!   ([`RSA1024_PKCS1_v1_5_SHA256`], [`RSA1536_PKCS1_v1_5_SHA256`] and siblings), under an
+//!   [`ApprovedRSAPublicKey`] as at the other sizes. There is no private key of either size,
+//!   and RSASSA-PSS verification at them is not an approved service here.
 //! * ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204 and 205), every parameter set, where they draw:
 //!   key generation ([`ApprovedMLKEMKey`], [`ApprovedMLDSAKey`], [`ApprovedSLHDSAKey`]),
 //!   encapsulation ([`mlkem_encaps`]) and hedged signing ([`pqc_sign`] and its siblings), each
@@ -129,17 +134,26 @@
 //!   caller's, which may have a salt longer than the hash (FIPS 186-5 Section 5.4 allows none) or a
 //!   mask over a hash that is not approved. Each waits for the RSA self-test like the approved
 //!   ones, and passing it does not make it approved.
-//! * An [`RSAPublicKey`] takes any odd public exponent from 3, and verifies under it, where FIPS
-//!   186-5 Section 5.4 (e) has `e` above 2^16. Signing refuses a key whose `e` is not, and key
-//!   generation uses 65537; verification under a smaller one, 3 or 17 say, is of signatures that
-//!   exist, and whether it is legacy use is a question for the laboratory. Until it is answered
-//!   the exponent ([`RSAPublicKey::e`]) is the application's to check.
+//! * `verify` and `create_verifier` on an [`RSAPublicKey`], the one
+//!   [`ApprovedRSAPublicKey::as_public_key`] gives included, and `verify_from_hash`, which
+//!   validate nothing; and `validate` on it, which takes any `&mut dyn RNG`.
+//! * `bouncycastle-modexp`'s own `ValidatedRSAPublicKey` and `ValidatedRSAKEMPublicKey`, which
+//!   are not exported here: they are validated with any `&mut dyn RNG` of the size's strength,
+//!   and verify and encapsulate with one. Neither becomes an [`ApprovedRSAPublicKey`] or an
+//!   [`ApprovedRSAKEMPublicKey`]: `RSAPublicComponents`'s `# Key validation` there has the two
+//!   layers.
+//! * An [`RSAPublicKey`], and an [`ApprovedRSAPublicKey`] with it, takes any odd public exponent
+//!   from 3, and verifies under it, where FIPS 186-5 Section 5.4 (e) has `e` above 2^16. Signing
+//!   refuses a key whose `e` is not, and key generation uses 65537; verification under a smaller
+//!   one, 3 or 17 say, is of signatures that exist, and whether it is legacy use is a question for
+//!   the laboratory. Until it is answered the exponent ([`RSAPublicKey::e`]) is the application's
+//!   to check.
 //! * RSASVE with HKDF over a hash that is not approved, SM3 or RIPEMD-160.
-//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps`, `transport`, `validate` and
-//!   the `_validated` constructors on the RSA public key and `generate_validated` and `validate`
-//!   on the private key, which take any `&mut dyn RNG`; and `generate` on the private key, which
+//! * RSAES-OAEP over SHA-1, for the label or under MGF1; `encaps`, `transport` and `validate`
+//!   on the RSA public key and `generate_validated` and `validate` on the private key, which
+//!   take any `&mut dyn RNG`; and `generate` on the private key, which
 //!   does not validate the pair. `encaps` and `transport` on an [`RSAKEMPublicKey`], the one
-//!   [`ValidatedRSAKEMPublicKey::as_public_key`] gives included, validate nothing either.
+//!   [`ApprovedRSAKEMPublicKey::as_public_key`] gives included, validate nothing either.
 //! * `PBKDF2::derive_key_out` takes any salt, iteration count and output length: a derivation with
 //!   a salt under 128 bits or a key under 112 bits, or one for anything but storage, is not an
 //!   approved one. The same holds of [`Scrypt`]'s derivations, which also take any `N`, `r` and
@@ -223,7 +237,7 @@ use bouncycastle_core::kem_key::{EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::key_transport_key::KeyTransportEncryptingKey;
 use bouncycastle_core::signature_key::{
-    OneShotSigningKey, PreHash, SignatureAlgorithm, SigningKey,
+    OneShotSigningKey, OneShotVerifyingKey, PreHash, SignatureAlgorithm, SigningKey, VerifyingKey,
 };
 use bouncycastle_core::traits::{CollisionResistantHash, KeyPairGenerator, RNG};
 use bouncycastle_digest::hmac::HMACKey;
@@ -237,7 +251,8 @@ use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_hybrid::x25519mlkem768;
 use bouncycastle_modexp::rsa::{
     OAEPHash, RSARandomizedSignatureAlgorithm, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASVE, RSASVE_HKDF,
-    RSASigner, RSASigningSize, RSASize,
+    RSASignatureAlgorithm, RSASigner, RSASigningSize, RSASize, RSAVerifier,
+    ValidatedRSAKEMPublicKey, ValidatedRSAPublicKey,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 
@@ -617,11 +632,12 @@ where
 /// ```
 pub trait ApprovedRSAPSS: RSARandomizedSignatureAlgorithm + sealed::Sealed {}
 
-/// [`ApprovedRSAPSS`] over these hashes, at every size that signs.
+/// [`ApprovedRSAPSS`] over these hashes, at every size that signs, which is where it verifies.
 macro_rules! approved_rsa_pss {
     ($($hash:ty),+) => {$(
         impl<K: RSASigningSize> sealed::Sealed for RSASSA_PSS<K, $hash> {}
         impl<K: RSASigningSize> ApprovedRSAPSS for RSASSA_PSS<K, $hash> {}
+        impl<K: RSASigningSize> ApprovedRSAVerification for RSASSA_PSS<K, $hash> {}
     )+};
 }
 
@@ -641,6 +657,7 @@ approved_rsa_pss!(SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256);
 /// };
 ///
 /// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// // `pk` is an `ApprovedRSAPublicKey<RSA3072_PSS_SHA256>`.
 /// let (pk, sk) = RSAPrivateKey::<RSA3072_PSS_SHA256>::generate_approved(&mut drbg)?;
 /// let sig = rsa_pss_sign(&sk, b"message", &mut drbg)?;
 /// pk.verify(b"message", (), &sig)?;
@@ -661,8 +678,13 @@ approved_rsa_pss!(SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256);
 /// approved::<RSAPrivateKey<RSASSA_PKCS1_v1_5<RSA3072, SM3>>>();
 /// ```
 pub trait ApprovedRSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureError> {
+    /// The public key of a pair, as approved verification takes it: [`ApprovedRSAPublicKey`]
+    /// for the key's algorithm.
+    type ApprovedPublicKey;
+
     /// A new key pair, `(pk, sk)`, drawn from `drbg`: the key type's
-    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG.
+    /// `KeyPairGenerator::generate`, with the RNG restricted to an approved DRBG. The public key
+    /// is of the validated type, as the key of a pair the module generated.
     ///
     /// # Errors
     /// As that function: [`SignatureError::RNGError`] if `drbg` offers less security strength
@@ -671,29 +693,256 @@ pub trait ApprovedRSAKey: sealed::Sealed + KeyPairGenerator<Error = SignatureErr
     /// working DRBG does not do. Also the [self-test errors](self#self-test-errors).
     fn generate_approved(
         drbg: &mut impl ApprovedDRBG,
-    ) -> Result<(Self::PublicKey, Self), SignatureError> {
-        Self::generate(drbg)
+    ) -> Result<(Self::ApprovedPublicKey, Self), SignatureError>;
+}
+
+impl<A> ApprovedRSAKey for RSAPrivateKey<A>
+where
+    A: ApprovedRSAVerification,
+    A::Size: RSASigningSize,
+    Self: sealed::Sealed,
+{
+    type ApprovedPublicKey = ApprovedRSAPublicKey<A>;
+
+    fn generate_approved(
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<(ApprovedRSAPublicKey<A>, Self), SignatureError> {
+        // Wrapped inside key generation's wiped frame: taken out of `generate`'s `Result` here,
+        // the private key would be left in this frame.
+        ValidatedRSAPublicKey::generate_as(drbg, |pk, sk| (ApprovedRSAPublicKey(pk), sk))
     }
 }
 
-/// [`ApprovedRSAKey`] for RSASSA-PKCS1-v1_5 over these hashes, at every size that signs.
-macro_rules! approved_rsa_pkcs1_v1_5_key {
+/// The key types of [`ApprovedRSAKey`] for RSASSA-PKCS1-v1_5 over these hashes, at every size
+/// that signs, and [`ApprovedRSAVerification`] for it at every size.
+macro_rules! approved_rsa_pkcs1_v1_5 {
     ($($hash:ty),+) => {$(
         impl<K: RSASigningSize> sealed::Sealed for RSAPrivateKey<RSASSA_PKCS1_v1_5<K, $hash>> {}
-        impl<K: RSASigningSize> ApprovedRSAKey for RSAPrivateKey<RSASSA_PKCS1_v1_5<K, $hash>> {}
+        impl<K: RSASize> sealed::Sealed for RSASSA_PKCS1_v1_5<K, $hash> {}
+        impl<K: RSASize> ApprovedRSAVerification for RSASSA_PKCS1_v1_5<K, $hash> {}
     )+};
 }
 
-approved_rsa_pkcs1_v1_5_key!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
-approved_rsa_pkcs1_v1_5_key!(SHA3_224, SHA3_256, SHA3_384, SHA3_512);
+approved_rsa_pkcs1_v1_5!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
+approved_rsa_pkcs1_v1_5!(SHA3_224, SHA3_256, SHA3_384, SHA3_512);
 
 impl<K: RSASigningSize, H, P> sealed::Sealed for RSAPrivateKey<RSASSA_PSS<K, H, P>> where
     RSASSA_PSS<K, H, P>: ApprovedRSAPSS
 {
 }
-impl<K: RSASigningSize, H, P> ApprovedRSAKey for RSAPrivateKey<RSASSA_PSS<K, H, P>> where
-    RSASSA_PSS<K, H, P>: ApprovedRSAPSS<Size = K>
+
+/// An RSA signature algorithm whose verification is approved: RSASSA-PKCS1-v1_5 over SHA-2 or
+/// SHA-3 at any size, 1024 and 1536 bits included, where it is legacy use, and an
+/// [`ApprovedRSAPSS`] at 2048, 3072, 4096 or 8192 bits. Sealed. Over SHA-1, RIPEMD-160 or SM3 an
+/// algorithm is not one:
+///
+/// ```
+/// use bouncycastle_fips::approved::{ApprovedRSAVerification, RSA1024_PKCS1_v1_5_SHA256};
+///
+/// fn approved<A: ApprovedRSAVerification>() {}
+/// approved::<RSA1024_PKCS1_v1_5_SHA256>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha1::SHA1;
+/// use bouncycastle_fips::approved::ApprovedRSAVerification;
+/// use bouncycastle_modexp::rsa::{RSA2048, RSASSA_PKCS1_v1_5};
+///
+/// fn approved<A: ApprovedRSAVerification>() {}
+/// approved::<RSASSA_PKCS1_v1_5<RSA2048, SHA1>>();
+/// ```
+pub trait ApprovedRSAVerification: RSASignatureAlgorithm + sealed::Sealed {}
+
+/// An RSA signature public key whose modulus has passed SP 800-89 Section 5.3.3's tests of it
+/// with an approved DRBG (the exponent's range, that section's second test, is not tested), for
+/// an algorithm whose verification is approved: the key approved verification is the method of,
+/// through `OneShotVerifyingKey` and `VerifyingKey`. It holds `bouncycastle-modexp`'s
+/// `ValidatedRSAPublicKey`, which does not become one of these; `RSAPublicComponents`'s
+/// `# Key validation` there has the tests, why the exponent's is left out, and the two layers
+/// of types.
+///
+/// Of the assurances FIPS 186-5 Section 3.3 has a verifier hold:
+///
+/// * that of the public key's validity: **a key that was received is validated where this type
+///   is made, once**, with bases from an [`ApprovedDRBG`]: by [`new`](Self::new) or
+///   [`from_be`](Self::from_be) from its modulus and exponent, or by
+///   [`from_public_key`](Self::from_public_key) from an [`RSAPublicKey`] that something else
+///   decoded. A key that fails is an error, and there is no other way to one but
+///   [`ApprovedRSAKey::generate_approved`], whose pair the module made;
+/// * of the signatory's claimed identity, and that the signatory had the private key (SP 800-89
+///   Section 6), which are the application's to obtain.
+///
+/// ```no_run
+/// # // Seeding from the OS needs the `std` feature.
+/// # #[cfg(feature = "std")]
+/// # fn check(n: &[u8], e: &[u8], sig: &[u8]) -> Result<(), bouncycastle_core::errors::SignatureError> {
+/// use bouncycastle_core::signature_key::OneShotVerifyingKey;
+/// use bouncycastle_fips::approved::{
+///     ApprovedRSAPublicKey, HashDRBG_SHA512, RSA3072_PSS_SHA256,
+/// };
+///
+/// let mut drbg = HashDRBG_SHA512::new_from_os();
+/// let pk = ApprovedRSAPublicKey::<RSA3072_PSS_SHA256>::from_be(n, e, &mut drbg)?;
+/// pk.verify(b"message", (), sig)?;
+/// # Ok(())
+/// # }
+/// # fn main() {}
+/// ```
+///
+/// An [`RSAPublicKey`] is not made into one without the validation, the field being private:
+///
+/// ```compile_fail,E0423
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256, RSAPublicKey};
+///
+/// fn unvalidated(pk: RSAPublicKey<RSA2048_PSS_SHA256>) {
+///     let _ = ApprovedRSAPublicKey(pk);
+/// }
+/// ```
+///
+/// The validation draws from an [`ApprovedDRBG`] alone:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_core::hazmat::FixedSeedRNG;
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256, RSAPublicKey};
+///
+/// fn validated(pk: RSAPublicKey<RSA2048_PSS_SHA256>, rng: &mut FixedSeedRNG<[u8; 64]>) {
+///     let _ = ApprovedRSAPublicKey::from_public_key(pk, rng);
+/// }
+/// ```
+///
+/// Nor does a key `bouncycastle-modexp` validated become one, whatever RNG that was with:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, RSA2048_PSS_SHA256};
+/// use bouncycastle_modexp::rsa::ValidatedRSAPublicKey;
+///
+/// fn approved(pk: ValidatedRSAPublicKey<RSA2048_PSS_SHA256>) {
+///     let _: ApprovedRSAPublicKey<RSA2048_PSS_SHA256> = pk.into();
+/// }
+/// ```
+///
+/// And there is none for an algorithm whose verification is not approved:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha1::SHA1;
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, HashDRBG_SHA512, RSAPublicKey};
+/// use bouncycastle_modexp::rsa::{RSA2048, RSASSA_PKCS1_v1_5};
+///
+/// fn validated(pk: RSAPublicKey<RSASSA_PKCS1_v1_5<RSA2048, SHA1>>, drbg: &mut HashDRBG_SHA512) {
+///     let _ = ApprovedRSAPublicKey::from_public_key(pk, drbg);
+/// }
+/// ```
+///
+/// # 🚨 Security Considerations 🚨
+///
+/// The validation finds errors, not malice, and a prime sent as a modulus makes it run every
+/// round: [`RSAKEMPublicKey::validate`], which runs the same tests, has both.
+pub struct ApprovedRSAPublicKey<A: ApprovedRSAVerification>(ValidatedRSAPublicKey<A>);
+
+impl<A: ApprovedRSAVerification> ApprovedRSAPublicKey<A> {
+    /// A received public key from its modulus and exponent, validated with the Miller-Rabin bases
+    /// drawn from `drbg`: `bouncycastle-modexp`'s `ValidatedRSAPublicKey::new`, with the RNG
+    /// restricted to an approved DRBG.
+    ///
+    /// # Errors
+    /// Those of that function: [`SignatureError::DecodingError`] for a key that is not well
+    /// formed or not valid, a modulus with a small factor being refused ahead of any look at
+    /// `drbg`, and [`SignatureError::RNGError`] if `drbg` offers less security strength than the
+    /// modulus size (so [`HashDRBG_SHA256`] is refused for RSA-8192) or fails. Also the
+    /// [self-test errors](self#self-test-errors).
+    pub fn new(
+        n: &<A::Size as RSASize>::Limbs,
+        e: u64,
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<Self, SignatureError> {
+        ValidatedRSAPublicKey::new(n, e, drbg).map(Self)
+    }
+
+    /// As [`Self::new`], from big-endian integers of any length.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn from_be(
+        n: &[u8],
+        e: &[u8],
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<Self, SignatureError> {
+        ValidatedRSAPublicKey::from_be(n, e, drbg).map(Self)
+    }
+
+    /// A received public key that exists as an [`RSAPublicKey`], one that
+    /// `PublicKey::from_bytes` or `bouncycastle-pkix` decoded, validated with the Miller-Rabin
+    /// bases drawn from `drbg`: [`RSAPublicKey::validate`].
+    ///
+    /// # Errors
+    /// Those of that function: [`SignatureError::DecodingError`] for a key that is not valid,
+    /// and [`SignatureError::RNGError`] if `drbg` offers less security strength than the modulus
+    /// size or fails. Also the [self-test errors](self#self-test-errors).
+    pub fn from_public_key(
+        pk: RSAPublicKey<A>,
+        drbg: &mut impl ApprovedDRBG,
+    ) -> Result<Self, SignatureError> {
+        ValidatedRSAPublicKey::from_public_key(pk, drbg).map(Self)
+    }
+
+    /// The key itself, to encode or to compare. Its own `verify` is also the method of a key
+    /// nothing validated.
+    pub fn as_public_key(&self) -> &RSAPublicKey<A> {
+        self.0.as_public_key()
+    }
+}
+
+// Written out rather than derived: a derive would bound `A`, which is a marker.
+impl<A: ApprovedRSAVerification> Clone for ApprovedRSAPublicKey<A> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<A: ApprovedRSAVerification> core::fmt::Debug for ApprovedRSAPublicKey<A> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("ApprovedRSAPublicKey").field(&self.0).finish()
+    }
+}
+
+impl<A: ApprovedRSAVerification> PartialEq for ApprovedRSAPublicKey<A> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<A: ApprovedRSAVerification> Eq for ApprovedRSAPublicKey<A> {}
+
+impl<A, const K_LEN: usize> OneShotVerifyingKey<A, K_LEN> for ApprovedRSAPublicKey<A>
+where
+    A: ApprovedRSAVerification,
+    A::Size: RSASize<Modulus = [u8; K_LEN]>,
 {
+    /// The key's own `OneShotVerifyingKey::verify`.
+    ///
+    /// # Errors
+    /// As that function. Also the [self-test errors](self#self-test-errors).
+    fn verify(&self, msg: &[u8], ctx: (), sig: &[u8]) -> Result<(), SignatureError> {
+        OneShotVerifyingKey::<A, K_LEN>::verify(&self.0, msg, ctx, sig)
+    }
+}
+
+impl<A, const K_LEN: usize> VerifyingKey<A, K_LEN> for ApprovedRSAPublicKey<A>
+where
+    A: ApprovedRSAVerification,
+    A::Size: RSASize<Modulus = [u8; K_LEN]>,
+{
+    type Verifier<'k>
+        = RSAVerifier<'k, A>
+    where
+        Self: 'k;
+
+    /// The key's own `VerifyingKey::create_verifier`.
+    ///
+    /// # Errors
+    /// The [self-test errors](self#self-test-errors).
+    fn create_verifier<'k>(&'k self, ctx: ()) -> Result<Self::Verifier<'k>, SignatureError> {
+        VerifyingKey::<A, K_LEN>::create_verifier(&self.0, ctx)
+    }
 }
 
 /// Begins an RSASSA-PSS signature with `sk`, drawing the salt from `drbg`: the key's
@@ -726,12 +975,13 @@ where
 /// #     >,
 /// # ) -> Result<(), bouncycastle_core::errors::SignatureError> {
 /// use bouncycastle_core::signature_key::OneShotVerifyingKey;
-/// use bouncycastle_fips::approved::{HashDRBG_SHA512, rsa_pss_sign};
+/// use bouncycastle_fips::approved::{ApprovedRSAPublicKey, HashDRBG_SHA512, rsa_pss_sign};
 ///
 /// let mut drbg = HashDRBG_SHA512::new_from_os();
 /// // `sk` is an `RSAPrivateKey<RSA3072_PSS_SHA256>`.
 /// let sig = rsa_pss_sign(sk, b"message", &mut drbg)?;
-/// sk.pub_key()?.verify(b"message", (), &sig)?;
+/// let pk = ApprovedRSAPublicKey::from_public_key(sk.pub_key()?, &mut drbg)?;
+/// pk.verify(b"message", (), &sig)?;
 /// # Ok(())
 /// # }
 /// # fn main() {}
@@ -780,7 +1030,7 @@ where
 /// encapsulated to the public key and decapsulated; and that a party the owner trusts generated
 /// it, the first, only the owner can know.
 ///
-/// The sender needs assurance too, of the public key: [`ValidatedRSAKEMPublicKey`], which is what
+/// The sender needs assurance too, of the public key: [`ApprovedRSAKEMPublicKey`], which is what
 /// [`generate_approved`](Self::generate_approved) returns the new pair's as.
 ///
 /// ```no_run
@@ -806,8 +1056,8 @@ where
 /// ```
 pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError> {
     /// The public key of a pair, as the approved encapsulations take it:
-    /// [`ValidatedRSAKEMPublicKey`] at the key's size.
-    type ValidatedPublicKey;
+    /// [`ApprovedRSAKEMPublicKey`] at the key's size.
+    type ApprovedPublicKey;
 
     /// A new key pair, `(pk, sk)`, drawn from `drbg` and validated:
     /// [`RSAKEMPrivateKey::generate_validated`], with the RNG restricted to an approved DRBG. That
@@ -823,7 +1073,7 @@ pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError>
     /// [self-test errors](self#self-test-errors).
     fn generate_approved(
         drbg: &mut impl ApprovedDRBG,
-    ) -> Result<(Self::ValidatedPublicKey, Self), KEMError>;
+    ) -> Result<(Self::ApprovedPublicKey, Self), KEMError>;
 
     /// Validates the key pair as SP 800-56B Rev. 2 Section 6.4.1.4.3 does, with the Miller-Rabin
     /// bases drawn from `drbg`: [`RSAKEMPrivateKey::validate`].
@@ -837,14 +1087,15 @@ pub trait ApprovedRSAKEMKey: sealed::Sealed + KeyPairGenerator<Error = KEMError>
 
 impl<K: RSASigningSize> sealed::Sealed for RSAKEMPrivateKey<K> {}
 impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
-    type ValidatedPublicKey = ValidatedRSAKEMPublicKey<K>;
+    type ApprovedPublicKey = ApprovedRSAKEMPublicKey<K>;
 
     fn generate_approved(
         drbg: &mut impl ApprovedDRBG,
-    ) -> Result<(ValidatedRSAKEMPublicKey<K>, Self), KEMError> {
-        // The pair has passed key-pair validation, which is more than the public key's own.
-        let (pk, sk) = Self::generate_validated(drbg)?;
-        Ok((ValidatedRSAKEMPublicKey(pk), sk))
+    ) -> Result<(ApprovedRSAKEMPublicKey<K>, Self), KEMError> {
+        // The pair has passed key-pair validation, which is more than the public key's own. It
+        // is wrapped inside key generation's wiped frame: taken out of `generate_validated`'s
+        // `Result` here, the private key would be left in this frame.
+        Self::generate_validated_as(drbg, |pk, sk| (ApprovedRSAKEMPublicKey(pk), sk))
     }
 
     fn validate_approved(&self, drbg: &mut impl ApprovedDRBG) -> Result<(), KEMError> {
@@ -853,8 +1104,10 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 }
 
 /// An RSA key-establishment public key of a signing size, 2048, 3072, 4096 or 8192 bits, that has
-/// passed the partial public-key validation of SP 800-56B Rev. 2 Section 6.4.2.2: the key
-/// [`rsa_oaep_encaps`], [`rsa_oaep_transport`], [`rsasve_encaps`] and their `_out` forms take.
+/// passed the partial public-key validation of SP 800-56B Rev. 2 Section 6.4.2.2 with an approved
+/// DRBG: the key [`rsa_oaep_encaps`], [`rsa_oaep_transport`], [`rsasve_encaps`] and their `_out`
+/// forms take. It holds `bouncycastle-modexp`'s `ValidatedRSAKEMPublicKey`, which does not
+/// become one of these (`RSAPublicComponents`'s `# Key validation` there has the two layers).
 ///
 /// SP 800-56B Rev. 2 Section 6.4.2 has the recipient of a public key obtain two assurances:
 ///
@@ -873,12 +1126,12 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 /// # fn send(n: &[u8], e: &[u8]) -> Result<(), bouncycastle_core::errors::KEMError> {
 /// use bouncycastle_digest::sha2::SHA256;
 /// use bouncycastle_fips::approved::{
-///     HashDRBG_SHA512, OAEPParams, ValidatedRSAKEMPublicKey, rsa_oaep_encaps,
+///     ApprovedRSAKEMPublicKey, HashDRBG_SHA512, OAEPParams, rsa_oaep_encaps,
 /// };
 /// use bouncycastle_modexp::rsa::RSA3072;
 ///
 /// let mut drbg = HashDRBG_SHA512::new_from_os();
-/// let pk = ValidatedRSAKEMPublicKey::<RSA3072>::from_be(n, e, &mut drbg)?;
+/// let pk = ApprovedRSAKEMPublicKey::<RSA3072>::from_be(n, e, &mut drbg)?;
 /// let (ct, key) = rsa_oaep_encaps(&pk, OAEPParams::<SHA256>::new(b"label"), &mut drbg)?;
 /// # let _ = (ct, key);
 /// # Ok(())
@@ -902,10 +1155,10 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 /// Nor is it made into one without the validation, the field being private:
 ///
 /// ```compile_fail,E0423
-/// use bouncycastle_fips::approved::{RSA2048KEMPublicKey, ValidatedRSAKEMPublicKey};
+/// use bouncycastle_fips::approved::{ApprovedRSAKEMPublicKey, RSA2048KEMPublicKey};
 ///
 /// fn unvalidated(pk: RSA2048KEMPublicKey) {
-///     let _ = ValidatedRSAKEMPublicKey(pk);
+///     let _ = ApprovedRSAKEMPublicKey(pk);
 /// }
 /// ```
 ///
@@ -913,10 +1166,21 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::hazmat::FixedSeedRNG;
-/// use bouncycastle_fips::approved::{RSA2048KEMPublicKey, ValidatedRSAKEMPublicKey};
+/// use bouncycastle_fips::approved::{ApprovedRSAKEMPublicKey, RSA2048KEMPublicKey};
 ///
 /// fn validated(pk: RSA2048KEMPublicKey, rng: &mut FixedSeedRNG<[u8; 64]>) {
-///     let _ = ValidatedRSAKEMPublicKey::from_public_key(pk, rng);
+///     let _ = ApprovedRSAKEMPublicKey::from_public_key(pk, rng);
+/// }
+/// ```
+///
+/// Nor does a key `bouncycastle-modexp` validated become one, whatever RNG that was with:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_fips::approved::ApprovedRSAKEMPublicKey;
+/// use bouncycastle_modexp::rsa::{RSA2048, ValidatedRSAKEMPublicKey};
+///
+/// fn approved(pk: ValidatedRSAKEMPublicKey<RSA2048>) {
+///     let _: ApprovedRSAKEMPublicKey<RSA2048> = pk.into();
 /// }
 /// ```
 ///
@@ -925,12 +1189,12 @@ impl<K: RSASigningSize> ApprovedRSAKEMKey for RSAKEMPrivateKey<K> {
 /// The validation finds errors, not malice, and a prime sent as a modulus makes it run every
 /// round: [`RSAKEMPublicKey::validate`] has both.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ValidatedRSAKEMPublicKey<K: RSASigningSize>(RSAKEMPublicKey<K>);
+pub struct ApprovedRSAKEMPublicKey<K: RSASigningSize>(ValidatedRSAKEMPublicKey<K>);
 
-impl<K: RSASigningSize> ValidatedRSAKEMPublicKey<K> {
+impl<K: RSASigningSize> ApprovedRSAKEMPublicKey<K> {
     /// A received public key from its modulus and exponent, validated with the Miller-Rabin bases
-    /// drawn from `drbg`: [`RSAKEMPublicKey::new_validated`], with the RNG restricted to an
-    /// approved DRBG.
+    /// drawn from `drbg`: `bouncycastle-modexp`'s `ValidatedRSAKEMPublicKey::new`, with the RNG
+    /// restricted to an approved DRBG.
     ///
     /// # Errors
     /// Those of that function: [`KEMError::DecodingError`] for a key that is not well formed or
@@ -939,16 +1203,15 @@ impl<K: RSASigningSize> ValidatedRSAKEMPublicKey<K> {
     /// [`HashDRBG_SHA256`] is refused for RSA-8192) or fails. Also the
     /// [self-test errors](self#self-test-errors).
     pub fn new(n: &K::Limbs, e: u64, drbg: &mut impl ApprovedDRBG) -> Result<Self, KEMError> {
-        RSAKEMPublicKey::new_validated(n, e, drbg).map(Self)
+        ValidatedRSAKEMPublicKey::new(n, e, drbg).map(Self)
     }
 
-    /// As [`Self::new`], from big-endian integers of any length:
-    /// [`RSAKEMPublicKey::from_be_validated`].
+    /// As [`Self::new`], from big-endian integers of any length.
     ///
     /// # Errors
     /// As [`Self::new`].
     pub fn from_be(n: &[u8], e: &[u8], drbg: &mut impl ApprovedDRBG) -> Result<Self, KEMError> {
-        RSAKEMPublicKey::from_be_validated(n, e, drbg).map(Self)
+        ValidatedRSAKEMPublicKey::from_be(n, e, drbg).map(Self)
     }
 
     /// A received public key that exists as an [`RSAKEMPublicKey`], one that
@@ -963,14 +1226,13 @@ impl<K: RSASigningSize> ValidatedRSAKEMPublicKey<K> {
         pk: RSAKEMPublicKey<K>,
         drbg: &mut impl ApprovedDRBG,
     ) -> Result<Self, KEMError> {
-        pk.validate(drbg)?;
-        Ok(Self(pk))
+        ValidatedRSAKEMPublicKey::from_public_key(pk, drbg).map(Self)
     }
 
     /// The key itself, to encode or to compare. Its own `encaps` and `transport` take any
     /// `&mut dyn RNG`, and are not the approved services.
     pub fn as_public_key(&self) -> &RSAKEMPublicKey<K> {
-        &self.0
+        self.0.as_public_key()
     }
 }
 
@@ -1009,7 +1271,7 @@ approved_oaep_hash!(SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256);
 /// As `encaps`: [`KEMError::RNGError`] if `drbg` offers less security strength than the algorithm
 /// or fails. Also the [self-test errors](self#self-test-errors).
 pub fn rsa_oaep_encaps<K, H, M, const K_LEN: usize, const LEN: usize>(
-    pk: &ValidatedRSAKEMPublicKey<K>,
+    pk: &ApprovedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M, LEN>,
     drbg: &mut impl ApprovedDRBG,
 ) -> Result<([u8; K_LEN], KeyMaterial<LEN>), KEMError>
@@ -1027,7 +1289,7 @@ where
 /// # Errors
 /// As [`rsa_oaep_encaps`].
 pub fn rsa_oaep_encaps_out<K, H, M, const K_LEN: usize, const LEN: usize>(
-    pk: &ValidatedRSAKEMPublicKey<K>,
+    pk: &ApprovedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M, LEN>,
     drbg: &mut impl ApprovedDRBG,
     ct: &mut [u8; K_LEN],
@@ -1051,7 +1313,7 @@ where
 /// [`KeyTransportError::RNGError`] if `drbg` offers less security strength than the algorithm or
 /// fails. Also the [self-test errors](self#self-test-errors).
 pub fn rsa_oaep_transport<K, H, M, const K_LEN: usize>(
-    pk: &ValidatedRSAKEMPublicKey<K>,
+    pk: &ApprovedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M>,
     key: &dyn KeyMaterialTrait,
     drbg: &mut impl ApprovedDRBG,
@@ -1070,7 +1332,7 @@ where
 /// # Errors
 /// As [`rsa_oaep_transport`].
 pub fn rsa_oaep_transport_out<K, H, M, const K_LEN: usize>(
-    pk: &ValidatedRSAKEMPublicKey<K>,
+    pk: &ApprovedRSAKEMPublicKey<K>,
     params: OAEPParams<'_, H, M>,
     key: &dyn KeyMaterialTrait,
     drbg: &mut impl ApprovedDRBG,
@@ -1106,7 +1368,7 @@ where
 ///
 /// The raw secret value is not a key: it goes into an approved key-derivation method and nowhere
 /// else. The assurances the scheme asks of the keys are those of RSAES-OAEP, at
-/// [`ApprovedRSAKEMKey`] and [`ValidatedRSAKEMPublicKey`].
+/// [`ApprovedRSAKEMKey`] and [`ApprovedRSAKEMPublicKey`].
 ///
 /// ```no_run
 /// # // Seeding from the OS needs the `std` feature.
@@ -1176,7 +1438,7 @@ approved_rsasve_hkdf!(SHA256, SHA384, SHA512);
 /// size (so [`HashDRBG_SHA256`] is refused for RSA-8192) or fails, and [`KEMError::KDFError`] with
 /// what HKDF refuses. Also the [self-test errors](self#self-test-errors), RSA's or HKDF's.
 pub fn rsasve_encaps<K, Params, const K_LEN: usize, const SS_LEN: usize>(
-    pk: &ValidatedRSAKEMPublicKey<K>,
+    pk: &ApprovedRSAKEMPublicKey<K>,
     params: Params,
     drbg: &mut impl ApprovedDRBG,
 ) -> Result<([u8; K_LEN], KeyMaterial<SS_LEN>), KEMError>
@@ -1193,7 +1455,7 @@ where
 /// # Errors
 /// As [`rsasve_encaps`].
 pub fn rsasve_encaps_out<K, Params, const K_LEN: usize, const SS_LEN: usize>(
-    pk: &ValidatedRSAKEMPublicKey<K>,
+    pk: &ApprovedRSAKEMPublicKey<K>,
     params: Params,
     drbg: &mut impl ApprovedDRBG,
     ct: &mut [u8; K_LEN],

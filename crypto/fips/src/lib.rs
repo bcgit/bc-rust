@@ -579,11 +579,18 @@
 //! * IG D.F Additional Comment 5, of the assurances of SP 800-56B Rev. 2 Section 6.4: "The module
 //!   shall obtain these assurances if it receives the necessary input(s) to perform them." The
 //!   owner's are obtained as for RSAES-OAEP above. The recipient's partial validation of a public
-//!   key (Section 6.4.2.2) is made where `approved::ValidatedRSAKEMPublicKey` is constructed, once,
+//!   key (Section 6.4.2.2) is made where `approved::ApprovedRSAKEMPublicKey` is constructed, once,
 //!   and the `approved` encapsulations take only that type. A key used through
 //!   `bouncycastle-modexp`'s own API or `bouncycastle-pkix` has passed every test of it that needs
-//!   no RNG, and the rest is the caller's to ask for (`RSAKEMPublicKey::validate`); whether that
-//!   meets the "shall" is a question for the laboratory, in the crate's README.
+//!   no RNG, and the rest is the caller's to ask for (`RSAKEMPublicKey::validate`, or
+//!   `bouncycastle-modexp`'s `ValidatedRSAKEMPublicKey`, which the approved type holds); whether
+//!   that meets the "shall" is a question for the laboratory, in the crate's README.
+//! * The comment names key establishment alone, and the IG has no statement that a module
+//!   obtains FIPS 186-5 Section 3.3's assurance of a signature public key's validity itself (a
+//!   question for the laboratory, in the crate's README). The module validates such a key's
+//!   modulus all the same, where `approved::ApprovedRSAPublicKey` is constructed, and approved
+//!   verification is of that type; `bouncycastle-modexp`'s `RSAPublicComponents` docs have the
+//!   tests and the two layers of types.
 //!
 //! What, for SLH-DSA:
 //! * IG 10.3.A Resolution 16: a signature generation CAST, a signature verification CAST and,

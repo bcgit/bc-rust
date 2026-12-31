@@ -55,11 +55,19 @@ fn tdes3_key() -> Result<TDES3Key<CBC<PKCS7>>, SymmetricCipherError> {
     TDES3Key::<CBC<PKCS7>>::from_key_material(&material)
 }
 
-/// An RSA-2048 public key: an odd modulus of full length, whoever has its factors.
+/// An RSA-2048 public key, whoever has its factors: the largest modulus that no prime below 1024
+/// divides, which is the largest the decoder takes.
 fn rsa_public_key() -> RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256> {
     let mut bytes = [0xFFu8; 256 + 8];
     bytes[256..].copy_from_slice(&65_537u64.to_be_bytes());
-    RSAPublicKey::from_bytes(&bytes).expect("a public key")
+    (1..=u16::MAX)
+        .rev()
+        .step_by(2)
+        .find_map(|low| {
+            bytes[254..256].copy_from_slice(&low.to_be_bytes());
+            RSAPublicKey::from_bytes(&bytes).ok()
+        })
+        .expect("a public key")
 }
 
 /// An HMAC-SHA-256 key.

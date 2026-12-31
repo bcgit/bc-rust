@@ -496,6 +496,21 @@ impl RNG for XorShiftRng {
     }
 }
 
+/// `ValidatedRSAPublicKey::generate` is the private key's `generate`, with nothing more drawn:
+/// the same pair, the public key in the validated type.
+#[test]
+fn a_validated_signature_public_key_is_generated_as_generate_does() {
+    use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
+    use bouncycastle_modexp::rsa::{RSAPrivateKey, ValidatedRSAPublicKey};
+    let (mut one, mut other) = (XorShiftRng::new(), XorShiftRng::new());
+    let (pk, sk) = ValidatedRSAPublicKey::<RSA2048_PSS_SHA256>::generate(&mut one).unwrap();
+    let (expected_pk, expected_sk) =
+        RSAPrivateKey::<RSA2048_PSS_SHA256>::generate(&mut other).unwrap();
+    assert!(pk.as_public_key() == &expected_pk && sk == expected_sk);
+    assert_eq!((one.calls, one.state), (other.calls, other.state));
+    pk.as_public_key().validate(&mut one).unwrap();
+}
+
 /// `generate_validated` is `generate` and then `validate` over the same RNG: the same pair, the
 /// RNG moved on by what a validation draws, and a validation that fails is the call's error.
 #[test]
@@ -503,7 +518,7 @@ fn generate_validated_generates_and_then_validates() {
     let (mut one_call, mut two_calls) = (XorShiftRng::new(), XorShiftRng::new());
     let (pk, sk) = RSA2048KEMPrivateKey::generate_validated(&mut one_call).unwrap();
     let (expected_pk, expected_sk) = RSA2048KEMPrivateKey::generate(&mut two_calls).unwrap();
-    assert!(pk == expected_pk && sk == expected_sk);
+    assert!(pk.as_public_key() == &expected_pk && sk == expected_sk);
     let generation_calls = two_calls.calls;
     expected_sk.validate(&mut two_calls).unwrap();
     assert!(two_calls.calls > generation_calls);

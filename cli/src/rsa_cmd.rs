@@ -135,7 +135,7 @@ fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(
 /// impl. Shared by the `Verify` arms of [`rsa_pss_cmd`] and [`rsa_pkcs1_cmd`], and called
 /// directly by the verify-only sizes (`rsa_1024_cmd`, `rsa_1536_cmd`). A signature file of the
 /// wrong length is simply invalid (RFC 8017 §8.1.2/§8.2.2 step 1), as `do_verify_final` reports
-/// it.
+/// it. The public key is validated first, at every size and whatever its exponent.
 fn do_verify<A: RSASignatureAlgorithm, const PK_LEN: usize, const SIG_LEN: usize>(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
@@ -145,6 +145,12 @@ where
     RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
 {
     let pk = parse_pk::<RSAPublicKey<A>, PK_LEN>(&read_required_file(pkfile, "pkfile")?, alg_name)?;
+    // The key comes from elsewhere, so its modulus is validated here, once, before it verifies
+    // anything (FIPS 186-5 Section 3.3; SP 800-89 Section 5.3.3's tests of the modulus, not its
+    // test of the exponent's range: see `RSAPublicComponents`'s `# Key validation`).
+    pk.validate(&mut HashDRBG_SHA512::new_from_os()).map_err(|e| {
+        CliError::Error(format!("the {alg_name} public key failed validation: {e:?}"))
+    })?;
     let sig = read_required_file(sigfile, "sigfile")?;
 
     // `create_verifier` refuses nothing, so this unwrap cannot fire.

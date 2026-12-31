@@ -23,9 +23,11 @@ use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTranspo
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SigningKey,
+    VerifyingKey,
 };
 use bouncycastle_core::traits::{
-    CollisionResistantHash, KDF, KeyPairGenerator, PublicKey, SignatureSigner,
+    CollisionResistantHash, KDF, KeyPairGenerator, PublicKey, RNG, SignatureSigner,
+    SignatureVerifier,
 };
 use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
@@ -719,8 +721,171 @@ fn rsa_pss_wrappers_match_bouncycastle_modexp() {
 fn rsa_pkcs1_v1_5_signs_through_the_named_keys() {
     let sk = rsa_2048_key::<RSA2048_PKCS1_v1_5_SHA256>();
     let sig: [u8; 256] = sk.sign_deterministic(b"m", ()).unwrap();
-    let pk: RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256> = sk.pub_key().unwrap();
-    pk.verify(b"m", (), &sig).unwrap();
+    let pk = ApprovedRSAPublicKey::from_public_key(sk.pub_key().unwrap(), &mut drbg_sha256(23));
+    pk.unwrap().verify(b"m", (), &sig).unwrap();
+}
+
+/// A received signature public key is validated where it is made: a sound one by each
+/// constructor, drawing what `bouncycastle-modexp`'s validation does, and it then verifies,
+/// one-shot and streaming, as the key it holds.
+#[test]
+fn a_validated_rsa_public_key_verifies() {
+    type Approved = ApprovedRSAPublicKey<RSA2048_PSS_SHA256>;
+    let sk = rsa_2048_key::<RSA2048_PSS_SHA256>();
+    let pk = sk.pub_key().unwrap();
+    let sig: [u8; 256] = rsa_pss_sign(&sk, b"m", &mut drbg_sha256(24)).unwrap();
+    let be = |limbs: &[u64]| limbs.iter().rev().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>();
+    let (n, e) = (be(pk.n()), pk.e().to_be_bytes());
+    type Plain = RSAPublicKey<RSA2048_PSS_SHA256>;
+    let constructors: [fn(&Plain, &[u8], &[u8], &mut HashDRBG_SHA256) -> _; 3] = [
+        |pk, _, _, drbg| Approved::new(pk.n(), pk.e(), drbg),
+        |_, n, e, drbg| Approved::from_be(n, e, drbg),
+        |pk, _, _, drbg| Approved::from_public_key(pk.clone(), drbg),
+    ];
+    for construct in constructors {
+        let (mut facade, mut direct) = (drbg_sha256(25), drbg_sha256(25));
+        let validated = construct(&pk, &n, &e, &mut facade).unwrap();
+        assert_eq!(validated.as_public_key(), &pk);
+        pk.validate(&mut direct).unwrap();
+        assert_eq!(facade.next_int().unwrap(), direct.next_int().unwrap());
+        assert_eq!(validated.clone(), validated);
+        validated.verify(b"m", (), &sig).unwrap();
+        assert_eq!(validated.verify(b"n", (), &sig), pk.verify(b"n", (), &sig));
+        assert!(validated.verify(b"n", (), &sig).is_err());
+        let mut verifier = validated.create_verifier(()).unwrap();
+        verifier.do_update(b"m");
+        verifier.do_verify_final(&sig).unwrap();
+    }
+}
+
+/// Two approved public keys are equal as the keys they hold are, of either kind.
+#[test]
+fn approved_rsa_public_keys_over_different_keys_differ() {
+    // The largest modulus with no prime factor below 1024.
+    let mut n = [u64::MAX; 32];
+    while RSAPublicKey::<RSA2048_PSS_SHA256>::new(&n, 65_537).is_err() {
+        n[0] -= 2;
+    }
+    type Approved = ApprovedRSAPublicKey<RSA2048_PSS_SHA256>;
+    let mut drbg = drbg_sha256(28);
+    let a = Approved::new(&n, 65_537, &mut drbg).unwrap();
+    let b = Approved::new(&n, 65_539, &mut drbg).unwrap();
+    assert_eq!(a, a.clone());
+    assert_ne!(a, b);
+    type ApprovedKEM = ApprovedRSAKEMPublicKey<RSA2048>;
+    let a = ApprovedKEM::new(&n, 65_537, &mut drbg).unwrap();
+    let b = ApprovedKEM::new(&n, 65_539, &mut drbg).unwrap();
+    assert_eq!(a, a.clone());
+    assert_ne!(a, b);
+}
+
+/// A modulus that is not sound is refused at construction, by each constructor: the square of a
+/// prime and a prime, each of which `RSAPublicKey::new` takes. So is a key that it does not.
+#[test]
+fn a_bogus_rsa_public_key_is_refused_at_construction() {
+    type Approved = ApprovedRSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>;
+    let be = |limbs: &[u64]| limbs.iter().rev().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>();
+    let p = bouncycastle_core::hex::decode(RSA_P).unwrap();
+    let p = RSA2048::half_limbs_from_be_bytes(&p.try_into().unwrap());
+    let prime = RSA2048::limbs_from_be_bytes(
+        &bouncycastle_core::hex::decode(MODP_2048).unwrap().try_into().unwrap(),
+    );
+    for (n, reason) in [
+        (
+            RSA2048::modulus_from_primes(&p, &p),
+            "the modulus is a power of a prime or is easily factored",
+        ),
+        (prime, "the modulus is a prime"),
+    ] {
+        let refused = Err(SignatureError::DecodingError(reason));
+        let mut drbg = drbg_sha256(26);
+        assert_eq!(Approved::new(&n, 65_537, &mut drbg), refused);
+        assert_eq!(Approved::from_be(&be(&n), &[1, 0, 1], &mut drbg), refused);
+        let plain = RSAPublicKey::new(&n, 65_537).unwrap();
+        assert_eq!(Approved::from_public_key(plain, &mut drbg), refused);
+    }
+
+    // What the plain constructors refuse: a modulus with a small factor and an even modulus.
+    let mut drbg = drbg_sha256(26);
+    let small_factor = Err(SignatureError::DecodingError("the modulus has a small factor"));
+    assert_eq!(Approved::new(&[u64::MAX; 32], 65_537, &mut drbg), small_factor);
+    assert_eq!(Approved::from_be(&[0xFF; 256], &[1, 0, 1], &mut drbg), small_factor);
+    let mut even = *rsa_2048_kem_key().pub_key().unwrap().n();
+    even[0] &= !1;
+    assert!(matches!(
+        Approved::new(&even, 65_537, &mut drbg),
+        Err(SignatureError::DecodingError(_))
+    ));
+    assert_eq!(drbg.next_int().unwrap(), drbg_sha256(26).next_int().unwrap());
+}
+
+/// The strength check still applies to the validation: a 128-bit DRBG is refused at 8192 bits,
+/// and serves at 1024 and 1536 bits, where verification is legacy use and the key is validated
+/// all the same.
+#[test]
+fn rsa_public_key_validation_asks_the_sizes_strength() {
+    let n = bouncycastle_core::hex::decode(RSA_8192_N).unwrap();
+    assert_eq!(
+        ApprovedRSAPublicKey::<RSA8192_PSS_SHA512>::from_be(&n, &[1, 0, 1], &mut drbg_sha256(27))
+            .err(),
+        Some(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
+    );
+
+    // The largest modulus of each legacy size with no prime factor below 1024.
+    let mut n = [u64::MAX; 16];
+    while RSAPublicKey::<RSA1024_PKCS1_v1_5_SHA256>::new(&n, 65_537).is_err() {
+        n[0] -= 2;
+    }
+    ApprovedRSAPublicKey::<RSA1024_PKCS1_v1_5_SHA256>::new(&n, 65_537, &mut drbg_sha256(27))
+        .unwrap();
+    assert_eq!(
+        ApprovedRSAPublicKey::<RSA1024_PKCS1_v1_5_SHA256>::new(
+            &[u64::MAX; 16],
+            65_537,
+            &mut drbg_sha256(27)
+        )
+        .err(),
+        Some(SignatureError::DecodingError("the modulus has a small factor"))
+    );
+    let mut n = [u64::MAX; 24];
+    while RSAPublicKey::<RSA1536_PKCS1_v1_5_SHA256>::new(&n, 65_537).is_err() {
+        n[0] -= 2;
+    }
+    ApprovedRSAPublicKey::<RSA1536_PKCS1_v1_5_SHA256>::new(&n, 65_537, &mut drbg_sha256(27))
+        .unwrap();
+}
+
+/// Approved verification at every size over the approved hashes, PSS at the sizes that sign, and
+/// the public key of an approved key pair; a compile-time property.
+#[test]
+fn every_size_has_approved_rsa_verification() {
+    fn approved<A: ApprovedRSAVerification>() {}
+    macro_rules! pkcs1 {
+        ($($size:ty),+) => {$(
+            approved::<RSASSA_PKCS1_v1_5<$size, SHA224>>();
+            approved::<RSASSA_PKCS1_v1_5<$size, SHA256>>();
+            approved::<RSASSA_PKCS1_v1_5<$size, SHA512_256>>();
+            approved::<RSASSA_PKCS1_v1_5<$size, SHA3_224>>();
+            approved::<RSASSA_PKCS1_v1_5<$size, SHA3_512>>();
+        )+};
+    }
+    pkcs1!(RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192);
+    macro_rules! pss {
+        ($($size:ty),+) => {$(
+            approved::<RSASSA_PSS<$size, SHA256>>();
+            approved::<RSASSA_PSS<$size, SHA3_512>>();
+            approved::<RSASSA_PSS<$size, SHAKE128>>();
+            approved::<RSASSA_PSS<$size, SHAKE256>>();
+        )+};
+    }
+    pss!(RSA2048, RSA3072, RSA4096, RSA8192);
+    fn pair<K: ApprovedRSAKey<ApprovedPublicKey = ApprovedRSAPublicKey<A>>, A>()
+    where
+        A: ApprovedRSAVerification,
+    {
+    }
+    pair::<RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, RSA2048_PKCS1_v1_5_SHA256>();
+    pair::<RSAPrivateKey<RSA8192_PSS_SHA512>, RSA8192_PSS_SHA512>();
 }
 
 /// RSA key generation through the facade gives the pair `bouncycastle-modexp`'s gives from the same
@@ -728,9 +893,12 @@ fn rsa_pkcs1_v1_5_signs_through_the_named_keys() {
 #[test]
 fn rsa_key_generation_matches_bouncycastle_modexp() {
     type Pkcs1Key = RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>;
-    let (pk, sk) = Pkcs1Key::generate_approved(&mut drbg_sha256(12)).unwrap();
-    let (direct_pk, direct_sk) = Pkcs1Key::generate(&mut drbg_sha256(12)).unwrap();
-    assert_eq!(pk, direct_pk);
+    let (mut facade, mut direct) = (drbg_sha256(12), drbg_sha256(12));
+    let (pk, sk) = Pkcs1Key::generate_approved(&mut facade).unwrap();
+    let (direct_pk, direct_sk) = Pkcs1Key::generate(&mut direct).unwrap();
+    // The public key comes back of the approved type, with nothing more drawn for it.
+    assert_eq!(pk.as_public_key(), &direct_pk);
+    assert_eq!(facade.next_int().unwrap(), direct.next_int().unwrap());
     assert_eq!(sk, direct_sk);
     let sig: [u8; 256] = sk.sign_deterministic(b"m", ()).unwrap();
     pk.verify(b"m", (), &sig).unwrap();
@@ -758,9 +926,9 @@ fn rsa_2048_kem_key() -> RSA2048KEMPrivateKey {
 
 /// The public key of [`rsa_2048_kem_key`] as the approved encapsulations take it, validated from a
 /// DRBG of its own so that the caller's stay in step.
-fn rsa_2048_validated_public_key() -> ValidatedRSAKEMPublicKey<RSA2048> {
+fn rsa_2048_validated_public_key() -> ApprovedRSAKEMPublicKey<RSA2048> {
     let pk = rsa_2048_kem_key().pub_key().unwrap();
-    ValidatedRSAKEMPublicKey::from_public_key(pk, &mut drbg_sha256(20)).unwrap()
+    ApprovedRSAKEMPublicKey::from_public_key(pk, &mut drbg_sha256(20)).unwrap()
 }
 
 /// RSAES-OAEP under one pair of hashes through the facade against the same calls made directly on
@@ -846,11 +1014,11 @@ fn rsasve_wrappers_match_bouncycastle_modexp() {
 }
 
 /// A sound RSA-8192 public key, validated with a 256-bit DRBG, once for the tests that use it.
-fn rsa_8192_validated_public_key() -> ValidatedRSAKEMPublicKey<RSA8192> {
-    static KEY: std::sync::OnceLock<ValidatedRSAKEMPublicKey<RSA8192>> = std::sync::OnceLock::new();
+fn rsa_8192_validated_public_key() -> ApprovedRSAKEMPublicKey<RSA8192> {
+    static KEY: std::sync::OnceLock<ApprovedRSAKEMPublicKey<RSA8192>> = std::sync::OnceLock::new();
     KEY.get_or_init(|| {
         let n = bouncycastle_core::hex::decode(RSA_8192_N).unwrap();
-        ValidatedRSAKEMPublicKey::from_be(&n, &[1, 0, 1], &mut drbg_sha512(22)).unwrap()
+        ApprovedRSAKEMPublicKey::from_be(&n, &[1, 0, 1], &mut drbg_sha512(22)).unwrap()
     })
     .clone()
 }
@@ -903,7 +1071,7 @@ fn rsa_oaep_refuses_a_weaker_drbg() {
         Some(KeyTransportError::RNGError(WEAK))
     );
     assert_eq!(
-        ValidatedRSAKEMPublicKey::from_public_key(pk.as_public_key().clone(), &mut d).err(),
+        ApprovedRSAKEMPublicKey::from_public_key(pk.as_public_key().clone(), &mut d).err(),
         Some(KEMError::RNGError(WEAK))
     );
 }
@@ -948,7 +1116,7 @@ fn a_validated_rsa_kem_public_key_encapsulates() {
     let pk = sk.pub_key().unwrap();
     let be = |limbs: &[u64]| limbs.iter().rev().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>();
     let (n, e) = (be(pk.n()), pk.e().to_be_bytes());
-    type Validated = ValidatedRSAKEMPublicKey<RSA2048>;
+    type Validated = ApprovedRSAKEMPublicKey<RSA2048>;
     let constructors: [fn(&RSA2048KEMPublicKey, &[u8], &[u8], &mut HashDRBG_SHA256) -> _; 3] = [
         |pk, _, _, drbg| Validated::new(pk.n(), pk.e(), drbg),
         |_, n, e, drbg| Validated::from_be(n, e, drbg),
@@ -970,7 +1138,7 @@ fn a_validated_rsa_kem_public_key_encapsulates() {
 /// prime and a prime, each of which `RSAKEMPublicKey::new` takes. So is a key that it does not.
 #[test]
 fn a_bogus_rsa_kem_public_key_is_refused_at_construction() {
-    type Validated = ValidatedRSAKEMPublicKey<RSA2048>;
+    type Validated = ApprovedRSAKEMPublicKey<RSA2048>;
     let be = |limbs: &[u64]| limbs.iter().rev().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>();
     let p = bouncycastle_core::hex::decode(RSA_P).unwrap();
     let p = RSA2048::half_limbs_from_be_bytes(&p.try_into().unwrap());
@@ -1017,7 +1185,7 @@ fn every_signing_size_has_approved_rsa_oaep() {
     key::<RSA3072KEMPrivateKey>();
     key::<RSA4096KEMPrivateKey>();
     key::<RSA8192KEMPrivateKey>();
-    fn validated<K: ApprovedRSAKEMKey<ValidatedPublicKey = ValidatedRSAKEMPublicKey<S>>, S>()
+    fn validated<K: ApprovedRSAKEMKey<ApprovedPublicKey = ApprovedRSAKEMPublicKey<S>>, S>()
     where
         S: RSASigningSize,
     {

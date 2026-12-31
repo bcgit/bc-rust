@@ -763,7 +763,11 @@ pub struct AnyKeyVerifierProvider<'a> {
 }
 
 impl AnyKeyVerifierProvider<'static> {
-    /// A provider over the key in `spki`.
+    /// A provider over the key in `spki`. An RSA key is used as its decoding makes it: nothing
+    /// here completes the validation of SP 800-89 Section 5.3.3, of which the key's constructor
+    /// made the tests that need no RNG. A caller that needs the rest of a key it received reads
+    /// the key with [`SubjectPublicKeyInfo::public_key`] and calls `RSAPublicKey::validate` on it
+    /// first.
     ///
     /// # Errors
     /// [`PKIXError::UnsupportedKeyAlgorithm`] if the algorithm or the curve is not one of

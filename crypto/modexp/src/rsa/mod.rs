@@ -293,7 +293,8 @@
 //! x86-64, rustc 1.97 nightly; the method is in `mem_usage_benches/src/measure.rs`). An
 //! encapsulation's figure includes the draw from the caller's RNG, here the default DRBG, and
 //! is of the by-value `encaps`, which holds the ciphertext twice, where it builds it and where
-//! it returns it: `encaps_out` is the low-stack form.
+//! it returns it: `encaps_out` is the low-stack form. The `validate` row is measured on a
+//! key-establishment key and is a signature key's too, both being one function over the modulus.
 //!
 //! | Operation                  | RSA-2048 | RSA-8192 |
 //! |----------------------------|----------|----------|
@@ -336,11 +337,12 @@
 //!   (`KEMError::ConsistencyCheckFailed` for a KEM key), and the module enters the error state. A
 //!   key decoded or made from its numbers is not tested.
 //! * **Key validation waits for it too**, of a key pair ([`RSAPrivateComponents::validate`], and
-//!   [`RSAKEMPrivateKey::validate`]) and of a received public key ([`RSAKEMPublicKey::validate`]):
-//!   by the owner or by the recipient, it is part of an approved key agreement's shared secret
-//!   computation (IG D.F, Scenario 1). The second runs where a key is made by
-//!   [`RSAKEMPublicKey::new_validated`] or [`RSAKEMPublicKey::from_be_validated`], and nowhere else
-//!   unasked.
+//!   [`RSAKEMPrivateKey::validate`]) and of a received public key ([`RSAKEMPublicKey::validate`],
+//!   and [`RSAPublicComponents::validate`] for a signature key). Of a key-establishment key, by
+//!   the owner or by the recipient, it is part of an approved key agreement's shared secret
+//!   computation (IG D.F, Scenario 1); of a signature key it is the same tests behind the same
+//!   gate. A public key's runs where a [`ValidatedRSAPublicKey`] or a
+//!   [`ValidatedRSAKEMPublicKey`] is made of a key from elsewhere, and nowhere else unasked.
 //! * **RSAES-OAEP waits for it too**: the making of an encapsulator or a decapsulator, and so their
 //!   one-shots, and the transport and recovery of a key. It needs no known answer of its own, as
 //!   its encryption and decryption run the exponentiations that signatures verify and sign with (IG
@@ -378,9 +380,10 @@
 //! * **Refused as an error**, `SelfTestNotPassed` of [`SignatureError`], [`KEMError`] or
 //!   [`KeyTransportError`]: key generation of both key types, [`keygen::keygen_from_rng`] and
 //!   [`keygen::is_probable_prime`]; the making of a private key from its components or primes,
-//!   [`validate`](RSAPrivateComponents::validate) on it and on a KEM public key, and so that
-//!   key's validating constructors, once the decoding, the exponent's bound and the trial division
-//!   they share with the plain constructors, which come first and are not gated, have passed;
+//!   [`validate`](RSAPrivateComponents::validate) on it and on a public key of either kind, and
+//!   so a public key's validating constructors, once the decoding, the exponent's bound and the
+//!   trial division they share with the plain constructors, which come first and are not gated,
+//!   have passed;
 //!   [`private_exponent_be_out`](RSAPrivateComponents::private_exponent_be_out) and
 //!   [`check_private_exponent_be`](RSAPrivateComponents::check_private_exponent_be); making a
 //!   signer, a verifier, an encapsulator or a decapsulator, and so every one-shot; the
@@ -497,16 +500,17 @@
 //! - **Public exponents are limited to 64 bits.** SP 800-56B §6.2.1 allows
 //!   `65,537 <= e < 2^256`, but the keys hold `e` as a `u64`, so a key with a larger `e` cannot
 //!   be constructed. (ACVP's RSADP vectors use exponents of up to 56 bits.)
-//! - **A received KEM public key is validated by the constructor the caller picks.** Every KEM
-//!   key constructor checks `e >= 65,537` on top of the signature keys' checks, the modulus's exact
-//!   bit length among them, and every KEM public key constructor that no prime below 1024 divides
-//!   the modulus. SP 800-89's remaining plausibility test, that the modulus is composite and not a
-//!   power of a prime, takes an RNG: [`RSAKEMPublicKey::new_validated`] and
-//!   [`RSAKEMPublicKey::from_be_validated`] run it, and `new`, `from_be` and
-//!   `PublicKey::from_bytes` do not, nor does any encapsulation, so a key from one of those is the
-//!   caller's to pass to [`RSAKEMPublicKey::validate`]. A signature public key has neither test.
-//!   Full RSA public-key validation is not specified by SP 800-56B at all. See
-//!   [`RSAKEMPublicKey`]'s `# Key validation`.
+//! - **A received public key is validated by the constructor the caller picks.** Every public
+//!   key constructor, of a signature key and of a KEM key at every size, checks the modulus's
+//!   exact bit length and that no prime below 1024 divides it; a KEM key's also checks
+//!   `e >= 65,537`, where a signature key takes any odd `e` from 3. SP 800-89's remaining
+//!   plausibility test, that the modulus is composite and not a power of a prime, takes an RNG:
+//!   the constructors of a [`ValidatedRSAPublicKey`] and of a [`ValidatedRSAKEMPublicKey`] run
+//!   it, and `new`, `from_be` and `PublicKey::from_bytes` do not, nor does any verification or
+//!   encapsulation, so a key from one of those is the caller's to pass to `validate` or to make
+//!   into the validated type. Full RSA public-key validation is specified
+//!   by neither SP 800-89 nor SP 800-56B. See [`RSAPublicComponents`]'s and [`RSAKEMPublicKey`]'s
+//!   `# Key validation`.
 //! - **RSASSA-PSS's mask and salt length are the key's.** The conventional parameters are MGF1
 //!   over the message hash and a salt one hash output long (RFC 8017 §8.1's recommendation, §9.1
 //!   note 4's "typical" choice); another MGF1 hash, another salt length or no salt is spelled in
@@ -541,6 +545,7 @@ pub(crate) mod rsasve_kdf;
 mod self_test;
 mod service_gate;
 pub(crate) mod size;
+mod validated;
 
 pub use keys::{
     RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey, modulus_strength,
@@ -566,6 +571,7 @@ pub use size::{
     Array, RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASigningSize, RSASize,
     check_lengths, min_strength,
 };
+pub use validated::{ValidatedRSAKEMPublicKey, ValidatedRSAPublicKey};
 
 /// The private-key arithmetic a signing size routes, for `dev_scripts/rsa_ct_harness` to run
 /// under memcheck with the key undefined. Compiled only under

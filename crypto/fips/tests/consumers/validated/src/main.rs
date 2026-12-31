@@ -251,9 +251,14 @@ const RETURNING: &[Service] = &[
     }),
     // The verifier's gate, RSA's own.
     ("RSA", || {
+        // The largest modulus the decoder takes: the largest that no prime below 1024 divides.
         let mut n = [0xFFu8; 256 + 8];
         n[256..].copy_from_slice(&65_537u64.to_be_bytes());
-        let key = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&n).expect("a public key");
+        let key = (1..=u16::MAX).rev().step_by(2).find_map(|low| {
+            n[254..256].copy_from_slice(&low.to_be_bytes());
+            RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&n).ok()
+        });
+        let key = key.expect("a public key");
         // Not a signature of the key's, which a verification that was not refused says.
         match key.verify(b"abc", (), &[0u8; 256]) {
             Err(SignatureError::SignatureVerificationFailed) => Ok(()),

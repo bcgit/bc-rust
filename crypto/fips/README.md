@@ -673,7 +673,15 @@ Reading the results:
   SHAKE128 and SHAKE256, at 2048, 3072, 4096 and 8192 bits (FIPS 186-5 Section 5; IG C.F: any size
   from 2048 bits); with SHA-1, and at 1024 and 1536 bits, only verification, as legacy use, and the
   library signs with neither. The `approved` module names the sizes, the RSASSA-PSS salt drawn from
-  an approved DRBG, and leaves SHA-1 out. After the gate, whatever makes a signer or a signature refuses
+  an approved DRBG, and leaves SHA-1 out. **A verifier's public key is validated** (FIPS 186-5
+  Section 3.3, by SP 800-89 Section 5.3.3's plausibility tests, which `RSAPublicComponents`'s
+  docs list): every constructor of a signature public key, at all six sizes, refuses a modulus
+  with a prime factor below 1024, with no gate, and `validate` makes that test again and the
+  Miller-Rabin one behind this self-test. **In the `approved` module verification is of an
+  `ApprovedRSAPublicKey`**, which a received key becomes by that validation with an approved
+  DRBG and which key generation returns; outside it the Miller-Rabin test is the caller's, as
+  for a key-establishment key below. The exponent's range, the second of those tests, is not
+  made (the Security Policy items below). After the gate, whatever makes a signer or a signature refuses
   a private key whose public exponent is not above 2^16 (FIPS 186-5 Section 5.4 (e)), with
   `KeyMaterialError::WeakKey`; the key is still made, decoded and encoded, and `e` is a `u64`, so
   below 2^256. **CAVP has no signature test at 8192 bits** (see the Security Policy items below).
@@ -708,12 +716,13 @@ Reading the results:
   of SP 800-89 Section 5.3.3, which `RSAKEMPublicKey`'s docs list). Every constructor of such a key
   makes the tests that take no RNG, with no gate; `validate` makes the small-factor test again and
   the Miller-Rabin one, and waits for the same self-test. **In the `approved` module the
-  encapsulations take only a `ValidatedRSAKEMPublicKey`**, which a received key becomes by that
+  encapsulations take only an `ApprovedRSAKEMPublicKey`**, which a received key becomes by that
   validation with an approved DRBG. **Outside `approved` it is the caller's**:
   `bouncycastle-pkix`'s decoding of a `SubjectPublicKeyInfo` and its `RSA_OAEPKeyWrapper` use a key
   as the plain constructors make it, without the Miller-Rabin test. The `bc-rust` CLI's `rsa-oaep`
-  and `rsasve` commands validate the public key they load. An RSA signature public key has neither
-  that test nor the small-factor one.
+  and `rsasve` commands validate the public key they load, and its `rsa-*` commands the key
+  they verify with. `bouncycastle-pkix`'s verifier providers use an RSA signature key as its
+  decoding makes it, in the same way.
 * **RSASVE**, raw and with HKDF (SP 800-56B Rev. 2 Section 7.2.1), has no CAST of its own either, and
   waits for the RSA signature self-test: IG D.F, Scenario 1, allows that for both parties of
   KAS1-basic where the module uses the same code for the RSA primitive computations, which are the
@@ -1151,6 +1160,18 @@ Not in this crate yet, and needed before a validation:
   certificate there is also Section 6.4.2.1's second method, "TTP Partial Public-Key Validation", by
   "a trusted third party (trusted by the recipient)": whether a CA's issuing of the certificate is
   that assurance is part of the question.
+* **Whether a module has to validate the public key it verifies an RSA signature with.** FIPS
+  186-5 Section 3.3 puts the assurance on the verifier, by the methods of SP 800-89, whose
+  Section 5.2 has the verifier know which was used (`RSAPublicComponents`'s `# Key validation`
+  in `bouncycastle-modexp` quotes both). The IG has nothing on it: IG D.F Additional Comment 5 names the
+  assurances of SP 800-56A and SP 800-56B alone, IG C.E has only that a verifier's "RSA public key
+  parameters might be entered into the module or loaded at the time of manufacturing", and
+  SP 800-89 is cited once, for elliptic curve domain parameters (IG C.A). The `approved` module
+  validates all the same, where an `ApprovedRSAPublicKey` is constructed; the module's plain API
+  and `bouncycastle-pkix` verify with a key that has had every test but the Miller-Rabin one
+  and, of any key, the exponent's range. Whether the Security Policy may leave the assurance
+  to the operator there, and whether a certificate's issuer is Section 5.2's trusted third
+  party, are the questions.
 * **How many Miller-Rabin rounds the validation of a received RSA modulus runs.** No document
   gives a count for testing a received modulus; the module runs 25, IG C.F's count for key
   generation, and a prime sent as a modulus costs all 25.
@@ -1162,7 +1183,9 @@ Not in this crate yet, and needed before a validation:
   validation needs that mode or the same statement for that size.
 * RSA's public exponent in verification. FIPS 186-5 Section 5.4 (e) has `e` above 2^16. With `fips`,
   signing refuses a private key whose `e` is not and key generation uses 65537 (the RSA signatures
-  item above), but a public key takes any odd `e` from 3 and verifies under it: whether verifying a
+  item above), but a public key takes any odd `e` from 3 and verifies under it, and its
+  validation, an `ApprovedRSAPublicKey`'s included, leaves out SP 800-89 Section 5.3.3's test of
+  the exponent's range: whether verifying a
   signature that exists under a smaller exponent is legacy use is a question for the laboratory, and
   until it is answered the policy has to put the condition on the operator.
 * The security policy's statements on X25519MLKEM768 (IG D.S, Scenario 2; Scope has how each
@@ -1225,7 +1248,7 @@ Not in this crate yet, and needed before a validation:
   every state of the module: for the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
   Ed448, X25519, X448 and RSA public keys it parses the encoding and, where the key type has such a
   check, checks the range and that the point is on its curve (for RSA, the modulus's length and
-  parity and the exponent): arithmetic on public values,
+  parity, that no prime below 1024 divides it, and the exponent): arithmetic on public values,
   with no CSP in or out, and not a service. Decoding a private key is not the same: the
   X25519, X448, SM2 signing and RSA private keys, whose decoding computes the public key, pass
   the module-wide gate, an Ed25519 or Ed448 one that algorithm's own, and the ECDSA, ECC CDH and SM2

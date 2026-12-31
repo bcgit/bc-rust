@@ -1,5 +1,6 @@
 //! RSA key material and the signature keys over it; the overview is on [`RSAPrivateComponents`].
 
+use crate::rsa::keygen::SMALL_FACTOR;
 use crate::rsa::rsassa::RSASignatureAlgorithm;
 use crate::rsa::service_gate;
 use crate::rsa::size::{RSASigningSize, RSASize};
@@ -22,6 +23,48 @@ use core::marker::PhantomData;
 /// Not an RFC 8017 or ASN.1 format -- this module has no DER encoder/decoder -- just a fixed-width
 /// layout that round-trips, for `cli/src/rsa_cmd.rs` to read and write public keys as files.
 /// Decoding validates `(n, e)` the same way [`Self::new`] does; the scheme is not encoded.
+///
+/// # Key validation
+///
+/// FIPS 186-5 Section 3.3: "Before accepting the verified digital signature as valid, the
+/// verifier shall have ... (3) assurance of the validity of the public key", by the methods of
+/// SP 800-89, whose §5.2 names three and has "the first two methods are preferred": the
+/// verifier's own explicit validation, and a trusted third party's. For RSA that validation is
+/// §5.3.3's five plausibility tests, and a key here stands to them so:
+///
+/// 1. "The length of the modulus is one of the specified values in FIPS 186-3": the size `K`,
+///    which every constructor holds the modulus to exactly. RSA-1024 and RSA-1536 are legacy
+///    sizes, for signatures that exist.
+/// 2. "The value of the public exponent is in the valid range, as specified in FIPS 186-3":
+///    **not made, by any constructor or by [`validate`](Self::validate)**. A signature public key
+///    takes any odd `e` from 3 below `2^64`, to verify the signatures that exist under one; a
+///    caller that wants FIPS 186-5 Section 5.4 (e)'s `2^16 < e` compares [`e`](Self::e) itself.
+/// 3. "The modulus and the public exponent are odd numbers": every constructor.
+/// 4. "The modulus is composite, but not a power of a prime": this takes an RNG and the time of
+///    many verifications ([`validate`](Self::validate) has how many). **A public key that was received is made as a
+///    [`ValidatedRSAPublicKey`](crate::rsa::ValidatedRSAPublicKey)**, so that a key that fails
+///    never exists; [`new`](Self::new), [`from_be`](Self::from_be) and `PublicKey::from_bytes`
+///    take no RNG and leave the test out, and no verification makes it: a key from one of those
+///    has [`validate`](Self::validate) called on it before its first use, or is made into the
+///    validated type, unless a third party the verifier trusts has validated it (§5.2 method
+///    2).
+/// 5. "The modulus has no factors smaller than 752. Testing for additional factors is allowed":
+///    every constructor, against the primes below 1024, whether the numbers came from elsewhere
+///    or from a private key.
+///
+/// §5.2 ends: "The verifier, or an agent trusted by the verifier, shall know which method(s) of
+/// assurance were used". Nothing in a key of this type or in an [`RSAPublicKey`] records that it
+/// was validated. The record is a type, in two layers:
+///
+/// * here, [`ValidatedRSAPublicKey`](crate::rsa::ValidatedRSAPublicKey) for a signature key and
+///   [`ValidatedRSAKEMPublicKey`](crate::rsa::ValidatedRSAKEMPublicKey) for a key-establishment
+///   one (SP 800-56B Rev. 2 §6.4.2.2, the same tests with test 2 made): each holds the plain key
+///   privately, is made only by the validation, with any RNG of the size's strength, or by this
+///   crate's key generation, and has the plain key's verifying or encapsulating roles;
+/// * in `bouncycastle_fips::approved`, `ApprovedRSAPublicKey` and `ApprovedRSAKEMPublicKey`,
+///   each over the type here and made only with an approved DRBG or by the module's approved key
+///   generation. One of this crate's validated keys does not become one, since it does not show
+///   which RNG validated it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RSAPublicComponents<K: RSASize> {
     n: K::Limbs,
@@ -94,8 +137,20 @@ fn check_public_exponent(e: u64) -> Result<(), SignatureError> {
 impl<K: RSASize> RSAPublicComponents<K> {
     /// Builds a public key from its modulus and exponent. Returns
     /// `Err(`[`SignatureError::DecodingError`]`)` if `n` is even (a product of two odd primes
-    /// never is), if `n` is not exactly `K::BITS` bits long (its top bit is clear), or if `e`
-    /// is even or below 3 (RFC 8017 §3.1: `e` is odd and at least 3).
+    /// never is), if `n` is not exactly `K::BITS` bits long (its top bit is clear), if `e`
+    /// is even or below 3 (RFC 8017 §3.1: `e` is odd and at least 3), or if a prime below 1024
+    /// divides `n` (see `# Key validation`).
+    ///
+    /// ```
+    /// use bouncycastle_core::errors::SignatureError;
+    /// use bouncycastle_modexp::rsa::{RSA2048, RSAPublicComponents};
+    ///
+    /// // Of full length and odd, and divisible by 3.
+    /// assert_eq!(
+    ///     RSAPublicComponents::<RSA2048>::new(&[u64::MAX; 32], 65537),
+    ///     Err(SignatureError::DecodingError("the modulus has a small factor"))
+    /// );
+    /// ```
     pub fn new(n: &K::Limbs, e: u64) -> Result<Self, SignatureError> {
         if n.as_ref()[0] & 1 == 0 {
             return Err(SignatureError::DecodingError("RSA modulus must be odd"));
@@ -107,6 +162,11 @@ impl<K: RSASize> RSAPublicComponents<K> {
             return Err(MODULUS_NOT_FULL_LENGTH);
         }
         check_public_exponent(e)?;
+        // SP 800-89 §5.3.3's test 5. Every public key of either kind is made here, a private
+        // key's and a generated pair's included, so no key exists that fails it.
+        if K::has_small_factor(n, crate::rsa::size::sealed::EngineToken::new()) {
+            return Err(SMALL_FACTOR);
+        }
         Ok(Self { n: *n, e })
     }
 
@@ -122,6 +182,37 @@ impl<K: RSASize> RSAPublicComponents<K> {
             return Err(INTEGER_TOO_LONG);
         }
         Self::new(&K::limbs_from_be_bytes(&n_bytes), exponent_from_be(e)?)
+    }
+
+    /// The tests of `# Key validation` on the modulus of a public key from elsewhere: that no
+    /// prime below 1024 divides it, which the constructors test and this tests again, and that it
+    /// is composite but not a power of a prime, by the enhanced Miller-Rabin test of FIPS 186-5
+    /// Appendix B.3.2 with bases from `rng`, which the plain constructors do not run.
+    ///
+    /// It is for a key that exists: one decoded by `PublicKey::from_bytes` or handed over by
+    /// another layer, once, before its first use. The constructors of a
+    /// [`ValidatedRSAPublicKey`](crate::rsa::ValidatedRSAPublicKey) run it where the key is
+    /// made, and keep the result in the type. A sound modulus nearly always
+    /// passes in the first round, which costs one exponentiation at the modulus's full width,
+    /// about 40 verifications at RSA-2048 and 90 at RSA-4096 as measured on one x86-64 desktop;
+    /// a prime one takes all 25.
+    ///
+    /// # Errors
+    /// [`SignatureError::DecodingError`], naming the test, if the key is not valid;
+    /// [`SignatureError::RNGError`] if `rng` is weaker than the size's
+    /// [`STRENGTH`](RSASize::STRENGTH), which is none at RSA-1024 and RSA-1536, or fails to
+    /// deliver; [`SignatureError::GenericError`] if it gave no usable Miller-Rabin base in 128
+    /// draws. With the `fips` feature, `SignatureError::SelfTestNotPassed` if the RSA self-test,
+    /// which the first use runs, has not passed.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    ///
+    /// As [`RSAKEMPublicKey::validate`](crate::rsa::RSAKEMPublicKey::validate), which runs the
+    /// same tests: a prime sent as a modulus costs every round, and the tests find errors, not
+    /// malice. Nor do they show that the key's owner has the private key (SP 800-89 §6).
+    pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), SignatureError> {
+        service_gate::admit_signing()?;
+        K::validate_public_modulus(&self.n, rng, crate::rsa::size::sealed::EngineToken::new())
     }
 
     /// The modulus `n`, as little-endian limbs.
@@ -874,7 +965,9 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
 
 /// An RSA public key for the signature algorithm `A`: [`RSAPublicComponents`] under
 /// [`VerifyingKey`](bouncycastle_core::signature_key::VerifyingKey) for `A`, so `pk.verify(..)`
-/// is `A`'s verification. The same bytes decoded under another `A` are another key.
+/// is `A`'s verification. The same bytes decoded under another `A` are another key. Which of SP
+/// 800-89's tests of a received key each constructor makes is in the components'
+/// `# Key validation`.
 pub struct RSAPublicKey<A: RSASignatureAlgorithm> {
     components: RSAPublicComponents<A::Size>,
     _alg: PhantomData<A>,
@@ -897,7 +990,16 @@ impl<A: RSASignatureAlgorithm> RSAPublicKey<A> {
         Ok(Self::from_components(RSAPublicComponents::from_be(n, e)?))
     }
 
-    /// A key over validated components.
+    /// The validation of a key that exists, one decoded by `PublicKey::from_bytes` or by another
+    /// layer: as [`RSAPublicComponents::validate`], whose Security Considerations apply.
+    ///
+    /// # Errors
+    /// As [`RSAPublicComponents::validate`].
+    pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), SignatureError> {
+        self.components.validate(rng)
+    }
+
+    /// A key over components, which their constructor checked.
     pub fn from_components(components: RSAPublicComponents<A::Size>) -> Self {
         Self { components, _alg: PhantomData }
     }
@@ -1065,15 +1167,14 @@ impl<A: RSASignatureAlgorithm> RSAPrivateKey<A> {
     /// The public key of the key pair, `(n, e)` under the same algorithm.
     ///
     /// # Errors
-    /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled, and
+    /// [`SignatureError::DecodingError`] for one whose modulus a prime below 1024 divides, which
+    /// no public key is made of and no generated key has.
     pub fn pub_key(&self) -> Result<RSAPublicKey<A>, SignatureError> {
         if !self.components.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
-        Ok(RSAPublicKey::from_components(RSAPublicComponents {
-            n: self.components.n,
-            e: self.components.e,
-        }))
+        RSAPublicKey::new(&self.components.n, self.components.e)
     }
 
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.

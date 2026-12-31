@@ -300,6 +300,49 @@ fn rsa_2048_rejects_a_wrong_length_key_file() {
     assert!(err.contains("264 bytes"), "stderr: {err}");
 }
 
+/// The 2048-bit MODP prime of RFC 3526 Section 3, for a modulus that is no product of primes.
+const MODP_2048_HEX: &str = concat!(
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1",
+    "29024E088A67CC74020BBEA63B139B22514A08798E3404DD",
+    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245",
+    "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED",
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D",
+    "C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F",
+    "83655D23DCA3AD961C62F356208552BB9ED529077096966D",
+    "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B",
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9",
+    "DE2BCBF6955817183995497CEA956AE515D2261898FA0510",
+    "15728E5A8AACAA68FFFFFFFFFFFFFFFF",
+);
+
+/// `verify` validates the public key it loads (SP 800-89 Section 5.3.3) before it reads the
+/// message: one whose modulus is divisible by 3, which the decoder refuses, or is a prime, which
+/// the decoder takes, verifies nothing, under either scheme.
+#[test]
+fn verify_refuses_a_public_key_that_fails_validation() {
+    let e = "0000000000010001";
+    let small_factor = format!("{}{e}", "ff".repeat(256));
+    let prime = format!("{MODP_2048_HEX}{e}");
+    let sigfile = temp_file("sig", &[0u8; 256]);
+    for (pk_hex, refusal) in [
+        (small_factor, "couldn't parse the input as a valid"),
+        (prime, "public key failed validation: DecodingError(\"the modulus is a prime\")"),
+    ] {
+        let pkfile = temp_file("bad-pk", &unhex(&pk_hex));
+        for scheme in ["pkcs1v15", "pss"] {
+            let err = run_err(
+                &[
+                    "rsa-2048", "verify", "--scheme", scheme, "--hash", "sha256", "--pkfile",
+                    &pkfile, "--sigfile", &sigfile,
+                ],
+                b"msg",
+            );
+            assert!(err.starts_with("Error: ") && err.contains(refusal), "{scheme}: {err}");
+            assert!(!err.contains("Signature is"), "{scheme}: {err}");
+        }
+    }
+}
+
 /// FIPS 186-5 Section 5.4 (e) has `2^16 < e`, and a library built with its `fips` feature makes
 /// no signature under a key with a smaller exponent: `sign` then fails as it does for any other
 /// refusal. Where the library signs, so does the command. The library here is the one the

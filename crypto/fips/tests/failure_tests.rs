@@ -48,7 +48,7 @@ use bouncycastle_fips::{
     pre_operational_self_tests, run_self_tests, self_test_status,
 };
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PSS_SHA256, RSA2048KEMPublicKey};
-use bouncycastle_modexp::rsa::{OAEPParams, RSAPrivateKey, RSAPublicKey};
+use bouncycastle_modexp::rsa::{OAEPParams, RSA2048, RSAPrivateKey, RSAPublicKey};
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{CTRDRBG_AES256, HMACDRBG_SHA512, HashDRBG_SHA512};
 use bouncycastle_symmetric::aes::AES128Key;
@@ -184,24 +184,44 @@ fn one_failure_stops_the_module_until_restart() {
     // which is not gated, does not refuse it first.
     let kem_refused = Some(KEMError::SelfTestNotPassed(SelfTestStatus::Failed));
     assert_eq!(kem.validate(&mut rng).err(), kem_refused);
-    let made = RSA2048KEMPublicKey::new_validated(kem.n(), kem.e(), &mut rng);
+    type ValidatedKEM = bouncycastle_modexp::rsa::ValidatedRSAKEMPublicKey<RSA2048>;
+    assert_eq!(ValidatedKEM::new(kem.n(), kem.e(), &mut rng).err(), kem_refused);
+    let made = ValidatedKEM::from_be(&rsa[..256], &rsa[256..], &mut rng);
     assert_eq!(made.err(), kem_refused);
-    let made = RSA2048KEMPublicKey::from_be_validated(&rsa[..256], &rsa[256..], &mut rng);
-    assert_eq!(made.err(), kem_refused);
+    assert_eq!(ValidatedKEM::from_public_key(kem.clone(), &mut rng).err(), kem_refused);
     #[cfg(feature = "approved-only")]
     {
-        use bouncycastle_fips::approved::ValidatedRSAKEMPublicKey;
-        type Validated = ValidatedRSAKEMPublicKey<bouncycastle_modexp::rsa::RSA2048>;
+        use bouncycastle_fips::approved::ApprovedRSAKEMPublicKey;
+        type Validated = ApprovedRSAKEMPublicKey<RSA2048>;
         assert_eq!(Validated::new(kem.n(), kem.e(), &mut drbg).err(), kem_refused);
         let made = Validated::from_be(&rsa[..256], &rsa[256..], &mut drbg);
         assert_eq!(made.err(), kem_refused);
         assert_eq!(Validated::from_public_key(kem.clone(), &mut drbg).err(), kem_refused);
     }
-    let rsa = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&rsa).expect("a public key");
+    let encoded = rsa;
+    let rsa = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&encoded).expect("a public key");
     assert_eq!(
         rsa.verify(b"abc", (), &[0; 256]),
         Err(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed))
     );
+    // The validation of a received signature public key, the same way.
+    let rsa_refused = Some(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed));
+    type ValidatedRSA = bouncycastle_modexp::rsa::ValidatedRSAPublicKey<RSA2048_PSS_SHA256>;
+    assert_eq!(rsa.validate(&mut rng).err(), rsa_refused);
+    assert_eq!(ValidatedRSA::new(rsa.n(), rsa.e(), &mut rng).err(), rsa_refused);
+    let made = ValidatedRSA::from_be(&encoded[..256], &encoded[256..], &mut rng);
+    assert_eq!(made.err(), rsa_refused);
+    assert_eq!(ValidatedRSA::from_public_key(rsa.clone(), &mut rng).err(), rsa_refused);
+    assert_eq!(ValidatedRSA::generate(&mut rng).err(), rsa_refused);
+    #[cfg(feature = "approved-only")]
+    {
+        use bouncycastle_fips::approved::ApprovedRSAPublicKey;
+        type Approved = ApprovedRSAPublicKey<RSA2048_PSS_SHA256>;
+        assert_eq!(Approved::new(rsa.n(), rsa.e(), &mut drbg).err(), rsa_refused);
+        let made = Approved::from_be(&encoded[..256], &encoded[256..], &mut drbg);
+        assert_eq!(made.err(), rsa_refused);
+        assert_eq!(Approved::from_public_key(rsa.clone(), &mut drbg).err(), rsa_refused);
+    }
 
     // The services with no self-test, behind the module-wide gate.
     assert!(std::panic::catch_unwind(SM3::new).is_err());

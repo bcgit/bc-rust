@@ -103,11 +103,16 @@ fn held() -> &'static Held {
     HELD.get_or_init(|| {
         let eccdh = ECCDHPrivateKey::<P256>::from_bytes(&[0x11; 32]).expect("a P-256 scalar");
         let peer = ECCDHPrivateKey::<P256>::from_bytes(&[0x22; 32]).expect("a P-256 scalar");
-        // An odd modulus of full length, whoever has its factors, and e = 65537.
+        // The largest modulus the decoder takes, the largest that no prime below 1024 divides,
+        // whoever has its factors, and e = 65537.
         let mut rsa = [0xFFu8; 256 + 8];
         rsa[256..].copy_from_slice(&65_537u64.to_be_bytes());
+        let rsa = (1..=u16::MAX).rev().step_by(2).find_map(|low| {
+            rsa[254..256].copy_from_slice(&low.to_be_bytes());
+            RSAPublicKey::from_bytes(&rsa).ok()
+        });
         Held {
-            rsa: RSAPublicKey::from_bytes(&rsa).expect("a public key"),
+            rsa: rsa.expect("a public key"),
             ecdsa: ECDSAPrivateKey::from_bytes(&[0x11; 32]).expect("a P-256 scalar"),
             eccdh_peer: peer.pub_key().expect("ECC CDH has passed"),
             eccdh,

@@ -13,8 +13,9 @@
 #
 # The harness is built and run twice: as the crate is by default, and with its `fips` feature,
 # under which every operation asks a FIPS 140-3 gate, whose frames the wipes must
-# cover as well. The `fips` run makes every self-test pass first, so that none runs inside a
-# measured operation.
+# cover as well, and the key generation of bouncycastle_fips::approved (`generate_approved`,
+# for a signature and for a key-establishment pair) is run too. The `fips` run makes every
+# self-test pass first, so that none runs inside a measured operation.
 #
 # Two controls: nothing run must leave nothing, and a copy of p left in a frame must be found,
 # so that a search that finds nothing is noticed.

@@ -382,6 +382,11 @@ fn fill_random<const N: usize>(
 
 // ---- primality -------------------------------------------------------------------------------
 
+/// What a public key's constructors and its validation return for a modulus that a prime below
+/// [`SMALL_PRIME_LIMIT`] divides.
+pub(in crate::rsa) const SMALL_FACTOR: SignatureError =
+    SignatureError::DecodingError("the modulus has a small factor");
+
 /// Whether some prime below [`SMALL_PRIME_LIMIT`] divides `w` -- other than `w` itself, so a small
 /// prime is not reported as its own factor. The primes are bundled into `u64` products and each
 /// bundle costs one multi-limb reduction (Appendix B.7's "may be divided by composite numbers").
@@ -639,17 +644,17 @@ fn enhanced_miller_rabin<const N: usize, const N2: usize, const N21: usize>(
     Ok(Primality::ProbablyPrime)
 }
 
-/// The two tests of SP 800-89 §5.3.3 that are on the modulus `n` alone, for an RSA
-/// key-establishment public key: 5, "The modulus has no factors smaller than 752. Testing for
-/// additional factors is allowed", against the primes below [`SMALL_PRIME_LIMIT`], and then 4,
-/// "The modulus is composite, but not a power of a prime", by the example's steps d and e. Test 5
-/// is made before `rng` is looked at. `N2` is `2 * N` and `N21` is `2 * N + 1`.
+/// The two tests of SP 800-89 §5.3.3 that are on the modulus `n` alone, for an RSA public key of
+/// either kind ([`RSAPublicComponents`]'s `# Key validation` quotes them): 5, of small factors,
+/// against the primes below [`SMALL_PRIME_LIMIT`], and then 4, that the modulus is composite
+/// and not a power of a prime, by the example's steps d and e. Test 5 is made before `rng` is
+/// looked at. `N2` is `2 * N` and `N21` is `2 * N + 1`.
 ///
-/// The rounds are key generation's, 25. A sound modulus is refused in two cases: if every round
-/// takes it for a prime, which has probability at most `4^-25` for any composite, or if a round
-/// finds a factor of it (Appendix B.3.2 steps 4.4 and 4.13), which for a product of two large
-/// primes takes a base that is as good as a factorization. No number of rounds lets a prime or a
-/// power of one through.
+/// `rounds` is key generation's count, 25. A sound modulus is refused in two cases: if every
+/// round takes it for a prime, which has probability at most `4^-25` for any composite, or if a
+/// round finds a factor of it (Appendix B.3.2 steps 4.4 and 4.13), which for a product of two
+/// large primes takes a base that is as good as a factorization. No number of rounds lets a prime
+/// or a power of one through.
 pub(in crate::rsa) fn validate_public_modulus<
     K,
     const N: usize,
@@ -657,20 +662,22 @@ pub(in crate::rsa) fn validate_public_modulus<
     const N21: usize,
 >(
     n: &[u64; N],
+    rounds: NonZeroUsize,
     rng: &mut dyn RNG,
 ) -> Result<(), SignatureError>
 where
-    K: RSASigningSize + RSASize<Limbs = [u64; N]>,
+    K: RSASize<Limbs = [u64; N]>,
 {
-    // Test 5. `RSAKEMPublicKey::from_rsa_key` makes it too, with the same message.
+    // Test 5. `RSAPublicComponents::new` makes it too, with the same message.
     if has_small_factor(n) {
-        return Err(SignatureError::DecodingError("the modulus has a small factor"));
+        return Err(SMALL_FACTOR);
     }
-    // As key-pair validation asks of the RNG its Miller-Rabin bases come from.
+    // As key-pair validation asks of the RNG its Miller-Rabin bases come from. A verify-only
+    // size has no strength to ask for.
     if rng.security_strength() < K::STRENGTH {
         return Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
     }
-    match enhanced_miller_rabin::<N, N2, N21>(n, K::MR_ROUNDS, rng)? {
+    match enhanced_miller_rabin::<N, N2, N21>(n, rounds, rng)? {
         Primality::CompositeNotAPowerOfAPrime => Ok(()),
         Primality::ProbablyPrime => Err(SignatureError::DecodingError("the modulus is a prime")),
         // SP 800-89 asks for the other composite status. A power of a prime ends here; a
@@ -1409,6 +1416,7 @@ mod tests {
         assert_eq!(
             validate_public_modulus::<crate::rsa::RSA2048, 32, 64, 65>(
                 &[u64::MAX; 32],
+                NonZeroUsize::MIN,
                 &mut Untouched
             ),
             Err(SignatureError::DecodingError("the modulus has a small factor"))
