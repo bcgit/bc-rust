@@ -26,6 +26,15 @@
 //! Encrypted-data (Section 8), content under a key the two sides already share, is
 //! [`EncryptedData`], read and written with the password operators.
 //!
+//! Authenticated-data (Section 9), content under a MAC whose key goes to the recipients
+//! enveloped-data has, is read as [`AuthenticatedData`]. With the `mac` feature it is
+//! verified with `AuthenticatedData::verify` under HMAC with SHA-224, SHA-256, SHA-384,
+//! SHA-512 or SHA3-512 and written by `AuthenticatedDataBuilder`, whose
+//! `AuthenticatedAttributes` add the authenticated attributes, with the algorithm
+//! protection attribute of RFC 6211 among them. HMAC with SHA-1 is never written, and is
+//! verified, for the messages of older peers, only by a provider told to
+//! (`HMACInputVerifierProvider::allow_hmac_with_sha1`).
+//!
 //! # Usage Examples
 //!
 //! Reading a signed-data message and verifying its one signer with an ML-DSA-65 key the
@@ -130,15 +139,16 @@
 //! no buffer of their own beyond a scratch for the header: [`SignedDataStreamBuilder`] and
 //! [`SignedDataStreamReader`], `EnvelopedDataBuilder::start_stream_out` and
 //! [`EnvelopedDataStreamReader`], `AuthEnvelopedDataBuilder::start_stream_out` and
-//! [`AuthEnvelopedDataStreamReader`]. The writers produce BER (indefinite lengths, the
+//! [`AuthEnvelopedDataStreamReader`], `AuthenticatedDataBuilder::start_stream_out` and
+//! `AuthenticatedDataStreamReader`. The writers produce BER (indefinite lengths, the
 //! content as a constructed OCTET STRING), which [`ContentInfo::from_ber`] reads through
 //! its scratch; the readers take BER or DER. The reader does no I/O: the caller hands
 //! `step` what has arrived and acts on the [`StreamEvent`] it returns.
 //!
 //! What a stream reader releases before the end is unverified. Signed content has been
-//! checked only when a signer's `verify_digest` returns, and authenticated-enveloped
-//! plaintext only when `finish_out` does: hold what was read until then, or be able to
-//! discard it.
+//! checked only when a signer's `verify_digest` returns, authenticated-enveloped
+//! plaintext only when `finish_out` does, and authenticated content only when the
+//! reader's `finish` does: hold what was read until then, or be able to discard it.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -157,15 +167,24 @@
 //! whether the digest and signature algorithms are strong enough for it (RFC 9882 Section
 //! 3.3's table for ML-DSA).
 //!
-//! The `SignedData` version and the other content types are not interpreted: digested,
-//! encrypted and authenticated data are not decoded by this module, and a `ContentInfo` of
-//! another type is reported as such.
+//! A MAC that verifies proves that a holder of the MAC key made the message, and every
+//! recipient holds it: authenticated-data shows a recipient that the content came from
+//! the originator or from another recipient, and shows a third party nothing. Its
+//! originator is not named by the message; a recipient knows it by the key or password
+//! the MAC key was recovered with.
+//!
+//! The `SignedData` version and the other content types are not interpreted:
+//! digested-data is not decoded by this module, and a `ContentInfo` of another type is
+//! reported as such.
 //!
 //! [`ContentVerifierProvider`]: crate::operator::ContentVerifierProvider
 //! [`ContentSigner`]: crate::operator::ContentSigner
 
 mod auth_enveloped_data;
 mod auth_enveloped_data_stream;
+mod authenticated_data;
+#[cfg(feature = "mac")]
+mod authenticated_data_stream;
 #[cfg(feature = "digest")]
 mod content_digest;
 mod create;
@@ -188,6 +207,13 @@ mod verify;
 pub use auth_enveloped_data::{AuthEnvelopedData, AuthEnvelopedDataBuilder};
 pub use auth_enveloped_data_stream::{
     AuthEnvelopedDataHeader, AuthEnvelopedDataStreamReader, AuthEnvelopedDataStreamWriter,
+};
+pub use authenticated_data::AuthenticatedData;
+#[cfg(feature = "mac")]
+pub use authenticated_data::{AuthenticatedAttributes, AuthenticatedDataBuilder};
+#[cfg(feature = "mac")]
+pub use authenticated_data_stream::{
+    AuthenticatedDataHeader, AuthenticatedDataStreamReader, AuthenticatedDataStreamWriter,
 };
 #[cfg(feature = "alloc")]
 pub use create::sign_data;

@@ -2,7 +2,8 @@
 //! that needs no allocator; [`x509`], X.509 v3 certificates (RFC 5280); `certpath`, the
 //! validation and building of certification paths (RFC 5280 Section 6), with any of the
 //! signature features; [`cms`], the
-//! Cryptographic Message Syntax's signed-data (RFC 5652); [`pkcs`], PKCS #8's private key
+//! Cryptographic Message Syntax's signed-data, enveloped-data and authenticated-data
+//! (RFC 5652) and authenticated-enveloped-data (RFC 5083); [`pkcs`], PKCS #8's private key
 //! wrapper (RFC 5958); `pkcs12`, PKCS #12 key stores (RFC 7292), with the `pbe` feature;
 //! `bcfks`, Bouncy Castle's BCFKS key stores, read and written, with the `bcfks` feature;
 //! [`tsp`], the Time-Stamp Protocol (RFC 3161); [`crmf`], the Certificate Request Message

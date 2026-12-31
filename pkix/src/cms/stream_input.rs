@@ -16,10 +16,12 @@ mod sealed {
     impl Sealed for super::SignedDataStreamReader<'_> {}
     impl Sealed for super::EnvelopedDataStreamReader<'_> {}
     impl Sealed for super::AuthEnvelopedDataStreamReader<'_> {}
+    #[cfg(feature = "mac")]
+    impl Sealed for crate::cms::AuthenticatedDataStreamReader<'_> {}
 }
 
 /// A reader of a message a piece at a time: what [`StreamInput`] drives. Implemented by
-/// the three stream readers, and sealed.
+/// the stream readers, and sealed.
 pub trait StreamReader: sealed::Sealed {
     /// One step over `input`, the octets that have arrived and are not yet consumed, with
     /// `eof` set when no more will.
@@ -44,6 +46,13 @@ impl StreamReader for EnvelopedDataStreamReader<'_> {
 impl StreamReader for AuthEnvelopedDataStreamReader<'_> {
     fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         AuthEnvelopedDataStreamReader::step(self, input, eof)
+    }
+}
+
+#[cfg(feature = "mac")]
+impl StreamReader for crate::cms::AuthenticatedDataStreamReader<'_> {
+    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
+        crate::cms::AuthenticatedDataStreamReader::step(self, input, eof)
     }
 }
 

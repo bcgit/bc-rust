@@ -163,7 +163,8 @@ fn pbkdf2_under_hmac_with_sha3_512() {
     let encrypted = EncryptedPrivateKeyInfo::from_der(&written[..written_len]).unwrap();
     let prf = pbkdf2_params(&parameters(&encrypted)).prf.unwrap();
     assert_eq!(prf.algorithm, ID_HMAC_WITH_SHA3_512);
-    assert!(matches!(prf.parameters, Some(AlgorithmParameters::Null(_))));
+    // RFC 9688 Section 4: "the parameters field MUST be absent, not NULL but absent".
+    assert!(prf.parameters.is_none());
     let len = encrypted.decrypt_out(&PBES2Decryptor::new(&pw), &mut out).unwrap();
     assert_eq!(&out[..len], plain);
 }

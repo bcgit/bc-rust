@@ -28,8 +28,8 @@ use crate::bcfks::{
 };
 use crate::operator::mac::{
     ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA512, ID_PBKDF2, MAX_MAC_LEN, NamedHash, PBKDF2_params,
-    PBKDF2Salt, admit_protecting_password, creation_iterations, identifier_in, params_scratch_len,
-    pbkdf2_key_from_octets, with_null,
+    PBKDF2Salt, admit_protecting_password, creation_iterations, hmac_identifier, identifier_in,
+    params_scratch_len, pbkdf2_key_from_octets,
 };
 use crate::operator::pbe::{
     DEFAULT_SCRYPT_MEMORY_LIMIT, ID_SCRYPT, PBES2Encryptor, PBES2ScryptEncryptor,
@@ -175,7 +175,7 @@ impl Function {
                     salt: PBKDF2Salt::Specified(OctetString::new(salt)),
                     iteration_count: iterations,
                     key_length: Some(key_len as u32),
-                    prf: Some(with_null(prf.hmac_id())),
+                    prf: Some(hmac_identifier(prf.hmac_id())),
                 };
                 identifier_in(ID_PBKDF2, &parameters, params)
             }
@@ -955,7 +955,7 @@ impl<'s> BCFKSBuilder<'s> {
                 certificates_len(certificates)?;
                 algorithm
             }
-            None => with_null(protection.mac.hmac_id()),
+            None => hmac_identifier(protection.mac.hmac_id()),
         };
         let entries = self.scratch.get(..self.len).unwrap_or_default();
         let data_content = Encode::encoded_len(&1u32)?

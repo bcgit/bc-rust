@@ -20,7 +20,7 @@ mod common;
 use std::io::{self, Write};
 use std::process::{Command, Output, Stdio};
 
-use bouncycastle_core::errors::{RNGError, SymmetricCipherError};
+use bouncycastle_core::errors::{MACError, RNGError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockIVEncryptionKey, FixedSeedRNG};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -34,15 +34,18 @@ use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, ErrorKind, Null, OID, OctetString, decode_from_slice};
 use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, AuthEnvelopedDataStreamWriter,
-    CMSError, ContentInfo, EnvelopedDataBuilder, EnvelopedDataStreamReader,
-    EnvelopedDataStreamWriter, Recipient, RecipientIdentifier, RecipientInfo, StreamEvent,
-    StreamInput,
+    AuthenticatedDataBuilder, AuthenticatedDataStreamReader, CMSError, ContentInfo,
+    EnvelopedDataBuilder, EnvelopedDataStreamReader, EnvelopedDataStreamWriter, Recipient,
+    RecipientIdentifier, RecipientInfo, StreamEvent, StreamInput,
 };
 use bouncycastle_pkix::operator::aes::{
     AES_GCMOutputEncryptor, AESAlgorithm, AESEncryptStreamKey, AESInputDecryptorProvider,
     AESKeyLen, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::mac::{MACHash, MIN_ITERATIONS, PBKDF2_params, PBKDF2Salt};
+use bouncycastle_pkix::operator::mac::{
+    HMACInputVerifier, HMACInputVerifierProvider, HMACOutputCalculator, InputMACVerifierProvider,
+    MACHash, MIN_ITERATIONS, PBKDF2_params, PBKDF2Salt,
+};
 use bouncycastle_pkix::operator::oid as alg;
 use bouncycastle_pkix::operator::pbe::{
     PBKDF2_AESKeyWrapper, PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper, PasswordKeyWrapper,
@@ -892,6 +895,101 @@ fn the_key_encryption_algorithm_is_held_to_what_is_served() {
     refused(&seq(&[&oid(ID_AES128_CBC), &tlv(0x04, &[0; 16])]));
 }
 
+/// The verifier an authenticated-data's password recipient gets from `provider`, by the
+/// reader of the whole message and by the stream reader.
+fn mac_verifiers<P: InputMACVerifierProvider>(
+    message: &[u8],
+    pw: &[u8],
+    provider: &P,
+) -> [Result<(), CMSError>; 2] {
+    let pw = password(pw);
+    let unwrapper = PBKDF2KeyUnwrapper::new(&pw);
+    let info = ContentInfo::from_ber(message, &mut []).unwrap();
+    let data = info.authenticated_data().unwrap();
+    let recipient = data.password_recipients().next().unwrap().unwrap();
+    let whole = data.verify_with(&recipient, &unwrapper, provider).map(|_| ());
+
+    let mut scratch = [0u8; 1024];
+    let mut reader = AuthenticatedDataStreamReader::new(&mut scratch);
+    assert!(matches!(reader.step(message, true).unwrap().event, StreamEvent::Header));
+    let header = reader.header().unwrap();
+    let recipient = header.password_recipients().next().unwrap().unwrap();
+    let stream = header.verifier_with(&recipient, &unwrapper, provider).map(|_| ());
+    [whole, stream]
+}
+
+/// RFC 3211 Section 2.3.2, step 1a: a key that is not one of the algorithm's means "the
+/// KEK was invalid". For an authenticated-data the algorithm is the MAC, so a key its
+/// provider refuses for its length is reported as a wrong password is, under the right
+/// one.
+#[test]
+fn a_key_the_mac_does_not_take_is_a_wrong_password() {
+    let mut rng = DefaultRNG::default();
+    let failed = || [Err(CMSError::PKIX(FAILED)), Err(CMSError::PKIX(FAILED))];
+
+    // A key longer than any here and one shorter than the format carries, wrapped by
+    // hand under "secret" in place of the recipient of a message.
+    let material = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK), KeyType::SymmetricCipherKey);
+    let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
+    let calculator = HMACOutputCalculator::<SHA256>::new(&mut rng).unwrap();
+    let mut scratch = [0u8; 512];
+    let mut builder = AuthenticatedDataBuilder::<_, 1>::new_bounded(&mut scratch, calculator);
+    builder.add_kek_recipient(b"kek-1", &key_wrap, &mut rng).unwrap();
+    let message = builder.finish(CONTENT).unwrap();
+    let kdf = pbkdf2(&SALT, ITERATIONS, &[]);
+    let wrap = pwri_kek(ID_AES128_CBC, &[0; 16]);
+    let provider = HMACInputVerifierProvider::new();
+    for (key_len, wrapped_len) in [(72, 80), (65, 80), (8, 32)] {
+        let wrapped =
+            pwri_wrap(&[0; 16], &formatted(key_len as u8, &vec![7; key_len], wrapped_len));
+        let message = with_recipients(&message, &[&pwri(Some(&kdf), &wrap, &wrapped)]);
+        assert_eq!(mac_verifiers(&message, b"secret", &provider), failed());
+    }
+    // A key of a length the MAC takes is given to it.
+    let wrapped = pwri_wrap(&[0; 16], &formatted(64, &[7; 64], 80));
+    let taken = with_recipients(&message, &[&pwri(Some(&kdf), &wrap, &wrapped)]);
+    let [whole, stream] = mac_verifiers(&taken, b"secret", &provider);
+    assert_eq!(whole, Err(CMSError::PKIX(PKIXError::MAC(MACError::VerificationFailed))));
+    assert_eq!(stream, Ok(()));
+
+    // A provider that takes a 48-octet key alone, given the 32-octet key of a message.
+    struct Only48;
+    impl InputMACVerifierProvider for Only48 {
+        type Verifier = HMACInputVerifier;
+
+        fn get(
+            &self,
+            algorithm: &AlgorithmIdentifier<'_>,
+            key: &[u8],
+        ) -> Result<HMACInputVerifier, PKIXError> {
+            if key.len() != 48 {
+                return Err(PKIXError::NotAcceptedByPolicy);
+            }
+            HMACInputVerifierProvider::new().get(algorithm, key)
+        }
+    }
+    let pw = password(b"a longer secret");
+    for pwri_kek in [true, false] {
+        let calculator = HMACOutputCalculator::<SHA256>::new(&mut rng).unwrap();
+        let (mut parameters, mut scratch) = ([0u8; 64], [0u8; 512]);
+        let mut builder = AuthenticatedDataBuilder::<_, 1>::new_bounded(&mut scratch, calculator);
+        if pwri_kek {
+            let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 32>::new(
+                &pw, &SALT, MIN_ITERATIONS, &mut parameters,
+            );
+            builder.add_password_recipient(&wrapper.unwrap(), &mut rng).unwrap();
+        } else {
+            let wrapper = PBKDF2_AESKeyWrapper::<SHA256, 32>::new(
+                &pw, &SALT, MIN_ITERATIONS, &mut parameters,
+            );
+            builder.add_password_recipient(&wrapper.unwrap(), &mut rng).unwrap();
+        }
+        let message = builder.finish(CONTENT).unwrap();
+        assert_eq!(mac_verifiers(&message, b"a longer secret", &provider), [Ok(()), Ok(())]);
+        assert_eq!(mac_verifiers(&message, b"a longer secret", &Only48), failed());
+    }
+}
+
 /// RFC 3211 Section 2.3.2's checks, each alone.
 #[test]
 fn a_pwri_kek_key_is_held_to_its_format() {
@@ -1317,9 +1415,12 @@ fn check_entry(
         panic!("parameters")
     };
     let parameters: PBKDF2_params<'_> = parameters.decode_as(&Config::DER).unwrap();
+    // NULL parameters over SHA-2 (RFC 4231 Section 3.1), none over SHA3-512 (RFC 9688
+    // Section 4).
+    let sha3 = *hmac == bouncycastle_pkix::operator::mac::ID_HMAC_WITH_SHA3_512;
     let prf = AlgorithmIdentifier {
         algorithm: hmac.clone(),
-        parameters: Some(AlgorithmParameters::Null(Null)),
+        parameters: (!sha3).then_some(AlgorithmParameters::Null(Null)),
     };
     let expected = PBKDF2_params {
         salt: PBKDF2Salt::Specified(OctetString::new(salt)),
@@ -1584,23 +1685,24 @@ fn a_pwri_kek_key_is_held_to_its_lengths() {
     }
 }
 
-/// The AES key wrap form is written for an AES key and no other (RFC 3565 Section 2.5,
-/// "the AES key wrap algorithm applied to the AES CEK value").
+/// The AES key wrap form is written for a key the key wrap takes, 16 octets or more in
+/// whole 64-bit blocks (RFC 3394 Section 2.2.1: "n 64-bit blocks"; Section 2: "n be at
+/// least two"): an AES key, or the MAC key of an authenticated-data.
 #[test]
-fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
+fn an_aes_key_wrap_key_is_held_to_whole_blocks() {
     let pw = password(b"a longer secret");
     let mut scratch = [0u8; 64];
     let wrapper =
         PBKDF2_AESKeyWrapper::<SHA256, 32>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch).unwrap();
-    for key_len in [0, 8, 15, 17, 20, 40, 48, 64] {
+    for key_len in [0, 8, 15, 17, 20, 28, 47, 63, 65] {
         let refused =
             entry_for(&wrapper, &vec![0x42; key_len], &mut DefaultRNG::default()).unwrap_err();
         let length = SymmetricCipherError::InvalidInputLength(
-            "the AES key wrap of a password recipient is of an AES key",
+            "the AES key wrap of a password recipient is of two or more whole 64-bit blocks",
         );
         assert_eq!(refused, CMSError::PKIX(PKIXError::Cipher(length)), "{key_len}");
     }
-    for key_len in [16, 24, 32] {
+    for key_len in [16, 24, 32, 40, 48, 64] {
         let key = vec![0x42; key_len];
         let (kdf, wrap, wrapped) = entry_for(&wrapper, &key, &mut DefaultRNG::default()).unwrap();
         assert_eq!(wrapped.len(), key_len + 8);

@@ -51,6 +51,12 @@ const NOT_DECRYPTED: BCFKSError =
 const RNG_FAILED: BCFKSError =
     BCFKSError::PKIX(PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")));
 
+/// The parameters an HMAC's identifier is written with: NULL over SHA-512 (RFC 4231
+/// Section 3.1), none over SHA3-512 (RFC 9688 Section 4).
+fn hmac_parameters(hmac: &OID<'_>) -> Option<AlgorithmParameters<'static>> {
+    (*hmac != ID_HMAC_WITH_SHA3_512).then_some(AlgorithmParameters::Null(Null))
+}
+
 fn from_hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
@@ -226,7 +232,7 @@ impl Kdf {
                     ID_HMAC_WITH_SHA3_512
                 };
                 assert_eq!(prf.algorithm, hmac);
-                assert_eq!(prf.parameters, Some(AlgorithmParameters::Null(Null)));
+                assert_eq!(prf.parameters, hmac_parameters(&hmac));
                 assert_eq!(pbkdf2.iteration_count, iterations);
                 assert_eq!(pbkdf2.key_length, Some(key_len));
                 let PBKDF2Salt::Specified(salt) = pbkdf2.salt else { panic!("no salt") };
@@ -419,7 +425,7 @@ fn mac_store_round_trip(kdf: Kdf, key_wrap: bool, sha3_mac: bool, salt_len: usiz
     let ObjectStoreIntegrityCheck::Mac(check) = &store.integrity_check else { panic!() };
     let mac = if sha3_mac { ID_HMAC_WITH_SHA3_512 } else { ID_HMAC_WITH_SHA512 };
     assert_eq!(check.mac_algorithm.algorithm, mac, "{context}");
-    assert_eq!(check.mac_algorithm.parameters, Some(AlgorithmParameters::Null(Null)));
+    assert_eq!(check.mac_algorithm.parameters, hmac_parameters(&mac));
     assert_eq!(check.mac.as_bytes().len(), 64, "{context}");
     let mac_salt = kdf.assert_is(&check.pbkd_algorithm, salt_len, 64);
     let StoreData::Encrypted(encrypted) = store.store_data().unwrap() else { panic!() };

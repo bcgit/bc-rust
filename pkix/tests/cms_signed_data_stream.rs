@@ -203,6 +203,20 @@ fn messages_round_trip_with_the_content_inside_and_outside() {
     assert_eq!(read(&message, 1024, &[]).unwrap(), content);
 }
 
+/// The content type is read as a value: its length may be in BER's long form.
+#[test]
+fn a_content_type_with_a_long_form_length_is_read() {
+    let mut rng = DefaultRNG::default();
+    let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
+    let der = certificate(&pk, &sk);
+    let certificate = Certificate::from_der(&der).unwrap();
+    let content = content(100);
+    let message = write(&content, 40, false, &certificate, &sk);
+    assert_eq!(message[..4], [0x30, 0x80, 0x06, 0x09]);
+    let long_form = [&message[..3], &[0x81][..], &message[3..]].concat();
+    assert_eq!(read(&long_form, 16, &[]).unwrap(), content);
+}
+
 #[test]
 fn what_was_changed_is_refused() {
     let mut rng = DefaultRNG::default();

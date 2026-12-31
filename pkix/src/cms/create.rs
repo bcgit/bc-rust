@@ -494,19 +494,19 @@ impl<'a> Extras<'a> {
 }
 
 /// The attributes of one set, in an array that holds the most there can be.
-struct AttributeList<'a, const N: usize> {
+pub(in crate::cms) struct AttributeList<'a, const N: usize> {
     items: [Attribute<'a>; N],
     len: usize,
 }
 
 impl<'a, const N: usize> AttributeList<'a, N> {
-    fn new() -> Self {
+    pub(in crate::cms) fn new() -> Self {
         AttributeList { items: core::array::from_fn(|_| Attribute::ContentType(ID_DATA)), len: 0 }
     }
 
     /// Adds `attribute`. The arrays are sized for every attribute the builder writes and
     /// [`SignerAttributes::MAX_ATTRIBUTES`] of the caller's, which was checked.
-    fn push(&mut self, attribute: Attribute<'a>) {
+    pub(in crate::cms) fn push(&mut self, attribute: Attribute<'a>) {
         if let Some(slot) = self.items.get_mut(self.len) {
             *slot = attribute;
             self.len += 1;
@@ -514,7 +514,7 @@ impl<'a, const N: usize> AttributeList<'a, N> {
     }
 
     /// The attributes in DER `SET OF` order, sorted in `scratch`.
-    fn sorted(&mut self, scratch: &mut [u8]) -> Result<AttributeSet<'_>, Error> {
+    pub(in crate::cms) fn sorted(&mut self, scratch: &mut [u8]) -> Result<AttributeSet<'_>, Error> {
         let attributes = self.items.get_mut(..self.len).unwrap_or_default();
         sort_der_set_of(attributes, scratch)?;
         Ok(AttributeSet(attributes))
@@ -558,7 +558,7 @@ fn encode_signer_info_from<S: ContentSigner>(
     if extras.algorithm_protection {
         signed.push(Attribute::AlgorithmProtection(AlgorithmProtection {
             digest_algorithm: &digest_algorithm,
-            signature_algorithm: &signature_algorithm,
+            protected: ProtectedAlgorithm::SignatureAlgorithm(&signature_algorithm),
         }));
     }
     for attribute in extras.signed {
@@ -598,8 +598,8 @@ fn encode_signer_info_from<S: ContentSigner>(
 /// [`SignerAttributes`] takes for an attribute it has no method for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodedAttribute<'a> {
-    attr_type: OID<'a>,
-    value: &'a [u8],
+    pub(in crate::cms) attr_type: OID<'a>,
+    pub(in crate::cms) value: &'a [u8],
 }
 
 impl<'a> EncodedAttribute<'a> {
@@ -772,13 +772,37 @@ pub(in crate::cms) enum Attribute<'a> {
 /// `CMSAlgorithmProtection ::= SEQUENCE { digestAlgorithm DigestAlgorithmIdentifier,
 /// signatureAlgorithm [1] SignatureAlgorithmIdentifier OPTIONAL, macAlgorithm [2]
 /// MessageAuthenticationCodeAlgorithm OPTIONAL }` (RFC 6211 Section 2, in a module of
-/// IMPLICIT TAGS), as a signer has it: `digestAlgorithm` "contains a copy of the
-/// SignerInfo.digestAlgorithm field", `signatureAlgorithm` "a copy of the signature
-/// algorithm identifier and any parameters associated with it
-/// (SignerInfo.signatureAlgorithm)", and no `macAlgorithm`. Encode-only.
+/// IMPLICIT TAGS): `digestAlgorithm` "contains a copy of the SignerInfo.digestAlgorithm
+/// field or the AuthenticatedData.digestAlgorithm field", and "Exactly one of
+/// signatureAlgorithm or macAlgorithm SHALL be present". Encode-only.
 pub(in crate::cms) struct AlgorithmProtection<'a> {
-    digest_algorithm: &'a AlgorithmIdentifier<'a>,
-    signature_algorithm: &'a AlgorithmIdentifier<'a>,
+    pub(in crate::cms) digest_algorithm: &'a AlgorithmIdentifier<'a>,
+    pub(in crate::cms) protected: ProtectedAlgorithm<'a>,
+}
+
+/// The second algorithm of an [`AlgorithmProtection`].
+pub(in crate::cms) enum ProtectedAlgorithm<'a> {
+    /// A signer's: "a copy of the signature algorithm identifier and any parameters
+    /// associated with it (SignerInfo.signatureAlgorithm)".
+    SignatureAlgorithm(&'a AlgorithmIdentifier<'a>),
+    /// An authenticated-data's: "a copy of the message authentication code algorithm
+    /// identifier and any parameters associated with it (AuthenticatedData.macAlgorithm)".
+    #[cfg(feature = "mac")]
+    MACAlgorithm(&'a AlgorithmIdentifier<'a>),
+}
+
+impl AlgorithmProtection<'_> {
+    fn protected_len(&self) -> Result<usize, Error> {
+        match self.protected {
+            ProtectedAlgorithm::SignatureAlgorithm(algorithm) => {
+                Implicit::<1, _>::encoded_len_of(algorithm)
+            }
+            #[cfg(feature = "mac")]
+            ProtectedAlgorithm::MACAlgorithm(algorithm) => {
+                Implicit::<2, _>::encoded_len_of(algorithm)
+            }
+        }
+    }
 }
 
 impl FixedTag for AlgorithmProtection<'_> {
@@ -788,13 +812,20 @@ impl FixedTag for AlgorithmProtection<'_> {
 
 impl EncodeValue for AlgorithmProtection<'_> {
     fn value_len(&self) -> Result<usize, Error> {
-        let signature = Implicit::<1, _>::encoded_len_of(self.signature_algorithm)?;
-        Ok(self.digest_algorithm.encoded_len()?.saturating_add(signature))
+        Ok(self.digest_algorithm.encoded_len()?.saturating_add(self.protected_len()?))
     }
 
     fn encode_value(&self, w: &mut Writer<'_>) -> Result<(), Error> {
         w.write(self.digest_algorithm)?;
-        Implicit::<1, _>::encode_of(self.signature_algorithm, w)
+        match self.protected {
+            ProtectedAlgorithm::SignatureAlgorithm(algorithm) => {
+                Implicit::<1, _>::encode_of(algorithm, w)
+            }
+            #[cfg(feature = "mac")]
+            ProtectedAlgorithm::MACAlgorithm(algorithm) => {
+                Implicit::<2, _>::encode_of(algorithm, w)
+            }
+        }
     }
 }
 

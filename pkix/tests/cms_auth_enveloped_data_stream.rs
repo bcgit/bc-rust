@@ -181,6 +181,16 @@ fn attributes_that_are_not_der_are_authenticated_in_their_der_form() {
     assert_eq!(whole(&message).unwrap(), content);
 }
 
+/// The content type is read as a value: its length may be in BER's long form.
+#[test]
+fn a_content_type_with_a_long_form_length_is_read() {
+    let content = content(100);
+    let message = write::<16>(&content, 40, true);
+    assert_eq!(message[..4], [0x30, 0x80, 0x06, 0x0b]);
+    let long_form = [&message[..3], &[0x81][..], &message[3..]].concat();
+    assert_eq!(read(&long_form, 16).unwrap(), content);
+}
+
 #[test]
 fn what_was_changed_is_refused() {
     let content = content(300);

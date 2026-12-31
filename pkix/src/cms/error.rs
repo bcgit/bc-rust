@@ -23,9 +23,12 @@ pub enum CMSError {
     NotEncryptedData,
     /// The `ContentInfo` is not authenticated-enveloped-data (RFC 5083 Section 2.1).
     NotAuthEnvelopedData,
+    /// The `ContentInfo` is not authenticated-data (RFC 5652 Section 9.1).
+    NotAuthenticatedData,
     /// An authenticated-enveloped-data whose content is not `id-data` has no authenticated
     /// attributes: "The authAttrs MUST be present if the content type carried in
-    /// EncryptedContentInfo is not id-data."
+    /// EncryptedContentInfo is not id-data." The same of authenticated-data (RFC 5652
+    /// Section 9.1).
     NoAuthenticatedAttributes,
     /// The recipient is an alternative of `RecipientInfo` that is not typed here, or its
     /// encrypted key is longer than any key transport's.
@@ -39,11 +42,11 @@ pub enum CMSError {
     /// cannot be verified from the content's digest, or the content is not `id-data`, which
     /// a signature must have them for (RFC 5652 Section 5.3).
     NoSignedAttributes,
-    /// The signed-data does not carry its content: the signature is external (RFC 5652
-    /// Section 5.2), and the content comes from the caller.
+    /// The signed-data or authenticated-data does not carry its content: the signature or
+    /// MAC is external (RFC 5652 Section 5.2), and the content comes from the caller.
     NoEncapsulatedContent,
-    /// The signed-data carries its content, and was given other content to verify as an
-    /// external signature's.
+    /// The signed-data or authenticated-data carries its content, and was given other
+    /// content to verify as an external one's.
     ContentNotDetached,
     /// The enveloped-data does not carry its encrypted content.
     NoEncryptedContent,
@@ -61,18 +64,20 @@ pub enum CMSError {
     /// it was given for.
     RefusedAttribute,
     /// The content-type attribute does not match the encapsulated content type (RFC 5652
-    /// Section 5.6).
+    /// Sections 5.6 and 9.3).
     ContentTypeMismatch,
     /// The signer's digest algorithm is not the one verification was asked to use, or carries
-    /// parameters other than absent or NULL.
+    /// parameters other than absent or NULL; or an authenticated-data's is not one served.
     DigestAlgorithmMismatch,
-    /// The message-digest attribute is not the digest of the content (RFC 5652 Section 5.6).
+    /// The message-digest attribute is not the digest of the content (RFC 5652 Sections 5.6
+    /// and 9.3).
     MessageDigestMismatch,
     /// The signer's signature algorithm is not the one verification was asked to use.
     SignatureAlgorithmMismatch,
     /// The signer's CMS algorithm protection attribute does not name its digest and
     /// signature algorithms, or is not one attribute naming a signature algorithm (RFC
-    /// 6211 Sections 2 and 3.1).
+    /// 6211 Sections 2 and 3.1); or an authenticated-data's does not name its digest and
+    /// MAC algorithms (Section 3.2).
     AlgorithmProtectionMismatch,
     /// The signature did not verify.
     Signature(SignatureError),
@@ -92,6 +97,7 @@ impl core::fmt::Display for CMSError {
             CMSError::NotEnvelopedData => "not enveloped-data",
             CMSError::NotEncryptedData => "not encrypted-data",
             CMSError::NotAuthEnvelopedData => "not authenticated-enveloped-data",
+            CMSError::NotAuthenticatedData => "not authenticated-data",
             CMSError::NoAuthenticatedAttributes => "no authenticated attributes",
             CMSError::UnsupportedRecipient => "unsupported recipient",
             CMSError::NoRecipient => "no entry for the recipient",

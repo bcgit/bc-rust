@@ -1,5 +1,5 @@
-//! `originatorInfo` written by the enveloped-data and authenticated-enveloped-data
-//! builders, whole and as a stream: the certificates and CRLs come back in the order they
+//! `originatorInfo` written by the enveloped-data, authenticated-enveloped-data and
+//! authenticated-data builders, whole and as a stream: the certificates and CRLs come back in the order they
 //! were given, the version follows RFC 5652 Section 6.1, and OpenSSL and (with
 //! `BC_JAVA_CLASSPATH`) bc-java read the messages.
 
@@ -162,6 +162,37 @@ fn auth_enveloped(
     message
 }
 
+#[cfg(feature = "mac")]
+fn authenticated(
+    certificates: &[Certificate<'_>],
+    crls: &[CertificateList<'_>],
+    stream: bool,
+) -> Vec<u8> {
+    use bouncycastle_pkix::operator::mac::HMACOutputCalculator;
+    let calculator = HMACOutputCalculator::<SHA256>::new(&mut DefaultRNG::default()).unwrap();
+    let mut scratch = [0u8; 512];
+    let mut builder = bouncycastle_pkix::cms::AuthenticatedDataBuilder::<_, 1>::new_bounded(
+        &mut scratch, calculator,
+    )
+    .with_originator_certificates(certificates)
+    .with_originator_crls(crls);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut DefaultRNG::default()).unwrap();
+    let mut out = vec![0u8; 8192];
+    if !stream {
+        let len = builder.finish_out(CONTENT, &mut out).unwrap();
+        out.truncate(len);
+        return out;
+    }
+    let mut message = Vec::new();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+    let len = writer.update_out(CONTENT, &mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+    let len = writer.finish_out(&mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+    message
+}
+
 /// Checks that `originator` has `certificates` and `crls` as given, in order.
 fn check(
     originator: Option<&OriginatorInfo<'_>>,
@@ -239,6 +270,29 @@ fn the_originator_is_written_in_the_order_given() {
         stream_header!(AuthEnvelopedDataStreamReader<'_>, &message, |header| {
             check(header.originator_info.as_ref(), certificates, crls);
         });
+
+        #[cfg(feature = "mac")]
+        {
+            let message = authenticated(certificates, crls, false);
+            let info = ContentInfo::from_ber(&message, &mut []).unwrap();
+            let data = info.authenticated_data().unwrap();
+            // RFC 5652 Section 9.1: version 0 unless the originator has a version 2
+            // attribute certificate, or a certificate or CRL of another format.
+            assert_eq!(data.version, 0);
+            check(data.originator_info.as_ref(), certificates, crls);
+            let recipient = data.recipients().next().unwrap().unwrap();
+            assert_eq!(data.verify(&recipient.into(), &key_wrap()).unwrap(), CONTENT);
+
+            let message = authenticated(certificates, crls, true);
+            stream_header!(
+                bouncycastle_pkix::cms::AuthenticatedDataStreamReader<'_>,
+                &message,
+                |header| {
+                    assert_eq!(header.version, 0);
+                    check(header.originator_info.as_ref(), certificates, crls);
+                }
+            );
+        }
     }
 }
 

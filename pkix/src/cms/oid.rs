@@ -42,6 +42,9 @@ pub const ID_ENVELOPED_DATA: OID<'static> = oid!("1.2.840.113549.1.7.3");
 /// `id-ori-kem ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9)
 /// smime(16) id-ori(13) 3 }`, the `oriType` of a `KEMRecipientInfo` (RFC 9629 Section 3).
 pub const ID_ORI_KEM: OID<'static> = oid!("1.2.840.113549.1.9.16.13.3");
+/// `id-ct-authData ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9)
+/// smime(16) ct(1) 2 }`, the authenticated-data content type (RFC 5652 Section 9.1).
+pub const ID_CT_AUTH_DATA: OID<'static> = oid!("1.2.840.113549.1.9.16.1.2");
 /// `id-ct-authEnvelopedData ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
 /// pkcs-9(9) smime(16) ct(1) 23 }` (RFC 5083 Section 2.1).
 pub const ID_CT_AUTH_ENVELOPED_DATA: OID<'static> = oid!("1.2.840.113549.1.9.16.1.23");

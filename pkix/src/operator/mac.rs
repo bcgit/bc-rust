@@ -10,6 +10,12 @@
 //! hashes are SHA-224, SHA-256, SHA-384, SHA-512 and SHA3-512, and the MAC is HMAC over one
 //! of them (RFC 9481 Section 6.2.1 has the four of SHA-2).
 //!
+//! A CMS authenticated-data (RFC 5652 Section 9) is under a key made for the one message:
+//! [`HMACOutputCalculator`] generates it and computes the MAC, as an
+//! [`OutputMACCalculator`], and [`HMACInputVerifierProvider`] verifies under the key a
+//! recipient recovered, as an [`InputMACVerifierProvider`]: under the same five HMACs and,
+//! where it is allowed, for verification only, HMAC with SHA-1, which older peers send.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! A MAC from a password is as strong as the password: anyone who sees one protected message
@@ -34,10 +40,11 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
-use bouncycastle_core::traits::Hash;
+use bouncycastle_core::traits::{Hash, RNG};
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_digest::pbkdf2::hazmat::derive_key_allow_weak_out;
 use bouncycastle_digest::pbkdf2::{PBKDF2, admit_password};
+use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -65,6 +72,10 @@ pub const ID_PBKDF2: OID<'static> = oid!("1.2.840.113549.1.5.12");
 /// 7 }` (RFC 8018 Appendix B.1.1), the `prf` an absent one stands for in
 /// [`PBKDF2_params`].
 pub const ID_HMAC_WITH_SHA1: OID<'static> = oid!("1.2.840.113549.2.7");
+/// `hMAC-SHA1 ::= { iso(1) identified-organization(3) dod(6) internet(1) security(5)
+/// mechanisms(5) 8 1 2 }` (RFC 3370 Section 6.1), the name CMS gives HMAC with SHA-1 as an
+/// authenticated-data's MAC algorithm.
+pub const ID_HMAC_SHA1: OID<'static> = oid!("1.3.6.1.5.5.8.1.2");
 /// `id-hmacWithSHA224 ::= { iso(1) member-body(2) us(840) rsadsi(113549)
 /// digestAlgorithm(2) 8 }` (RFC 4231 Section 3.1).
 pub const ID_HMAC_WITH_SHA224: OID<'static> = oid!("1.2.840.113549.2.8");
@@ -76,9 +87,10 @@ pub const ID_HMAC_WITH_SHA384: OID<'static> = oid!("1.2.840.113549.2.10");
 pub const ID_HMAC_WITH_SHA512: OID<'static> = oid!("1.2.840.113549.2.11");
 /// `id-hmacWithSHA3-512 ::= { hashAlgs 16 }`, with `hashAlgs ::= { joint-iso-itu-t(2)
 /// country(16) us(840) organization(1) gov(101) csor(3) nistAlgorithm(4) 2 }` (NIST's
-/// Computer Security Objects Register, "HMAC with SHA-3 family"). The register gives it no
-/// parameters: it is written here with NULL, as HMAC with SHA-2 is, and read with NULL or
-/// with none.
+/// Computer Security Objects Register, "HMAC with SHA-3 family"; RFC 9688 Section 4). It
+/// is written here without parameters, as RFC 9688 Section 4 has it for CMS ("the
+/// parameters field MUST be absent, not NULL but absent"), and read with NULL or with
+/// none.
 pub const ID_HMAC_WITH_SHA3_512: OID<'static> = oid!("2.16.840.1.101.3.4.2.16");
 
 /// The longest MAC value a calculator here writes, that of HMAC with SHA-512 or SHA3-512.
@@ -272,8 +284,9 @@ impl MACHash for SHA3_512 {
     }
 }
 
-/// An HMAC computation in progress over one of the five hashes: the inner hash, which takes
-/// the message, and the key that finishes it. The key is held beside the state, not borrowed
+/// An HMAC computation in progress over one of the five hashes, or over SHA-1 where an
+/// [`HMACInputVerifierProvider`] made it: the inner hash, which takes the message, and the
+/// key that finishes it. The key is held beside the state, not borrowed
 /// by a worker, because the key is derived where the computation starts.
 #[doc(hidden)]
 pub struct AnyHMAC(Inner);
@@ -287,6 +300,8 @@ enum Inner {
     SHA384(SHA384, HMACKey<SHA384>),
     SHA512(SHA512, HMACKey<SHA512>),
     SHA3_512(SHA3_512, HMACKey<SHA3_512>),
+    // Not a `MACHash`, so no calculator is made over it: verification only.
+    SHA1(SHA1, HMACKey<SHA1>),
 }
 
 impl AnyHMAC {
@@ -296,6 +311,7 @@ impl AnyHMAC {
             Inner::SHA256(..) => 32,
             Inner::SHA384(..) => 48,
             Inner::SHA512(..) | Inner::SHA3_512(..) => 64,
+            Inner::SHA1(..) => 20,
         }
     }
 
@@ -306,6 +322,7 @@ impl AnyHMAC {
             Inner::SHA384(inner, _) => inner.do_update(data),
             Inner::SHA512(inner, _) => inner.do_update(data),
             Inner::SHA3_512(inner, _) => inner.do_update(data),
+            Inner::SHA1(inner, _) => inner.do_update(data),
         }
     }
 
@@ -319,6 +336,7 @@ impl AnyHMAC {
             Inner::SHA384(inner, key) => hmac_hazmat::finish_out(key, inner, out),
             Inner::SHA512(inner, key) => hmac_hazmat::finish_out(key, inner, out),
             Inner::SHA3_512(inner, key) => hmac_hazmat::finish_out(key, inner, out),
+            Inner::SHA1(inner, key) => hmac_hazmat::finish_out(key, inner, out),
         }
     }
 
@@ -443,6 +461,18 @@ pub(crate) const fn with_null(algorithm: OID<'static>) -> AlgorithmIdentifier<'s
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Null(Null)) }
 }
 
+/// The identifier written for the HMAC `algorithm` names: with NULL parameters for one
+/// over SHA-2, as [`with_null`] has it, and without parameters for `id-hmacWithSHA3-512`,
+/// as RFC 9688 Section 4 has it for CMS ("the parameters field MUST be absent, not NULL
+/// but absent"). An identifier that was read, or that a caller gave, is written as it is.
+pub(crate) fn hmac_identifier(algorithm: OID<'static>) -> AlgorithmIdentifier<'static> {
+    if algorithm == ID_HMAC_WITH_SHA3_512 {
+        AlgorithmIdentifier::new(algorithm)
+    } else {
+        with_null(algorithm)
+    }
+}
+
 /// A length of `scratch` that serves the password-based operators that encode their
 /// parameters into one, for a salt of `salt_len` octets: [`PasswordBasedMACCalculator`],
 /// [`PBMAC1Calculator`], `PBES2Encryptor`, `PBES2ScryptEncryptor` and the
@@ -538,7 +568,7 @@ impl<'s, H: MACHash> PasswordBasedMACCalculator<'s, H> {
             salt: OctetString::new(salt),
             owf: AlgorithmIdentifier::new(H::HASH_ID),
             iteration_count: iterations,
-            mac: with_null(H::HMAC_ID),
+            mac: hmac_identifier(H::HMAC_ID),
         };
         let algorithm = identifier_in(ID_PASSWORD_BASED_MAC, &parameters, scratch)?;
         admit_protecting_password(password)?;
@@ -617,10 +647,10 @@ impl<'s, H: MACHash> PBMAC1Calculator<'s, H> {
                     salt: PBKDF2Salt::Specified(OctetString::new(salt)),
                     iteration_count: iterations,
                     key_length: Some(len as u32),
-                    prf: Some(with_null(H::HMAC_ID)),
+                    prf: Some(hmac_identifier(H::HMAC_ID)),
                 },
             },
-            message_auth_scheme: with_null(H::HMAC_ID),
+            message_auth_scheme: hmac_identifier(H::HMAC_ID),
         };
         let algorithm = identifier_in(ID_PBMAC1, &parameters, scratch)?;
         let mut dk = pbkdf2_key::<H>(password, salt, count, len)?;
@@ -913,6 +943,275 @@ impl ContentVerifier for HMACVerifier<'_> {
         } else {
             Err(PKIXError::MAC(bouncycastle_core::errors::MACError::VerificationFailed))
         }
+    }
+}
+
+/// A MAC calculator for one authenticated-data message (RFC 5652 Section 9): a
+/// [`MACCalculator`] that holds the message-authentication key it generated, and reports it
+/// before it authenticates, since the recipients' wrapped keys are written first.
+pub trait OutputMACCalculator<'s>: MACCalculator<'s> {
+    /// The message-authentication key, for a
+    /// [`KeyWrapper`](crate::operator::KeyWrapper) to encrypt for each recipient.
+    fn key(&self) -> &[u8];
+
+    /// The hash the content is digested with when the message has authenticated
+    /// attributes (RFC 5652 Section 9.2), its `digestAlgorithm`. A builder refuses SHA-1
+    /// and a SHAKE here, and HMAC with SHA-1 as the calculator's algorithm.
+    fn digest_algorithm(&self) -> OID<'static>;
+}
+
+/// The MAC algorithms a recipient of an authenticated-data accepts: given the identifier a
+/// message names and the message-authentication key recovered for it, the verifier, or a
+/// refusal.
+pub trait InputMACVerifierProvider {
+    /// The verifier handed out, which keeps no reference to the key.
+    type Verifier: InputMACVerifier;
+
+    /// A verifier for `algorithm` under `key`.
+    ///
+    /// # Errors
+    /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not one this provider serves or
+    /// its parameters are not the algorithm's, [`PKIXError::NotAcceptedByPolicy`] if it
+    /// refuses the key's length, and [`PKIXError::MAC`] if `key` is not a key of it.
+    fn get(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        key: &[u8],
+    ) -> Result<Self::Verifier, PKIXError>;
+
+    /// Whether authenticated attributes read in an encoding that is not DER, whose MAC is
+    /// over their DER encoding and does not verify over that, are then checked over the
+    /// encoding as it was read. `false` unless the provider says otherwise:
+    /// [`AcceptAsRead`](crate::operator::AcceptAsRead) is the one that does.
+    fn accepts_authenticated_as_read(&self) -> bool {
+        false
+    }
+
+    /// Whether SHA-1 is taken as the content digest of a message with authenticated
+    /// attributes under `mac_algorithm`. `false` unless the provider says otherwise: an
+    /// [`HMACInputVerifierProvider`] that
+    /// [allows HMAC with SHA-1](HMACInputVerifierProvider::allow_hmac_with_sha1) does,
+    /// for that MAC alone.
+    fn accepts_sha1_content_digest(&self, mac_algorithm: &AlgorithmIdentifier<'_>) -> bool {
+        let _ = mac_algorithm;
+        false
+    }
+}
+
+/// A MAC verifier for one authenticated-data message, made by an
+/// [`InputMACVerifierProvider`]: the bytes that were authenticated are streamed in, and the
+/// MAC the message carries is checked against them at the end.
+pub trait InputMACVerifier {
+    /// Takes the next bytes that were authenticated.
+    fn do_update(&mut self, data: &[u8]);
+
+    /// Checks `mac` against the MAC of what was taken, in constant time.
+    ///
+    /// # Errors
+    /// [`PKIXError::MAC`] with
+    /// [`MACError::VerificationFailed`](bouncycastle_core::errors::MACError::VerificationFailed)
+    /// if `mac` is not the MAC, at its whole length.
+    fn do_verify_final(self, mac: &[u8]) -> Result<(), PKIXError>;
+}
+
+/// An [`OutputMACCalculator`] for HMAC over `H` (RFC 2104) under a key drawn for the one
+/// message, of [`KEY_LEN`](Self::KEY_LEN) octets: `id-hmacWithSHA224` to `id-hmacWithSHA512` (RFC
+/// 4231 Section 3.1) and `id-hmacWithSHA3-512` (RFC 9688 Section 4). The content of a
+/// message with authenticated attributes is digested with `H`.
+///
+/// ```
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_pkix::operator::mac::{
+///     HMACInputVerifierProvider, HMACOutputCalculator, InputMACVerifier,
+///     InputMACVerifierProvider, MACCalculator, OutputMACCalculator,
+/// };
+/// use bouncycastle_rng::DefaultRNG;
+///
+/// let mut calculator = HMACOutputCalculator::<SHA256>::new(&mut DefaultRNG::default())?;
+/// let algorithm = calculator.algorithm_identifier();
+/// let mut verifier = HMACInputVerifierProvider::new().get(&algorithm, calculator.key())?;
+/// calculator.do_update(b"to be authenticated");
+/// let mut mac = [0u8; 64];
+/// let len = calculator.do_final_out(&mut mac)?;
+///
+/// verifier.do_update(b"to be authenticated");
+/// verifier.do_verify_final(&mac[..len])?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// SHA-1 is not a [`MACHash`], so there is no calculator over it:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_digest::sha1::SHA1;
+/// use bouncycastle_pkix::operator::mac::HMACOutputCalculator;
+/// use bouncycastle_rng::DefaultRNG;
+///
+/// let calculator = HMACOutputCalculator::<SHA1>::new(&mut DefaultRNG::default());
+/// ```
+pub struct HMACOutputCalculator<H: MACHash> {
+    key: KeyMaterial<MAX_MAC_LEN>,
+    hmac: AnyHMAC,
+    _hash: PhantomData<H>,
+}
+
+impl<H: MACHash> HMACOutputCalculator<H> {
+    /// The length of the key: the hash's output length, which RFC 2104 Section 3 has as
+    /// the least an HMAC key should be, as a whole number of 64-bit blocks, which the AES
+    /// key wrap (RFC 3394) takes. That is 32 octets for SHA-224 and the output length for
+    /// the others.
+    pub const KEY_LEN: usize = H::OUTPUT_LEN.next_multiple_of(8);
+
+    /// A calculator under a key of [`KEY_LEN`](Self::KEY_LEN) octets drawn from `rng`.
+    ///
+    /// # Errors
+    /// [`PKIXError::MAC`] if `rng` fails or is instantiated at a strength below the
+    /// HMAC's, or, where `bouncycastle-digest` is built with its `fips` feature, a
+    /// self-test has not passed.
+    pub fn new(rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        let key = KeyMaterial::<MAX_MAC_LEN>::from_rng_as_type(rng, Self::KEY_LEN, KeyType::MACKey)
+            .map_err(bouncycastle_core::errors::MACError::KeyMaterialError)?;
+        // The key is as strong as the draw, which the strict constructor holds to the
+        // HMAC's own strength.
+        let hmac = H::any_hmac(HMACKey::<H>::from_key_material(&key)?);
+        Ok(HMACOutputCalculator { key, hmac, _hash: PhantomData })
+    }
+}
+
+impl<H: MACHash> MACCalculator<'static> for HMACOutputCalculator<H> {
+    /// With NULL parameters over SHA-2 (RFC 4231 Section 3.1: "the 'parameter' component
+    /// SHOULD be present but have type NULL") and with none over SHA3-512 (RFC 9688
+    /// Section 4: "the parameters field MUST be absent, not NULL but absent").
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        hmac_identifier(H::HMAC_ID)
+    }
+
+    fn max_mac_len(&self) -> usize {
+        self.hmac.mac_len()
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.hmac.do_update(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        self.hmac.do_final_out(out)
+    }
+}
+
+impl<H: MACHash> OutputMACCalculator<'static> for HMACOutputCalculator<H> {
+    fn key(&self) -> &[u8] {
+        self.key.ref_to_bytes()
+    }
+
+    fn digest_algorithm(&self) -> OID<'static> {
+        H::HASH_ID
+    }
+}
+
+/// The shortest message-authentication key an [`HMACInputVerifierProvider`] takes: 112
+/// bits, the least security strength the library names. The key is the sender's to choose,
+/// and a MAC under a key of a few octets is forged by trying each key.
+pub const MIN_HMAC_KEY_LEN: usize = 14;
+
+/// An [`InputMACVerifierProvider`] for HMAC over a [`MACHash`], the hash named by the
+/// identifier with absent or NULL parameters, under a key of [`MIN_HMAC_KEY_LEN`] to
+/// [`MAX_MAC_LEN`] octets. HMAC with SHA-1 is refused as an algorithm that is not served,
+/// unless the provider is told to [allow it](Self::allow_hmac_with_sha1).
+///
+/// # Security Considerations
+/// A message under HMAC with SHA-1 that has authenticated attributes has SHA-1 as its
+/// content digest, and its MAC is then tied to the content only as far as SHA-1 resists
+/// collisions: where another party chooses content the sender authenticates, a second
+/// content with the same digest verifies under the same MAC. That is why it is allowed
+/// by request and not by default.
+#[derive(Clone, Copy, Debug)]
+pub struct HMACInputVerifierProvider {
+    /// Whether HMAC with SHA-1 is served.
+    sha1: bool,
+}
+
+impl HMACInputVerifierProvider {
+    /// A provider of the five HMACs over a [`MACHash`].
+    pub const fn new() -> Self {
+        HMACInputVerifierProvider { sha1: false }
+    }
+
+    /// Also verifies HMAC with SHA-1, and takes SHA-1 as the content digest of a message
+    /// under it: for the messages of older peers, which nothing here writes. It is named
+    /// as [`ID_HMAC_SHA1`], CMS's identifier for it (RFC 3370 Section 6.1:
+    /// "Implementations MUST accept HMAC with SHA-1 AlgorithmIdentifiers with absent
+    /// parameters" and "with NULL parameters"), or as [`ID_HMAC_WITH_SHA1`], RFC 8018's
+    /// for PBKDF2, which no RFC has for CMS and some senders write there; it is read with
+    /// the same two forms of parameters.
+    pub const fn allow_hmac_with_sha1(mut self) -> Self {
+        self.sha1 = true;
+        self
+    }
+}
+
+impl Default for HMACInputVerifierProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InputMACVerifierProvider for HMACInputVerifierProvider {
+    type Verifier = HMACInputVerifier;
+
+    fn get(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        key: &[u8],
+    ) -> Result<HMACInputVerifier, PKIXError> {
+        let sha1 = self.sha1 && is_hmac_sha1(algorithm);
+        let hash = if sha1 { None } else { Some(NamedHash::hmac(algorithm)?) };
+        if !(MIN_HMAC_KEY_LEN..=MAX_MAC_LEN).contains(&key.len()) {
+            return Err(PKIXError::NotAcceptedByPolicy);
+        }
+        // The key is whatever the sender drew, credited what its length carries and no
+        // more: one weaker than the HMAC verifies, as a key of the strength it has.
+        let mut key = KeyMaterial::<MAX_MAC_LEN>::from_bytes_as_type(key, KeyType::MACKey)
+            .map_err(bouncycastle_core::errors::MACError::KeyMaterialError)?;
+        let hmac = match hash {
+            Some(hash) => hash.hmac_from(&mut key)?,
+            None => {
+                let key = HMACKey::<SHA1>::from_key_material_allow_weak(&key)?;
+                AnyHMAC(Inner::SHA1(hmac_hazmat::inner_state(&key), key))
+            }
+        };
+        Ok(HMACInputVerifier { hmac })
+    }
+
+    fn accepts_sha1_content_digest(&self, mac_algorithm: &AlgorithmIdentifier<'_>) -> bool {
+        self.sha1 && is_hmac_sha1(mac_algorithm)
+    }
+}
+
+/// Whether `algorithm` is HMAC with SHA-1 under either of its names, with absent or NULL
+/// parameters: what an authenticated-data from an older peer may name, and its content
+/// digest may then be SHA-1.
+pub(crate) fn is_hmac_sha1(algorithm: &AlgorithmIdentifier<'_>) -> bool {
+    names_hmac_sha1(algorithm)
+        && matches!(algorithm.parameters, None | Some(AlgorithmParameters::Null(_)))
+}
+
+/// Whether `algorithm` has either of HMAC with SHA-1's names, whatever its parameters.
+pub(crate) fn names_hmac_sha1(algorithm: &AlgorithmIdentifier<'_>) -> bool {
+    algorithm.algorithm == ID_HMAC_SHA1 || algorithm.algorithm == ID_HMAC_WITH_SHA1
+}
+
+/// The verifier an [`HMACInputVerifierProvider`] hands out.
+pub struct HMACInputVerifier {
+    hmac: AnyHMAC,
+}
+
+impl InputMACVerifier for HMACInputVerifier {
+    fn do_update(&mut self, data: &[u8]) {
+        self.hmac.do_update(data);
+    }
+
+    fn do_verify_final(self, mac: &[u8]) -> Result<(), PKIXError> {
+        HMACVerifier { hmac: self.hmac, value: mac }.do_verify_final()
     }
 }
 

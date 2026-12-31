@@ -14,8 +14,8 @@ use crate::x509::{
 
 use crate::cms::error::CMSError;
 use crate::cms::oid::{
-    ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_ENCRYPTED_DATA, ID_ENVELOPED_DATA,
-    ID_MESSAGE_DIGEST, ID_SIGNED_DATA, ID_SIGNING_TIME,
+    ID_CONTENT_TYPE, ID_CT_AUTH_DATA, ID_CT_AUTH_ENVELOPED_DATA, ID_ENCRYPTED_DATA,
+    ID_ENVELOPED_DATA, ID_MESSAGE_DIGEST, ID_SIGNED_DATA, ID_SIGNING_TIME,
 };
 
 /// `ContentInfo ::= SEQUENCE { contentType ContentType, content [0] EXPLICIT ANY DEFINED BY
@@ -60,6 +60,15 @@ fn auth_attributes(path: &[Identifier]) -> bool {
     let zero = Identifier { tag: Tag::context(0), constructed: true };
     let one = Identifier { tag: Tag::context(1), constructed: true };
     path == [sequence, zero, sequence, one]
+}
+
+/// In an authenticated-data, `authAttrs [2]`, which is kept as it was read: the MAC is
+/// over it.
+fn authenticated_attributes(path: &[Identifier]) -> bool {
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let zero = Identifier { tag: Tag::context(0), constructed: true };
+    let two = Identifier { tag: Tag::context(2), constructed: true };
+    path == [sequence, zero, sequence, two]
 }
 
 /// Reads the content of a `ContentInfo` given without one, the whole of `ber`, as
@@ -161,6 +170,8 @@ impl<'a> ContentInfo<'a> {
             &signed_attributes
         } else if *id == ID_CT_AUTH_ENVELOPED_DATA {
             &auth_attributes
+        } else if *id == ID_CT_AUTH_DATA {
+            &authenticated_attributes
         } else {
             NO_VALUES_AS_READ
         };
@@ -610,6 +621,14 @@ impl<'a> SignedAttributes<'a> {
     /// Whether the attributes are in DER as they were read, the order of the set included.
     pub fn is_der_form(&self) -> bool {
         is_der_form_of_set(self.contents, &Config::BER)
+    }
+
+    /// Whether the attributes as they were read are their DER encoding, the length octets
+    /// of their header included: [`as_read_for_signature`](Self::as_read_for_signature) is
+    /// then what [`write_der_for_signature`](Self::write_der_for_signature) writes.
+    pub(crate) fn is_der_as_read(&self) -> bool {
+        let (der, der_len) = self.header_for_signature();
+        self.header.get(1..) == der.get(1..der_len) && self.is_der_form()
     }
 
     /// Hands `sink` the DER encoding the signature covers, the attributes under the `SET`

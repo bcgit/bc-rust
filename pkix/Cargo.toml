@@ -41,7 +41,8 @@ eddsa = ["ecdsa"]
 sm2 = ["ecdsa"]
 # The MAC calculators and verifiers over a password, PasswordBasedMac (RFC 4211) and PBMAC1
 # (RFC 8018) with HMAC over SHA-2 or SHA3-512: CRMF's proof-of-possession MAC and CMP's
-# shared-secret message protection.
+# shared-secret message protection. Also HMAC under a key of the message's own, with which
+# CMS authenticated-data (RFC 5652 Section 9) is written and verified.
 mac = ["digest", "dep:bouncycastle-utils"]
 # Encryption under a password: PBES2 (RFC 8018) with PBKDF2 under HMAC over SHA-2 or SHA3-512,
 # or scrypt (RFC 7914), and AES in CBC, in CCM or as the key wrap with padding, for an
@@ -111,6 +112,10 @@ required-features = ["std", "ecdsa", "mac"]
 [[example]]
 name = "cms_auth_enveloped_data"
 required-features = ["std", "aes"]
+
+[[example]]
+name = "cms_authenticated_data"
+required-features = ["std", "pbe"]
 
 [[example]]
 name = "cms_auth_enveloped_data_stream"

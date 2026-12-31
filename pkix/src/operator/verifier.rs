@@ -659,6 +659,29 @@ impl<P: crate::operator::mac::MACVerifierProvider> crate::operator::mac::MACVeri
     }
 }
 
+#[cfg(feature = "mac")]
+impl<P: crate::operator::mac::InputMACVerifierProvider>
+    crate::operator::mac::InputMACVerifierProvider for AcceptAsRead<P>
+{
+    type Verifier = P::Verifier;
+
+    fn get(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        key: &[u8],
+    ) -> Result<Self::Verifier, PKIXError> {
+        self.0.get(algorithm, key)
+    }
+
+    fn accepts_authenticated_as_read(&self) -> bool {
+        true
+    }
+
+    fn accepts_sha1_content_digest(&self, mac_algorithm: &AlgorithmIdentifier<'_>) -> bool {
+        self.0.accepts_sha1_content_digest(mac_algorithm)
+    }
+}
+
 impl<P: InputAEADDecryptorProvider> InputAEADDecryptorProvider for AcceptAsRead<P> {
     type Decryptor<'k>
         = P::Decryptor<'k>

@@ -182,6 +182,16 @@ fn a_der_message_is_read_as_a_stream() {
     }
 }
 
+/// The content type is read as a value: its length may be in BER's long form.
+#[test]
+fn a_content_type_with_a_long_form_length_is_read() {
+    let content = content(100);
+    let message = write::<16>(AESMode::CBC, &content, 40);
+    assert_eq!(message[..4], [0x30, 0x80, 0x06, 0x09]);
+    let long_form = [&message[..3], &[0x81, 0x09], &message[4..]].concat();
+    assert_eq!(read(&long_form, 16).unwrap(), content);
+}
+
 #[test]
 fn what_is_not_a_message_is_refused() {
     let content = content(100);

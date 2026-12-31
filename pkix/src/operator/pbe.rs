@@ -69,7 +69,7 @@ use crate::operator::aes::{
 use crate::operator::mac::{
     DEFAULT_MAX_ITERATIONS, ID_HMAC_WITH_SHA1, ID_PBKDF2, MACHash, MAX_MAC_LEN, MIN_ITERATIONS,
     NamedHash, PBKDF2_params, PBKDF2AlgorithmIdentifier, PBKDF2Salt, creation_iterations,
-    identifier_in, pbkdf2_key, pbkdf2_key_allow_weak, pbkdf2_key_from_octets, with_null,
+    hmac_identifier, identifier_in, pbkdf2_key, pbkdf2_key_allow_weak, pbkdf2_key_from_octets,
 };
 use crate::operator::oid::{
     DES_EDE3_CBC, ID_AES128_CBC, ID_AES128_CCM, ID_AES128_WRAP, ID_AES128_WRAP_PAD, ID_AES192_CBC,
@@ -430,7 +430,7 @@ where
                     salt: PBKDF2Salt::Specified(OctetString::new(salt)),
                     iteration_count: iterations,
                     key_length: Some(KEY_LEN as u32),
-                    prf: Some(with_null(H::HMAC_ID)),
+                    prf: Some(hmac_identifier(H::HMAC_ID)),
                 },
             },
             encryption_scheme,
@@ -1184,14 +1184,16 @@ fn password_recipient_kdf<'s, H: MACHash>(
         salt: PBKDF2Salt::Specified(OctetString::new(salt)),
         iteration_count: iterations,
         key_length: Some(kek_len as u32),
-        prf: Some(with_null(H::HMAC_ID)),
+        prf: Some(hmac_identifier(H::HMAC_ID)),
     };
     identifier_in(ID_PBKDF2, &parameters, scratch)
 }
 
 /// Writes a CMS password recipient's key under the AES key wrap (RFC 3565 Section 2.5),
-/// its `KEK_LEN`-octet key-encryption key PBKDF2's under HMAC over `H`; the
-/// content-encryption key must be an AES key. The key wrap is the library's own, called
+/// its `KEK_LEN`-octet key-encryption key PBKDF2's under HMAC over `H`; the key wrapped,
+/// an AES content-encryption key or an authenticated-data's MAC key, is of 16 octets or
+/// more in whole 64-bit blocks, which is what the key wrap takes (RFC 3394 Section 2). The
+/// key wrap is the library's own, called
 /// whole, but of the readers tried only this crate's takes the form: OpenSSL 3.0 and
 /// bc-java 1.88 read [`PBKDF2_PWRI_KEKKeyWrapper`]'s alone.
 ///
@@ -1276,10 +1278,13 @@ where
     ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError> {
         let len = zeroized_on_error(out, |out| {
             // RFC 3565 Section 2.5: "The encryptedKey field MUST be the result of the AES key
-            // wrap algorithm applied to the AES CEK value."
-            if !matches!(key.len(), 16 | 24 | 32) {
+            // wrap algorithm applied to the AES CEK value." The key of an authenticated-data
+            // is a MAC key, so what is asked is what the algorithm takes (RFC 3394 Section
+            // 2.2.1: "The plaintext consists of n 64-bit blocks", and Section 2: "The only
+            // restriction the key wrap algorithm places on n is that n be at least two").
+            if key.len() < 16 || !key.len().is_multiple_of(8) {
                 return Err(PKIXError::Cipher(SymmetricCipherError::InvalidInputLength(
-                    "the AES key wrap of a password recipient is of an AES key",
+                    "the AES key wrap of a password recipient is of two or more whole 64-bit blocks",
                 )));
             }
             self.key_wrap.wrap_out(rng, key, out)

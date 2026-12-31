@@ -4,6 +4,9 @@
 //! accepts it.
 #![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
+
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -180,4 +183,73 @@ fn attributes_signed_as_they_were_written_need_a_provider_that_accepts_it() {
     ber[at + 4] ^= 1;
     let accepting = AcceptAsRead::new(KeyVerifierProvider::new(&pk));
     assert!(verify(&ber, &accepting).is_err());
+}
+
+/// Attributes that are DER but for the length they are under, in the long form or
+/// indefinite: signed over their DER form they verify, and signed as written only for a
+/// provider that accepts that.
+#[test]
+fn attributes_in_order_under_a_length_that_is_not_der_are_accepted_as_read_when_asked() {
+    /// `SignerInfo`'s `signedAttrs` and `signature` in a message with one signer and no
+    /// certificates, as [`ber_common::replace_member`] finds them.
+    const SIGNED_ATTRS: [usize; 5] = [1, 0, 3, 0, 3];
+    const SIGNATURE: [usize; 5] = [1, 0, 3, 0, 5];
+
+    let mut rng = DefaultRNG::default();
+    let (pk, sk): (ECDSAPublicKey<P256, SHA256>, _) = Key::generate(&mut rng).unwrap();
+    let der = message(&sk, &mut rng);
+    let plain = KeyVerifierProvider::new(&pk);
+    let accepting = AcceptAsRead::new(KeyVerifierProvider::new(&pk));
+    let contents = {
+        let info = ContentInfo::from_ber(&der, &mut []).unwrap();
+        let signed = info.signed_data().unwrap();
+        let signer = signed.signers().next().unwrap().unwrap();
+        signer.signed_attrs.as_ref().unwrap().contents().to_vec()
+    };
+    let len = u16::try_from(contents.len()).unwrap().to_be_bytes();
+    let long = [&[0x82, len[0], len[1]][..], &contents].concat();
+    let indefinite = [&[0x80][..], &contents, &[0, 0]].concat();
+
+    for form in [&long, &indefinite] {
+        let attributes = |message: &[u8]| {
+            ber_common::replace_member(message, &SIGNED_ATTRS, &|_| [&[0xA0][..], form].concat())
+        };
+        // Signed over the DER form, as the message built here is.
+        let over_der = attributes(&der);
+        {
+            let info = ContentInfo::from_ber(&over_der, &mut []).unwrap();
+            let signed = info.signed_data().unwrap();
+            let signer = signed.signers().next().unwrap().unwrap();
+            // In DER but for the length, which `is_der_form` does not look at.
+            assert!(signer.signed_attrs.as_ref().unwrap().is_der_form());
+        }
+        verify(&over_der, &plain).unwrap();
+        verify(&over_der, &accepting).unwrap();
+
+        // Signed as written.
+        let mut signer = DeterministicKeySigner::new(&sk).unwrap();
+        signer.do_update(&[0x31]);
+        signer.do_update(form);
+        let mut value = [0u8; 80];
+        let len = signer.do_final_out(&mut value).unwrap();
+        let signature = [&[0x04, u8::try_from(len).unwrap()][..], &value[..len]].concat();
+        let as_written =
+            attributes(&ber_common::replace_member(&der, &SIGNATURE, &|_| signature.clone()));
+        let refused = verify(&as_written, &plain);
+        assert!(matches!(refused, Err(CMSError::Signature(_))), "{refused:?}");
+        verify(&as_written, &accepting).unwrap();
+
+        // Neither form is of a message with an attribute changed, nor does either verify
+        // with the signature, the last of the message, changed.
+        let at = as_written.windows(contents.len()).position(|w| w == contents).unwrap();
+        let mut altered = as_written.clone();
+        altered[at + contents.len() - 1] ^= 1;
+        assert!(verify(&altered, &plain).is_err());
+        assert!(verify(&altered, &accepting).is_err());
+        let mut altered = as_written.clone();
+        *altered.last_mut().unwrap() ^= 1;
+        let refused = verify(&altered, &plain);
+        assert!(matches!(refused, Err(CMSError::Signature(_))), "{refused:?}");
+        assert!(verify(&altered, &accepting).is_err());
+    }
 }

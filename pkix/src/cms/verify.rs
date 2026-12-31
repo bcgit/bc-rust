@@ -175,19 +175,7 @@ impl SignerInfo<'_> {
         &self,
         attributes: &SignedAttributes<'_>,
     ) -> Result<(), CMSError> {
-        let mut found = None;
-        for attribute in attributes.iter() {
-            let attribute = attribute?;
-            if attribute.attr_type == ID_AA_CMS_ALGORITHM_PROTECTION {
-                if found.is_some() {
-                    return Err(CMSError::AlgorithmProtectionMismatch);
-                }
-                found = Some(attribute);
-            }
-        }
-        let Some(attribute) = found else { return Ok(()) };
-        let value = attribute.single_value()?;
-        let protection: CMSAlgorithmProtection<'_> = value.decode_as(&Config::BER)?;
+        let Some(protection) = algorithm_protection(attributes)? else { return Ok(()) };
         let same = match (&protection.signature_algorithm, &protection.mac_algorithm) {
             (Some(signature_algorithm), None) => {
                 same_algorithm(&protection.digest_algorithm, &self.digest_algorithm)
@@ -258,7 +246,7 @@ impl SignerInfo<'_> {
         let over_der = attributes
             .write_der_for_signature(&mut |piece| verifier.do_update(piece))
             .and_then(|()| Ok(verifier.do_verify_final()?));
-        if over_der.is_ok() || attributes.is_der_form() || !provider.accepts_signed_as_read() {
+        if over_der.is_ok() || attributes.is_der_as_read() || !provider.accepts_signed_as_read() {
             return over_der;
         }
         // A signer that wrote another encoding and signed that.
@@ -306,12 +294,35 @@ pub(in crate::cms) fn digest_refused(e: PKIXError) -> CMSError {
 
 /// `CMSAlgorithmProtection` (RFC 6211 Section 2, in a module of IMPLICIT TAGS), as read.
 #[derive(Asn1)]
-struct CMSAlgorithmProtection<'a> {
-    digest_algorithm: AlgorithmIdentifier<'a>,
+pub(in crate::cms) struct CMSAlgorithmProtection<'a> {
+    pub(in crate::cms) digest_algorithm: AlgorithmIdentifier<'a>,
     #[asn1(implicit = 1)]
-    signature_algorithm: Option<AlgorithmIdentifier<'a>>,
+    pub(in crate::cms) signature_algorithm: Option<AlgorithmIdentifier<'a>>,
     #[asn1(implicit = 2)]
-    mac_algorithm: Option<AlgorithmIdentifier<'a>>,
+    pub(in crate::cms) mac_algorithm: Option<AlgorithmIdentifier<'a>>,
+}
+
+/// The value of the one CMS algorithm protection attribute among `attributes`, if they
+/// have it.
+///
+/// # Errors
+/// [`CMSError::AlgorithmProtectionMismatch`] for a second instance, and the attribute's
+/// own for a value that is not one `CMSAlgorithmProtection`.
+pub(in crate::cms) fn algorithm_protection<'a>(
+    attributes: &SignedAttributes<'a>,
+) -> Result<Option<CMSAlgorithmProtection<'a>>, CMSError> {
+    let mut found = None;
+    for attribute in attributes.iter() {
+        let attribute = attribute?;
+        if attribute.attr_type == ID_AA_CMS_ALGORITHM_PROTECTION {
+            if found.is_some() {
+                return Err(CMSError::AlgorithmProtectionMismatch);
+            }
+            found = Some(attribute);
+        }
+    }
+    let Some(attribute) = found else { return Ok(None) };
+    Ok(Some(attribute.single_value()?.decode_as(&Config::BER)?))
 }
 
 /// Whether two identifiers are "the same (modulo encoding)" (RFC 6211 Section 3.1), by
@@ -319,7 +330,10 @@ struct CMSAlgorithmProtection<'a> {
 /// parameters are the same (the comparison that section leaves to the implementer), and
 /// where two `RSASSA-PSS-params` are the same whether a field is "defaulted or is
 /// explicitly provided".
-fn same_algorithm(a: &AlgorithmIdentifier<'_>, b: &AlgorithmIdentifier<'_>) -> bool {
+pub(in crate::cms) fn same_algorithm(
+    a: &AlgorithmIdentifier<'_>,
+    b: &AlgorithmIdentifier<'_>,
+) -> bool {
     if a.algorithm != b.algorithm {
         return false;
     }

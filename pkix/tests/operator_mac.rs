@@ -97,8 +97,9 @@ fn pbmac1_known_answers() {
     );
 }
 
-/// Over SHA3-512 each calculator names the hash and HMAC over it, with NULL parameters as
-/// for SHA-2, and the provider verifies what it wrote, with those parameters or none.
+/// Over SHA3-512 each calculator names the hash and HMAC over it, without parameters (RFC
+/// 9688 Section 4: "the parameters field MUST be absent, not NULL but absent"), and the
+/// provider verifies what it wrote, and the same with NULL parameters.
 #[test]
 fn sha3_512_is_named_and_verified() {
     let password = password();
@@ -111,27 +112,33 @@ fn sha3_512_is_named_and_verified() {
     let algorithm = pbm.algorithm_identifier();
     let mut p = parameters(&algorithm).decode_as::<PBMParameter<'_>>(&Config::DER).unwrap();
     assert_eq!(p.owf, AlgorithmIdentifier::new(ID_SHA3_512));
-    assert_eq!(p.mac, null(ID_HMAC_WITH_SHA3_512));
+    assert_eq!(p.mac, AlgorithmIdentifier::new(ID_HMAC_WITH_SHA3_512));
     let mac = finish(pbm);
     assert_eq!(mac.len(), 64);
     assert_eq!(verify(&provider, &algorithm, MESSAGE, &mac), Ok(()));
     assert_eq!(verify(&provider, &algorithm, b"another message", &mac), failed);
-    p.mac.parameters = None;
+    p.mac = null(ID_HMAC_WITH_SHA3_512);
     let mut scratch = [0u8; 128];
-    let absent = identifier(ID_PASSWORD_BASED_MAC, &p, &mut scratch);
-    assert_eq!(verify(&provider, &absent, MESSAGE, &mac), Ok(()));
+    let with_null = identifier(ID_PASSWORD_BASED_MAC, &p, &mut scratch);
+    assert_eq!(verify(&provider, &with_null, MESSAGE, &mac), Ok(()));
 
     let mut scratch = [0u8; 128];
     let pbmac1 = PBMAC1Calculator::<SHA3_512>::new(&password, &SALT, 1000, &mut scratch).unwrap();
     let algorithm = pbmac1.algorithm_identifier();
-    let p = parameters(&algorithm).decode_as::<PBMAC1_params<'_>>(&Config::DER).unwrap();
+    let mut p = parameters(&algorithm).decode_as::<PBMAC1_params<'_>>(&Config::DER).unwrap();
     let kdf = &p.key_derivation_func.parameters;
     assert_eq!(kdf.key_length, Some(64));
-    assert_eq!(kdf.prf, Some(null(ID_HMAC_WITH_SHA3_512)));
-    assert_eq!(p.message_auth_scheme, null(ID_HMAC_WITH_SHA3_512));
+    assert_eq!(kdf.prf, Some(AlgorithmIdentifier::new(ID_HMAC_WITH_SHA3_512)));
+    assert_eq!(p.message_auth_scheme, AlgorithmIdentifier::new(ID_HMAC_WITH_SHA3_512));
     let mac = finish(pbmac1);
     assert_eq!(mac.len(), 64);
     assert_eq!(verify(&provider, &algorithm, MESSAGE, &mac), Ok(()));
+    // What other implementations write, NULL in both places, verifies too.
+    p.key_derivation_func.parameters.prf = Some(null(ID_HMAC_WITH_SHA3_512));
+    p.message_auth_scheme = null(ID_HMAC_WITH_SHA3_512);
+    let mut scratch = [0u8; 160];
+    let with_null = identifier(ID_PBMAC1, &p, &mut scratch);
+    assert_eq!(verify(&provider, &with_null, MESSAGE, &mac), Ok(()));
     assert_eq!(verify(&provider, &algorithm, b"another message", &mac), failed);
 }
 

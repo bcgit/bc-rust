@@ -32,6 +32,15 @@ keys went into `pkix`. Mechanics to reuse for the next recipient type or content
   recipient, OpenSSL 3.0.13 and bc-java 1.88 open `id-alg-PWRI-KEK` (in enveloped-data and, both
   of them, AES-GCM auth-enveloped-data) and neither the RFC 3565 AES key wrap: OpenSSL reports an
   unsupported key encryption algorithm and bc-java throws on the absent parameters.
+- **Authenticated-data (RFC 5652 Section 9) has no OpenSSL side.** `openssl cms` 3.5 has no
+  operation for it; bc-java 1.88 writes and reads it, whole and as a stream, and takes an HMAC
+  OID in `JceCMSMacCalculatorBuilder` (`tests/bc_java/CmsAuthenticatedInterop.java`). A MAC key
+  is not always an AES key's length: the RFC 3565 AES key wrap of a password recipient takes
+  any key of 16 octets or more in whole 64-bit blocks, so the 48 and 64 octets of HMAC with
+  SHA-384 and SHA-512, and not bc-java's 20-octet HMAC-SHA-1 key, which `id-alg-PWRI-KEK` takes.
+  bc-java has no detached authenticated-data ("Missing content") and no KEM recipient reader
+  for the type, so both are checked only against this crate, and it writes NULL parameters for
+  `id-hmacWithSHA3-512` (RFC 9688 Section 4 has them absent) and reads either.
 - **Library-only clippy per feature has no `--all-targets`:** `cargo clippy -p
   bouncycastle-pkix --no-default-features --features <f>`; the tests and examples need more
   features than one.

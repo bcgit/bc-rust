@@ -8,7 +8,7 @@
 
 use crate::asn1::codec::Length;
 use crate::asn1::stream::{Event, EventSource, StepKind, Tokenizer};
-use crate::asn1::{Config, Encode, Error, ErrorKind, OID, Tag, encode_to_slice};
+use crate::asn1::{Config, Encode, Error, ErrorKind, OID, Tag, decode_from_slice, encode_to_slice};
 use crate::cms::enveloped_data::OriginatorInfoOut;
 use crate::scratch::Scratch;
 
@@ -406,9 +406,9 @@ impl Opening {
                 Opening::ContentTypeRead
             }
             (Opening::ContentTypeRead, Seen::Captured) => {
-                let mut expected = [0u8; 32];
-                let expected = encode_to_slice(content_type, &mut expected)?;
-                if scanner.captured() != expected {
+                // Compared as a value: BER allows the length a longer form than DER's.
+                let captured: OID<'_> = decode_from_slice(scanner.captured(), &Config::BER)?;
+                if captured != *content_type {
                     return Err(wrong_type);
                 }
                 scanner.clear();
