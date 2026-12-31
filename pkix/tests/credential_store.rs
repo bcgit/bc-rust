@@ -146,10 +146,10 @@ fn a_store_is_bounded_in_the_iterations_it_makes() {
     let file = build_file_with(None, true);
     let open = |max| PFXCredentialStore::from_ber_with_max_total_iterations(&file, &password, max);
     assert_eq!(aliases(&open(STORE_MAX_TOTAL_ITERATIONS).unwrap()), ["ed", "ec"]);
-    // One part of the file is encrypted, under 1,000 iterations, and is opened more than
-    // once.
-    assert_eq!(aliases(&open(1_000_000).unwrap()), ["ed", "ec"]);
-    for max in [0, 999, 1_000] {
+    // One part of the file is encrypted and the key under "ed" is shrouded, each under
+    // 1,000 iterations, and each is opened once.
+    assert_eq!(aliases(&open(2_000).unwrap()), ["ed", "ec"]);
+    for max in [0, 999, 1_000, 1_999] {
         let refused = open(max).unwrap_err();
         assert_eq!(refused, PKCS12Error::PKIX(PKIXError::NotAcceptedByPolicy), "{max}");
     }
@@ -219,6 +219,8 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     assert_eq!(format!("{store:?}"), r#"["ed", "ec"]"#);
     assert!(store.credential("x").unwrap().is_none());
     assert!(store.credential("").unwrap().is_none());
+    // The one certificate of the file, which is in a chain as well.
+    assert_eq!(store.certificates().collect::<Vec<_>>(), [&data("eddsa_data", "ed25519-cert")[..]]);
 
     let ed = store.credential("ed").unwrap().unwrap();
     assert_eq!(ed.key().algorithm().algorithm, oid::ID_ED25519);

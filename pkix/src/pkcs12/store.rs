@@ -3,12 +3,79 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
+use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::SecretVec;
 
 use crate::PKIXError;
-use crate::operator::{AnyPrivateKey, Credential, CredentialStore};
-use crate::pkcs12::{PFX, PKCS12Error, PKCS12Password, STORE_MAX_TOTAL_ITERATIONS};
+use crate::asn1::{Any, SliceReader};
+use crate::operator::{AnyPrivateKey, Credential, CredentialStore, PasswordDecryptor};
+use crate::pkcs12::oid::ID_CERT_BAG;
+use crate::pkcs12::pfx::READ;
+use crate::pkcs12::{
+    BagValue, PFX, PKCS12Error, PKCS12Password, STORE_MAX_TOTAL_ITERATIONS, SafeContents,
+    SafeContentsInfo,
+};
+use crate::x509::AlgorithmIdentifier;
+
+/// A decryptor that opens each encrypted `SafeContents` of one file once: what a part
+/// opened to is kept, wiped when this is dropped, and given again when the part is asked
+/// for again. Anything else, a shrouded key, goes to `decryptor` each time.
+struct OpenedOnce<'a, 'd, D> {
+    decryptor: &'d D,
+    /// The encrypted content of each part, where it lies in the file, and what it opened
+    /// to once it has been.
+    parts: Vec<(&'a [u8], RefCell<Option<SecretVec>>)>,
+}
+
+impl<'a, 'd, D: PasswordDecryptor> OpenedOnce<'a, 'd, D> {
+    /// For the parts of `pfx`. One that does not decode is left for the search that
+    /// reaches it to report.
+    fn new(pfx: &PFX<'a>, decryptor: &'d D) -> Self {
+        let mut parts = Vec::new();
+        if let Ok(safes) = pfx.authenticated_safe() {
+            for info in safes.iter() {
+                if let Ok(SafeContentsInfo::Encrypted(encrypted)) = info
+                    && let Some(content) = encrypted.encrypted_content_info.encrypted_content
+                {
+                    parts.push((content.as_bytes(), RefCell::new(None)));
+                }
+            }
+        }
+        OpenedOnce { decryptor, parts }
+    }
+}
+
+impl<D: PasswordDecryptor> PasswordDecryptor for OpenedOnce<'_, '_, D> {
+    fn decrypt_out(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        ciphertext: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError> {
+        // A part is known by where it is, so that two parts with the same octets are two.
+        let part = self.parts.iter().find(|(part, _)| core::ptr::eq(*part, ciphertext));
+        let Some((_, opened)) = part else {
+            return self.decryptor.decrypt_out(algorithm, ciphertext, out);
+        };
+        let mut opened = opened.borrow_mut();
+        if let Some(kept) = opened.as_ref()
+            && let Some((to, rest)) = out.split_at_mut_checked(kept.len())
+        {
+            to.copy_from_slice(kept);
+            rest.fill(0);
+            return Ok(kept.len());
+        }
+        let len = self.decryptor.decrypt_out(algorithm, ciphertext, out)?;
+        let mut kept = SecretVec::new(len);
+        kept.copy_from_slice(out.get(..len).ok_or(PKIXError::Cipher(
+            SymmetricCipherError::GenericError("a decryptor that reported more than it was given"),
+        ))?);
+        *opened = Some(kept);
+        Ok(len)
+    }
+}
 
 struct Entry {
     alias: String,
@@ -17,15 +84,54 @@ struct Entry {
     certificates: Vec<u8>,
 }
 
+/// The DER of every X.509 certificate of the file, one after another in the file's
+/// order, sought where [`PFX::certificate_chain_out`] seeks them.
+fn certificates_of(
+    pfx: &PFX<'_>,
+    decryptor: &impl PasswordDecryptor,
+) -> Result<Vec<u8>, PKCS12Error> {
+    fn add(safe: &SafeContents<'_>, certificates: &mut Vec<u8>) -> Result<(), PKCS12Error> {
+        for bag in safe.iter() {
+            let bag = bag?;
+            if bag.bag_id != ID_CERT_BAG {
+                continue;
+            }
+            let BagValue::Cert(bag) = bag.value()? else { continue };
+            // A certificate of another type, or one that is not one value, is left out.
+            let Ok(der) = bag.x509_certificate_der() else { continue };
+            let value = SliceReader::new(der, &READ).read::<Any<'_>>();
+            if value.is_ok_and(|value| !der.is_empty() && value.raw().len() == der.len()) {
+                certificates.extend_from_slice(der);
+            }
+        }
+        Ok(())
+    }
+    let mut certificates = Vec::new();
+    for info in pfx.authenticated_safe()?.iter() {
+        match info? {
+            SafeContentsInfo::Plain(safe) => add(&safe, &mut certificates)?,
+            SafeContentsInfo::Encrypted(encrypted) => {
+                // Wiped when dropped: the part may hold keys.
+                let opened = SafeContents::decrypt(&encrypted, decryptor)?;
+                let mut scratch = SecretVec::new(crate::asn1::definite_len(opened.len()));
+                add(&SafeContents::from_ber(&opened, &mut scratch)?, &mut certificates)?;
+            }
+            SafeContentsInfo::Other(_) => {}
+        }
+    }
+    Ok(certificates)
+}
+
 /// The keys of a PKCS #12 file and their certificate chains, read into memory: a
 /// [`CredentialStore`] whose aliases are the key bags' friendly names and whose keys are
 /// [`AnyPrivateKey`]s.
 ///
 /// An entry is a key bag with a friendly name, plain or shrouded, whose key is of a kind
 /// [`AnyPrivateKey`] reads; a key of another kind (a key agreement key, an RSA key of
-/// another size) and a key with no name are left out, as is every certificate that is not in a key's chain. A
-/// chain is what [`PFX::certificate_chain_out`] finds for the key's name, and is empty if
-/// the file has no certificate for it.
+/// another size) and a key with no name are left out. A chain is what
+/// [`PFX::certificate_chain_out`] finds for the key's name, and is empty if the file has
+/// no certificate for it. [`certificates`](Self::certificates) gives the certificates of
+/// the file, those in no key's chain among them.
 ///
 /// ```no_run
 /// use bouncycastle_pkix::operator::CredentialStore;
@@ -43,15 +149,17 @@ struct Entry {
 /// ```
 pub struct PFXCredentialStore {
     entries: Vec<Entry>,
+    certificates: Vec<u8>,
 }
 
 impl PFXCredentialStore {
     /// The store of the file `ber`, whose MAC is verified under `password` first and
-    /// whose encrypted parts are opened with it.
+    /// whose encrypted parts are opened with it, each once.
     ///
     /// # Errors
     /// Those of [`PFX::from_ber`], [`PFX::verify_mac`], which is how a wrong password
-    /// shows, [`PFX::private_key_info_out`] and [`PFX::certificate_chain_out`], and as
+    /// shows, [`PFX::private_key_info_out`] and [`PFX::certificate_chain_out`],
+    /// [`PKCS12Error::ASN1`] for a certificate bag that does not decode, and as
     /// [`PKCS12Error::PKIX`] what [`AnyPrivateKey::from_private_key_info`] reports of
     /// a key of a kind it reads that is not a valid one, and
     /// [`PKIXError::NotAcceptedByPolicy`] if the parts ask for more than
@@ -104,10 +212,11 @@ impl PFXCredentialStore {
         let mut decryptor = password.decryptor();
         if pfx.has_mac() || !allow_no_mac {
             pfx.verify_mac(password)?;
-            // The MAC has vouched for the file under the password, and each part is opened
-            // once for each key.
+            // The MAC has vouched for the file under the password.
             decryptor = decryptor.with_max_total_iterations(max_total_iterations);
         }
+        // Each search below asks for the parts it looks in, once for each key.
+        let decryptor = OpenedOnce::new(&pfx, &decryptor);
         // Wiped when dropped: it holds each key in turn.
         let scratch_len = pfx.private_key_info_out_len().max(pfx.certificate_chain_out_len());
         let mut scratch = SecretVec::new(scratch_len);
@@ -127,7 +236,8 @@ impl PFXCredentialStore {
             };
             entries.push(Entry { alias, key, certificates });
         }
-        Ok(PFXCredentialStore { entries })
+        let certificates = certificates_of(&pfx, &decryptor)?;
+        Ok(PFXCredentialStore { entries, certificates })
     }
 }
 
@@ -141,6 +251,21 @@ impl PFXCredentialStore {
     /// ([`AnyPrivateKey::signer`]).
     pub fn key(&self, alias: &str) -> Option<&AnyPrivateKey> {
         self.entries.iter().find(|entry| entry.alias == alias).map(|entry| &*entry.key)
+    }
+
+    /// What each `certBag` of type `x509Certificate` holds, in the file's order, whether
+    /// or not it is in a key's chain, and twice if the file has it twice: the bags of
+    /// each `SafeContents` that is plain or opened by the password, those of one nested
+    /// in a bag left out, as the keys' are. What a bag holds is one value, as the file
+    /// has it, and is not read as a certificate here.
+    pub fn certificates(&self) -> impl Iterator<Item = &[u8]> {
+        let mut rest = self.certificates.as_slice();
+        core::iter::from_fn(move || {
+            let value = SliceReader::new(rest, &READ).read::<Any<'_>>().ok()?;
+            let (der, after) = rest.split_at_checked(value.raw().len())?;
+            rest = after;
+            (!der.is_empty()).then_some(der)
+        })
     }
 }
 
