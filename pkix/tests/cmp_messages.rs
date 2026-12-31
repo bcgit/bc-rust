@@ -6,6 +6,7 @@
 mod ber_common;
 #[path = "tsp_common/mod.rs"]
 mod common;
+mod pbmac1_common;
 
 use bouncycastle_core::errors::{MACError, SignatureError};
 use bouncycastle_core::traits::KeyPairGenerator;
@@ -184,6 +185,63 @@ fn a_message_is_protected_by_a_mac() {
     let mut small = [0xFFu8; 64];
     assert!(matches!(builder.protect_mac_out(pbm, &mut small), Err(CMPError::ASN1(_))));
     assert_eq!(small, [0u8; 64]);
+}
+
+/// PBMAC1's key is of the length the sender chose, from 20 to 64 octets, and the
+/// parameters that name it are in the header, which the MAC is over (RFC 9810 Section
+/// 5.1.3): a changed `keyLength` is a MAC that does not verify, also where the key of the
+/// changed length is the same HMAC key.
+#[test]
+fn a_pbmac1_key_of_the_length_the_sender_chose_verifies() {
+    use pbmac1_common::{ChosenKeyLength, pbkdf2, salt_with_a_zero_33rd_octet, with_key_length};
+
+    const SECRET: &[u8] = b"shared out of band";
+    let password = secret(SECRET);
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let builder = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null));
+    let failed = Err(CMPError::MAC(MACError::VerificationFailed));
+    let protected = |key_len| {
+        let mut parameters = Vec::new();
+        let mac = ChosenKeyLength::new(SECRET, &[7; 16], key_len, &mut parameters);
+        builder.protect_mac(mac).unwrap()
+    };
+
+    // 32 is the output length of HMAC with SHA-256.
+    for key_len in [20, 32, 48, 64] {
+        let der = protected(key_len);
+        let message = PKIMessage::from_der(&der).unwrap();
+        let verified = message.verify_mac(&PasswordMACVerifierProvider::new(&password));
+        assert_eq!(verified, Ok(()), "{key_len}");
+        let other = secret(b"another secret");
+        let verified = message.verify_mac(&PasswordMACVerifierProvider::new(&other));
+        assert_eq!(verified, failed, "{key_len}");
+    }
+    for key_len in [19, 65] {
+        let der = protected(key_len);
+        let message = PKIMessage::from_der(&der).unwrap();
+        assert_eq!(
+            message.verify_mac(&PasswordMACVerifierProvider::new(&password)),
+            Err(CMPError::PKIX(PKIXError::NotAcceptedByPolicy)),
+            "{key_len}"
+        );
+    }
+
+    // What `PBMAC1Calculator` writes, 32, made 33 under a salt whose 33rd octet is zero.
+    let salt = salt_with_a_zero_33rd_octet(SECRET);
+    let (longer, key) = (pbkdf2(SECRET, &salt, 33), pbkdf2(SECRET, &salt, 32));
+    assert_eq!((&longer[..32], longer[32]), (&key[..], 0));
+    let mut scratch = [0u8; 128];
+    let iterations = pbmac1_common::ITERATIONS;
+    let pbmac1 =
+        PBMAC1Calculator::<SHA256>::new(&password, &salt, iterations, &mut scratch).unwrap();
+    let der = builder.protect_mac(pbmac1).unwrap();
+    let message = PKIMessage::from_der(&der).unwrap();
+    assert_eq!(message.verify_mac(&PasswordMACVerifierProvider::new(&password)), Ok(()));
+    let altered = with_key_length(&der, 32, 33);
+    let message = PKIMessage::from_der(&altered).unwrap();
+    assert_eq!(message.verify_mac(&PasswordMACVerifierProvider::new(&password)), failed);
 }
 
 #[test]

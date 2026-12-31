@@ -596,7 +596,9 @@ impl<'a> PFX<'a> {
     /// [`PKIXError::AlgorithmMismatch`] for an algorithm not served (SHA-512/224 and
     /// SHA-512/256 among them) or a count of zero, and
     /// [`PKIXError::NotAcceptedByPolicy`] for a count above the limit, a salt above
-    /// [`MAX_SALT_LEN`](crate::pkcs12::MAX_SALT_LEN) or PBMAC1 parameters that are refused.
+    /// [`MAX_SALT_LEN`](crate::pkcs12::MAX_SALT_LEN) or PBMAC1 parameters that are refused:
+    /// a `keyLength` that is absent, or is not the output length of the MAC's hash
+    /// (RFC 9879 Section 5).
     pub fn verify_mac(&self, password: &PKCS12Password) -> Result<(), PKCS12Error> {
         self.verify_mac_with_max_iterations(password, DEFAULT_MAX_ITERATIONS)
     }
@@ -618,6 +620,36 @@ impl<'a> PFX<'a> {
         password: &PKCS12Password,
         max_iterations: u32,
     ) -> Result<(), PKCS12Error> {
+        self.verify_mac_checked(password, max_iterations, false)
+    }
+
+    /// As [`verify_mac_with_max_iterations`](Self::verify_mac_with_max_iterations), for a
+    /// file whose PBMAC1 `keyLength`, of 20 to 256 octets, is not the output length of the
+    /// MAC's hash, as Bouncy Castle Java 1.84 and 1.85 wrote 256. A file whose `keyLength`
+    /// has been changed may then verify
+    /// ([`with_output_key_length_required`](PasswordMACVerifierProvider::with_output_key_length_required)
+    /// has when); its contents are still those the MAC was made over.
+    ///
+    /// A key above 64 octets is counted against `max_iterations` at its iteration count
+    /// times the blocks of PRF output it takes: 256 octets under HMAC with SHA-256 are
+    /// eight, so a file of 200 000 iterations needs a limit of 1 600 000.
+    ///
+    /// # Errors
+    /// Those of [`verify_mac`](Self::verify_mac).
+    pub fn verify_mac_allow_any_key_length(
+        &self,
+        password: &PKCS12Password,
+        max_iterations: u32,
+    ) -> Result<(), PKCS12Error> {
+        self.verify_mac_checked(password, max_iterations, true)
+    }
+
+    fn verify_mac_checked(
+        &self,
+        password: &PKCS12Password,
+        max_iterations: u32,
+        any_key_length: bool,
+    ) -> Result<(), PKCS12Error> {
         let data = self.auth_safe_octets()?;
         let mac_data = self.mac_data.as_ref().ok_or(PKCS12Error::NoMAC)?;
         let algorithm = &mac_data.mac.digest_algorithm;
@@ -626,6 +658,11 @@ impl<'a> PFX<'a> {
             let provider = PasswordMACVerifierProvider::new(password.as_utf8())
                 .with_max_iterations(max_iterations)
                 .with_key_length_required();
+            let provider = if any_key_length {
+                provider.with_any_key_length_accepted()
+            } else {
+                provider.with_output_key_length_required()
+            };
             let mut verifier = provider.verifier(algorithm, value)?;
             verifier.do_update(data);
             return Ok(verifier.do_verify_final()?);

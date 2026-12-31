@@ -4,6 +4,7 @@
 
 #[path = "ber_common/mod.rs"]
 mod ber_common;
+mod pbmac1_common;
 
 use core::num::NonZeroU32;
 
@@ -209,6 +210,62 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
             Err(CRMFError::Signature(SignatureError::SignatureVerificationFailed))
         );
     }
+}
+
+/// PBMAC1's key is of the length the sender chose, from 20 to 64 octets, and the
+/// parameters that name it are in the input the proof of possession signs (RFC 4211 Section
+/// 4.1): a changed `keyLength` is a signature that does not verify, also where the key of
+/// the changed length is the same HMAC key.
+#[test]
+fn a_public_key_mac_under_a_pbmac1_key_of_the_length_the_sender_chose_verifies() {
+    use pbmac1_common::{ChosenKeyLength, pbkdf2, salt_with_a_zero_33rd_octet, with_key_length};
+
+    const SECRET: &[u8] = b"shared out of band";
+    let (pk, sk) = key_pair();
+    let password = secret(SECRET);
+    let mut spki = [0u8; 128];
+    let template = CertTemplate::new().with_public_key(pk.to_spki(&mut spki).unwrap());
+    let builder = CertReqMsgBuilder::new(id(2), template);
+    let provider = KeyVerifierProvider::new(&pk);
+    let verify = |der: &[u8], password: &Password| {
+        let request = CertReqMsg::from_der(der).unwrap();
+        request
+            .verify_pop_signature_with_mac(&provider, &PasswordMACVerifierProvider::new(password))
+    };
+    let request = |salt: &[u8], key_len| {
+        let mut parameters = Vec::new();
+        let mac = ChosenKeyLength::new(SECRET, salt, key_len, &mut parameters);
+        let signer = DeterministicKeySigner::new(&sk).unwrap();
+        builder.sign_with_public_key_mac(mac, signer).unwrap()
+    };
+
+    // 32 is the output length of HMAC with SHA-256.
+    for key_len in [20, 32, 48, 64] {
+        let der = request(&[7; 16], key_len);
+        assert_eq!(verify(&der, &password), Ok(()), "{key_len}");
+        assert_eq!(
+            verify(&der, &secret(b"another secret")),
+            Err(CRMFError::MAC(bouncycastle_core::errors::MACError::VerificationFailed)),
+            "{key_len}"
+        );
+    }
+    for key_len in [19, 65] {
+        let der = request(&[7; 16], key_len);
+        let refused = Err(CRMFError::PKIX(PKIXError::NotAcceptedByPolicy));
+        assert_eq!(verify(&der, &password), refused, "{key_len}");
+    }
+
+    // 32 made 33 under a salt whose 33rd octet is zero: the MAC is the same, and the
+    // signature is over the parameters.
+    let salt = salt_with_a_zero_33rd_octet(SECRET);
+    let (longer, key) = (pbkdf2(SECRET, &salt, 33), pbkdf2(SECRET, &salt, 32));
+    assert_eq!((&longer[..32], longer[32]), (&key[..], 0));
+    let der = request(&salt, 32);
+    assert_eq!(verify(&der, &password), Ok(()));
+    assert_eq!(
+        verify(&with_key_length(&der, 32, 33), &password),
+        Err(CRMFError::Signature(SignatureError::SignatureVerificationFailed))
+    );
 }
 
 /// The MAC is over the DER of the public key, and nothing else (RFC 4211 Section 4.1).

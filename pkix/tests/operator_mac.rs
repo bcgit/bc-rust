@@ -3,7 +3,7 @@
 #![cfg(feature = "mac")]
 
 use bouncycastle_core::errors::MACError;
-use bouncycastle_digest::sha2::{SHA256, SHA512};
+use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, OctetString, encode_to_slice};
@@ -344,20 +344,62 @@ fn algorithms_not_served_are_a_mismatch() {
         assert_eq!(refusal(&identifier(ID_PBMAC1, &parameters, &mut scratch)), expected);
     }
     // The key length is the message's to name: one short enough to try every key is
-    // refused, and so is one longer than a key here.
-    let served = |key_length| {
+    // refused, and so is one longer than a key here. An absent one is the output length of
+    // the MAC's hash, 32 octets here.
+    let served = |key_length, output: bool, required: bool| {
         let parameters = pbmac1(ID_PBKDF2, prf(), key_length, salt());
         let mut scratch = [0u8; 160];
         let algorithm = identifier(ID_PBMAC1, &parameters, &mut scratch);
         let password = password();
-        PasswordMACVerifierProvider::new(&password).verifier(&algorithm, &[]).map(|_| ())
+        let provider = PasswordMACVerifierProvider::new(&password);
+        let provider = if output { provider.with_output_key_length_required() } else { provider };
+        let provider = if required { provider.with_key_length_required() } else { provider };
+        provider.verifier(&algorithm, &[]).map(|_| ())
     };
-    for refused in [1, 2, MIN_PBMAC1_KEY_LEN as u32 - 1, 65] {
-        assert_eq!(served(Some(refused)), Err(PKIXError::NotAcceptedByPolicy), "{refused}");
+    let refused = Err(PKIXError::NotAcceptedByPolicy);
+    let least = MIN_PBMAC1_KEY_LEN as u32;
+    for key_length in [1, 2, least - 1, 65, 256, u32::MAX] {
+        assert_eq!(served(Some(key_length), false, false), refused, "{key_length}");
     }
-    for accepted in [None, Some(MIN_PBMAC1_KEY_LEN as u32), Some(32), Some(64)] {
-        assert_eq!(served(accepted), Ok(()), "{accepted:?}");
+    for key_length in [None, Some(least), Some(31), Some(32), Some(33), Some(64)] {
+        assert_eq!(served(key_length, false, false), Ok(()), "{key_length:?}");
     }
+    // Told to, a provider takes the output length alone.
+    for key_length in [1, least - 1, least, 31, 33, 64, 65, 256] {
+        assert_eq!(served(Some(key_length), true, false), refused, "{key_length}");
+        assert_eq!(served(Some(key_length), true, true), refused, "{key_length}");
+    }
+    for key_length in [None, Some(32)] {
+        assert_eq!(served(key_length, true, false), Ok(()), "{key_length:?}");
+    }
+    // And, told to, no absent one, with either rule for one that is there.
+    assert_eq!(served(None, false, true), refused);
+    assert_eq!(served(None, true, true), refused);
+    assert_eq!(served(Some(least), false, true), Ok(()));
+    assert_eq!(served(Some(32), true, true), Ok(()));
+}
+
+/// [`PBMAC1Calculator`] over each hash names a key of the hash's output length, which is
+/// the one a provider takes.
+#[test]
+fn a_pbmac1_calculator_names_the_output_length_of_its_hash() {
+    fn written<H: MACHash>() -> Option<u32> {
+        let password = password();
+        let mut scratch = [0u8; 128];
+        let calculator = PBMAC1Calculator::<H>::new(&password, &SALT, 1000, &mut scratch).unwrap();
+        let algorithm = calculator.algorithm_identifier();
+        let mac = finish(calculator);
+        let provider = PasswordMACVerifierProvider::new(&password);
+        assert_eq!(verify(&provider, &algorithm, MESSAGE, &mac), Ok(()));
+        let p = parameters(&algorithm).decode_as::<PBMAC1_params<'_>>(&Config::DER).unwrap();
+        assert_eq!(mac.len() as u32, p.key_derivation_func.parameters.key_length.unwrap());
+        p.key_derivation_func.parameters.key_length
+    }
+    assert_eq!(written::<SHA224>(), Some(28));
+    assert_eq!(written::<SHA256>(), Some(32));
+    assert_eq!(written::<SHA384>(), Some(48));
+    assert_eq!(written::<SHA512>(), Some(64));
+    assert_eq!(written::<SHA3_512>(), Some(64));
 }
 
 /// No calculator is made with zero iterations: the floor refuses it, with the floor's error.

@@ -166,7 +166,22 @@ impl PFXCredentialStore {
     /// [`PKIXError::NotAcceptedByPolicy`] if the parts ask for more than
     /// [`STORE_MAX_TOTAL_ITERATIONS`] between them.
     pub fn from_ber(ber: &[u8], password: &PKCS12Password) -> Result<Self, PKCS12Error> {
-        Self::read(ber, password, false, STORE_MAX_TOTAL_ITERATIONS)
+        Self::read(ber, password, false, None, STORE_MAX_TOTAL_ITERATIONS)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with the MAC verified as
+    /// [`PFX::verify_mac_allow_any_key_length`] verifies it, which has what that gives up
+    /// and how `max_iterations` is counted: for a file whose PBMAC1 `keyLength`, of 20 to
+    /// 256 octets, is not the output length of the MAC's hash.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber).
+    pub fn from_ber_allow_any_key_length(
+        ber: &[u8],
+        password: &PKCS12Password,
+        max_iterations: u32,
+    ) -> Result<Self, PKCS12Error> {
+        Self::read(ber, password, false, Some(max_iterations), STORE_MAX_TOTAL_ITERATIONS)
     }
 
     /// As [`from_ber`](Self::from_ber), making up to `max_total_iterations` over the
@@ -180,7 +195,7 @@ impl PFXCredentialStore {
         password: &PKCS12Password,
         max_total_iterations: u64,
     ) -> Result<Self, PKCS12Error> {
-        Self::read(ber, password, false, max_total_iterations)
+        Self::read(ber, password, false, None, max_total_iterations)
     }
 
     /// As [`from_ber`](Self::from_ber), for a file that may have no MAC, which is optional
@@ -197,13 +212,14 @@ impl PFXCredentialStore {
         ber: &[u8],
         password: &PKCS12Password,
     ) -> Result<Self, PKCS12Error> {
-        Self::read(ber, password, true, STORE_MAX_TOTAL_ITERATIONS)
+        Self::read(ber, password, true, None, STORE_MAX_TOTAL_ITERATIONS)
     }
 
     fn read(
         ber: &[u8],
         password: &PKCS12Password,
         allow_no_mac: bool,
+        any_key_length: Option<u32>,
         max_total_iterations: u64,
     ) -> Result<Self, PKCS12Error> {
         // Wiped when dropped: a file with strings in segments is written again here, a key
@@ -212,7 +228,11 @@ impl PFXCredentialStore {
         let pfx = PFX::from_ber(ber, &mut parsed)?;
         let mut decryptor = password.decryptor();
         if pfx.has_mac() || !allow_no_mac {
-            pfx.verify_mac(password)?;
+            // The limit on the MAC's own iterations, where a key of any length is taken.
+            match any_key_length {
+                Some(max) => pfx.verify_mac_allow_any_key_length(password, max)?,
+                None => pfx.verify_mac(password)?,
+            }
             // The MAC has vouched for the file under the password.
             decryptor = decryptor.with_max_total_iterations(max_total_iterations);
         }

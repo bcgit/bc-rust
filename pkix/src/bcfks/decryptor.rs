@@ -15,8 +15,7 @@ use crate::PKIXError;
 use crate::asn1::Config;
 use crate::bcfks::PbkdMacIntegrityCheck;
 use crate::operator::mac::{
-    ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA512, ID_PBKDF2, MIN_ITERATIONS, MIN_PBMAC1_KEY_LEN,
-    NamedHash, PBKDF2_params,
+    ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA512, ID_PBKDF2, MIN_ITERATIONS, NamedHash, PBKDF2_params,
 };
 use crate::operator::oid::{ID_AES256_CCM, ID_AES256_WRAP_PAD};
 use crate::operator::pbe::{
@@ -240,10 +239,12 @@ impl<'p> BCFKSDecryptor<'p> {
     /// the derivation is encoded and, if the MAC is not that one's and scrypt has the other
     /// reading, under that. Returns whether it was the second that verified.
     ///
-    /// The MAC is HMAC with SHA-512 or SHA3-512. As a
-    /// [`PasswordMACVerifierProvider`](crate::operator::mac::PasswordMACVerifierProvider)
-    /// has it for PBMAC1, a key of fewer than [`MIN_PBMAC1_KEY_LEN`] octets or more than
-    /// `MAX_MAC_LEN`, and a derivation of less work than [`MIN_ITERATIONS`], are refused.
+    /// The MAC is HMAC with SHA-512 or SHA3-512. A key that is not of the MAC's length, 64
+    /// octets, which is what the format's writers derive, and a derivation of less work
+    /// than [`MIN_ITERATIONS`], are refused: the derivation is not under the MAC, and a key
+    /// of another length may be the same key, as
+    /// [`with_output_key_length_required`](crate::operator::mac::PasswordMACVerifierProvider::with_output_key_length_required)
+    /// has it.
     pub(in crate::bcfks) fn verify_mac(
         &self,
         check: &PbkdMacIntegrityCheck<'_>,
@@ -257,7 +258,7 @@ impl<'p> BCFKSDecryptor<'p> {
         let kdf = &check.pbkd_algorithm;
         let (alternative, key_length) = legacy_scrypt_alternative(kdf)?;
         // Before anything is derived; one that names no length is refused by the derivation.
-        if key_length.is_some_and(|len| (len as usize) < MIN_PBMAC1_KEY_LEN) {
+        if key_length.is_some_and(|len| len as usize != mac.output_len()) {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
         let verify = |legacy_scrypt: bool| {

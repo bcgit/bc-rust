@@ -49,8 +49,8 @@ impl<'a> ObjectStore<'a> {
     /// algorithm not served or a derivation that leaves out `keyLength`, and
     /// [`PKIXError::NotAcceptedByPolicy`](crate::PKIXError::NotAcceptedByPolicy) for work
     /// or memory over `decryptor`'s limits, a derivation of less work than
-    /// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS) and a key of fewer than
-    /// [`MIN_PBMAC1_KEY_LEN`](crate::operator::mac::MIN_PBMAC1_KEY_LEN) octets; and
+    /// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS) and a key that is not of
+    /// the MAC's 64 octets; and
     /// [`BCFKSError::ASN1`] for parameters that do not decode, a PBKDF2 count of zero
     /// among them.
     pub fn verify_mac(

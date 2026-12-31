@@ -15,8 +15,8 @@
 //!
 //! A reader here is stricter than Bouncy Castle Java's, and refuses: a store that is not
 //! DER; a version other than 1; two entries with one alias; an entry of an unknown type;
-//! a MAC other than the two above, or one whose key is of fewer than 20 octets or more
-//! than 64 or is derived with fewer than 100 iterations; a derivation of more work or
+//! a MAC other than the two above, or one whose key is not of the MAC's 64 octets or is
+//! derived with fewer than 100 iterations; a derivation of more work or
 //! memory than the [`BCFKSDecryptor`] allows, scrypt being bounded in time as well as in
 //! memory (N = 2^20 with r = 8 and p = 2 is within Bouncy Castle Java's 1 GiB and over the
 //! default here); and the signatures with DSA and with SHA3-512.

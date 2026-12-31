@@ -384,11 +384,13 @@ fn mac_algorithms_and_parameters() {
     assert_eq!(pbkdf2_mac_check(100, Some(64), sha512()), MAC_FAILED);
     assert_eq!(pbkdf2_mac_check(99, Some(64), sha512()), NOT_ACCEPTED);
     assert_eq!(pbkdf2_mac_check(5_000_001, Some(64), sha512()), NOT_ACCEPTED);
-    // The key: named, and of 20 to 64 octets.
+    // The key: named, and of the MAC's 64 octets. The derivation is not under the MAC, and
+    // a key of 63 or 65 is the same HMAC key whenever the octet that differs is zero.
     assert_eq!(pbkdf2_mac_check(1024, None, sha512()), MISMATCH);
-    assert_eq!(pbkdf2_mac_check(1024, Some(20), sha512()), MAC_FAILED);
-    assert_eq!(pbkdf2_mac_check(1024, Some(19), sha512()), NOT_ACCEPTED);
-    assert_eq!(pbkdf2_mac_check(1024, Some(65), sha512()), MISMATCH);
+    for key_length in [1, 19, 20, 32, 63, 65, 128] {
+        assert_eq!(pbkdf2_mac_check(1024, Some(key_length), sha512()), NOT_ACCEPTED);
+        assert_eq!(scrypt_mac_check(16, 8, 8, Some(key_length)), NOT_ACCEPTED);
+    }
 
     // Another MAC, and another derivation.
     let parameters = pbkdf2(1024, Some(32), sha512());

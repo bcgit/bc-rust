@@ -31,7 +31,8 @@
 //!
 //! The parameters a verifier works from are the message's own, and so are an attacker's to
 //! choose: [`PasswordMACVerifierProvider`] refuses an iteration count above its limit, which
-//! bounds the work one message can ask for, and below 100.
+//! bounds the work one message can ask for, and below 100. Where a structure's MAC does not
+//! cover them, a provider is also told to take a PBMAC1 key of the MAC's length only.
 
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
@@ -110,6 +111,14 @@ pub const DEFAULT_MAX_ITERATIONS: u32 = 1_000_000;
 /// is the message's to name, and a MAC under a key of a few octets is forged by trying
 /// each key.
 pub const MIN_PBMAC1_KEY_LEN: usize = 20;
+
+/// The longest PBMAC1 key a verifier here derives, where a PKCS #12 file's is taken at a
+/// length that is not its HMAC's output length
+/// (`pkcs12::PFX::verify_mac_allow_any_key_length`): the 256 octets of a
+/// PKCS #12 file from Bouncy Castle Java 1.84 or 1.85, whose `PKCS12-PBMAC1` key store and
+/// whose PBMAC1 parameter builder, left at its default, asked for them, or from a later
+/// release that has read such a file and stored it again.
+pub const MAX_PBMAC1_KEY_LEN: usize = 256;
 
 /// A calculator for one MAC: the bytes to authenticate are streamed in, the MAC value is
 /// written out, and the algorithm identifier that goes beside it, parameters included, is
@@ -354,7 +363,7 @@ impl AnyHMAC {
 }
 
 /// HMAC over `H`, keyed with `dk`, a derived key.
-fn hmac_from<H: MACHash>(dk: &mut KeyMaterial<MAX_MAC_LEN>) -> Result<AnyHMAC, PKIXError> {
+fn hmac_from<H: MACHash>(dk: &mut dyn KeyMaterialTrait) -> Result<AnyHMAC, PKIXError> {
     // A key derived from a password claims no strength of its own, and is the MAC key the
     // algorithm says it is.
     do_hazardous_operations(dk, |dk| dk.set_key_type(KeyType::MACKey))
@@ -426,6 +435,7 @@ pub(crate) fn pbkdf2_key_from_octets<H: HMACParams>(
 
 /// [`pbkdf2_key`] for a key that decrypts, unwraps or verifies what exists, which was made
 /// under whatever password it was: one of any length is taken, in every build.
+#[cfg(feature = "pbe")]
 pub(crate) fn pbkdf2_key_allow_weak<H: HMACParams>(
     password: &Password,
     salt: &[u8],
@@ -436,6 +446,7 @@ pub(crate) fn pbkdf2_key_allow_weak<H: HMACParams>(
 }
 
 /// [`pbkdf2_key_allow_weak`] over the octets a format makes of its password.
+#[cfg(feature = "pbe")]
 fn pbkdf2_key_from_octets_allow_weak<H: HMACParams>(
     octets: &dyn KeyMaterialTrait,
     salt: &[u8],
@@ -736,7 +747,7 @@ impl NamedHash {
         )
     }
 
-    fn output_len(self) -> usize {
+    pub(crate) fn output_len(self) -> usize {
         match self {
             NamedHash::SHA224 => 28,
             NamedHash::SHA256 => 32,
@@ -745,7 +756,7 @@ impl NamedHash {
         }
     }
 
-    fn hmac_from(self, dk: &mut KeyMaterial<MAX_MAC_LEN>) -> Result<AnyHMAC, PKIXError> {
+    fn hmac_from(self, dk: &mut dyn KeyMaterialTrait) -> Result<AnyHMAC, PKIXError> {
         match self {
             NamedHash::SHA224 => hmac_from::<SHA224>(dk),
             NamedHash::SHA256 => hmac_from::<SHA256>(dk),
@@ -756,6 +767,7 @@ impl NamedHash {
     }
 
     /// [`pbkdf2_key_allow_weak`] under HMAC over this hash, from a password's octets.
+    #[cfg(feature = "pbe")]
     pub(crate) fn pbkdf2_key_allow_weak(
         self,
         octets: &dyn KeyMaterialTrait,
@@ -763,23 +775,39 @@ impl NamedHash {
         iterations: NonZeroU32,
         len: usize,
     ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+        let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
+        self.pbkdf2_key_allow_weak_out(octets, salt, iterations, len, &mut dk)?;
+        Ok(dk)
+    }
+
+    /// [`pbkdf2_key_allow_weak`](Self::pbkdf2_key_allow_weak) into `dk`, which must hold
+    /// `len` octets.
+    fn pbkdf2_key_allow_weak_out(
+        self,
+        octets: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        iterations: NonZeroU32,
+        len: usize,
+        dk: &mut dyn KeyMaterialTrait,
+    ) -> Result<(), PKIXError> {
         match self {
             NamedHash::SHA224 => {
-                pbkdf2_key_from_octets_allow_weak::<SHA224>(octets, salt, iterations, len)
+                derive_key_allow_weak_out::<SHA224>(octets, salt, iterations, len, dk)
             }
             NamedHash::SHA256 => {
-                pbkdf2_key_from_octets_allow_weak::<SHA256>(octets, salt, iterations, len)
+                derive_key_allow_weak_out::<SHA256>(octets, salt, iterations, len, dk)
             }
             NamedHash::SHA384 => {
-                pbkdf2_key_from_octets_allow_weak::<SHA384>(octets, salt, iterations, len)
+                derive_key_allow_weak_out::<SHA384>(octets, salt, iterations, len, dk)
             }
             NamedHash::SHA512 => {
-                pbkdf2_key_from_octets_allow_weak::<SHA512>(octets, salt, iterations, len)
+                derive_key_allow_weak_out::<SHA512>(octets, salt, iterations, len, dk)
             }
             NamedHash::SHA3_512 => {
-                pbkdf2_key_from_octets_allow_weak::<SHA3_512>(octets, salt, iterations, len)
+                derive_key_allow_weak_out::<SHA3_512>(octets, salt, iterations, len, dk)
             }
-        }
+        }?;
+        Ok(())
     }
 
     /// HMAC over this hash of `content` under `dk`, a derived key, at the front of `out`:
@@ -810,12 +838,35 @@ impl NamedHash {
 /// A [`MACVerifierProvider`] over a password, for `id-PasswordBasedMac` and PBMAC1 with the
 /// parameters the structure names: a [`MACHash`] as the one-way function, PBKDF2 under HMAC
 /// over one, and HMAC over one as the MAC, which is compared whole. An iteration count below
-/// [`MIN_ITERATIONS`] or above the provider's maximum is refused, and so is a PBMAC1 key
-/// length outside [`MIN_PBMAC1_KEY_LEN`] to [`MAX_MAC_LEN`].
+/// [`MIN_ITERATIONS`] or above the provider's maximum is refused.
+///
+/// A PBMAC1 key is of the length the sender chose (RFC 8018 Section 7.1.1, step 2: "Select
+/// a key length in octets"), from [`MIN_PBMAC1_KEY_LEN`] to [`MAX_MAC_LEN`], and of the
+/// MAC's output length where `keyLength` is absent. That serves a structure whose MAC or
+/// signature covers the parameters: a CMP message's are in its header (RFC 9810 Section
+/// 5.1.3), and a CRMF `publicKeyMAC`'s in the `POPOSigningKeyInput` the proof of possession
+/// signs (RFC 4211 Section 4.1). For one that leaves them outside the MAC, as a PKCS #12
+/// file does, [`with_key_length_required`](Self::with_key_length_required) refuses an
+/// absent `keyLength` and
+/// [`with_output_key_length_required`](Self::with_output_key_length_required) one that is
+/// not the MAC's output length.
 pub struct PasswordMACVerifierProvider<'k> {
     password: &'k Password,
     max_iterations: u32,
     key_length_required: bool,
+    key_lengths: KeyLengths,
+}
+
+/// The PBMAC1 key lengths a [`PasswordMACVerifierProvider`] takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyLengths {
+    /// [`MIN_PBMAC1_KEY_LEN`] to [`MAX_MAC_LEN`].
+    Chosen,
+    /// The output length of the MAC's hash.
+    Output,
+    /// [`MIN_PBMAC1_KEY_LEN`] to [`MAX_PBMAC1_KEY_LEN`].
+    #[cfg(feature = "pbe")]
+    Any,
 }
 
 impl<'k> PasswordMACVerifierProvider<'k> {
@@ -825,6 +876,7 @@ impl<'k> PasswordMACVerifierProvider<'k> {
             password,
             max_iterations: DEFAULT_MAX_ITERATIONS,
             key_length_required: false,
+            key_lengths: KeyLengths::Chosen,
         }
     }
 
@@ -833,6 +885,33 @@ impl<'k> PasswordMACVerifierProvider<'k> {
     /// with PBKDF2-params that omit the keyLength field").
     pub const fn with_key_length_required(mut self) -> Self {
         self.key_length_required = true;
+        self
+    }
+
+    /// Refuses PBMAC1 whose `keyLength` is not the output length of the MAC's hash, which
+    /// RFC 9879 Section 5 has a PKCS #12 file's be ("SHOULD be the same size as the HMAC
+    /// function output size"): for parameters that are not under the MAC, where a changed
+    /// `keyLength` may otherwise go unnoticed.
+    ///
+    /// HMAC pads a key shorter than its hash's block with zeros (FIPS 198-1 Section 4, step
+    /// 3: "append zeros to the end of K to create a B-byte string K0"), so while both
+    /// lengths are within the block, 64 octets for SHA-224 and SHA-256, 128 for SHA-384 and
+    /// SHA-512 and 72 for SHA3-512, a key one octet longer is the same key whenever that
+    /// octet of PBKDF2's output is zero, one time in 256, and a key one octet shorter
+    /// whenever the octet dropped is. A key above the block is hashed first, and is no
+    /// other length's. Nothing the MAC covers can be changed that way.
+    pub const fn with_output_key_length_required(mut self) -> Self {
+        self.key_lengths = KeyLengths::Output;
+        self
+    }
+
+    /// Accepts a PBMAC1 `keyLength` from [`MIN_PBMAC1_KEY_LEN`] to [`MAX_PBMAC1_KEY_LEN`]
+    /// octets, in place of either rule above. A key above [`MAX_MAC_LEN`] is refused if
+    /// the iteration count times the blocks of PRF output it takes is above the provider's
+    /// maximum.
+    #[cfg(feature = "pbe")]
+    pub(crate) const fn with_any_key_length_accepted(mut self) -> Self {
+        self.key_lengths = KeyLengths::Any;
         self
     }
 
@@ -880,16 +959,32 @@ impl<'k> PasswordMACVerifierProvider<'k> {
         let iterations = self.check_iterations(kdf.parameters.iteration_count)?;
         let iterations = NonZeroU32::new(iterations).ok_or(PKIXError::NotAcceptedByPolicy)?;
         // "The key length ... for the underlying message authentication scheme depend[s] on
-        // the scheme": absent, it is the MAC's output length, and no longer than a key here.
-        if self.key_length_required && kdf.parameters.key_length.is_none() {
+        // the scheme": absent, it is the MAC's output length.
+        let output_len = mac.output_len();
+        let len = match kdf.parameters.key_length {
+            None if self.key_length_required => return Err(PKIXError::NotAcceptedByPolicy),
+            None => output_len,
+            Some(len) => len as usize,
+        };
+        let accepted = match self.key_lengths {
+            KeyLengths::Chosen => (MIN_PBMAC1_KEY_LEN..=MAX_MAC_LEN).contains(&len),
+            KeyLengths::Output => len == output_len,
+            #[cfg(feature = "pbe")]
+            KeyLengths::Any => (MIN_PBMAC1_KEY_LEN..=MAX_PBMAC1_KEY_LEN).contains(&len),
+        };
+        if !accepted {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
-        let len = kdf.parameters.key_length.map_or(mac.output_len(), |len| len as usize);
-        if !(MIN_PBMAC1_KEY_LEN..=MAX_MAC_LEN).contains(&len) {
+        // PBKDF2 makes `iterations` calls of the PRF for each block of its output.
+        let blocks = len.div_ceil(prf.output_len()) as u64;
+        if len > MAX_MAC_LEN
+            && u64::from(iterations.get()).saturating_mul(blocks) > u64::from(self.max_iterations)
+        {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
         let salt = salt.as_bytes();
-        let mut dk = prf.pbkdf2_key_allow_weak(self.password.octets(), salt, iterations, len)?;
+        let mut dk = KeyMaterial::<MAX_PBMAC1_KEY_LEN>::new();
+        prf.pbkdf2_key_allow_weak_out(self.password.octets(), salt, iterations, len, &mut dk)?;
         mac.hmac_from(&mut dk)
     }
 }

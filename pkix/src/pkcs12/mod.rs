@@ -147,6 +147,10 @@
 //!   [`DEFAULT_MAX_TOTAL_ITERATIONS`] over all it opens
 //!   ([`PKCS12Decryptor::with_max_total_iterations`]), since a file may have any number
 //!   of encrypted parts.
+//! * **PBMAC1's parameters are not under the MAC.** A `keyLength` that is not the output
+//!   length of the MAC's hash is refused, since a changed one may give the same HMAC key;
+//!   [`PFX::verify_mac_allow_any_key_length`] reads a file from a writer that chose
+//!   another length.
 //! * **What is read for older files is weaker than what is written.** HMAC with SHA-1
 //!   and triple-DES are accepted from a file and never written. Certificates and
 //!   attributes outside an encrypted `SafeContents`, and every bag's type and attributes
