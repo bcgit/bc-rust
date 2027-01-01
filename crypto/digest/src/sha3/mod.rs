@@ -157,6 +157,7 @@
 //!
 //! Example of `KMACXOF128`:
 //! ```
+//! # #[cfg(feature = "alloc")] {
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 //! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 //! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
@@ -174,6 +175,7 @@
 //! let bound: Vec<u8> = KMACXOF128::new(&key, b"", false).unwrap().xof(b"Hello, world!", 32);
 //! assert_eq!(bound, KMAC128Key::<32>::from_key_material(&key).unwrap().mac(b"Hello, world!"));
 //! assert_ne!(bound[..16], first[..]);
+//! # }
 //! ```
 //!
 //! ### ParallelHash
