@@ -658,6 +658,13 @@ impl AnyKeyOnePassVerifier<'_> {
     }
 }
 
+/// `verifier`'s final call. Never inlined: an ML-DSA-87 key's has its expanded matrix, 57 kB, in
+/// its frame, which a final that held each key's own would take for every key.
+#[inline(never)]
+fn finish<V: OnePassVerifier>(verifier: V, value: &[u8]) -> Result<(), PKIXError> {
+    verifier.do_verify_final(value)
+}
+
 impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
     fn do_update(&mut self, data: &[u8]) {
         Self::update(&mut self.0, data);
@@ -666,33 +673,33 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
     fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
         match self.0 {
             #[cfg(feature = "ecdsa")]
-            Verifier::P256(verifier) => verifier.do_verify_final(value),
+            Verifier::P256(verifier) => finish(verifier, value),
             #[cfg(feature = "ecdsa")]
-            Verifier::P384(verifier) => verifier.do_verify_final(value),
+            Verifier::P384(verifier) => finish(verifier, value),
             #[cfg(feature = "ecdsa")]
-            Verifier::P521(verifier) => verifier.do_verify_final(value),
+            Verifier::P521(verifier) => finish(verifier, value),
             #[cfg(feature = "ecdsa")]
-            Verifier::Secp256K1(verifier) => verifier.do_verify_final(value),
+            Verifier::Secp256K1(verifier) => finish(verifier, value),
             #[cfg(feature = "ecdsa")]
-            Verifier::Bp256r1(verifier) => verifier.do_verify_final(value),
+            Verifier::Bp256r1(verifier) => finish(verifier, value),
             #[cfg(feature = "ecdsa")]
-            Verifier::Bp384r1(verifier) => verifier.do_verify_final(value),
+            Verifier::Bp384r1(verifier) => finish(verifier, value),
             #[cfg(feature = "ecdsa")]
-            Verifier::Bp512r1(verifier) => verifier.do_verify_final(value),
+            Verifier::Bp512r1(verifier) => finish(verifier, value),
             #[cfg(feature = "sm2")]
-            Verifier::SM2(verifier) => verifier.do_verify_final(value),
+            Verifier::SM2(verifier) => finish(verifier, value),
             #[cfg(feature = "mldsa")]
-            Verifier::MlDsa44(verifier) => verifier.do_verify_final(value),
+            Verifier::MlDsa44(verifier) => finish(verifier, value),
             #[cfg(feature = "mldsa")]
-            Verifier::MlDsa65(verifier) => verifier.do_verify_final(value),
+            Verifier::MlDsa65(verifier) => finish(verifier, value),
             #[cfg(feature = "mldsa")]
-            Verifier::MlDsa87(verifier) => verifier.do_verify_final(value),
+            Verifier::MlDsa87(verifier) => finish(verifier, value),
             #[cfg(feature = "rsa")]
-            Verifier::Rsa2048(verifier) => verifier.do_verify_final(value),
+            Verifier::Rsa2048(verifier) => finish(verifier, value),
             #[cfg(feature = "rsa")]
-            Verifier::Rsa3072(verifier) => verifier.do_verify_final(value),
+            Verifier::Rsa3072(verifier) => finish(verifier, value),
             #[cfg(feature = "rsa")]
-            Verifier::Rsa4096(verifier) => verifier.do_verify_final(value),
+            Verifier::Rsa4096(verifier) => finish(verifier, value),
             #[cfg(not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
             Verifier::Never(never, _) => match never {},
         }
