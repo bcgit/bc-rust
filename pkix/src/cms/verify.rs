@@ -85,7 +85,9 @@ impl SignerInfo<'_> {
     /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), the encoding they
     /// have. Without signed attributes, which only `id-data` content may be (Section 5.3), the
     /// signature is checked over `content`, and `digestAlgorithm` must be `H`'s identifier
-    /// all the same, except under ML-DSA and SLH-DSA, where it is not looked at.
+    /// all the same, except under ML-DSA and SLH-DSA, where it is not looked at. `H` is the
+    /// caller's choice: under an HSS key it is not checked here to be the hash function of
+    /// the key's tree, as RFC 9708 Section 5 has it.
     /// `signatureAlgorithm` must be one the provider serves, which reads the value in that
     /// algorithm's form (RFC 3279's DER for ECDSA, raw for ML-DSA). A CMS algorithm
     /// protection attribute among them (RFC 6211) must name the signer's `digestAlgorithm`
@@ -121,7 +123,9 @@ impl SignerInfo<'_> {
 
     /// Verifies this signer over content whose digest under `digest_algorithm` the caller
     /// computed, as it does for content read a piece at a time: the checks of
-    /// [`verify`](Self::verify), with the digest compared and not recomputed.
+    /// [`verify`](Self::verify), with the digest compared and not recomputed. The digest
+    /// algorithm is the caller's choice here too, and RFC 9708 Section 5's rule for an HSS key
+    /// is not applied to it.
     ///
     /// # Errors
     /// [`CMSError::DigestAlgorithmMismatch`] if `digest_algorithm` is not the signer's,

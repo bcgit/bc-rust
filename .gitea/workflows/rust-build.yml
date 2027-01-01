@@ -25,7 +25,7 @@ jobs:
       # `ref` in the three .github/workflows files.
       - name: Extract the pinned bc-test-data
         env:
-          BC_TEST_DATA_COMMIT: e588c0701d6b13b45c59598053ca351a25c7b48b
+          BC_TEST_DATA_COMMIT: 80e8341bb6769b713a51ef40724a1ffd622e5f8a
         run: |
           dir=$(mktemp -d)
           # Named before it is filled, so that the last step removes it if this one fails.
@@ -102,7 +102,7 @@ jobs:
       # all off: an item used under one feature and defined under another fails here.
       - name: Check bouncycastle-pkix with each feature alone
         run: |
-          for feature in aes digest std heapless ecdh ecdsa eddsa mac pbe bcfks mldsa mldsa_composite kem mlkem rsa slhdsa sm2; do
+          for feature in aes digest std heapless ecdh ecdsa eddsa lms mac pbe bcfks mldsa mldsa_composite kem mlkem rsa slhdsa sm2; do
             cargo check -p bouncycastle-pkix --no-default-features --features "$feature"
           done
 

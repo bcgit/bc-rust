@@ -15,6 +15,7 @@
 //!   is signed, and `OneShotKeyVerifierProvider`.
 //!   SLH-DSA signs a whole message too, drawing as it does: [`RandomizedOneShotKeySigner`],
 //!   or [`OneShotKeySigner`] for its deterministic variant, and `SLHDSAKeyVerifierProvider`.
+//!   LMS and HSS signatures are verified and not made: `HSSKeyVerifierProvider`.
 //!   A key whose signatures vary in length signs through [`VariableLengthKeySigner`] and
 //!   verifies through [`VariableLengthKeyVerifierProvider`].
 //! - With a key in a store or on a token: [`HandleSigner`] over its [`PrivateKeyHandle`].
@@ -25,7 +26,13 @@
 pub mod aes;
 mod algorithm;
 pub mod algorithms;
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
+#[cfg(any(
+    feature = "ecdsa",
+    feature = "lms",
+    feature = "mldsa",
+    feature = "rsa",
+    feature = "slhdsa"
+))]
 mod any_key;
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 mod any_private_key;
@@ -39,6 +46,8 @@ mod encryption;
 pub mod kem;
 #[cfg(feature = "ecdh")]
 pub mod key_agree;
+#[cfg(feature = "lms")]
+pub mod lms;
 #[cfg(feature = "mac")]
 pub mod mac;
 mod named_signature;
@@ -64,7 +73,13 @@ mod verifier;
 pub mod xdh;
 
 pub use algorithm::{PKIXSignatureAlgorithm, PKIXVariableLengthSignatureAlgorithm};
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
+#[cfg(any(
+    feature = "ecdsa",
+    feature = "lms",
+    feature = "mldsa",
+    feature = "rsa",
+    feature = "slhdsa"
+))]
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 pub use any_private_key::{AnyKeySigner, AnyPrivateKey};

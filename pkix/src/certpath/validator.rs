@@ -11,12 +11,12 @@ use crate::certpath::policy::{PolicyTree, qualifiers_are_read};
 use crate::certpath::revocation::{self, Chain};
 use crate::operator::AnyKeyVerifierProvider;
 use crate::x509::oid::{
-    ANY_POLICY, ID_CE_BASIC_CONSTRAINTS, ID_CE_CERTIFICATE_POLICIES, ID_CE_CRL_DISTRIBUTION_POINTS,
-    ID_CE_EXT_KEY_USAGE, ID_CE_INHIBIT_ANY_POLICY, ID_CE_ISSUER_ALT_NAME, ID_CE_KEY_USAGE,
-    ID_CE_NAME_CONSTRAINTS, ID_CE_POLICY_CONSTRAINTS, ID_CE_POLICY_MAPPINGS,
-    ID_CE_SUBJECT_ALT_NAME, ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87,
+    ANY_POLICY, ID_ALG_HSS_LMS_HASHSIG, ID_CE_BASIC_CONSTRAINTS, ID_CE_CERTIFICATE_POLICIES,
+    ID_CE_CRL_DISTRIBUTION_POINTS, ID_CE_EXT_KEY_USAGE, ID_CE_INHIBIT_ANY_POLICY,
+    ID_CE_ISSUER_ALT_NAME, ID_CE_KEY_USAGE, ID_CE_NAME_CONSTRAINTS, ID_CE_POLICY_CONSTRAINTS,
+    ID_CE_POLICY_MAPPINGS, ID_CE_SUBJECT_ALT_NAME, ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87,
 };
-use crate::x509::{Certificate, KeyUsage, SubjectPublicKeyInfo, Version};
+use crate::x509::{Certificate, Extensions, KeyUsage, SubjectPublicKeyInfo, Version};
 
 /// The comparisons one validation makes of a name with a subtree of a name constraints
 /// extension and of a policy with a policy mapping, after which the path is refused
@@ -257,6 +257,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
             return Err(fail(CertPathReason::NameChaining));
         }
         mldsa_key_usage(certificate).map_err(fail)?;
+        hss_key_usage(certificate).map_err(fail)?;
         if params.revocation_enabled {
             let signer_builds = &signer_builds;
             let chain = Chain { cert_path, index, trust_anchor, params, nesting, signer_builds };
@@ -471,6 +472,28 @@ fn mldsa_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> 
         || MLDSA_COMPOSITE_KEYS.contains(key_algorithm))
         && !certificate.key_usage_within(MLDSA_KEY_USAGE).map_err(CertPathReason::Malformed)?
     {
+        return Err(CertPathReason::KeyUsageNotForKey);
+    }
+    Ok(())
+}
+
+/// RFC 9802 Section 6, of a certificate with an HSS key: the key usage extension of a CA
+/// certificate "MUST contain at least one of the following values: digitalSignature,
+/// nonRepudiation, keyCertSign, or cRLSign. However, it MUST NOT contain other values", and that
+/// of an end entity certificate the same less keyCertSign. RFC 5280 Section 4.2.1.9 tells the
+/// two apart, by the cA boolean of the basic constraints. A certificate with no key usage
+/// extension is not refused.
+fn hss_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
+    let tbs = certificate.tbs();
+    if tbs.subject_public_key_info.algorithm.algorithm != ID_ALG_HSS_LMS_HASHSIG {
+        return Ok(());
+    }
+    let basic = certificate.extensions().map(Extensions::basic_constraints).transpose();
+    let is_ca =
+        basic.map_err(CertPathReason::Malformed)?.flatten().is_some_and(|basic| basic.is_ca());
+    let end_entity = KeyUsage::digitalSignature | KeyUsage::nonRepudiation | KeyUsage::cRLSign;
+    let allowed = if is_ca { end_entity | KeyUsage::keyCertSign } else { end_entity };
+    if !certificate.key_usage_within(allowed).map_err(CertPathReason::Malformed)? {
         return Err(CertPathReason::KeyUsageNotForKey);
     }
     Ok(())

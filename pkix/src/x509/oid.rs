@@ -1,6 +1,6 @@
 //! The object identifiers this module names: RFC 5280's extension arcs, its extensions (Sections
 //! 4.2, 5.2 and 5.3) and naming attributes (Appendix A.1); the signature algorithms of RFC 5758 (ECDSA
-//! with SHA-2), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA), RFC 10073 (Composite ML-DSA) and RFC 4055 (RSASSA-PKCS1-v1_5 with SHA-2, RSASSA-PSS and the
+//! with SHA-2), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA), RFC 9802 (HSS/LMS), RFC 10073 (Composite ML-DSA) and RFC 4055 (RSASSA-PKCS1-v1_5 with SHA-2, RSASSA-PSS and the
 //! RSA public key) and RFC 8692 (RSASSA-PSS with SHAKE); and the EC public key and named curves of RFC 5480,
 //! RFC 5639 and SEC 2.
 //!
@@ -85,6 +85,11 @@ pub const ID_ML_DSA_44: OID<'static> = oid!("2.16.840.1.101.3.4.3.17");
 pub const ID_ML_DSA_65: OID<'static> = oid!("2.16.840.1.101.3.4.3.18");
 /// `id-ml-dsa-87 ::= { .. sigAlgs(3) id-ml-dsa-87(19) }` (RFC 9881 Section 2).
 pub const ID_ML_DSA_87: OID<'static> = oid!("2.16.840.1.101.3.4.3.19");
+
+/// `id-alg-hss-lms-hashsig ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs9(9)
+/// smime(16) alg(3) 17 }` (RFC 9802 Section 4.1); parameters absent. The same identifier names
+/// the public key and the signature (Section 7).
+pub const ID_ALG_HSS_LMS_HASHSIG: OID<'static> = oid!("1.2.840.113549.1.9.16.3.17");
 
 /// `id-slh-dsa-sha2-128s ::= { sigAlgs 20 }`, with `sigAlgs ::= { nistAlgorithms 3 }` and
 /// `nistAlgorithms ::= { joint-iso-itu-t(2) country(16) us(840) organization(1) gov(101)

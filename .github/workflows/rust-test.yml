@@ -35,7 +35,7 @@ jobs:
           path: .ci-data/bc-test-data
           # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
           # holds. Move it on purpose, in the same six files (frodokem-checks.yml as well).
-          ref: e588c0701d6b13b45c59598053ca351a25c7b48b
+          ref: 80e8341bb6769b713a51ef40724a1ffd622e5f8a
 
       - name: Check out wycheproof
         uses: actions/checkout@v4

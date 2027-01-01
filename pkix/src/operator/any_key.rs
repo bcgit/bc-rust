@@ -1,7 +1,7 @@
 //! A verifier provider whose key type is read from a `SubjectPublicKeyInfo` at run time.
 
-// With SLH-DSA keys alone there is one kind of key, no verifier that takes its value at
-// the end and no signer over a digest, so what serves the other families is unused.
+// With HSS and SLH-DSA keys alone there is no verifier that takes its value at the end and no
+// signer over a digest, so what serves the other families is unused.
 #![cfg_attr(
     not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")),
     allow(dead_code, irrefutable_let_patterns, unreachable_code, unused_imports, unused_variables)
@@ -27,6 +27,8 @@ use bouncycastle_modexp::rsa::{
     Conventional, RSA2048, RSA3072, RSA4096, RSAPublicKey, RSASSA_PKCS1_v1_5, RSASSA_PSS,
     RSASignatureAlgorithm, RSASize,
 };
+#[cfg(feature = "lms")]
+use bouncycastle_pqc::lms::HSSPublicKey;
 #[cfg(feature = "mldsa")]
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_SIG_LEN, MLDSA44PublicKey, MLDSA65, MLDSA65_SIG_LEN, MLDSA65PublicKey,
@@ -44,6 +46,8 @@ use crate::PKIXError;
 use crate::asn1::OID;
 #[cfg(feature = "eddsa")]
 use crate::operator::eddsa::OneShotKeyVerifier;
+#[cfg(feature = "lms")]
+use crate::operator::lms::HSSKeyVerifier;
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 #[cfg(feature = "slhdsa")]
 use crate::operator::slhdsa::{AnySLHDSAPublicKey, AnySLHDSAVerifier};
@@ -110,7 +114,7 @@ impl<'a> VerifierPolicy<'a> {
     }
 
     /// Accepts an EC key only on one of the listed named curves. A key of another kind,
-    /// an Ed25519, Ed448, ML-DSA or SLH-DSA key among them, is not an EC key and is not
+    /// an Ed25519, Ed448, HSS, ML-DSA or SLH-DSA key among them, is not an EC key and is not
     /// narrowed.
     pub const fn with_curves(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.curves = Some(accepted);
@@ -525,6 +529,8 @@ enum Keys {
     Rsa4096(RsaKeys<RSA4096>),
     #[cfg(feature = "slhdsa")]
     SlhDsa(AnySLHDSAPublicKey),
+    #[cfg(feature = "lms")]
+    Hss(HSSPublicKey),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -576,6 +582,8 @@ enum WithValue<'k> {
     Ed448(OneShotKeyVerifier<'k, Ed448PublicKey>),
     #[cfg(feature = "slhdsa")]
     SlhDsa(AnySLHDSAVerifier<'k>),
+    #[cfg(feature = "lms")]
+    Hss(HSSKeyVerifier<'k>),
 }
 
 impl ContentVerifier for AnyKeyVerifier<'_> {
@@ -588,6 +596,8 @@ impl ContentVerifier for AnyKeyVerifier<'_> {
             WithValue::Ed448(verifier) => verifier.do_update(data),
             #[cfg(feature = "slhdsa")]
             WithValue::SlhDsa(verifier) => verifier.do_update(data),
+            #[cfg(feature = "lms")]
+            WithValue::Hss(verifier) => verifier.do_update(data),
         }
     }
 
@@ -602,6 +612,8 @@ impl ContentVerifier for AnyKeyVerifier<'_> {
             WithValue::Ed448(verifier) => verifier.do_verify_final(),
             #[cfg(feature = "slhdsa")]
             WithValue::SlhDsa(verifier) => verifier.do_verify_final(),
+            #[cfg(feature = "lms")]
+            WithValue::Hss(verifier) => verifier.do_verify_final(),
         }
     }
 }
@@ -693,8 +705,8 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// [`KeyVerifierProvider`](crate::operator::KeyVerifierProvider), which links only that algorithm.
 ///
 /// A [`VerifierPolicy`] given through [`with_policy`](Self::with_policy) narrows what is
-/// accepted. What is served follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa`, `slhdsa` and
-/// `sm2` features: a family whose feature is off is not linked, and its keys are unsupported.
+/// accepted. What is served follows the crate's `ecdsa`, `eddsa`, `lms`, `mldsa`, `rsa`, `slhdsa`
+/// and `sm2` features: a family whose feature is off is not linked, and its keys are unsupported.
 ///
 /// # Keys
 /// - EC keys on the seven named curves, verifying `ecdsa-with-SHA224`, `-SHA256`, `-SHA384`
@@ -711,6 +723,10 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 ///   With [`VerifierPolicy::allow_sha1_with_rsa`], `sha-1WithRSAEncryption` as well.
 /// - SLH-DSA keys of the twelve parameter sets, in the pure form, which it serves as a
 ///   [`ContentVerifierProvider`] only: their verifier is made from the signature.
+/// - HSS keys, of any of SP 800-208's parameter sets and up to eight levels, LMS's being those
+///   of one level, as a [`ContentVerifierProvider`] only, for the same reason. A caller that
+///   accepts only some of them reads the key with [`SubjectPublicKeyInfo::public_key`] as an
+///   `HSSPublicKey`, which says what it is, before it makes the provider.
 ///
 /// # Content digests
 /// A CMS signer may name SHA-224, SHA-256, SHA-384 or SHA-512 with an EC or RSA key, and
@@ -725,7 +741,11 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// output) or SHAKE256 (a 512-bit output), whichever of them is "at least twice the size of
 /// the hash function used in the SLH-DSA tree" (RFC 9814 Section 4): any for the 128-bit
 /// sets, SHA-384, SHA-512 and SHAKE256 for the 192-bit sets, SHA-512 and SHAKE256 for the
-/// 256-bit sets. With an SM2 key it may name SM3.
+/// 256-bit sets. With an HSS key it names the hash function of the tree, SHA-256 or SHAKE256 (a
+/// 512-bit output), and no other (RFC 9708 Section 5), except to
+/// [`SignerInfo::verify`](crate::cms::SignerInfo::verify) and
+/// [`verify_digest`](crate::cms::SignerInfo::verify_digest), where the caller names the digest.
+/// With an SM2 key it may name SM3.
 ///
 /// ```
 /// use bouncycastle_core::traits::KeyPairGenerator;
@@ -807,6 +827,10 @@ impl AnyKeyVerifierProvider<'static> {
         #[cfg(feature = "slhdsa")]
         if let Some(key) = AnySLHDSAPublicKey::from_spki(spki) {
             return Self::build(|| Ok(Keys::SlhDsa(key?)));
+        }
+        #[cfg(feature = "lms")]
+        if *algorithm == oid::ID_ALG_HSS_LMS_HASHSIG {
+            return Self::build(|| Ok(Keys::Hss(spki.public_key()?)));
         }
         #[cfg(feature = "rsa")]
         if *algorithm == oid::RSA_ENCRYPTION || *algorithm == oid::ID_RSASSA_PSS {
@@ -1010,6 +1034,8 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
             Keys::Ed448(key) => WithValue::Ed448(OneShotKeyVerifier::new(key, algorithm, value)?),
             #[cfg(feature = "slhdsa")]
             Keys::SlhDsa(key) => WithValue::SlhDsa(key.verifier(algorithm, value)?),
+            #[cfg(feature = "lms")]
+            Keys::Hss(key) => WithValue::Hss(HSSKeyVerifier::new(key, algorithm, value)?),
             #[allow(unreachable_patterns)]
             _ => WithValue::Kept(self.late_value_verifier(algorithm)?, value),
         }))
@@ -1026,6 +1052,10 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         #[cfg(feature = "slhdsa")]
         if let Keys::SlhDsa(key) = &self.keys {
             return key.content_digest_out(digest_algorithm, content, out);
+        }
+        #[cfg(feature = "lms")]
+        if let Keys::Hss(key) = &self.keys {
+            return crate::operator::lms::content_digest_out(key, digest_algorithm, content, out);
         }
         let named = &digest_algorithm.algorithm;
         if !self.content_digests().contains(named) {
@@ -1055,7 +1085,7 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
     }
 }
 
-/// For every key but an Ed25519, an Ed448 or an SLH-DSA key, whose verifier needs the
+/// For every key but an Ed25519, an Ed448, an HSS or an SLH-DSA key, whose verifier needs the
 /// signature before what is signed: for one of those, [`PKIXError::AlgorithmMismatch`].
 impl OnePassVerifierProvider for AnyKeyVerifierProvider<'_> {
     type OnePassVerifier<'p>
@@ -1095,6 +1125,8 @@ impl AnyKeyVerifierProvider<'_> {
             Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PKIXError::AlgorithmMismatch),
             #[cfg(feature = "slhdsa")]
             Keys::SlhDsa(_) => return Err(PKIXError::AlgorithmMismatch),
+            #[cfg(feature = "lms")]
+            Keys::Hss(_) => return Err(PKIXError::AlgorithmMismatch),
             #[cfg(feature = "ecdsa")]
             Keys::P256(keys) => Verifier::P256(keys.verifier(algorithm)?),
             #[cfg(feature = "ecdsa")]

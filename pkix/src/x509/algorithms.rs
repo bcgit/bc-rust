@@ -1,5 +1,6 @@
 //! The `SubjectPublicKeyInfo` forms of the public keys of the workspace's signature
-//! algorithms: EC keys on the seven curves (feature `ecdsa`), ML-DSA keys (feature `mldsa`),
+//! algorithms: EC keys on the seven curves (feature `ecdsa`), HSS keys, of LMS trees (feature
+//! `lms`), ML-DSA keys (feature `mldsa`),
 //! RSA keys, under `rsaEncryption` or `id-RSASSA-PSS` (feature `rsa`), SLH-DSA keys
 //! (feature `slhdsa`), and SM2 keys (feature `sm2`). The algorithms'
 //! identifiers are bound in [`crate::operator::algorithms`].
@@ -12,6 +13,7 @@ use crate::x509::certificate::SubjectPublicKeyInfo;
 /// [`SubjectPublicKeyInfo::public_key`] is the call.
 ///
 /// Implemented for the ML-DSA keys (feature `mldsa`), the SLH-DSA keys (feature `slhdsa`),
+/// the HSS key of LMS trees (feature `lms`),
 /// `ECDSAPublicKey<C, H>` on a
 /// `NamedCurve` (feature `ecdsa`; the hash is the caller's choice, a
 /// `SubjectPublicKeyInfo` naming none) and the RSA keys (feature `rsa`): a PKCS #1 v1.5
@@ -75,7 +77,13 @@ where
 }
 
 /// The key octets of `spki`, which a key in whole octets has no unused bits after.
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "mlkem", feature = "slhdsa"))]
+#[cfg(any(
+    feature = "ecdsa",
+    feature = "lms",
+    feature = "mldsa",
+    feature = "mlkem",
+    feature = "slhdsa"
+))]
 fn key_octets<'a>(spki: &SubjectPublicKeyInfo<'a>) -> Result<&'a [u8], PKIXError> {
     if spki.subject_public_key.unused_bits() != 0 {
         return Err(PKIXError::Signature(
@@ -893,6 +901,48 @@ mod rsa {
             let components = RSAPublicComponents::<K>::new(self.n(), self.e()).map_err(invalid)?;
             let len = rsa_public_key_out(&components, scratch)?;
             rsa_subject_public_key_info(scratch.get(..len).unwrap_or(&[]))
+        }
+    }
+}
+
+#[cfg(feature = "lms")]
+mod lms {
+    use bouncycastle_pqc::lms::{HSS_MAX_PK_LEN, HSSPublicKey};
+
+    use crate::PKIXError;
+    use crate::asn1::{BitString, Error, ErrorKind};
+    use crate::x509::algorithms::{SubjectPublicKey, key_octets};
+    use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
+    use crate::x509::oid::ID_ALG_HSS_LMS_HASHSIG;
+
+    /// `id-alg-hss-lms-hashsig`, whose parameters "MUST be absent" (RFC 9802 Section 4), and
+    /// the key `u32str(L) || pub[0]` of RFC 8554 Section 6.1 as the BIT STRING's octets, with "no
+    /// ASN.1 wrapping" (RFC 9802 Section 5.1). An OCTET STRING there, as RFC 8708 had it before
+    /// its errata, is refused.
+    impl SubjectPublicKey for HSSPublicKey {
+        /// Of the keys over a 256-bit hash; one over a 192-bit hash is 8 octets shorter.
+        const SPKI_SCRATCH_LEN: usize = HSS_MAX_PK_LEN;
+
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
+            if spki.algorithm != AlgorithmIdentifier::new(ID_ALG_HSS_LMS_HASHSIG) {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            Ok(HSSPublicKey::from_bytes(key_octets(spki)?)?)
+        }
+
+        fn to_spki<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
+            let mut encoded = [0u8; HSS_MAX_PK_LEN];
+            let required = self.encode_out(&mut encoded);
+            let short = || Error::new(ErrorKind::InsufficientSize { required }, 0);
+            let out = scratch.get_mut(..required).ok_or_else(short)?;
+            out.copy_from_slice(encoded.get(..required).ok_or_else(short)?);
+            Ok(SubjectPublicKeyInfo {
+                algorithm: AlgorithmIdentifier::new(ID_ALG_HSS_LMS_HASHSIG),
+                subject_public_key: BitString::new(0, out)?,
+            })
         }
     }
 }

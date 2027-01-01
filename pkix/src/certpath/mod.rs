@@ -21,6 +21,7 @@
 //! | an issuer is a CA, within the path length | 6.1.4 (k) to (m) | [`NotCACert`], [`PathTooLong`] |
 //! | an issuer's key usage has `keyCertSign` | 6.1.4 (n) | [`InvalidKeyUsage`] |
 //! | a certificate's ML-DSA or Composite ML-DSA key has no key usage for encryption or key agreement | RFC 9881 Section 5, RFC 10073 Section 5.2 | [`KeyUsageNotForKey`] |
+//! | a certificate's HSS key has no key usage but for signatures, and `keyCertSign` only in a CA certificate | RFC 9802 Section 6 | [`KeyUsageNotForKey`] |
 //! | no unprocessed critical extension | 6.1.4 (o), 6.1.5 (f) | [`UnrecognizedCriticalExtension`] |
 //!
 //! [`InvalidSignature`]: CertPathReason::InvalidSignature
@@ -48,8 +49,11 @@
 //!   signed by keys in it. A certificate's own key signs a CRL that covers it only where
 //!   its issuer named that CRL's issuer in a distribution point. A certificate the CRLs
 //!   leave undecided is refused, unless revocation checking is turned off.
-//! - A trust anchor's own certificate is not in the path, and the rule for an ML-DSA
-//!   key's key usage is not applied to it.
+//! - A trust anchor's own certificate is not in the path, and the rules for an ML-DSA
+//!   or HSS key's key usage are not applied to it.
+//! - A certificate with an HSS key and no key usage extension is accepted. RFC 9802 Section 6
+//!   has it that "the certificate key usage extension MUST contain at least one of the
+//!   following values", and nothing of a certificate that has no such extension.
 //! - Names are compared with ASCII case folding and space compression, not the whole of
 //!   the string preparation Section 7.1 asks for: names that differ only in the case of
 //!   letters outside ASCII, or in Unicode normalization, do not match.

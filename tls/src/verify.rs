@@ -484,7 +484,9 @@ const _: fn() = || {
 ///   set makes an expired certificate valid.
 /// - RSA keys of 2048, 3072 and 4096 bits are served, and no others.
 /// - A path may mix ML-DSA and classical keys: it is as strong as the weakest signature
-///   in it, which a [`VerifierPolicy`] can narrow.
+///   in it, which a [`VerifierPolicy`] can narrow. It may use any signature algorithm `pkix`
+///   is built with, LMS and SLH-DSA included, which this crate has no signature scheme for,
+///   unless the policy leaves it out.
 /// - An SM2 signature in a path is verified under one identifier, the policy's or the
 ///   default, and an `sm2sig_sm3` CertificateVerify under [`shangmi::SM2_SIGNER_ID`]
 ///   whatever the policy names:
