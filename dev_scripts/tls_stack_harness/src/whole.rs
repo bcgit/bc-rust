@@ -1,9 +1,9 @@
 //! Whole connections, a client's and a server's of this crate against each other, each call
 //! that handles a key run over a painted stack: the making of the client, by `new` and by
 //! `new_resuming`, every `process` of either end, `update_keys`, `session_out`,
-//! `export_keying_material_out`, `request_client_authentication`, `send`, `recv_out` and
-//! `close`. The octets go between the two a record at a time, so that one call is one step
-//! of the handshake.
+//! `export_keying_material_out`, `tls_exporter_channel_binding_out`,
+//! `request_client_authentication`, `send`, `recv_out` and `close`. The octets go between the
+//! two a record at a time, so that one call is one step of the handshake.
 //!
 //! What is searched for is computed here, by a key schedule of this program's own (HMAC over
 //! the suite's hash, RFC 9846 Section 7.1) from the client's draws and what went over the
@@ -208,6 +208,7 @@ enum Call {
     UpdateKeys,
     SessionOut,
     Export,
+    ChannelBinding,
     RequestAuthentication,
     Send,
     Recv,
@@ -643,6 +644,11 @@ where
                 assert_eq!(self.export(EXPORT_LABEL, &[], EXPORT_LEN), event.gave, "not its key");
                 format!("{who}, export_keying_material_out")
             }
+            Call::ChannelBinding => {
+                let binding = self.export(CHANNEL_BINDING_LABEL, &[], EXPORT_LEN);
+                assert_eq!(binding, event.gave, "not its channel binding");
+                format!("{who}, tls_exporter_channel_binding_out")
+            }
             Call::Process => match &event.fed {
                 Some(record) => match self.records.get(record).cloned() {
                     Some((held, under)) => {
@@ -665,6 +671,8 @@ where
 
 const EXPORT_LABEL: &[u8] = b"EXPORTER-stack-harness";
 const EXPORT_LEN: usize = 32;
+/// The label of the `tls-exporter` channel binding (RFC 9266 Section 2).
+const CHANNEL_BINDING_LABEL: &[u8] = b"EXPORTER-Channel-Binding";
 
 /// The length of the application data each end sends.
 const DATA_LEN: usize = 48;
@@ -1189,6 +1197,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
     let mut client_slot = zeroed_slot::<ClientConnection<'_, '_>>();
     let mut server_slot = zeroed_slot::<ServerConnection<'_, '_>>();
     let mut exported = Box::new(KeyMaterial::<EXPORT_LEN>::new());
+    let mut binding = Box::new([0u8; EXPORT_LEN]);
 
     // Of each run: its phases' events, what each is reported as, its secrets and what is
     // public of it.
@@ -1405,6 +1414,30 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                         fed: None,
                         wrote: Vec::new(),
                         gave: exported.ref_to_bytes().to_vec(),
+                        stack: scan.buf.clone(),
+                        image: if is_client {
+                            memory_image(&*client)
+                        } else {
+                            memory_image(&*server)
+                        },
+                        failed: false,
+                    });
+                }
+
+                // The channel binding of each end.
+                for is_client in [true, false] {
+                    let n = if is_client {
+                        scan.run(|| client.tls_exporter_channel_binding_out(&mut binding))
+                    } else {
+                        scan.run(|| server.tls_exporter_channel_binding_out(&mut binding))
+                    };
+                    assert_eq!(n, Ok(EXPORT_LEN));
+                    events.push(Event {
+                        client: is_client,
+                        call: Call::ChannelBinding,
+                        fed: None,
+                        wrote: Vec::new(),
+                        gave: binding.to_vec(),
                         stack: scan.buf.clone(),
                         image: if is_client {
                             memory_image(&*client)

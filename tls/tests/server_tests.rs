@@ -2717,6 +2717,77 @@ fn keying_material_is_exported_as_the_client_computes_it() {
     });
 }
 
+/// RFC 9266 Section 2: the `tls-exporter` channel binding is the exporter's 32 octets for
+/// "EXPORTER-Channel-Binding" and no context, the same at both ends of a connection for as
+/// long as it lasts and another on every connection; and it is refused when the exporter is.
+#[test]
+fn both_ends_have_the_connections_channel_binding() {
+    // What is there before is not there after a refusal.
+    let binding = |end: &dyn Endpoint| {
+        let mut out = [0xA5u8; 32];
+        let result = end.tls_exporter_channel_binding_out(&mut out);
+        assert!(result.is_ok() || out == [0; 32]);
+        result.map(|n| {
+            assert_eq!(n, 32);
+            out
+        })
+    };
+    let exported = |end: &dyn Endpoint| {
+        let mut out = KeyMaterial::<32>::default();
+        end.export_keying_material_out(b"EXPORTER-Channel-Binding", b"", 32, &mut out).unwrap();
+        out.ref_to_bytes().to_vec()
+    };
+    let held = Held::new(&pki().p256);
+    let credentials = [held.credential()];
+    let config = ServerConfig::new(&credentials).unwrap();
+    let mut seen_before = Vec::new();
+    trusting(|verifier| {
+        // Two connections under each suite.
+        for suite in [AES128, AES128, AES256, AES256, CHACHA, CHACHA] {
+            let suites = [suite];
+            let client_config =
+                ClientConfig::new(HOST, verifier).unwrap().with_cipher_suites(&suites).unwrap();
+            with_pair(&client_config, &config, |client, server| {
+                let early = TLSError::InvalidInput("keying material before the handshake is done");
+                assert_eq!((binding(client), binding(server)), (Err(early), Err(early)));
+                // The client has it with its own Finished; the server, which could export
+                // from its own on, when it has checked the client's.
+                let hello = client_common::written(client);
+                let flight = give(server, &hello).unwrap().written;
+                assert_eq!((binding(client), binding(server)), (Err(early), Err(early)));
+                let finished = client_common::give(client, &flight).unwrap().written;
+                let ours = binding(client).unwrap();
+                assert_eq!(binding(server), Err(early));
+                let tickets = give(server, &finished).unwrap().written;
+                assert_eq!(binding(server), Ok(ours));
+                client_common::give(client, &tickets).unwrap();
+                assert_eq!(exported(client), ours);
+                assert_eq!(exported(server), ours);
+                assert!(!seen_before.contains(&ours));
+                seen_before.push(ours);
+
+                // After key updates as before them.
+                server.update_keys(KeyUpdate::Requested).unwrap();
+                run(client, server, usize::MAX);
+                assert_eq!((binding(client), binding(server)), (Ok(ours), Ok(ours)));
+                // Not at the end that has closed; still at the other, which has been told.
+                server.close().unwrap();
+                assert!(run(client, server, usize::MAX)[0].closed());
+                assert_eq!((binding(client), binding(server)), (Ok(ours), Err(TLSError::Closed)));
+            });
+        }
+    });
+    // Nor on a connection that has failed, whose error it is.
+    default_config(|config, _| {
+        let mut buffers = Buffers::new();
+        let mut server = serve(config, &mut buffers);
+        let (mut client, _, _) = establish(&mut server, &Hello::default());
+        let record = client.seal(ContentType::Handshake, &[24, 0, 0, 1, 2]);
+        let error = give(&mut server, &record).unwrap_err();
+        assert_eq!(binding(&server), Err(error));
+    });
+}
+
 /*** Client authentication, between this crate's client and server ***/
 
 /// The chain the server shows for its client.

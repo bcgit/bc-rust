@@ -777,12 +777,13 @@ fn a_client_and_a_server_of_this_crate_resume_a_session() {
 }
 
 /// One connection between this crate's client and server: with `session` to resume, if
-/// there is one, and the sessions of the tickets the server sent as the result. Whether it was resumed, and how strong it is.
+/// there is one, and the sessions of the tickets the server sent as the result. Whether it
+/// was resumed, how strong it is, and its channel binding, which both ends have alike.
 fn connect(
     client_config: &ClientConfig<'_>,
     server_config: &ServerConfig<'_>,
     session: Option<&[u8]>,
-) -> (bool, SecurityStrength, Vec<Vec<u8>>) {
+) -> (bool, SecurityStrength, Vec<Vec<u8>>, [u8; 32]) {
     let (mut one, mut two) = (Buffers::new(), Buffers::new());
     let parsed = session.map(|record| ClientSession::from_bytes(record).unwrap());
     let mut client = match &parsed {
@@ -813,7 +814,11 @@ fn connect(
     assert_eq!(server.send(b"pong"), Ok(4));
     shuttle(&mut client, &mut server, 4096, &mut seen);
     assert_eq!((&seen[0].data[..], &seen[1].data[..]), (&b"pong"[..], &b"ping"[..]));
-    (client.is_resumed(), client.security_strength(), sessions)
+    let (mut binding, mut theirs) = ([0u8; 32], [0u8; 32]);
+    client.tls_exporter_channel_binding_out(&mut binding).unwrap();
+    server.tls_exporter_channel_binding_out(&mut theirs).unwrap();
+    assert_eq!(binding, theirs);
+    (client.is_resumed(), client.security_strength(), sessions, binding)
 }
 
 /// This crate's client and server from a full handshake on: the tickets the server sends
@@ -821,7 +826,8 @@ fn connect(
 /// with a HelloRetryRequest between or not, under each hash and each kind of group, as
 /// strong as the first connection; the certificate is verified once. A ticket is good
 /// for its lifetime by the server's clock and the session by the client's, and none
-/// outlives the seventh day from the certificate.
+/// outlives the seventh day from the certificate. No two of the connections have one channel
+/// binding.
 #[test]
 fn the_tickets_of_one_connection_resume_the_next_and_theirs_the_one_after() {
     use SecurityStrength::{_128bit, _192bit};
@@ -865,10 +871,12 @@ fn the_tickets_of_one_connection_resume_the_next_and_theirs_the_one_after() {
                 .unwrap()
                 .with_resumption(&client_clock);
 
-            let (resumed, first_strength, first) = connect(&client_config, &server_config, None);
+            let (resumed, first_strength, first, binding) =
+                connect(&client_config, &server_config, None);
             assert_eq!((resumed, first_strength, first.len()), (false, strength, 2));
             assert_eq!(held.key.signed.get(), 1);
             assert_ne!(first[0], first[1]);
+            let mut bindings = vec![binding];
             for record in &first {
                 assert_eq!(field(record, 4), ISSUED + 300);
                 assert_eq!(field(record, 12), ISSUED + 300);
@@ -876,9 +884,10 @@ fn the_tickets_of_one_connection_resume_the_next_and_theirs_the_one_after() {
             }
 
             advance(2 * DAY);
-            let (resumed, second_strength, second) =
+            let (resumed, second_strength, second, binding) =
                 connect(&client_config, &server_config, Some(&first[0]));
             assert_eq!((resumed, second_strength, second.len()), (true, strength, 2));
+            bindings.push(binding);
             for record in &second {
                 assert_eq!(field(record, 4), ISSUED + 300 + 2 * DAY);
                 // The certificate was verified on the first connection.
@@ -889,25 +898,31 @@ fn the_tickets_of_one_connection_resume_the_next_and_theirs_the_one_after() {
             // The other ticket of the first connection, and one of the second's.
             advance(4 * DAY);
             for session in [&first[1], &second[1]] {
-                let (resumed, third_strength, third) =
+                let (resumed, third_strength, third, binding) =
                     connect(&client_config, &server_config, Some(session));
                 assert_eq!((resumed, third_strength, third.len()), (true, strength, 2));
+                bindings.push(binding);
                 assert_eq!(field(&third[0], 12), ISSUED + 300);
                 assert_eq!(lifetime(&third[0]), 86_400);
             }
             assert_eq!(held.key.signed.get(), 1);
+            // A resumed connection has a channel binding of its own, not its original's nor
+            // that of another resumed from it.
+            bindings.sort_unstable();
+            bindings.dedup();
+            assert_eq!(bindings.len(), 4);
 
             // The seventh day from the certificate has gone, by the server's clock: it
             // takes no ticket, signs again, and its tickets are for seven days more.
             server_clock.advance(DAY + 1000);
-            let (resumed, _, fresh) = connect(&client_config, &server_config, Some(&second[0]));
+            let (resumed, _, fresh, _) = connect(&client_config, &server_config, Some(&second[0]));
             assert!(!resumed);
             assert_eq!(held.key.signed.get(), 2);
             assert_eq!(lifetime(&fresh[0]), 604_800);
             // By the client's, it offers none.
             client_clock.advance(DAY + 1000);
             server_clock.advance(0u64.wrapping_sub(DAY + 1000));
-            let (resumed, _, _) = connect(&client_config, &server_config, Some(&second[0]));
+            let (resumed, ..) = connect(&client_config, &server_config, Some(&second[0]));
             assert!(!resumed);
             assert_eq!(held.key.signed.get(), 3);
         });

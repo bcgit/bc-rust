@@ -697,7 +697,7 @@ impl HandshakeDevice for Unsaid<'_> {
 }
 
 /// A device that does not say it gives the exporter secret is not asked for it, and its
-/// connection exports nothing.
+/// connection exports nothing and has no channel binding.
 #[test]
 fn a_device_is_not_asked_for_an_exporter_secret_it_does_not_say_it_gives() {
     let held = Held::new(&pki().p256);
@@ -710,11 +710,15 @@ fn a_device_is_not_asked_for_an_exporter_secret_it_does_not_say_it_gives() {
         let server = ServerConfig::new(&credentials).unwrap();
         let run = connect(&client.unwrap(), &server, |client, _, _| {
             let mut mine = KeyMaterial::<32>::new();
-            client.export_keying_material_out(b"label", b"context", 32, &mut mine)
+            let mut binding = [0xA5u8; 32];
+            let bound = client.tls_exporter_channel_binding_out(&mut binding);
+            assert_eq!(binding, [0; 32]);
+            (client.export_keying_material_out(b"label", b"context", 32, &mut mine), bound)
         });
         assert_established(&run.seen);
         let refused = "the connection's device gives no exporter secret";
-        assert_eq!(run.after, Err(TLSError::InvalidInput(refused)));
+        let refused = Err(TLSError::InvalidInput(refused));
+        assert_eq!(run.after, (refused, refused));
         assert_eq!(device.calls(Call::Application), 1);
     });
 }

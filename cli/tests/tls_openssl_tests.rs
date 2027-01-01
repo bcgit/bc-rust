@@ -1,8 +1,9 @@
 //! `tls-client` against `openssl s_server` and `openssl s_client` against `tls-server`,
 //! over TCP on the loopback interface: the cipher suites, the groups OpenSSL 3.0 has, a
 //! HelloRetryRequest, each kind of credential at either end, client authentication, a
-//! KeyUpdate from each side, the exporter and CRLs that `openssl ca` made; and, with OpenSSL
-//! 3.5, the hybrid and ML-KEM groups and ML-DSA credentials.
+//! KeyUpdate from each side, the exporter, the `tls-exporter` channel binding and CRLs that
+//! `openssl ca` made; and, with OpenSSL 3.5, the hybrid and ML-KEM groups and ML-DSA
+//! credentials.
 //!
 //! The OpenSSL program is `BC_OPENSSL` if set, else `openssl` on the path. Every test here
 //! fails when it does not run or is older than 3.0, and the post-quantum ones when it is
@@ -501,6 +502,34 @@ fn the_server_refuses_s_client() {
     // No group of the client's, and no suite.
     failed(&["--groups", "mlkem768"], &[]);
     failed(&["--suites", SUITES[1]], &["-ciphersuites", SUITES[0]]);
+}
+
+/// The `tls-exporter` channel binding (RFC 9266) under each suite, against what `s_server`
+/// and `s_client` export for its label and length. They export without a context, which in
+/// TLS 1.3 is the same as with an empty one (RFC 9846 Section 7.5).
+#[test]
+fn openssl_exports_the_channel_binding_of_either_command() {
+    let openssl = openssl();
+    let ([cert, key], root) = credential(&openssl, "p256");
+    for suite in SUITES {
+        // Of an option given twice, OpenSSL takes the last.
+        let label = ["-keymatexport", "EXPORTER-Channel-Binding", "-keymatexportlen", "32"];
+        let theirs = [&label[..], &["-ciphersuites", suite]].concat();
+        let agree = |mut ours: Process, theirs: Process| {
+            ours.write(b"from bc-rust\n");
+            wait_for_stdout(&theirs, "from bc-rust");
+            ours.close_stdin();
+            let (ours, theirs) = (ours.end(), theirs.end());
+            ours.assert_ok("bc-rust");
+            let binding = their_keying_material(&theirs);
+            assert_eq!(binding.len(), 64);
+            assert_eq!(ours.reported("Channel binding:"), Some(&binding[..]));
+        };
+        let (server, address) = s_server(&openssl, "p256", &theirs);
+        agree(connect(&address, &["--trust-anchors", &root, "--channel-binding"]), server);
+        let (server, address) = serve(&["--cert", &cert, "--key", &key, "--channel-binding"]);
+        agree(server, s_client(&address, &root, &theirs));
+    }
 }
 
 /// `--key-update` asks for the peer's keys to be updated with this side's, at either

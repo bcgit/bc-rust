@@ -149,6 +149,20 @@ fn both_ends_export_the_same_keying_material() {
     assert_ne!(exported[0], exported[1]);
 }
 
+/// `--channel-binding` is the export RFC 9266 Section 2 defines, at either end.
+#[test]
+fn both_ends_write_the_same_channel_binding() {
+    let [cert, key] = p256();
+    let asked = ["--channel-binding", "--export", "EXPORTER-Channel-Binding:32"];
+    let server = [&["--cert", &cert[..], "--key", &key], &asked[..]].concat();
+    let ended = exchange_ok(&server, &asked);
+    let binding = ended[0].reported("Channel binding:").unwrap();
+    assert_eq!(binding.len(), 64);
+    assert_eq!(ended[0].reported("Keying material:"), Some(binding));
+    assert_eq!(ended[1].reported("Channel binding:"), Some(binding));
+    assert_eq!(exchange_ok(&server, &[])[0].reported("Channel binding:"), None);
+}
+
 /// Each end updates its keys after the handshake and asks the other to: the data of both
 /// directions is read under keys that were updated twice.
 #[test]

@@ -129,6 +129,11 @@ pub(crate) struct TLSOptions {
     #[arg(long, value_name = "LABEL:LEN[:CONTEXT]")]
     export: Option<String>,
 
+    /// Write the connection's tls-exporter channel binding (RFC 9266) to stderr in hex, as
+    /// `Channel binding: ..`. Both ends of a connection have the same.
+    #[arg(long)]
+    channel_binding: bool,
+
     /// Update this side's keys once the handshake is done, and ask the peer to update its
     /// own, before any data is sent.
     #[arg(long)]
@@ -735,6 +740,12 @@ fn run<C: Session>(
             .export_keying_material_out(label, context, export.len, &mut exported);
         made.map_err(|error| format!("--export: {error}"))?;
         eprintln!("Keying material: {}", bouncycastle::core::hex::encode(exported.ref_to_bytes()));
+    }
+    if options.channel_binding {
+        let mut binding = [0u8; 32];
+        let made = stream.connection().tls_exporter_channel_binding_out(&mut binding);
+        made.map_err(|error| format!("--channel-binding: {error}"))?;
+        eprintln!("Channel binding: {}", bouncycastle::core::hex::encode(binding));
     }
     if options.key_update {
         // A socket that would block is one that has not taken what was waiting, before

@@ -18,9 +18,9 @@
 # Whole connections follow, a client's and a server's against each other under each suite: a
 # full handshake, a resumed one, one resumed after a HelloRetryRequest and one whose ends have a
 # device derive their secrets, each with its tickets and sessions, a key update by each end,
-# an exported key, a request for the client's certificate after the handshake, which it
-# declines, application data sent and received each way and each end's closure; and a
-# handshake that fails, the record of the client's Finished changed on its way, so that it
+# an exported key and the channel binding, a request for the client's certificate after the
+# handshake, which it declines, application data sent and received each way and each end's
+# closure; and a handshake that fails, the record of the client's Finished changed on its way, so that it
 # does not open (the Finished itself is not reached). Every call of either end is
 # run over a painted stack, which is searched for every secret of the connection: the
 # pre-shared keys, the binder key, the Early, Handshake and Main Secrets, the traffic secrets

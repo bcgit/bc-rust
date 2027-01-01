@@ -205,6 +205,9 @@ fn the_simple_handshake_of_rfc_8448() {
     assert_eq!(exported.ref_to_bytes(), h(EXPORTED));
     assert_eq!(exported.key_type(), KeyType::CryptographicRandom);
     assert_eq!(exported.security_strength(), SecurityStrength::_128bit);
+    let mut binding = [0xA5u8; 32];
+    assert_eq!(client.tls_exporter_channel_binding_out(&mut binding), Ok(32));
+    assert_eq!(binding[..], h(CHANNEL_BINDING));
 
     // The NewSessionTicket, under the server's application traffic secret.
     give(&mut client, SERVER_TICKET_RECORD);
@@ -311,6 +314,11 @@ const EXPORTED: &str = concat!(
     "dccbf4eb299017d77972d627716b2f39365451545024052d3285720577ad2570",
     "7c23be671117e811",
 );
+
+/// The `tls-exporter` channel binding of RFC 9266, `TLS-Exporter("EXPORTER-Channel-Binding",
+/// "", 32)`, from the trace's "tls13 exp master" secret by Python's `hmac` and `hashlib`, in
+/// a script that also gives `EXPORTED`.
+const CHANNEL_BINDING: &str = "e3b0946bf2f4668144f22872e0afd51dc9608638c6f9b2584b98c6cd3a4affad";
 
 const CLIENT_PRIVATE_KEY: &str = "49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005";
 

@@ -20,7 +20,7 @@ use crate::record::{
     write_initial_client_hello_out, write_plaintext_out,
 };
 use crate::suite::{Keys, forget_within, forget_words};
-use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_utils::stack_wipe::in_wiped_frame;
@@ -189,6 +189,38 @@ pub trait Endpoint: sealed::Sealed {
         len: usize,
         out: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, TLSError>;
+
+    /// Writes the connection's `tls-exporter` channel binding (RFC 9266) to `out` and
+    /// returns its length, 32. Both ends of a connection get the same value and no other
+    /// connection has it, so an authentication protocol run over the connection (SCRAM, or
+    /// GSS-API over SASL) can tie itself to it.
+    ///
+    /// The value identifies the connection and authenticates nobody by itself. It is no
+    /// secret, and "implementations MUST NOT use channel binding as a secret key to protect
+    /// privileged information" (Section 4). An application must use it for no more than one
+    /// "authentication mechanism instance" on a connection, and must close the connection when
+    /// the protocol that used it has concluded (Section 4.1).
+    ///
+    /// # Errors
+    /// As [`export_keying_material_out`](Self::export_keying_material_out), which it is made
+    /// by: [`TLSError::InvalidInput`] before the handshake is complete and on a connection
+    /// whose [device](crate::device::HandshakeDevice::exports) gives no exporter secret,
+    /// [`TLSError::Closed`] after [`close`](Self::close), and what ended the connection if it
+    /// has failed. `out` is left zero by each, and the connection as it was.
+    fn tls_exporter_channel_binding_out(&self, out: &mut [u8; 32]) -> Result<usize, TLSError> {
+        out.fill(0);
+        // RFC 9266 Section 2: "Label: The ASCII string "EXPORTER-Channel-Binding" with no
+        // terminating NUL. Context value: Zero-length string. Length: 32 bytes."
+        let mut binding = KeyMaterial::<32>::new();
+        let written = self.export_keying_material_out(
+            b"EXPORTER-Channel-Binding",
+            b"",
+            out.len(),
+            &mut binding,
+        )?;
+        out.copy_from_slice(binding.ref_to_bytes());
+        Ok(written)
+    }
 
     /// The cipher suite, once it is selected.
     fn cipher_suite(&self) -> Option<CipherSuite>;
