@@ -12,7 +12,9 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 /// example.
 ///
 /// Nothing of what a source claims can be checked beyond its arithmetic. Its assessment, and its
-/// health tests (SP 800-90B), are the implementer's.
+/// health tests (SP 800-90B), are the implementer's. [`entropy_health_tests`](crate::entropy_health_tests)
+/// has tests that a source over raw noise may run inside itself; no DRBG runs them, and a source
+/// that meets SP 800-90B has its own.
 ///
 /// The trait is dyn-compatible, and `&mut E` is a source wherever `E` is, `&mut dyn EntropySource`
 /// included.

@@ -74,6 +74,9 @@
 //! the DRBG reseeds itself, prediction resistance included; [`ReseedingDRBG`]'s docs have what
 //! happens when the source fails.
 //!
+//! A source written over raw noise may run the health tests of SP 800-90B on it, which
+//! [`entropy_health_tests`] has. They are optional, and not for a source that has its own.
+//!
 //! # The DRBGs
 //!
 //! | Type | Mechanism | Hash or cipher | Security strength |
@@ -229,6 +232,7 @@ pub mod ctr_drbg80090a;
 #[cfg(feature = "fips")]
 mod ctr_drbg_self_test;
 mod entropy;
+pub mod entropy_health_tests;
 pub mod hash_drbg80090a;
 #[cfg(feature = "fips")]
 mod hash_drbg_self_test;

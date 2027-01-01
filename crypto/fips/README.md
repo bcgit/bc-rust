@@ -1294,7 +1294,7 @@ Not in this crate yet, and needed before a validation:
   encryption private keys are range-checked and loaded without one.
 * How a module leaves the error state other than by a restart (AS10.08 to AS10.11, which no
   freely available document quotes).
-* The entropy source. The module contains none, and so none of the health tests IG 10.3.A
+* The entropy source. The module contains none, and so runs none of the health tests IG 10.3.A
   Resolution 7 asks of one ("if the module implements an approved ENT or ESV (SP 800-90B), then
   the health-tests are required"). It calls one: `bouncycastle_rng::EntropySource` is the
   interface, `OsEntropy` the operating system behind it, and a `ReseedingDRBG` seeds and reseeds
@@ -1341,6 +1341,13 @@ Not in this crate yet, and needed before a validation:
     the module has, and no other DRBG is touched. Once SP 800-90C is claimed it may have to be:
     IG D.U, GenRBG.5 b, has the "Termination of RBG operation due to entropy source failures"
     treated as a module self-test failure.
+  * `bouncycastle_rng::entropy_health_tests`, the continuous and start-up tests of SP 800-90B
+    Section 4 as components for the author of an application's source. The code is inside the
+    boundary with the rest of the crate, and is not a service of the module: nothing in the module
+    runs it, no gate or self-test covers it, and a failure it finds does not enter the module's
+    error state. No validation claim rests on it, and a source that uses it is not thereby one that
+    meets SP 800-90B. Whether code in the boundary that only an application's source calls has to
+    be named in the security policy is for the lab.
 * The AES-GCM IV rules of IG C.H (Key/IV Pair Uniqueness Requirements from SP 800-38D) for the
   `_nonce` forms, which take the IV from the caller.
 * Three-key TDEA encryption and CMAC generation are gated and run as module services, but SP
