@@ -12,6 +12,7 @@ use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
     BitString, Config, ErrorKind, Int, Tolerance, Tolerances, UTF8String,
 };
+use bouncycastle_pkix::cms::CMSError;
 use bouncycastle_pkix::x509::{
     AlgorithmIdentifier, AttributeTypeAndValue, AttributeValue, BasicConstraints, Certificate,
     Extension, Extensions, KeyUsage, Name, SubjectPublicKeyInfo, TBSCertificate, Time, Validity,
@@ -311,4 +312,24 @@ fn an_error_says_what_it_wraps() {
     check(PKIXError::MAC, || MACError::InvalidLength("too short"), "MAC");
     check(PKIXError::RNG, || RNGError::ReseedRequired, "RNG");
     assert!(PKIXError::AlgorithmMismatch.source().is_none());
+}
+
+/// The same of `CMSError`, and the name of an attribute in the two that have one.
+#[test]
+fn a_cms_error_says_what_it_wraps() {
+    use std::error::Error;
+    fn check<E: Error + PartialEq + 'static>(wrap: fn(E) -> CMSError, inner: fn() -> E, of: &str) {
+        let error = wrap(inner());
+        assert_eq!(error.to_string(), format!("{of}{}", inner()));
+        assert_eq!(error.source().and_then(|e| e.downcast_ref()), Some(&inner()), "{of}");
+    }
+    let asn1 = || bouncycastle_pkix::asn1::Error::new(ErrorKind::CapacityExceeded, 7);
+    check(CMSError::ASN1, asn1, "ASN.1: ");
+    check(CMSError::Signature, || SignatureError::RejectionLimitExceeded, "signature: ");
+    check(CMSError::PKIX, || PKIXError::AlgorithmMismatch, "");
+
+    let named = |error: CMSError| (error.to_string(), error.source().is_none());
+    assert_eq!(named(CMSError::MissingAttribute("x")), ("no x attribute".into(), true));
+    assert_eq!(named(CMSError::RepeatedAttribute("x")), ("more than one x attribute".into(), true));
+    assert_eq!(named(CMSError::NotSignedData), ("not signed-data".into(), true));
 }

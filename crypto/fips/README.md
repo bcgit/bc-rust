@@ -1109,7 +1109,10 @@ through a gate.
   `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), and, for
   `mlkem`, `x25519mlkem768_fips_corrupt_kat_tests` (hybrid), which ask
   for a service and call neither a self-test nor
-  `enter_error_state`; `corrupt_kat_tests` here, for `power_on_self_tests()` under each value;
+  `enter_error_state`; `hash_drbg_fips_sha256_corrupt_kat_tests`,
+  `hmac_drbg_fips_sha256_corrupt_kat_tests` and `ctr_drbg_fips_aes_corrupt_kat_tests` (rng), which
+  call a DRBG's self-test, for the failure of the hash or the cipher under it to be its own;
+  `corrupt_kat_tests` here, for `power_on_self_tests()` under each value;
   and `cli-fips`'s `a_known_answer_mismatch_stops_the_first_command_that_uses_the_algorithm`
   and `..._in_a_hash_stops_the_command_with_the_same_status`, which build `bc-rust-fips` with a
   wrong AES answer and a wrong SHA-256 one, and `..._in_a_pqc_algorithm_stops_its_commands`,

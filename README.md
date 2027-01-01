@@ -153,8 +153,8 @@ target/debug/bc-rust aes256-gcm -d decrypt --key-file key.bin < cipher
 ```
 
 Values given inline (`--key`, `--iv`, ...) are hex; files are raw bytes, or hex text with the global
-`--hex-input` flag. The shell tests under `cli/tests/` (`cli/tests/test_all.sh`) show every
-subcommand in use.
+`--hex-input` flag. The shell tests under `cli/tests/` (`cli/tests/test_all.sh`) show most of the
+subcommands in use.
 
 Or you can build a single family crate by name, for example:
 

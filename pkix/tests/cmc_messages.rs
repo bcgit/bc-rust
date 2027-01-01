@@ -129,6 +129,8 @@ fn a_request_is_built_and_read() {
     assert_eq!(numbers, [ids[2], ids[3], ids[4]]);
     let TaggedRequest::tcr(tcr) = &requests[0] else { panic!() };
     assert_eq!(tcr.certification_request.info_raw(), pkcs10.info_raw());
+    let asked = requests.iter().map(|r| r.certification_request().map(|csr| csr.info_raw()));
+    assert!(asked.eq([Some(pkcs10.info_raw()), None, None]));
     let TaggedRequest::crm(crm) = &requests[1] else { panic!() };
     // The [1] is over the CertReqMsg and leaves what its proof signs as it was.
     assert_eq!(crm.cert_req.raw, crmf.cert_req.raw);

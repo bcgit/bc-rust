@@ -197,6 +197,7 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test dhkem_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips-tests --test hpke_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test lms_fips_sha256_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hash_drbg_fips_sha256_corrupt_kat_tests --test hmac_drbg_fips_sha256_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_integrity --cfg bouncycastle_fips_corrupt_kat="sha512"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test integrity_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha512"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests

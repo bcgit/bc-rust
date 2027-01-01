@@ -113,6 +113,16 @@ required-features = ["fips", "std"]
 name = "ctr_drbg_fips_corrupt_kat_tests"
 required-features = ["fips", "std"]
 
+# With `--cfg 'bouncycastle_fips_corrupt_kat="sha256"'`: SHA-256's self-test fails under
+# Hash_DRBG's and under HMAC_DRBG's; empty without.
+[[test]]
+name = "hash_drbg_fips_sha256_corrupt_kat_tests"
+required-features = ["fips", "std"]
+
+[[test]]
+name = "hmac_drbg_fips_sha256_corrupt_kat_tests"
+required-features = ["fips", "std"]
+
 # With `--cfg 'bouncycastle_fips_corrupt_kat="aes"'`: AES's self-test fails under CTR_DRBG's; empty
 # without.
 [[test]]
