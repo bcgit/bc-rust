@@ -16,7 +16,7 @@
 //! permutation's block methods have none; with the `fips` feature the provided body of
 //! `assert_operational` is the error-state check (`module_gate_fips_failure_tests.rs`).
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::{RNGError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{

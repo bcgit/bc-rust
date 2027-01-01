@@ -2,9 +2,9 @@
 //! bounds on a data unit's length, ciphertext stealing as SP 800-38E Sec 5 describes it, which
 //! ciphertext blocks a change to each plaintext block reaches, and that the pair and four-block
 //! paths are really taken. The known answers -- NIST ACVP, Wycheproof and OpenSSL -- and the
-//! 64-byte key are in the `aes` module, `crypto/symmetric/tests/aes_xts_*.rs`.
+//! 64-byte key are in the `aes` module, `crypto/symmetric/tests/aes/aes_xts_*.rs`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};

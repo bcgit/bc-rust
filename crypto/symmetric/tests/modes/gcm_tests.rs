@@ -6,7 +6,7 @@
 //! vectors in the `aes` module's `aes_gcm_bc-test-data.rs`, `aes_gmac_bc-test-data.rs` and
 //! `aes_gcm_bc_java_tests.rs`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;

@@ -21,7 +21,7 @@ end its message, and took `Clone` off the cipher workers. QUALITY_AND_STYLE.md h
   `do_*_final` no longer compiles, the `finish_` method being the required one; convert a
   branch's workers before it merges a release tip that has the token (`feature/rsa-sig`'s
   signers and verifiers had to be).
-- **Not-`Clone` is asserted at compile time, per crate.** `crypto/symmetric/tests/aes_worker_not_clone_tests.rs`
+- **Not-`Clone` is asserted at compile time, per crate.** `crypto/symmetric/tests/aes/aes_worker_not_clone_tests.rs`
   lists the `bouncycastle_symmetric::modes` workers over the AES permutation and fails to compile if one becomes
   `Clone`; add a new mode's workers to it. A worker in its own crate is asserted there, by the
   same test (Ascon) or a doctest (ChaCha20, Poly1305). A wrapper over another worker must be

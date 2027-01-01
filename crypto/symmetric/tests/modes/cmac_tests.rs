@@ -1,9 +1,9 @@
 //! Structural tests for CMAC, driven by a toy permutation: the two routes onto it agree, the
 //! held-back final block comes out the same wherever the call boundaries fall, verification and
 //! key validation. The known-answer tests (NIST CSRC, ACVP, Wycheproof) are in the
-//! `aes` module, `crypto/symmetric/tests/aes_cmac_*.rs`.
+//! `aes` module, `crypto/symmetric/tests/aes/aes_cmac_*.rs`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::hazmat::{KeyExpansion, MACMode, Mode};

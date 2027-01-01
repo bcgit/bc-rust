@@ -31,6 +31,7 @@ pub mod signature;
 pub mod suspendable_state;
 pub mod symmetric_ciphers;
 pub mod test_data_loaders;
+pub mod test_files;
 pub mod xof;
 
 use bouncycastle_core::errors::{KeyMaterialError, RNGError};

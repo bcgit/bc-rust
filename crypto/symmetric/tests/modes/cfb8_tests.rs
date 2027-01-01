@@ -4,14 +4,14 @@
 //! sequencing at arbitrary byte boundaries, the batch split on the decrypt side, direction typing,
 //! SP 800-38A Appendix D error propagation, and the "forward cipher function only" rule of
 //! Sec 6.3 -- independently of any real cipher. The known-answer tests against SP 800-38A
-//! Appendix F.3.7-F.3.12 are in the `aes` module, `crypto/symmetric/tests/aes_sp800_38a_cfb8_tests.rs`, and
+//! Appendix F.3.7-F.3.12 are in the `aes` module, `crypto/symmetric/tests/aes/aes_sp800_38a_cfb8_tests.rs`, and
 //! the ACVP CFB8 set in `aes_cfb8_bc-test-data.rs` beside it.
 //!
 //! The toy's own conformance to [`ElectronicCodeBook`] is pinned once, by
 //! `the_toy_permutation_conforms_to_the_trait` in `cbc_tests.rs`; it is the same `Toy` here, so it
 //! is not re-run.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::{BlockPermutation, ElectronicCodeBook, KeyExpansion};

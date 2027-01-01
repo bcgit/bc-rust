@@ -5,7 +5,7 @@
 //! for CFB8, say -- or fell back to the permutation's own `ALG_NAME` fails here, independently of
 //! any real cipher. Strength is not a mode's to change; it stays the permutation's.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::hazmat::Mode;
 use bouncycastle_core::key_material::KeyType;

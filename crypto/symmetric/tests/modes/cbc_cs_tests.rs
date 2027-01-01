@@ -4,9 +4,9 @@
 //! These check the mode independently of any real cipher: the symmetric-cipher contract for each
 //! variant, the key policy, and that decryption takes CBC's batched paths for the blocks it
 //! releases while the final's last two portions go a block at a time. The known answers are in the
-//! `aes` suites, `crypto/symmetric/tests/aes_cbc_cs_*`.
+//! `aes` suites, `crypto/symmetric/tests/aes/aes_cbc_cs_*`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle_core::security_strength::SecurityStrength;

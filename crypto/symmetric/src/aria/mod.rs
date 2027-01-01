@@ -330,7 +330,7 @@
 //!   round key `ek1 .. ek13` and every intermediate value `P1 .. P11`; the ECB, CBC, CFB128, CFB8,
 //!   OFB and CTR vectors of OpenSSL's `evpciph_aria.txt`, which are KISA's published ARIA test
 //!   vectors (10 blocks under each key length); the vectors and invariants of
-//!   `tests/aria_bc_java_tests.rs`; the transcription of the source engine on thousands of keys and
+//!   `tests/aria/aria_bc_java_tests.rs`; the transcription of the source engine on thousands of keys and
 //!   blocks in every lane, both directions; and Project Wycheproof's `aria_cbc_pkcs5_test.json`
 //!   through the padded CBC keys, with `aria_ccm_test.json` and `aria_gcm_test.json` through the
 //!   `CCM` and `GCM` mode traits over the engines.

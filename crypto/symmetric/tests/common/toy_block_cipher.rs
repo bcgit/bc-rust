@@ -9,7 +9,7 @@
 // * Encryption and decryption are different functions (the inverse is XOR, then `rotate_right(1)`),
 //   so a mode that called the wrong direction fails, where with `block ^= key` it would round-trip.
 // * It validates its key the way a real permutation does, so key-policy checks run against it.
-//   `tests/toy_block_cipher_tests.rs` pins it to the `KeyExpansion` contract.
+//   `tests/framework/toy_block_cipher_tests.rs` pins it to the `KeyExpansion` contract.
 //
 // Pulled in with `mod toy { include!("<path to this file>"); }` from doctests and unit tests, and
 // with `#[path]` from integration tests, so it carries no inner attributes or `//!` docs.

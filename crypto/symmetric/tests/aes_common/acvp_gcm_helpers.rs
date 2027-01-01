@@ -20,9 +20,7 @@ use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::GCM;
 
 /// The nonce length these vectors use; every group in the ACVP AES-GCM/GMAC sets has `ivLen = 96`.
-#[path = "acvp_helpers.rs"]
-mod acvp_helpers;
-pub use acvp_helpers::cipher_key;
+pub use super::acvp_helpers::cipher_key;
 
 pub const GCM_NONCE_LEN: usize = 12;
 

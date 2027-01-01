@@ -8,7 +8,7 @@
 //! 12-byte nonce `10 11 .. 1b`, the 20 AAD bytes `20 21 .. 33` and the 45-byte message
 //! `40 41 .. 6c` (not a block multiple, so the last counter block is used in part); and, at each
 //! key, the tag of an empty message with no AAD, which is GHASH over the lengths block alone.
-//! `tests/camellia_mode_key_tests.rs` has the AEAD suite over the same keys; this file pins the
+//! `tests/camellia/camellia_mode_key_tests.rs` has the AEAD suite over the same keys; this file pins the
 //! answers both ways.
 
 #[path = "camellia_common/mod.rs"]

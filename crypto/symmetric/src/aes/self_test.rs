@@ -51,7 +51,7 @@
 //!   are compiled in ([`BLOCKS_31`]).
 //! * GCM, long AAD: the same Wycheproof file, `tcId` 36: 20 bytes under 511 bytes of AAD.
 //!
-//! `crypto/symmetric/tests/aes_self_test_vectors_bc-test-data.rs` reads the constants back out
+//! `crypto/symmetric/tests/aes/aes_self_test_vectors_bc-test-data.rs` reads the constants back out
 //! of this file and compares them with the ACVP files, the Wycheproof file and bc-test-data's
 //! copy of the CAVP file (`crypto/aes_tdes_vectors/GCM/cavp`). The SP 800-38A answer is in
 //! none of them and is not compared.

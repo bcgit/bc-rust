@@ -222,7 +222,7 @@ curve arithmetic at the crate root; the two EdDSA modules are under the private 
 `kbkdf`, `poly1305`, `sm4`, `tdes`, `tss1`, under the block cipher modes, padding, stream helpers and
 `BlockCipherKey` at its root, which live in the private module `src/framework/` and are
 re-exported from `lib.rs`, so their paths are `bouncycastle_symmetric::modes` and the like; their
-tests are `tests/modes/`, `tests/padding/` and the unprefixed files) and `bouncycastle-pqc`
+tests are `tests/modes/`, `tests/padding/` and `tests/framework/`) and `bouncycastle-pqc`
 (`crypto/pqc`: `mldsa`,
 `mldsa_lowmemory`, `mlkem`, `mlkem_lowmemory`, `frodokem`, `frodokem_lowmemory`, `lms`, and the
 `mldsa_common` / `mlkem_common` modules and the crate-private `frodokem_common` that the two
@@ -234,10 +234,19 @@ crypto/<family>/
   src/lib.rs              # the crate attributes, short crate docs, one `pub mod` per primitive
   src/<module>/mod.rs     # the primitive's docs, with its own Usage / Memory / Security sections
   src/<module>/*.rs       # implementation; module-private items are `pub(in crate::<module>)`
-  tests/<module>_*.rs     # that module's integration tests
+  tests/<module>_*.rs     # that module's integration tests (crypto/symmetric: and tests/<module>/, below)
   benches/<module>_*.rs   # that module's criterion benches
   examples/<module>_*.rs
 ```
+
+`crypto/symmetric`'s integration tests are one program per primitive, `tests/<module>/main.rs` with a
+`mod` line per file (`aes`, `aria`, `ascon`, `camellia`, `chacha20` with Poly1305 and the AEAD,
+`kbkdf`, `sm4`, `tdes`, `tss1`, `modes`, `padding`, `framework`), because a program compiles every
+cipher and mode it uses again. **A file added there needs its `mod` line, or it is not compiled**;
+`core_test_framework::test_files`, called from a test of `framework`, fails and names it. Shared
+helpers are declared once, in `main.rs`. One file is run with `--test aes aes_ctr_vector_tests::`.
+What needs a process or a build of its own stays a file directly under `tests/`;
+`crypto/symmetric/Cargo.toml` has the rule.
 
 Inside a family crate `pub(crate)` reaches every primitive in it, so an item private to one
 primitive is `pub(in crate::<module>)`, and one private to the symmetric framework is
@@ -453,7 +462,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
   - **Add `--test-workspace true` when a crate's mutants are killed by another crate's tests.** The `core` traits are the case that matters: their default method bodies are exercised from the primitive crates (`digest`, `rng` and others), so a `-p bouncycastle-core` run alone reports them all as missed.
   - **Point the run at the test data**, as [the testing guide](.claude/guides/testing.md) says: the copy under `$TMPDIR` is away from the clones, and every vector test fails in the baseline run without them. Use `--jobs 3` and an explicit `--timeout`; note that a mutant which makes a squeeze return no bytes hangs a fill loop for real, so some timeouts are kills rather than false alarms.
   - **A family crate is one package.** `-p bouncycastle-pqc` examines every primitive module in it, so a change to one primitive is scoped by file, with the `--config` copy and `-f` described above.
-  - **A large run goes in two phases.** First with the fast test binaries only, named after `--` (`-- --test a_tests --test b_tests`), leaving out the vector suites and cross-checks; then the same command with `--iterate` and the full list, which re-tests only what the first left missed or timed out. The second run's figures are the result: the first's missed count includes everything only the vectors kill. On FrodoKEM in `bouncycastle-pqc` (1188 mutants, apollo, `--jobs 3`) that was 2 h 35 min and then 19 min, against 5 h in one pass, with the same survivors. What did not help there: capping `RUST_TEST_THREADS` and `CARGO_BUILD_JOBS` per job changed nothing, and one job was only a third slower than three, apollo having six cores. Most of a caught mutant's time is the build, which is of every test binary in the package whatever is selected.
+  - **A large run goes in two phases.** First with the fast test binaries only, named after `--` (`-- --test a_tests --test b_tests`), leaving out the vector suites and cross-checks; then the same command with `--iterate` and the full list, which re-tests only what the first left missed or timed out. The second run's figures are the result: the first's missed count includes everything only the vectors kill. On FrodoKEM in `bouncycastle-pqc` (1188 mutants, apollo, `--jobs 3`) that was 2 h 35 min and then 19 min, against 5 h in one pass, with the same survivors. What did not help there: capping `RUST_TEST_THREADS` and `CARGO_BUILD_JOBS` per job changed nothing, and one job was only a third slower than three, apollo having six cores. Most of a caught mutant's time is the build, which is of every test binary in the package whatever is selected. In `bouncycastle-symmetric` a primitive's tests are one binary with its vector suites, so the first phase names that binary and leaves the suites out by module: `-- --lib --test aes -- --skip wycheproof --skip bc_test_data`.
   - **Builds use the `mutants` cargo profile** (`profile = "mutants"` in the config, defined in the root `Cargo.toml`): release optimisation without LTO, with incremental codegen. Measured on the low-memory ML-DSA code when it was a crate of its own (now `pqc::mldsa_lowmemory`), a mutant rebuilds in under a second and the suite runs in about 4 s, against 160 s per run unoptimised and an 80 s thin-LTO rebuild per mutant under `release`. Do not pass `--profile dev` or `--profile release` to "speed things up"; both are slower here. `cli` and `cli-fips` are built in it without optimisation: with it, each takes minutes to compile.
 - Integration tests in `tests/` are preferred over in-file `#[cfg(test)] mod tests` blocks — see "Unit tests vs integration tests" in QUALITY_AND_STYLE.md for the reasoning and the exceptions. A unit test is justified for high-risk code that has known-answer values and cannot be reached through the public API; when you write one, all of its helpers go inside that `mod tests`.
 - A property that can be asserted at compile time (`const _: () = assert!(...)`) stays a compile-time assertion even when a test also covers it: `cargo mutants` cannot see a const assertion fail, so pair the two rather than trading the guarantee for the coverage.

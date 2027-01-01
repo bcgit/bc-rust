@@ -14,7 +14,7 @@
 //!
 //! Spec references are to NIST SP 800-38C (May 2004, errata update 07-20-2007).
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::ElectronicCodeBook;

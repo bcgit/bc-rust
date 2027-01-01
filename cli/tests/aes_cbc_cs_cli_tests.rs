@@ -8,7 +8,7 @@
 //!
 //! The known answers are RFC 3962 Appendix B's AES-128 vectors, which are CBC-CS3's and so CTS's,
 //! and, for each command, the library's ciphertext under the same supplied IV, which the
-//! `crypto/symmetric/tests/aes_cbc_cs_*` suites pin to the NIST ACVP vectors and to bc-fips.
+//! `crypto/symmetric/tests/aes/aes_cbc_cs_*` suites pin to the NIST ACVP vectors and to bc-fips.
 
 mod common;
 use bouncycastle::core::hazmat::SymmetricIVEncryptionKey;

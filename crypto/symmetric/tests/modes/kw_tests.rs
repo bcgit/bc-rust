@@ -2,10 +2,10 @@
 //! own route agree, the length rules of SP 800-38F Table 1, and the properties that tell the two
 //! algorithms apart from each other and from a plain block encryption. The shared key-wrap
 //! framework and the known-answer tests (RFC 3394, RFC 5649, ACVP) are in the `aes` module,
-//! `crypto/symmetric/tests/aes_kw_*.rs`: the framework's tamper checks need a permutation with diffusion,
+//! `crypto/symmetric/tests/aes/aes_kw_*.rs`: the framework's tamper checks need a permutation with diffusion,
 //! which the per-byte toy deliberately lacks, so a flipped register byte never reaches the ICV.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, KeyUnwrapMode, KeyWrapMode, Mode};

@@ -16,7 +16,7 @@
 //!   and therefore the reason to have both;
 //! * and that the length predictions are exact, not upper bounds.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::hazmat::Mode;
 use bouncycastle_core::symmetric_key::{

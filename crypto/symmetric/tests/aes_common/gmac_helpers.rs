@@ -5,9 +5,7 @@
 
 #![allow(dead_code)]
 
-#[path = "cmac_helpers.rs"]
-mod cmac_helpers;
-
+use super::cmac_helpers::mac_key;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey,
@@ -15,7 +13,6 @@ use bouncycastle_core::symmetric_key::{
 use bouncycastle_core::traits::MACGenerator;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::{GCM_NONCE_LEN, GMAC};
-use cmac_helpers::mac_key;
 
 pub fn run_key_object_case(
     key_bytes: &[u8],

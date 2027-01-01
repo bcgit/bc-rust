@@ -13,9 +13,8 @@
 //! round-trip. [`Toy`] is therefore asymmetric: it rotates before XOR-ing, so the two directions are
 //! genuinely different functions.
 
-// Each test binary that includes this module uses a subset of it -- `cfb_tests.rs` needs
-// `ForwardOnlyToy`, `cbc_tests.rs` does not -- and an unused item in an integration test's private
-// module is otherwise a dead-code warning.
+// The `modes` test program, `module_gate_common` and the crate's unit tests each include this module
+// and use a subset of it, and an unused item in a private module is otherwise a dead-code warning.
 #![allow(dead_code)]
 
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};

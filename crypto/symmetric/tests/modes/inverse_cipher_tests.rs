@@ -2,9 +2,9 @@
 //! the wrapped permutation's opposite-direction one, batched methods included, and everything
 //! else -- name, strength, the decrypt-only policy -- is the wrapped permutation's. Driven by the
 //! toys, whose two directions are different functions; the known answers for the key-wrap modes
-//! over AES are in `crypto/symmetric/tests/aes_kw_inv_cavp_tests.rs`.
+//! over AES are in `crypto/symmetric/tests/aes/aes_kw_inv_cavp_tests.rs`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, KeyUnwrapMode, KeyWrapMode, Mode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};

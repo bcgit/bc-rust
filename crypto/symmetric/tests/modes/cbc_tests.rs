@@ -2,9 +2,9 @@
 //!
 //! These check the properties of the *mode* -- chaining, call sequencing, the pair/remainder split,
 //! direction typing, SP 800-38A Appendix D error propagation -- independently of any real cipher.
-//! The known-answer tests against SP 800-38A Appendix F.2 are in the `aes` module, `crypto/symmetric/tests/aes_sp800_38a_cbc_tests.rs`.
+//! The known-answer tests against SP 800-38A Appendix F.2 are in the `aes` module, `crypto/symmetric/tests/aes/aes_sp800_38a_cbc_tests.rs`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};

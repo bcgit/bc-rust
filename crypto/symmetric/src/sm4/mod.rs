@@ -297,7 +297,7 @@
 //!   iterated ciphertexts -- the SM4-ECB, SM4-CBC, SM4-OFB and SM4-CFB vectors of Appendix A.2.1,
 //!   A.2.2, A.2.3 and A.2.4 (and OpenSSL's `SM4-OFB` vector), the SM4-CTR vectors of Appendix A.2.5
 //!   (through a reference built from the Sec 8.7.1 equations, which the `CTR` key is then held to
-//!   -- see `tests/sm4_stream_mode_tests.rs` for why the published counter blocks are not ones it
+//!   -- see `tests/sm4/sm4_stream_mode_tests.rs` for why the published counter blocks are not ones it
 //!   produces), plus GB/T 32907-2016's own two examples as republished at
 //!   <https://eprint.iacr.org/2008/329.pdf>. RFC 8998 Appendix A.1 and Project Wycheproof's
 //!   `sm4_gcm_test.json` run through the `GCM` key; Appendix A.2 and `sm4_ccm_test.json` through

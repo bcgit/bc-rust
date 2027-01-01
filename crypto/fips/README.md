@@ -439,7 +439,7 @@ $M -p bouncycastle-symmetric -f crypto/symmetric/src/ascon/sponge.rs \
    -f crypto/symmetric/src/ascon/ascon_aead128.rs -f crypto/symmetric/src/ascon/ascon_hash256.rs \
    -f crypto/symmetric/src/ascon/ascon_cxof128.rs \
    -F 'from_state|from_parts|assert_operational|new_with|customized_with|from_key_words_ungated|from_key_material|new_ungated|with_customization|state_words' \
-   -- --lib --test 'ascon_*'
+   -- --lib --test ascon --test 'ascon_*'
 # the HKDF, one-step, X9.63 KDF and PBKDF2 CASTs, and HKDF's and PBKDF2's gates (the other two KDFs' gates are an
 # inline `if` on a trait constant, which cargo-mutants does not mutate)
 $M -p bouncycastle-digest -f crypto/digest/src/hkdf/self_test.rs \

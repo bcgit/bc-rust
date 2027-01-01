@@ -111,95 +111,30 @@ harness = false
 name = "tss1_benches"
 harness = false
 
-# Ascon-CXOF128's `Vec`-returning one-shot.
+# `tests/<name>/main.rs` is a test program of every file it names in a `mod` line: a file added there
+# without one is not compiled, and `tests/framework/test_files_tests.rs` fails naming it. They are
+# few because each program compiles the ciphers and modes it uses again. A test is a file of its own
+# directly under `tests/`, and so a program of its own, when
+# - it depends on process-global state or on being alone: the FIPS self-tests and gates, and the
+#   tests that start their own binary again under another AES engine cap;
+# - a `required-features` below or a `#![cfg]` at its head decides whether it is built;
+# - something names it by `--test`: a workflow or its own documentation;
+# - it does not compile beside `serde_json`, whose `PartialEq` impls leave the type of an empty
+#   array it compares with open (`camellia_gcm_bc_java_tests`).
+
+# Ascon-CXOF128's `Vec`-returning one-shots.
 [[test]]
 name = "ascon_cxof128_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "ascon_ascon_bc-test-data"
 required-features = ["alloc"]
 
 # TSS1's `split` and `recombine`, which return `SecretVec`s.
 [[test]]
 name = "tss1_alloc_tests"
 required-features = ["alloc"]
-
-[[test]]
-name = "padding_nopadding_tests"
-path = "tests/padding/nopadding_tests.rs"
-
-[[test]]
-name = "padding_padded_tests"
-path = "tests/padding/padded_tests.rs"
-
-[[test]]
-name = "padding_pkcs7_tests"
-path = "tests/padding/pkcs7_tests.rs"
-
-[[test]]
-name = "modes_alg_name_tests"
-path = "tests/modes/alg_name_tests.rs"
-
-[[test]]
-name = "modes_cbc_tests"
-path = "tests/modes/cbc_tests.rs"
-
-[[test]]
-name = "modes_cbc_cs_tests"
-path = "tests/modes/cbc_cs_tests.rs"
-
-[[test]]
-name = "modes_ccm_tests"
-path = "tests/modes/ccm_tests.rs"
-
-[[test]]
-name = "modes_cfb8_tests"
-path = "tests/modes/cfb8_tests.rs"
-
-[[test]]
-name = "modes_cfb_tests"
-path = "tests/modes/cfb_tests.rs"
-
-[[test]]
-name = "modes_cmac_tests"
-path = "tests/modes/cmac_tests.rs"
-
-[[test]]
-name = "modes_ctr_tests"
-path = "tests/modes/ctr_tests.rs"
-
-[[test]]
-name = "modes_ecb_tests"
-path = "tests/modes/ecb_tests.rs"
-
-[[test]]
-name = "modes_gcm_tests"
-path = "tests/modes/gcm_tests.rs"
-
-[[test]]
-name = "modes_gmac_tests"
-path = "tests/modes/gmac_tests.rs"
-
-[[test]]
-name = "modes_inverse_cipher_tests"
-path = "tests/modes/inverse_cipher_tests.rs"
-
-[[test]]
-name = "modes_kw_tests"
-path = "tests/modes/kw_tests.rs"
-
-[[test]]
-name = "modes_ofb_tests"
-path = "tests/modes/ofb_tests.rs"
-
-[[test]]
-name = "modes_symmetric_cipher_api_tests"
-path = "tests/modes/symmetric_cipher_api_tests.rs"
-
-[[test]]
-name = "modes_xts_tests"
-path = "tests/modes/xts_tests.rs"
-
-[[test]]
-name = "modes_stopped_permutation_tests"
-path = "tests/modes/stopped_permutation_tests.rs"
 
 # The FIPS 140-3 AES, Triple-DES and Ascon self-tests and gates. Each scenario is its own binary,
 # since the self-test status and the module error state are process-global.

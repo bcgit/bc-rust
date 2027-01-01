@@ -23,7 +23,7 @@
 //! is read. They were copied from, and checked against, the copies in the `bc-test-data`
 //! repository -- `crypto/aes_tdes_vectors/TDES/TCBCMMT3.rsp` and
 //! `crypto/aes_tdes_vectors/CMAC/CMAC-TDES.4014545.{req,rsp}.json` -- which the suites in
-//! `tests/tdes_cavp_mmt_tests.rs` and `tests/tdes_cmac_bc-test-data.rs` also run.
+//! `tests/tdes/tdes_cavp_mmt_tests.rs` and `tests/tdes/tdes_cmac_bc-test-data.rs` also run.
 //!
 //! The KAT drives the same key API an application would (`FromKeyMaterial`, `encrypt_iv_out`,
 //! `decrypt_out`, `mac`, `verify`), the same CBC and CMAC mode code and the same TDEA rounds, but

@@ -1,9 +1,9 @@
 //! Structural tests for GMAC, driven by a toy permutation: the key and the mode's own route give
 //! the tag `GCMWorker` gives over AAD alone, streaming splits, tag, nonce and message sensitivity, and key
 //! validation.
-//! The known-answer tests (ACVP, Wycheproof) are in the `aes` module, `crypto/symmetric/tests/aes_gmac_*.rs`.
+//! The known-answer tests (ACVP, Wycheproof) are in the `aes` module, `crypto/symmetric/tests/aes/aes_gmac_*.rs`.
 
-mod common;
+use super::common;
 
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::hazmat::FixedSeedRNG;

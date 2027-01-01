@@ -316,11 +316,11 @@
 //!   licence), as in the AES and SM4 modules.
 //! * Verified against the three vectors of RFC 3713 Appendix A; all 3840 vectors of NTT's CRYPTREC
 //!   test-vector file `t_camellia.txt` (ten keys per key length, 128 single-bit plaintexts each),
-//!   both directions; the nine vectors of `tests/camellia_bc_java_tests.rs` (RFC 3713 and NESSIE);
+//!   both directions; the nine vectors of `tests/camellia/camellia_bc_java_tests.rs` (RFC 3713 and NESSIE);
 //!   the CBC, CFB128 and OFB vectors of OpenSSL's `evpciph_camellia.txt` through the CBC, CFB and
 //!   OFB aliases; RFC 5528's nine Camellia-CTR vectors, through a reference built from the SP
 //!   800-38A Sec 6.5 equations which the CTR keys are then held to (see
-//!   `tests/camellia_stream_mode_tests.rs` for why RFC 5528's counter blocks are not ones they
+//!   `tests/camellia/camellia_stream_mode_tests.rs` for why RFC 5528's counter blocks are not ones they
 //!   produce); and the transcription of `CamelliaLightEngine` on thousands of keys and blocks in
 //!   every lane. Project Wycheproof's `camellia_cbc_pkcs5_test.json` runs through the padded CBC
 //!   keys and its `camellia_ccm_test.json` through the `CCM` mode traits over the engines.
