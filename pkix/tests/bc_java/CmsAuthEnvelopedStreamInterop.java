@@ -1,4 +1,4 @@
-// The bc-java side of `tests/cms_auth_enveloped_data_stream.rs`: authenticated-enveloped-data
+// The bc-java side of `tests/cms_content/cms_auth_enveloped_data_stream.rs`: authenticated-enveloped-data
 // with authenticated attributes for one KEK recipient, AES-128-GCM.
 //
 //   java -cp <bc jars> CmsAuthEnvelopedStreamInterop.java make

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes the fixtures of pkix/tests/sm2_data with OpenSSL 3.0 (3.0.13 here). Run in an empty
-# directory and copy the .der and .sig files tests/sm2.rs names from it; the keys are new
+# directory and copy the .der and .sig files tests/algorithms/sm2.rs names from it; the keys are new
 # each time, so the whole set is replaced together.
 set -e
 # OpenSSL signs and verifies under the empty identifier unless it is given one, so the

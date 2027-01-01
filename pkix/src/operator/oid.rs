@@ -1,7 +1,7 @@
 //! The object identifiers of the algorithms the operators name that belong to no one format:
 //! the SHA-2 digests (RFC 5754 Section 2) and AES content encryption and key wrap (RFC 3565,
 //! RFC 5084, RFC 5649, NIST's AES module). Each is checked arc by arc in
-//! `tests/operator_oid_tests.rs`.
+//! `tests/operator/operator_oid_tests.rs`.
 
 use crate::asn1::{OID, oid};
 

@@ -1,4 +1,4 @@
-// The bc-java side of tests/bcfks_bc_java.rs for the stores made here: a BCFKS key store
+// The bc-java side of tests/bcfks/bcfks_bc_java.rs for the stores made here: a BCFKS key store
 // loaded by bc-java's "BCFKS" KeyStore, and everything in it printed.
 //
 //   java -cp bcprov.jar:bcutil.jar BcfksLoad.java <store hex> <integrity> ccm|kwp <kdf>

@@ -1,4 +1,4 @@
-// How the bc-java fixtures of tests/sm2_data, which tests/sm2.rs reads, were made (bc-java
+// How the bc-java fixtures of tests/sm2_data, which tests/algorithms/sm2.rs reads, were made (bc-java
 // 1.88-SNAPSHOT).
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar Sm2Interop.java <directory>

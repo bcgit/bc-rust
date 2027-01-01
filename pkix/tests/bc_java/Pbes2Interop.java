@@ -1,4 +1,4 @@
-// The bc-java side of tests/operator_pbes2_bc_java.rs: an EncryptedPrivateKeyInfo under PBES2
+// The bc-java side of tests/operator/operator_pbes2_bc_java.rs: an EncryptedPrivateKeyInfo under PBES2
 // with AES-256 in CCM or as the key wrap with padding, in both directions, made from the
 // pieces bc-java's BCFKS key store encrypts with (the "AES/CCM/NoPadding" and "AESKWP"
 // ciphers, PKCS5S2ParametersGenerator and SCrypt). The password is its UTF-8 octets.

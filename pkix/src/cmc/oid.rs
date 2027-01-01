@@ -1,5 +1,5 @@
 //! The object identifiers of RFC 10002 Appendix A.1, each checked arc by arc in
-//! `tests/cmc_oid_tests.rs`. Those of the controls are in the order of their last arc; a
+//! `tests/cmc/cmc_oid_tests.rs`. Those of the controls are in the order of their last arc; a
 //! control's section is where RFC 10002 says what it means and how it is processed.
 
 use crate::asn1::{OID, oid};

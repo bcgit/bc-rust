@@ -1,4 +1,4 @@
-// The bc-java side of tests/cms_xdh.rs: RFC 8418 key agreement recipients (X25519, X448)
+// The bc-java side of tests/cms_recipients/cms_xdh.rs: RFC 8418 key agreement recipients (X25519, X448)
 // in CMS enveloped-data, in both directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar CmsXdhInterop.java make

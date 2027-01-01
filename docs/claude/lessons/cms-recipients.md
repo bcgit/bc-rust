@@ -13,7 +13,7 @@ keys went into `pkix`. Mechanics to reuse for the next recipient type or content
   salt and info are plain fields, for the reason CLAUDE.md gives under "KDF descriptions
   must stay readable by hardware". `core`'s `AgreementKey<KDFParams<..>>` has the same shape with
   the hash and length in the type; a message chooses them at run time, hence the enum.
-  `tests/cms_key_agree_token_key.rs` is the check. One unwrapper serves every key algorithm,
+  `tests/cms_recipients/cms_key_agree_token_key.rs` is the check. One unwrapper serves every key algorithm,
   deciding what it accepts from `algorithm()`: add a key type, not an unwrapper.
 - **An impl-level const is allowed when an associated-type equality constrains it:**
   `impl<C, const Z_LEN: usize> .. where C: Curve<FeBytes = [u8; Z_LEN]>`.

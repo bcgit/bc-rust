@@ -102,6 +102,14 @@ bouncycastle-pkix-derive.workspace = true
 proptest = "1"
 criterion.workspace = true
 
+# `tests/<name>/main.rs` is a test program of every file it names in a `mod` line: a file added there
+# without one is not compiled, and `tests/general/test_files_tests.rs` fails naming it. They are one
+# to a module, or to part of a large one: fewer build sooner, and make an edit to one file dearer. A
+# file keeps its own `#![cfg]`, which leaves the module out as it would the program. A test is a file
+# of its own directly under `tests/`, and so a program of its own, when it replaces the process's
+# allocator (`operator_owned_key_signer_growth`) or a workflow names it by `--test`
+# (`operator_pbes2`).
+
 # Each example names the features it uses, so that a build with some of them off leaves it
 # out.
 [[example]]

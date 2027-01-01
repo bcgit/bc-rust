@@ -118,7 +118,7 @@
 //!
 //! Nothing here allocates except `CertPathBuilder::build_vec_backed` and
 //! `CertPath::from_vec`, which the `alloc` feature adds. On a 64-bit target
-//! (`tests/certpath_sizes.rs` pins these):
+//! (`tests/certpath/certpath_sizes.rs` pins these):
 //!
 //! | Type | Bytes |
 //! |---|---|

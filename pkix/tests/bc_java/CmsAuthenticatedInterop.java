@@ -1,4 +1,4 @@
-// The bc-java side of `tests/cms_authenticated_data_bc_java.rs`: authenticated-data under
+// The bc-java side of `tests/cms_content/cms_authenticated_data_bc_java.rs`: authenticated-data under
 // HMAC for three recipients, a KEK, a password (id-alg-PWRI-KEK) and an RSA key
 // (RSAES-OAEP).
 //

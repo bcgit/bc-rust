@@ -1,5 +1,5 @@
 //! The object identifiers of RFC 4211 and the registration controls RFC 9810 adds, each
-//! checked arc by arc in `tests/crmf_oid_tests.rs`.
+//! checked arc by arc in `tests/cmp/crmf_oid_tests.rs`.
 
 use crate::asn1::{OID, oid};
 

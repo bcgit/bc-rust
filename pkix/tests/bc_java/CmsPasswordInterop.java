@@ -1,4 +1,4 @@
-// The bc-java side of `tests/cms_password_recipient.rs`: a message for one password
+// The bc-java side of `tests/cms_recipients/cms_password_recipient.rs`: a message for one password
 // recipient, its key under id-alg-PWRI-KEK.
 //
 //   java -cp <bc jars> CmsPasswordInterop.java enveloped <kek cipher oid> <password>

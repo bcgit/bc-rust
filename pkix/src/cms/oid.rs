@@ -1,5 +1,6 @@
 //! The object identifiers of RFC 5652 this module names, each in its dotted form
-//! through the `asn1` module's `oid!` and checked arc by arc in `tests/cms_oid_tests.rs`.
+//! through the `asn1` module's `oid!` and checked arc by arc in
+//! `tests/cms_content/cms_oid_tests.rs`.
 
 use crate::asn1::{OID, oid};
 

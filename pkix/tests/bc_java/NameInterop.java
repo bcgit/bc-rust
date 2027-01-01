@@ -1,4 +1,4 @@
-// The bc-java side of tests/x509_name_display.rs: distinguished names as strings.
+// The bc-java side of tests/x509/x509_name_display.rs: distinguished names as strings.
 //
 //   java -cp bcprov.jar NameInterop.java <RFC4519Style|BCStrictStyle|BCStyle> <Name DER hex>...
 //       prints each name as X500Name.toString() gives it under the style, one to a line.

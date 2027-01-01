@@ -1,4 +1,4 @@
-// The bc-java side of tests/bcfks_bc_java.rs, and what wrote tests/bcfks_data/bc_java_*.txt:
+// The bc-java side of tests/bcfks/bcfks_bc_java.rs, and what wrote tests/bcfks_data/bc_java_*.txt:
 // a BCFKS key store written by bc-java's "BCFKS" KeyStore, with what was put in it.
 //
 //   java -cp bcprov.jar:bcutil.jar BcfksInterop.java ccm|kwp sha512|sha3-512|scrypt|scrypt-p1

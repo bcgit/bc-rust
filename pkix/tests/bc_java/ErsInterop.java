@@ -1,4 +1,4 @@
-// The bc-java side of tests/ers_bc_java.rs: RFC 4998 evidence records, in both directions.
+// The bc-java side of tests/tsp/ers_bc_java.rs: RFC 4998 evidence records, in both directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar ErsInterop.java verify <certificate DER hex>
 //           <record hex> <data hex>...

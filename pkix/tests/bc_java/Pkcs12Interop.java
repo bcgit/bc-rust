@@ -1,4 +1,4 @@
-// The bc-java side of tests/pkcs12_bc_java.rs: PKCS #12 key stores, in both directions.
+// The bc-java side of tests/pkcs12/pkcs12_bc_java.rs: PKCS #12 key stores, in both directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar Pkcs12Interop.java read <pfx hex> <password>
 //       loads the key store and, for each key entry, verifies the certificate with its own

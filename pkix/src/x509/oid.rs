@@ -5,7 +5,7 @@
 //! RFC 5639 and SEC 2.
 //!
 //! Each is written in its dotted form through the `asn1` module's `oid!`, which checks the form
-//! at compile time; `tests/x509_oid_tests.rs` checks the DER contents of each against the arcs the
+//! at compile time; `tests/x509/x509_oid_tests.rs` checks the DER contents of each against the arcs the
 //! specifications give.
 
 use crate::asn1::{OID, oid};

@@ -1,4 +1,4 @@
-// The bc-java side of bc-rust's pkix/tests/lms_bc_java.rs: what LMS and HSS keys signed, in
+// The bc-java side of bc-rust's pkix/tests/algorithms/lms_bc_java.rs: what LMS and HSS keys signed, in
 // certificates, CRLs, a certification request and CMS signed-data (RFC 9802, RFC 9708), for
 // bc-rust, which verifies these signatures and does not make them, to read.
 //

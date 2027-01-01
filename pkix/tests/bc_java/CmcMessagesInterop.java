@@ -1,4 +1,4 @@
-// The bc-java side of bc-rust's pkix/tests/cmc_cms_bc_java.rs: the CMS messages of CMC (RFC 10002).
+// The bc-java side of bc-rust's pkix/tests/cmc_signed_messages/cmc_cms_bc_java.rs: the CMS messages of CMC (RFC 10002).
 //
 //   java -cp <bc jars> CmcMessagesInterop.java make <identifier> <secret>
 //       prints "certificate <hex>" and then a message a line as "<name> <hex>": a PKIData signed

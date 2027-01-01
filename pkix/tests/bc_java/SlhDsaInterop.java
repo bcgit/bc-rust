@@ -1,4 +1,4 @@
-// The bc-java side of tests/slhdsa_bc_java.rs: SLH-DSA keys, certificates and signed-data,
+// The bc-java side of tests/algorithms/slhdsa_bc_java.rs: SLH-DSA keys, certificates and signed-data,
 // in both directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar SlhDsaInterop.java verify

@@ -1,4 +1,4 @@
-// The bc-java side of tests/crmf_bc_java.rs: RFC 4211 certificate request messages, in both
+// The bc-java side of tests/cmp/crmf_bc_java.rs: RFC 4211 certificate request messages, in both
 // directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar CrmfInterop.java verify <CertReqMsg hex> [password]

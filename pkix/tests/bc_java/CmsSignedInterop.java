@@ -1,4 +1,4 @@
-// The bc-java side of tests/cms_bc_java.rs: signed-data with an RSASSA-PSS signer, in
+// The bc-java side of tests/cms_signed/cms_bc_java.rs: signed-data with an RSASSA-PSS signer, in
 // both directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar CmsSignedInterop.java verify

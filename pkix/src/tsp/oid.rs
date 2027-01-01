@@ -1,5 +1,5 @@
 //! The object identifiers of RFC 3161, RFC 2634 and RFC 5035 this module names, each checked
-//! arc by arc in `tests/tsp_oid_tests.rs`. `id-kp-timeStamping` is
+//! arc by arc in `tests/tsp/tsp_oid_tests.rs`. `id-kp-timeStamping` is
 //! [`x509::oid::ID_KP_TIME_STAMPING`](crate::x509::oid::ID_KP_TIME_STAMPING).
 
 use crate::asn1::{OID, oid};

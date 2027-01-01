@@ -1,4 +1,4 @@
-// The bc-java side of tests/tsp_bc_java.rs: RFC 3161 time-stamp responses, in both
+// The bc-java side of tests/tsp/tsp_bc_java.rs: RFC 3161 time-stamp responses, in both
 // directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar TspInterop.java make <certificate DER hex>

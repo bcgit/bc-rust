@@ -690,8 +690,9 @@ mod rsa {
             let der = params.bytes.get(..params.len).unwrap_or(&[]);
             AlgorithmIdentifier {
                 algorithm: oid::ID_RSASSA_PSS,
-                // The constant is one DER value, which `tests/x509_rsa_pss_certificates.rs` holds
-                // it to for every hash, so this is always `Some`.
+                // The constant is one DER value, which
+                // `tests/x509_signed/x509_rsa_pss_certificates.rs` holds it to for every hash, so
+                // this is always `Some`.
                 parameters: Any::from_der(der).ok().map(AlgorithmParameters::Unknown),
             }
         }
@@ -730,7 +731,8 @@ mod rsa {
         let der = params.bytes.get(..params.len).unwrap_or(&[]);
         AlgorithmIdentifier {
             algorithm: oid::ID_RSAES_OAEP,
-            // One DER value, which `tests/cms_rsa_oaep.rs` holds it to, so always `Some`.
+            // One DER value, which `tests/cms_recipients/cms_rsa_oaep.rs` holds it to, so always
+            // `Some`.
             parameters: Any::from_der(der).ok().map(AlgorithmParameters::Unknown),
         }
     }

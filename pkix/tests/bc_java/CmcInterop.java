@@ -1,4 +1,4 @@
-// The bc-java side of bc-rust's pkix/tests/cmc_bc_java.rs: the structures of CMC (RFC 10002), in both
+// The bc-java side of bc-rust's pkix/tests/cmc/cmc_bc_java.rs: the structures of CMC (RFC 10002), in both
 // directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar CmcInterop.java make

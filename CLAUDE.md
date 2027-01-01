@@ -169,7 +169,7 @@ protects under a password uses one of 14 bytes or more, or asks PBKDF2 or `admit
 whether a shorter one is refused, since a workspace run builds it over the digest crate with `fips` on.
 
 `pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
-tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under
+tests (`pkix/tests/algorithms/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under
 `cargo test -p bouncycastle-pkix`, which wants `--features sm2` for them.
 
 ### The `core` / `core-test-framework` spine
@@ -247,6 +247,12 @@ cipher and mode it uses again. **A file added there needs its `mod` line, or it 
 helpers are declared once, in `main.rs`. One file is run with `--test aes aes_ctr_vector_tests::`.
 What needs a process or a build of its own stays a file directly under `tests/`;
 `crypto/symmetric/Cargo.toml` has the rule.
+
+`pkix`'s are arranged the same way, a program to a module or to part of one (`asn1`, `bcfks`,
+`certpath`, `cmc`, `cmc_signed_messages`, `cmp` with `crmf`, `cms_content`, `cms_recipients`,
+`cms_signed`, `operator`, `pkcs`, `pkcs12`, `tsp` with `ers`, `x509`, `x509_signed`, `algorithms`,
+`general`), each file with the `#![cfg]` of the features it uses at its head; `pkix/Cargo.toml` has
+the rule.
 
 Inside a family crate `pub(crate)` reaches every primitive in it, so an item private to one
 primitive is `pub(in crate::<module>)`, and one private to the symmetric framework is

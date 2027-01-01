@@ -1,4 +1,4 @@
-// The bc-java side of tests/cmp_bc_java.rs: RFC 9810 PKI messages, in both directions.
+// The bc-java side of tests/cmp/cmp_bc_java.rs: RFC 9810 PKI messages, in both directions.
 //
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar CmpInterop.java verify sig <PKIMessage hex> <SPKI hex>
 //   java -cp ... CmpInterop.java verify pbm|pbmac1 <PKIMessage hex> <password>
