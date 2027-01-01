@@ -1,7 +1,9 @@
 //! The module's error type.
 
+use crate::PKIXError;
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
 use crate::cmc::BodyPartID;
+use crate::cms::CMSError;
 
 /// What can go wrong decoding or creating a PKI Request or Response.
 #[derive(PartialEq, Eq, Debug)]
@@ -33,6 +35,47 @@ pub enum CMCError {
     /// library does for a message. A sequence whose numbers ascend may have any number of
     /// parts, whatever the numbers in the other sequences.
     TooManyBodyParts,
+    /// The CMS layer refused the message, or its signature or MAC did not verify.
+    CMS(CMSError),
+    /// The content is not of the type asked for, `id-cct-PKIData` or `id-cct-PKIResponse`.
+    ContentType,
+    /// There are more signers than [`MAX_SIGNERS`](crate::cmc::MAX_SIGNERS).
+    TooManySigners,
+    /// There is no signer, or not one for each certificate given, or several where the requested
+    /// key signs: "there MUST be only one SignerInfo in the SignedData" (RFC 10002 Section 3.2).
+    SignerCount,
+    /// The signers and the certificates given for them do not name each other one for one.
+    SignerCertificateMismatch,
+    /// The signer is not named by subject key identifier, as the requested key has to be (RFC
+    /// 10002 Section 3.2).
+    SignerNotByKeyIdentifier,
+    /// The request whose key signs does not ask for the subject key identifier extension, which
+    /// it has to (RFC 10002 Section 3.2): of a message read, no request in it does.
+    NoSubjectKeyIdentifier,
+    /// The extensions that the certification request numbered so asks for do not decode.
+    InvalidRequestExtensions(BodyPartID, PKIXError),
+    /// No request in the message asks for the subject key identifier that names the signer, or
+    /// there is no request.
+    NoRequestForSigner,
+    /// Requests for different keys ask for the subject key identifier that names the signer.
+    AmbiguousSigner,
+    /// An authenticated-data has no recipient, or several: each of them has the MAC key, and could
+    /// have made the message.
+    RecipientCount,
+    /// The recipient of an authenticated-data is not a password recipient, which it has to be
+    /// (RFC 10002 Section 3.2).
+    RecipientNotPassword,
+    /// The Identification control of a request names another shared secret than the one it
+    /// verified under.
+    IdentificationMismatch,
+    /// A signed-data that is no Simple PKI Response: it has content, a content type other than
+    /// `id-data` or a signer.
+    NotCertsOnly,
+    /// A Simple PKI Response without a certificate.
+    NoCertificates,
+    /// The CMC Unsigned Data attribute is there twice, has no value, or is not the same in all
+    /// signers (RFC 10002 Section 3.2.3).
+    UnsignedData,
 }
 
 impl core::fmt::Display for CMCError {
@@ -51,6 +94,38 @@ impl core::fmt::Display for CMCError {
             CMCError::TooManyBodyParts => {
                 f.write_str("too many body parts whose numbers are out of order")
             }
+            CMCError::CMS(e) => write!(f, "CMS: {e}"),
+            CMCError::ContentType => f.write_str("the content is not of the type asked for"),
+            CMCError::TooManySigners => f.write_str("there are more signers than are verified"),
+            CMCError::SignerCount => f.write_str("not the number of signers there has to be"),
+            CMCError::SignerCertificateMismatch => {
+                f.write_str("the signers are not those of the certificates")
+            }
+            CMCError::SignerNotByKeyIdentifier => {
+                f.write_str("the signer is not named by subject key identifier")
+            }
+            CMCError::NoSubjectKeyIdentifier => {
+                f.write_str("the signer's request asks for no subject key identifier")
+            }
+            CMCError::InvalidRequestExtensions(id, e) => {
+                write!(f, "the extensions request {id} asks for: {e}")
+            }
+            CMCError::NoRequestForSigner => f.write_str("no request is for the signer's key"),
+            CMCError::AmbiguousSigner => {
+                f.write_str("requests for different keys have the signer's key identifier")
+            }
+            CMCError::RecipientCount => f.write_str("there is not exactly one recipient"),
+            CMCError::RecipientNotPassword => {
+                f.write_str("the recipient is not a password recipient")
+            }
+            CMCError::IdentificationMismatch => {
+                f.write_str("the request names another shared secret")
+            }
+            CMCError::NotCertsOnly => f.write_str("the signed-data has content or a signer"),
+            CMCError::NoCertificates => f.write_str("the response has no certificate"),
+            CMCError::UnsignedData => {
+                f.write_str("the CMC Unsigned Data attribute is not as it has to be")
+            }
         }
     }
 }
@@ -59,6 +134,8 @@ impl core::error::Error for CMCError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             CMCError::ASN1(e) | CMCError::InvalidControlValue(_, e) => Some(e),
+            CMCError::CMS(e) => Some(e),
+            CMCError::InvalidRequestExtensions(_, e) => Some(e),
             _ => None,
         }
     }
@@ -67,6 +144,18 @@ impl core::error::Error for CMCError {
 impl From<Asn1Error> for CMCError {
     fn from(e: Asn1Error) -> Self {
         CMCError::ASN1(e)
+    }
+}
+
+impl From<CMSError> for CMCError {
+    fn from(e: CMSError) -> Self {
+        CMCError::CMS(e)
+    }
+}
+
+impl From<PKIXError> for CMCError {
+    fn from(e: PKIXError) -> Self {
+        CMCError::CMS(e.into())
     }
 }
 

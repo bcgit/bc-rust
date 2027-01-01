@@ -7,6 +7,9 @@ use bouncycastle_pkix::cmc::{
     GetCRL, ModCertTemplate, OtherMsg, PKIData, PKIDataBuilder, PKIResponse, RevokeRequest,
     TaggedAttribute, TaggedContentInfo, TaggedRequest,
 };
+use bouncycastle_pkix::cmc::{
+    CertificateSignedRequest, CertificateSignedResponse, SelfSignedRequest, SimplePKIResponse,
+};
 
 #[test]
 #[cfg(target_pointer_width = "64")]
@@ -33,4 +36,23 @@ fn type_sizes() {
         size_of::<CMCPublicationInfo<'_>>(),
     ];
     assert_eq!(controls, [192, 144, 1488, 712, 208, 152, 168, 256]);
+    let verified = [
+        size_of::<CertificateSignedRequest<'_>>(),
+        size_of::<CertificateSignedResponse<'_>>(),
+        size_of::<SelfSignedRequest<'_>>(),
+        size_of::<SimplePKIResponse<'_>>(),
+    ];
+    assert_eq!(verified, [16, 16, 1208, 360]);
+}
+
+#[test]
+#[cfg(all(target_pointer_width = "64", feature = "pbe"))]
+fn shared_secret_sizes() {
+    use bouncycastle_pkix::cmc::{SharedSecret, SharedSecretRequest, SharedSecretResponse};
+    let sizes = [
+        size_of::<SharedSecret<'_>>(),
+        size_of::<SharedSecretRequest<'_>>(),
+        size_of::<SharedSecretResponse<'_>>(),
+    ];
+    assert_eq!(sizes, [40, 16, 16]);
 }

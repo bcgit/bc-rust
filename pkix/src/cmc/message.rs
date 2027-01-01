@@ -152,6 +152,18 @@ impl<'a> PKIData<'a> {
         Ok(message)
     }
 
+    /// Checks the parts' numbers, as [`from_ber_with`](Self::from_ber_with) does: for a message
+    /// that was read by
+    /// [`from_ber_allow_any_body_part_id`](Self::from_ber_allow_any_body_part_id) or put together
+    /// by hand.
+    ///
+    /// # Errors
+    /// [`CMCError::ReservedBodyPartID`], [`CMCError::RepeatedBodyPartID`] and
+    /// [`CMCError::TooManyBodyParts`].
+    pub fn check_body_part_ids(&self) -> Result<(), CMCError> {
+        self.parts().check_numbers()
+    }
+
     fn parts(&self) -> Parts<'_, 'a> {
         Parts {
             controls: &self.control_sequence,
@@ -319,6 +331,18 @@ impl<'a> PKIResponse<'a> {
         })?;
         reader.finish()?;
         Ok(message)
+    }
+
+    /// Checks the parts' numbers, as [`from_ber_with`](Self::from_ber_with) does: for a message
+    /// that was read by
+    /// [`from_ber_allow_any_body_part_id`](Self::from_ber_allow_any_body_part_id) or put together
+    /// by hand.
+    ///
+    /// # Errors
+    /// [`CMCError::ReservedBodyPartID`], [`CMCError::RepeatedBodyPartID`] and
+    /// [`CMCError::TooManyBodyParts`].
+    pub fn check_body_part_ids(&self) -> Result<(), CMCError> {
+        self.parts().check_numbers()
     }
 
     fn parts(&self) -> Parts<'_, 'a> {

@@ -648,6 +648,7 @@ fn a_reference_is_followed_through_the_messages() {
     let ids = [BodyPartID(1), BodyPartID(7)];
     let reference = BodyPartReference::BodyPartPath(BodyPartPath::from_slice(&ids));
     let (path, short) = (reference.path(), BodyPartReference::BodyPartID(BodyPartID(2)));
+    assert_eq!((path.len(), short.path().len()), (2, 1));
     let mut ids = path.iter();
     let Some(BodyPart::ContentInfo(found)) = message.resolve(&mut ids).unwrap() else { panic!() };
     let inside = found.content_info.content.decode_as::<OctetString<'_>>(&Config::DER).unwrap();

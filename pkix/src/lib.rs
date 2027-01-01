@@ -8,8 +8,8 @@
 //! `bcfks`, Bouncy Castle's BCFKS key stores, read and written, with the `bcfks` feature;
 //! [`tsp`], the Time-Stamp Protocol (RFC 3161); [`crmf`], the Certificate Request Message
 //! Format (RFC 4211); [`cmp`], the Certificate Management Protocol (RFC 9810) and its
-//! lightweight profile (RFC 9483); [`cmc`], the contents of Certificate Management over CMS's
-//! messages (RFC 10002); `ers`, the Evidence Record Syntax (RFC 4998), with the
+//! lightweight profile (RFC 9483); [`cmc`], Certificate Management over CMS
+//! (RFC 10002); `ers`, the Evidence Record Syntax (RFC 4998), with the
 //! `digest` feature; [`pem`], their textual encoding (RFC 7468); and [`operator`], the signers,
 //! verifiers and ciphers they are made and checked with. Each module's documentation has its
 //! own usage, with the workspace's signature algorithms bound to their identifiers behind the

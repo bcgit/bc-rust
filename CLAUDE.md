@@ -161,7 +161,8 @@ ML-DSA's errors and of a TLS server's ML-KEM key share, in the error state, and 
 KDF fails its self-test, and of `pkix`'s PBES2 and PBMAC1 operators under the 14-byte password
 minimum (the decryptor, the unwrapper and the MAC verifier take a shorter one; the encryptors,
 the key wrappers and `PBMAC1Calculator` refuse it), and of `PasswordBasedMACCalculator` and
-`PKCS12_MAC`, which are not PBKDF2's and ask `pbkdf2::admit_password` for the same:
+`PKCS12_MAC`, which are not PBKDF2's and ask `pbkdf2::admit_password` for the same, and of CMC's
+`SharedSecret`, which asks it of the secret without the identifier:
 `tls` and `pkix` have no `fips` feature to dev-depend on themselves with (`bouncycastle-hybrid` has one, and
 the tests of its module-wide gate, `module_gate_fips_*`, are its own). A `pkix` or CLI test that
 protects under a password uses one of 14 bytes or more, or asks PBKDF2 or `admit_password` first

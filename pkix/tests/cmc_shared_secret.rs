@@ -1,0 +1,447 @@
+//! CMC's PKI Requests and Responses in authenticated-data, under a shared secret: the round
+//! trips, and each rule of RFC 10002 Sections 3.2 and 10 refused with its own error.
+#![cfg(all(feature = "pbe", feature = "ecdsa", feature = "alloc"))]
+
+mod cmc_cms_common;
+
+use bouncycastle_core::errors::MACError;
+use bouncycastle_core::traits::{HashOneShot, RNG};
+use bouncycastle_digest::sha1::SHA1;
+use bouncycastle_digest::sha2::{SHA256, SHA512};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Any, OID, OctetString, UTF8String, oid as new_oid};
+use bouncycastle_pkix::cmc::{
+    BodyPartID, BodyPartPath, CMCError, CMCUnsignedData, Identification, PKIDataBuilder,
+    SenderNonce, SharedSecret, SharedSecretRequest, SharedSecretResponse, oid,
+};
+use bouncycastle_pkix::cms::{
+    AuthenticatedAttributes, AuthenticatedData, AuthenticatedDataBuilder, CMSError, ContentInfo,
+    EncodedAttribute,
+};
+use bouncycastle_pkix::operator::Password;
+use bouncycastle_pkix::operator::aes::AESKeyWrap;
+use bouncycastle_pkix::operator::mac::{
+    DEFAULT_MAX_ITERATIONS, HMACInputVerifierProvider, HMACOutputCalculator, ID_HMAC_WITH_SHA1,
+    ID_HMAC_WITH_SHA256, MACCalculator, OutputMACCalculator,
+};
+use bouncycastle_pkix::operator::pbe::{PBKDF2KeyUnwrapper, PasswordKeyWrapper};
+use bouncycastle_pkix::x509::AlgorithmIdentifier;
+use bouncycastle_rng::DefaultRNG;
+
+use cmc_cms_common::{Key, der, in_segments, pki_data, pki_response};
+
+const IDENTIFIER: &str = "client-17 \u{e9}";
+/// 14 octets or more, which the `fips` feature asks of a secret that makes a message.
+const SECRET: &[u8] = b"a shared secret of the client";
+const ITERATIONS: u32 = 1000;
+
+fn secret() -> SharedSecret<'static> {
+    SharedSecret::new(IDENTIFIER, SECRET).unwrap()
+}
+
+/// A request whose Identification control is `identifier`, if there is one.
+fn request(identifier: Option<&str>) -> Vec<u8> {
+    let mut scratch = Vec::new();
+    let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+    if let Some(identifier) = identifier {
+        builder.add_control(&Identification(UTF8String::new(identifier))).unwrap();
+    }
+    let pkcs10 = Key::new().pkcs10(None);
+    let pkcs10 = bouncycastle_pkix::pkcs::CertificationRequest::from_der(&pkcs10).unwrap();
+    builder.add_certification_request(&pkcs10).unwrap();
+    builder.finish().unwrap().to_vec()
+}
+
+/// `content` in an authenticated-data with a recipient for each of `wrappers`.
+fn message<W: PasswordKeyWrapper>(
+    content: &[u8],
+    content_type: OID<'static>,
+    wrappers: &[&W],
+) -> Vec<u8> {
+    let mut rng = DefaultRNG::default();
+    let calculator = HMACOutputCalculator::<SHA256>::new(&mut rng).unwrap();
+    let mut scratch = Vec::new();
+    let mut builder = AuthenticatedDataBuilder::new_vec_backed(&mut scratch, calculator)
+        .with_content_type(content_type);
+    for wrapper in wrappers {
+        builder.add_password_recipient(*wrapper, &mut rng).unwrap();
+    }
+    builder.finish(content).unwrap()
+}
+
+/// [`message`] for the one recipient that has `secret`, by `id-alg-PWRI-KEK`.
+fn for_secret(content: &[u8], content_type: OID<'static>, secret: &SharedSecret<'_>) -> Vec<u8> {
+    let mut parameters = [0u8; 64];
+    let wrapper =
+        secret.pwri_kek_key_wrapper::<SHA256, 32>(&[7; 16], ITERATIONS, &mut parameters).unwrap();
+    message(content, content_type, &[&wrapper])
+}
+
+fn read<'a>(message: &'a [u8], scratch: &'a mut Vec<u8>) -> AuthenticatedData<'a> {
+    ContentInfo::from_ber_vec_backed(message, scratch).unwrap().authenticated_data().unwrap()
+}
+
+fn verify_request(message: &[u8], secret: &SharedSecret<'_>) -> Result<Vec<u8>, CMCError> {
+    let mut scratch = Vec::new();
+    let verified = SharedSecretRequest::verify(&read(message, &mut scratch), secret)?;
+    verified.pki_data()?;
+    Ok(verified.content().to_vec())
+}
+
+fn verify_response(message: &[u8], secret: &SharedSecret<'_>) -> Result<Vec<u8>, CMCError> {
+    let mut scratch = Vec::new();
+    let verified = SharedSecretResponse::verify(&read(message, &mut scratch), secret)?;
+    verified.pki_response()?;
+    Ok(verified.content().to_vec())
+}
+
+/// Whether the key did not unwrap, or, once in some 2^24, unwrapped to another.
+fn wrong_secret(result: &Result<Vec<u8>, CMCError>) -> bool {
+    matches!(result, Err(CMCError::CMS(CMSError::PKIX(PKIXError::Cipher(_) | PKIXError::MAC(_)))))
+}
+
+/// The server reads the identifier, finds the secret and verifies, for each key wrap and in BER.
+#[test]
+fn a_request_and_a_response() {
+    let content = request(Some(IDENTIFIER));
+    let mut rng = DefaultRNG::default();
+    let mut salt = [0u8; 16];
+    rng.next_bytes_out(&mut salt).unwrap();
+    let (mut first, mut second) = ([0u8; 64], [0u8; 64]);
+    let secret = secret();
+    assert_eq!(secret.identifier(), IDENTIFIER);
+    let aes = secret.aes_key_wrapper::<SHA512, 16>(&salt, ITERATIONS, &mut first).unwrap();
+    let pwri = secret.pwri_kek_key_wrapper::<SHA256, 32>(&salt, ITERATIONS, &mut second).unwrap();
+    for message in [
+        message(&content, oid::ID_CCT_PKI_DATA, &[&aes]),
+        message(&content, oid::ID_CCT_PKI_DATA, &[&pwri]),
+    ] {
+        for message in [in_segments(&message, &content), message] {
+            let mut scratch = Vec::new();
+            let data = read(&message, &mut scratch);
+            let claimed = SharedSecretRequest::unauthenticated_identification(&data).unwrap();
+            assert_eq!(claimed, Some(Identification(UTF8String::new(IDENTIFIER))));
+            assert_eq!(verify_request(&message, &secret), Ok(content.clone()));
+            assert_eq!(verify_response(&message, &secret), Err(CMCError::ContentType));
+        }
+    }
+
+    let answer = for_secret(&pki_response(), oid::ID_CCT_PKI_RESPONSE, &secret);
+    assert_eq!(verify_response(&answer, &secret), Ok(pki_response()));
+    assert_eq!(verify_request(&answer, &secret), Err(CMCError::ContentType));
+    let mut scratch = Vec::new();
+    let claimed = SharedSecretRequest::unauthenticated_identification(&read(&answer, &mut scratch));
+    assert_eq!(claimed, Err(CMCError::ContentType));
+}
+
+/// The password is the identifier in UTF-8 and then the secret, and no other arrangement.
+#[test]
+fn the_key_is_derived_from_the_identifier_and_the_secret() {
+    let content = request(None);
+    let made = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
+    let mut scratch = Vec::new();
+    let data = read(&made, &mut scratch);
+    let recipient = data.password_recipients().next().unwrap().unwrap();
+    let verify = |password: &[u8]| {
+        let password = Password::from_bytes(password).unwrap();
+        data.verify(&recipient, &PBKDF2KeyUnwrapper::new(&password)).map(<[u8]>::to_vec)
+    };
+    assert_eq!(verify(&[IDENTIFIER.as_bytes(), SECRET].concat()), Ok(content));
+    assert!(verify(&[SECRET, IDENTIFIER.as_bytes()].concat()).is_err());
+    assert!(verify(SECRET).is_err());
+}
+
+#[test]
+fn a_wrong_secret_or_a_changed_message_is_refused() {
+    let [content, other] = [[0x11; 16], [0x22; 16]].map(|nonce| {
+        let mut scratch = Vec::new();
+        let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+        builder.add_control(&SenderNonce(OctetString::new(&nonce))).unwrap();
+        builder.finish().unwrap().to_vec()
+    });
+    let message = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
+    for wrong in [
+        SharedSecret::new(IDENTIFIER, b"another shared secret").unwrap(),
+        SharedSecret::new("client-18", SECRET).unwrap(),
+        SharedSecret::new("", SECRET).unwrap(),
+    ] {
+        let refused = verify_request(&message, &wrong);
+        assert!(wrong_secret(&refused), "{refused:?}");
+    }
+
+    let at = message.windows(content.len()).position(|w| w == content).unwrap();
+    let mut swapped = message.clone();
+    swapped[at..at + other.len()].copy_from_slice(&other);
+    let mismatch = CMCError::CMS(CMSError::MessageDigestMismatch);
+    assert_eq!(verify_request(&swapped, &secret()), Err(mismatch));
+    // The last octet is the MAC's.
+    let mut changed = message.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    let mac = CMCError::CMS(CMSError::PKIX(PKIXError::MAC(MACError::VerificationFailed)));
+    assert_eq!(verify_request(&changed, &secret()), Err(mac));
+}
+
+/// Two identifiers and secrets that make one password are told apart by the control, and a
+/// request without the control is verified by the secret alone.
+#[test]
+fn the_identifier_is_the_secrets() {
+    let (longer, shorter) = (
+        SharedSecret::new("client-1", b"7 and then the secret").unwrap(),
+        SharedSecret::new("client-17", b" and then the secret").unwrap(),
+    );
+    let with = request(Some("client-17"));
+    let message = for_secret(&with, oid::ID_CCT_PKI_DATA, &shorter);
+    assert_eq!(verify_request(&message, &shorter), Ok(with));
+    assert_eq!(verify_request(&message, &longer), Err(CMCError::IdentificationMismatch));
+
+    let without = request(None);
+    let message = for_secret(&without, oid::ID_CCT_PKI_DATA, &shorter);
+    let mut scratch = Vec::new();
+    let data = read(&message, &mut scratch);
+    assert_eq!(SharedSecretRequest::unauthenticated_identification(&data), Ok(None));
+    assert_eq!(verify_request(&message, &shorter), Ok(without));
+}
+
+/// Of a message that fails both checks the MAC's refusal is given: what an unauthenticated control
+/// says is not looked at.
+#[test]
+fn the_mac_is_checked_before_the_identifier() {
+    let with = request(Some("client-17"));
+    let secret = SharedSecret::new("client-1", b"7 and then the secret").unwrap();
+    let mut message = for_secret(&with, oid::ID_CCT_PKI_DATA, &secret);
+    assert_eq!(verify_request(&message, &secret), Err(CMCError::IdentificationMismatch));
+    *message.last_mut().unwrap() ^= 1;
+    let mac = CMCError::CMS(CMSError::PKIX(PKIXError::MAC(MACError::VerificationFailed)));
+    assert_eq!(verify_request(&message, &secret), Err(mac));
+}
+
+/// RFC 10002 Section 10: whoever else has the MAC key could have made the message. Section 3.2:
+/// the recipient is a password recipient.
+#[test]
+fn the_one_recipient_has_the_secret() {
+    let content = request(Some(IDENTIFIER));
+    let (mut first, mut second) = ([0u8; 64], [0u8; 64]);
+    let (mine, other) = (secret(), SharedSecret::new("other", b"somebody else's secret").unwrap());
+    let mine = mine.aes_key_wrapper::<SHA256, 16>(&[1; 16], ITERATIONS, &mut first).unwrap();
+    let other = other.aes_key_wrapper::<SHA256, 16>(&[2; 16], ITERATIONS, &mut second).unwrap();
+    let two = message(&content, oid::ID_CCT_PKI_DATA, &[&mine, &other]);
+    assert_eq!(verify_request(&two, &secret()), Err(CMCError::RecipientCount));
+
+    let mut rng = DefaultRNG::default();
+    let calculator = HMACOutputCalculator::<SHA256>::new(&mut rng).unwrap();
+    let mut scratch = Vec::new();
+    let mut builder = AuthenticatedDataBuilder::new_vec_backed(&mut scratch, calculator)
+        .with_content_type(oid::ID_CCT_PKI_DATA);
+    let kek = bouncycastle_core::key_material::KeyMaterial::<16>::from_rng_as_type(
+        &mut rng,
+        16,
+        bouncycastle_core::key_material::KeyType::SymmetricCipherKey,
+    )
+    .unwrap();
+    let kek = AESKeyWrap::<16>::from_key_material(&kek).unwrap();
+    builder.add_kek_recipient(b"kek", &kek, &mut rng).unwrap();
+    let kek = builder.finish(&content).unwrap();
+    assert_eq!(verify_request(&kek, &secret()), Err(CMCError::RecipientNotPassword));
+}
+
+/// The iterations are the sender's choice, and the reader bounds them before the work.
+#[test]
+fn the_iterations_are_bounded() {
+    let content = request(None);
+    let message = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
+    let bounded = |max| verify_request(&message, &secret().with_max_iterations(max));
+    assert_eq!(bounded(ITERATIONS), Ok(content.clone()));
+    assert!(matches!(bounded(ITERATIONS - 1), Err(CMCError::CMS(CMSError::PKIX(_)))));
+}
+
+/// The limit there is unless another is set, at it and over it. The message is made under fewer
+/// iterations and its count changed, so at the limit the key is derived and is another.
+#[test]
+fn the_default_limit_of_the_iterations() {
+    let made_under: u32 = 0x01_0203;
+    let mut parameters = [0u8; 64];
+    let secret = secret();
+    let wrapper =
+        secret.aes_key_wrapper::<SHA256, 16>(&[7; 16], made_under, &mut parameters).unwrap();
+    let message = message(&request(None), oid::ID_CCT_PKI_DATA, &[&wrapper]);
+    let count = [0x02, 0x03, 0x01, 0x02, 0x03];
+    let at = message.windows(count.len()).position(|w| w == count).unwrap() + 2;
+    let with_count = |count: u32| {
+        let mut message = message.clone();
+        message[at..at + 3].copy_from_slice(&count.to_be_bytes()[1..]);
+        verify_request(&message, &secret)
+    };
+    assert_eq!(DEFAULT_MAX_ITERATIONS, 1_000_000);
+    let at_it = with_count(DEFAULT_MAX_ITERATIONS);
+    assert!(wrong_secret(&at_it), "{at_it:?}");
+    let refused = CMCError::CMS(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
+    assert_eq!(with_count(DEFAULT_MAX_ITERATIONS + 1), Err(refused));
+}
+
+/// HMAC with SHA-1, which no calculator of the library's makes and its builder refuses: it is
+/// given as HMAC with SHA-256, and [`as_sha1`] renames it in what is authenticated and, by the
+/// caller, in the message.
+struct HMACSHA1Calculator {
+    key: [u8; 20],
+    data: Vec<u8>,
+}
+
+impl MACCalculator<'static> for HMACSHA1Calculator {
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        let hmac = HMACOutputCalculator::<SHA256>::new(&mut DefaultRNG::default()).unwrap();
+        hmac.algorithm_identifier()
+    }
+
+    fn max_mac_len(&self) -> usize {
+        20
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.data.extend(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        // RFC 2104 Section 2: H(K XOR opad, H(K XOR ipad, text)).
+        let pad = |octet: u8| -> Vec<u8> {
+            (0..64).map(|i| self.key.get(i).copied().unwrap_or(0) ^ octet).collect()
+        };
+        let inner = SHA1::hash(&[pad(0x36), as_sha1(&self.data)].concat());
+        let mac = SHA1::hash(&[pad(0x5C), inner.to_vec()].concat());
+        out[..20].copy_from_slice(&mac);
+        Ok(20)
+    }
+}
+
+impl OutputMACCalculator<'static> for HMACSHA1Calculator {
+    fn key(&self) -> &[u8] {
+        &self.key
+    }
+
+    fn digest_algorithm(&self) -> OID<'static> {
+        new_oid!("2.16.840.1.101.3.4.2.1")
+    }
+}
+
+/// `octets` with every hmacWithSHA256 made hmacWithSHA1, whose identifiers differ in their last
+/// octet.
+fn as_sha1(octets: &[u8]) -> Vec<u8> {
+    let (sha256, mut out) = (der(&ID_HMAC_WITH_SHA256), octets.to_vec());
+    for at in 0..out.len().saturating_sub(sha256.len() - 1) {
+        if out[at..].starts_with(&sha256) {
+            out[at..at + sha256.len()].copy_from_slice(&der(&ID_HMAC_WITH_SHA1));
+        }
+    }
+    out
+}
+
+/// A provider of the caller's choice is the one that is asked, for a request and for a response.
+#[test]
+fn the_provider_is_the_callers() {
+    let secret = secret();
+    let mut rng = DefaultRNG::default();
+    let made = |content: &[u8], content_type: OID<'static>, rng: &mut DefaultRNG| {
+        let calculator = HMACSHA1Calculator { key: [0x3C; 20], data: Vec::new() };
+        let mut parameters = [0u8; 64];
+        // PBKDF2's own HMAC is another, for the renaming to leave it.
+        let wrapper = secret
+            .pwri_kek_key_wrapper::<SHA512, 32>(&[7; 16], ITERATIONS, &mut parameters)
+            .unwrap();
+        let mut scratch = Vec::new();
+        let mut builder = AuthenticatedDataBuilder::new_vec_backed(&mut scratch, calculator)
+            .with_content_type(content_type);
+        builder.add_password_recipient(&wrapper, rng).unwrap();
+        as_sha1(&builder.finish(content).unwrap())
+    };
+    let allowing = HMACInputVerifierProvider::new().allow_hmac_with_sha1();
+    let refused = || CMCError::CMS(CMSError::PKIX(PKIXError::AlgorithmMismatch));
+
+    let content = request(None);
+    let message = made(&content, oid::ID_CCT_PKI_DATA, &mut rng);
+    assert_eq!(verify_request(&message, &secret), Err(refused()));
+    let mut scratch = Vec::new();
+    let data = read(&message, &mut scratch);
+    let verified = SharedSecretRequest::verify_with(&data, &secret, &allowing).unwrap();
+    assert_eq!(verified.content(), content);
+
+    let content = pki_response();
+    let message = made(&content, oid::ID_CCT_PKI_RESPONSE, &mut rng);
+    assert_eq!(verify_response(&message, &secret), Err(refused()));
+    let mut scratch = Vec::new();
+    let data = read(&message, &mut scratch);
+    let verified = SharedSecretResponse::verify_with(&data, &secret, &allowing).unwrap();
+    assert_eq!(verified.content(), content);
+}
+
+#[test]
+fn a_secret_of_no_octets_or_too_many() {
+    assert!(matches!(SharedSecret::new("client", b""), Err(CMCError::InvalidForCreation(_))));
+    assert!(SharedSecret::new("client", &[1; 122]).is_ok());
+    assert!(SharedSecret::new("", &[1; 128]).is_ok());
+    let long = "i".repeat(129);
+    for (identifier, secret) in [("client", &[1u8; 123][..]), ("", &[1; 129]), (&long, &[1])] {
+        let refused = SharedSecret::new(identifier, secret).err();
+        assert!(matches!(refused, Some(CMCError::InvalidForCreation(_))), "{refused:?}");
+    }
+}
+
+#[test]
+fn unsigned_data_is_read() {
+    let path = [BodyPartID(3)];
+    let data = CMCUnsignedData {
+        body_part_path: BodyPartPath::from_slice(&path),
+        identifier: new_oid!("1.3.6.1.4.1.22554.999.1"),
+        content: Any::from_der(&[0x04, 0x01, 0x05]).unwrap(),
+    };
+    let value = data.encode().unwrap();
+    let attribute = [
+        EncodedAttribute::new(new_oid!("1.3.6.1.4.1.22554.999.2"), &[0x05, 0x00]),
+        EncodedAttribute::new(oid::ID_AA_CMC_UNSIGNED_DATA, &value),
+    ];
+    let mut rng = DefaultRNG::default();
+    let calculator = HMACOutputCalculator::<SHA256>::new(&mut rng).unwrap();
+    let mut parameters = [0u8; 64];
+    let secret = secret();
+    let wrapper =
+        secret.aes_key_wrapper::<SHA256, 16>(&[1; 16], ITERATIONS, &mut parameters).unwrap();
+    let mut scratch = Vec::new();
+    let mut builder = AuthenticatedDataBuilder::new_vec_backed(&mut scratch, calculator)
+        .with_content_type(oid::ID_CCT_PKI_DATA)
+        .with_attributes(AuthenticatedAttributes::new().with_unauthenticated(&attribute));
+    builder.add_password_recipient(&wrapper, &mut rng).unwrap();
+    let message = builder.finish(&request(None)).unwrap();
+    assert!(verify_request(&message, &secret).is_ok());
+    let mut scratch = Vec::new();
+    let read_back: Result<Vec<_>, _> =
+        CMCUnsignedData::in_authenticated_data(&read(&message, &mut scratch)).unwrap().collect();
+    assert_eq!(read_back, Ok(vec![data]));
+    let plain = for_secret(&request(None), oid::ID_CCT_PKI_DATA, &secret);
+    let mut scratch = Vec::new();
+    let none = CMCUnsignedData::in_authenticated_data(&read(&plain, &mut scratch)).unwrap().count();
+    assert_eq!(none, 0);
+}
+
+/// Neither the secret nor a message is shown.
+#[test]
+fn debug_shows_lengths() {
+    assert_eq!(format!("{:?} {:#?}", secret(), secret()), "SharedSecret SharedSecret");
+    let content = request(None);
+    let message = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
+    let mut scratch = Vec::new();
+    let verified = SharedSecretRequest::verify(&read(&message, &mut scratch), &secret()).unwrap();
+    let shown = format!("SharedSecretRequest(<{} octets>)", content.len());
+    assert_eq!(format!("{verified:?}"), shown);
+    let content = pki_response();
+    let message = for_secret(&content, oid::ID_CCT_PKI_RESPONSE, &secret());
+    let mut scratch = Vec::new();
+    let verified = SharedSecretResponse::verify(&read(&message, &mut scratch), &secret()).unwrap();
+    let shown = format!("SharedSecretResponse(<{} octets>)", content.len());
+    assert_eq!(format!("{verified:?}"), shown);
+}
+
+/// An empty request is one.
+#[test]
+fn an_empty_request() {
+    let content = pki_data(&[], &[]);
+    let message = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
+    assert_eq!(verify_request(&message, &secret()), Ok(content));
+}

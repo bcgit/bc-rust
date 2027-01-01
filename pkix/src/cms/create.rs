@@ -88,7 +88,7 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
         Self::over(content, Scratch::Fixed(scratch))
     }
 
-    fn over(content: &'a [u8], scratch: Scratch<'b>) -> Self {
+    pub(crate) fn over(content: &'a [u8], scratch: Scratch<'b>) -> Self {
         SignedDataBuilder {
             content,
             certificates: &[],
