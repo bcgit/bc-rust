@@ -101,7 +101,8 @@ pub enum CMCError {
     /// A message under a shared secret asks for more iterations of PBKDF2 than the limit the reader
     /// has set. Nothing was derived, and the secret may be the right one.
     TooManyIterations,
-    /// The RNG a nonce or a transaction identifier was drawn from failed.
+    /// The RNG failed that a nonce, a transaction identifier, or a salt or key of a message under a
+    /// shared secret was drawn from.
     RNG(RNGError),
 }
 

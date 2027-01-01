@@ -1,20 +1,23 @@
 //! A PKI Request or Response in an authenticated-data, under a shared secret.
 
-use bouncycastle_core::errors::{MACError, SymmetricCipherError};
+use bouncycastle_core::errors::{KeyMaterialError, MACError, RNGError, SymmetricCipherError};
+use bouncycastle_core::traits::{RNG, RNGExt};
 use bouncycastle_digest::pbkdf2::admit_password;
+use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_utils::secret::Secret;
 
 use crate::PKIXError;
-use crate::asn1::Config;
+use crate::asn1::{Config, OID};
 use crate::cmc::error::CMCError;
 use crate::cmc::message::{PKIData, PKIResponse};
 use crate::cmc::oid::{ID_CCT_PKI_DATA, ID_CCT_PKI_RESPONSE};
 use crate::cmc::proofs::Identification;
-use crate::cmc::signed::{content_of, unauthenticated_pki_data};
-use crate::cms::{AuthenticatedData, CMSError, RecipientInfo};
+use crate::cmc::signed::{MADE_HERE, content_of, unauthenticated_pki_data};
+use crate::cms::{AuthenticatedData, AuthenticatedDataBuilder, CMSError, RecipientInfo};
 use crate::operator::aes::{AESAlgorithm, AESKeyLen};
 use crate::operator::mac::{
-    DEFAULT_MAX_ITERATIONS, HMACInputVerifierProvider, InputMACVerifierProvider, MACHash,
+    DEFAULT_MAX_ITERATIONS, HMACInputVerifierProvider, HMACOutputCalculator,
+    InputMACVerifierProvider, MACHash, params_scratch_len,
 };
 use crate::operator::pbe::{PBKDF2_AESKeyWrapper, PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper};
 use crate::operator::{MAX_PASSWORD_LEN, Password};
@@ -138,6 +141,136 @@ impl<'a> SharedSecret<'a> {
         })
     }
 
+    /// `pki_data`, the encoding of a [`PKIData`], in an authenticated-data under this secret,
+    /// written into `out`, which is zeroized first and left so on an error; the octets written.
+    ///
+    /// The caller chooses `key_wrap` and `iterations`: whoever holds the message can try secrets
+    /// against it, at the cost of the iterations for each, and the reader refuses more of them than
+    /// its limit, which here is [`DEFAULT_MAX_ITERATIONS`] if no other is set. Fewer than
+    /// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS) make no message: that is a floor
+    /// and not advice.
+    ///
+    /// The rest is fixed: one password recipient with PBKDF2 over HMAC with SHA-256, 16 octets of
+    /// salt from `rng` and an AES-256 key, and HMAC with SHA-256 under a key from `rng`. For others
+    /// there are [`aes_key_wrapper`](Self::aes_key_wrapper),
+    /// [`pwri_kek_key_wrapper`](Self::pwri_kek_key_wrapper) and the
+    /// [`AuthenticatedDataBuilder`](crate::cms::AuthenticatedDataBuilder).
+    ///
+    /// # Errors
+    /// Those of [`PKIData::from_ber_with`], for content that is no `PKIData` too,
+    /// [`CMCError::IdentificationMismatch`] if it has an [`Identification`] that is not the
+    /// secret's identifier, [`CMCError::RNG`] if `rng` fails or gives too few octets at any of
+    /// its draws, those of the key wrappers, which refuse too few iterations, and a
+    /// [`CMCError::CMS`] if `rng` is of a lower security strength than HMAC with SHA-256 or `out`
+    /// is too small.
+    pub fn protect_pki_data_out(
+        &self,
+        pki_data: &[u8],
+        key_wrap: SharedSecretKeyWrap,
+        iterations: u32,
+        rng: &mut dyn RNG,
+        out: &mut [u8],
+    ) -> Result<usize, CMCError> {
+        out.fill(0);
+        self.check_pki_data(pki_data)?;
+        let (content_type, key) = (ID_CCT_PKI_DATA, Derive { key_wrap, iterations });
+        self.protect(content_type, key, rng, |builder| builder.finish_out(pki_data, out))
+    }
+
+    /// [`protect_pki_data_out`](Self::protect_pki_data_out) into a `Vec`.
+    ///
+    /// # Errors
+    /// Those of [`protect_pki_data_out`](Self::protect_pki_data_out), less the length's.
+    #[cfg(feature = "alloc")]
+    pub fn protect_pki_data(
+        &self,
+        pki_data: &[u8],
+        key_wrap: SharedSecretKeyWrap,
+        iterations: u32,
+        rng: &mut dyn RNG,
+    ) -> Result<alloc::vec::Vec<u8>, CMCError> {
+        self.check_pki_data(pki_data)?;
+        let (content_type, key) = (ID_CCT_PKI_DATA, Derive { key_wrap, iterations });
+        self.protect(content_type, key, rng, |builder| builder.finish(pki_data))
+    }
+
+    /// As [`protect_pki_data_out`](Self::protect_pki_data_out) for `pki_response`, the encoding of
+    /// a [`PKIResponse`].
+    ///
+    /// # Errors
+    /// Those of [`protect_pki_data_out`](Self::protect_pki_data_out), less the `Identification`'s,
+    /// for a `PKIResponse`.
+    pub fn protect_pki_response_out(
+        &self,
+        pki_response: &[u8],
+        key_wrap: SharedSecretKeyWrap,
+        iterations: u32,
+        rng: &mut dyn RNG,
+        out: &mut [u8],
+    ) -> Result<usize, CMCError> {
+        out.fill(0);
+        PKIResponse::from_ber_with(pki_response, &MADE_HERE)?;
+        let (content_type, key) = (ID_CCT_PKI_RESPONSE, Derive { key_wrap, iterations });
+        self.protect(content_type, key, rng, |builder| builder.finish_out(pki_response, out))
+    }
+
+    /// [`protect_pki_response_out`](Self::protect_pki_response_out) into a `Vec`.
+    ///
+    /// # Errors
+    /// Those of [`protect_pki_response_out`](Self::protect_pki_response_out), less the length's.
+    #[cfg(feature = "alloc")]
+    pub fn protect_pki_response(
+        &self,
+        pki_response: &[u8],
+        key_wrap: SharedSecretKeyWrap,
+        iterations: u32,
+        rng: &mut dyn RNG,
+    ) -> Result<alloc::vec::Vec<u8>, CMCError> {
+        PKIResponse::from_ber_with(pki_response, &MADE_HERE)?;
+        let (content_type, key) = (ID_CCT_PKI_RESPONSE, Derive { key_wrap, iterations });
+        self.protect(content_type, key, rng, |builder| builder.finish(pki_response))
+    }
+
+    /// What [`SharedSecretRequest::verify`] would refuse in the content.
+    fn check_pki_data(&self, pki_data: &[u8]) -> Result<(), CMCError> {
+        match PKIData::from_ber_with(pki_data, &MADE_HERE)?.control()? {
+            Some(Identification(identifier)) if identifier.as_str() != self.identifier => {
+                Err(CMCError::IdentificationMismatch)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Gives `finish` a builder with the one recipient.
+    fn protect<T>(
+        &self,
+        content_type: OID<'static>,
+        key: Derive,
+        rng: &mut dyn RNG,
+        finish: impl FnOnce(Builder<'_>) -> Result<T, CMSError>,
+    ) -> Result<T, CMCError> {
+        let mut salt = [0; SALT_LEN];
+        rng.next_bytes_exact_out(&mut salt)?;
+        let (mut parameters, mut scratch) =
+            ([0; params_scratch_len(SALT_LEN)], [0; RECIPIENT_SCRATCH_LEN]);
+        let calculator = HMACOutputCalculator::new(rng).map_err(draw_failed)?;
+        let mut builder =
+            Builder::new_bounded(&mut scratch, calculator).with_content_type(content_type);
+        match key.key_wrap {
+            SharedSecretKeyWrap::AES => {
+                let wrapper =
+                    self.aes_key_wrapper::<SHA256, 32>(&salt, key.iterations, &mut parameters)?;
+                builder.add_password_recipient(&wrapper, rng).map_err(draw_failed)?;
+            }
+            SharedSecretKeyWrap::PWRI_KEK => {
+                let wrapper = self
+                    .pwri_kek_key_wrapper::<SHA256, 32>(&salt, key.iterations, &mut parameters)?;
+                builder.add_password_recipient(&wrapper, rng).map_err(draw_failed)?;
+            }
+        }
+        Ok(finish(builder)?)
+    }
+
     /// The `fips` rule for a password, asked of the secret: PBKDF2 asks it of the identifier and
     /// the secret together.
     fn admit(&self) -> Result<(), PKIXError> {
@@ -148,7 +281,7 @@ impl<'a> SharedSecret<'a> {
     fn verify<'m, P: InputMACVerifierProvider>(
         &self,
         authenticated_data: &AuthenticatedData<'m>,
-        content_type: &crate::asn1::OID<'_>,
+        content_type: &OID<'_>,
         provider: &P,
     ) -> Result<&'m [u8], CMCError> {
         content_of(&authenticated_data.encap_content_info, content_type)?;
@@ -173,6 +306,43 @@ impl<'a> SharedSecret<'a> {
             }
             authenticated_data.verify_with(&recipient.into(), &unwrapper, provider).map_err(refusal)
         })
+    }
+}
+
+/// How [`SharedSecret::protect_pki_data_out`] and its siblings wrap the MAC key under the one that
+/// is derived from the secret. The reader has to have the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum SharedSecretKeyWrap {
+    /// The AES key wrap, `id-aes256-wrap`, which RFC 10004 Section 5.1 requires of an
+    /// implementation that has password recipients.
+    AES,
+    /// `id-alg-PWRI-KEK` (RFC 3211) over AES-256 in CBC, the one of the two that bc-java reads.
+    PWRI_KEK,
+}
+
+/// How the key for the MAC key is made and used.
+struct Derive {
+    key_wrap: SharedSecretKeyWrap,
+    iterations: u32,
+}
+
+type Builder<'s> = AuthenticatedDataBuilder<'s, HMACOutputCalculator<SHA256>, 1>;
+
+const SALT_LEN: usize = 16;
+
+/// The one recipient and the attributes of a message that is made here.
+const RECIPIENT_SCRATCH_LEN: usize = 512;
+
+/// An error of a step that draws from the RNG: the RNG's own where it is that. A key that could
+/// not be drawn has the RNG's error as a text.
+fn draw_failed(e: impl Into<CMSError>) -> CMCError {
+    match e.into() {
+        CMSError::PKIX(PKIXError::MAC(MACError::KeyMaterialError(
+            KeyMaterialError::GenericError(what),
+        ))) => CMCError::RNG(RNGError::GenericError(what)),
+        CMSError::PKIX(PKIXError::Cipher(SymmetricCipherError::RNGError(e))) => CMCError::RNG(e),
+        e => e.into(),
     }
 }
 

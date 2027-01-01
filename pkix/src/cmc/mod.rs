@@ -330,31 +330,21 @@
 //!
 //! ```
 //! # #[cfg(all(feature = "pbe", feature = "std"))] {
-//! use bouncycastle_digest::sha2::SHA256;
 //! use bouncycastle_pkix::asn1::UTF8String;
 //! use bouncycastle_pkix::cmc::{
-//!     Identification, PKIDataBuilder, SharedSecret, SharedSecretRequest, oid,
+//!     Identification, PKIDataBuilder, SharedSecret, SharedSecretKeyWrap, SharedSecretRequest,
 //! };
-//! use bouncycastle_pkix::cms::{AuthenticatedDataBuilder, ContentInfo};
-//! use bouncycastle_pkix::operator::mac::HMACOutputCalculator;
-//! # use bouncycastle_core::traits::RNG;
+//! use bouncycastle_pkix::cms::ContentInfo;
 //! # let mut rng = bouncycastle_rng::DefaultRNG::default();
 //! # let octets = b"a shared secret from a good RNG";
-//! # let mut salt = [0u8; 16];
-//! # rng.next_bytes_out(&mut salt)?;
 //! let mut content = [0u8; 256];
 //! let mut builder = PKIDataBuilder::new(&mut content);
 //! builder.add_control(&Identification(UTF8String::new("client-17")))?;
 //! let pki_data = builder.finish()?;
 //!
 //! let secret = SharedSecret::new("client-17", octets)?;
-//! let (mut parameters, mut scratch) = ([0u8; 64], [0u8; 512]);
-//! let wrapper = secret.aes_key_wrapper::<SHA256, 16>(&salt, 100_000, &mut parameters)?;
-//! let calculator = HMACOutputCalculator::<SHA256>::new(&mut rng)?;
-//! let mut builder = AuthenticatedDataBuilder::new(&mut scratch, calculator)
-//!     .with_content_type(oid::ID_CCT_PKI_DATA);
-//! builder.add_password_recipient(&wrapper, &mut rng)?;
-//! let message = builder.finish(pki_data)?;
+//! let key_wrap = SharedSecretKeyWrap::AES;
+//! let message = secret.protect_pki_data(pki_data, key_wrap, 100_000, &mut rng)?;
 //!
 //! // The server: the identifier finds the secret, and is not to be relied on before that
 //! // secret has verified the message.
@@ -483,7 +473,9 @@ mod signed;
 mod status;
 
 #[cfg(feature = "pbe")]
-pub use authenticated::{SharedSecret, SharedSecretRequest, SharedSecretResponse};
+pub use authenticated::{
+    SharedSecret, SharedSecretKeyWrap, SharedSecretRequest, SharedSecretResponse,
+};
 pub use body_part::{BodyPart, BodyPartID, BodyPartList, BodyPartPath, BodyPartReference};
 pub use controls::{
     AddExtensions, AuthPublish, BatchRequests, BatchResponses, CMCCertId, CMCPublicationInfo,

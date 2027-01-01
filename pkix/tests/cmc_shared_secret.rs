@@ -4,6 +4,9 @@
 
 mod cmc_cms_common;
 
+use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{HashOneShot, RNG};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
@@ -11,11 +14,11 @@ use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Any, OID, OctetString, UTF8String, oid as new_oid};
 use bouncycastle_pkix::cmc::{
     BodyPartID, BodyPartPath, CMCError, CMCUnsignedData, Identification, PKIDataBuilder,
-    SenderNonce, SharedSecret, SharedSecretRequest, SharedSecretResponse, oid,
+    SenderNonce, SharedSecret, SharedSecretKeyWrap, SharedSecretRequest, SharedSecretResponse, oid,
 };
 use bouncycastle_pkix::cms::{
     AuthenticatedAttributes, AuthenticatedData, AuthenticatedDataBuilder, CMSError, ContentInfo,
-    EncodedAttribute,
+    EncodedAttribute, RecipientInfo,
 };
 use bouncycastle_pkix::operator::Password;
 use bouncycastle_pkix::operator::aes::AESKeyWrap;
@@ -464,4 +467,186 @@ fn an_empty_request() {
     let content = pki_data(&[], &[]);
     let message = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
     assert_eq!(verify_request(&message, &secret()), Ok(content));
+}
+
+/// A message made in one call is the one the builder makes, under each key wrap.
+#[test]
+fn a_message_protected_in_one_call() {
+    use SharedSecretKeyWrap::{AES, PWRI_KEK};
+    let (request, response, secret) = (request(Some(IDENTIFIER)), pki_response(), secret());
+    let mut rng = DefaultRNG::default();
+    let mut salts = Vec::new();
+    for (key_wrap, algorithm) in
+        [(AES, "2.16.840.1.101.3.4.1.45"), (PWRI_KEK, "1.2.840.113549.1.9.16.3.9")]
+    {
+        let (mut first, mut second) = (vec![0; 4096], vec![0; 4096]);
+        let a = secret.protect_pki_data_out(&request, key_wrap, ITERATIONS, &mut rng, &mut first);
+        let b =
+            secret.protect_pki_response_out(&response, key_wrap, ITERATIONS, &mut rng, &mut second);
+        first.truncate(a.unwrap());
+        second.truncate(b.unwrap());
+        let requests = [
+            first.clone(),
+            secret.protect_pki_data(&request, key_wrap, ITERATIONS, &mut rng).unwrap(),
+        ];
+        let responses = [
+            second,
+            secret.protect_pki_response(&response, key_wrap, ITERATIONS, &mut rng).unwrap(),
+        ];
+        for message in &requests {
+            assert_eq!(verify_request(message, &secret), Ok(request.clone()));
+            let fewer = SharedSecret::new(IDENTIFIER, SECRET).unwrap();
+            let fewer = fewer.with_max_iterations(ITERATIONS - 1);
+            assert_eq!(verify_request(message, &fewer), Err(CMCError::TooManyIterations));
+        }
+        for message in &responses {
+            assert_eq!(verify_response(message, &secret), Ok(response.clone()));
+        }
+        for message in requests.iter().chain(&responses) {
+            let mut scratch = Vec::new();
+            let data = read(message, &mut scratch);
+            let recipients: Vec<_> = data.recipients().map(Result::unwrap).collect();
+            let [RecipientInfo::Password(recipient)] = &recipients[..] else { panic!() };
+            assert_eq!(recipient.key_encryption_algorithm.algorithm.to_string(), algorithm);
+            // The cipher in the parameters of id-alg-PWRI-KEK, id-aes256-CBC.
+            let cbc = [0x06, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 1, 42];
+            let encoded = der(&recipient.key_encryption_algorithm);
+            assert_eq!(encoded.windows(11).any(|w| w == cbc), key_wrap == PWRI_KEK);
+            let kdf = der(recipient.key_derivation_algorithm.as_ref().unwrap());
+            let at = kdf.windows(2).position(|w| w == [0x04, 16]).unwrap() + 2;
+            salts.push(kdf[at..at + 16].to_vec());
+        }
+
+        // As long as it is and no longer.
+        let mut exact = vec![0; first.len()];
+        let len = exact.len();
+        let made =
+            secret.protect_pki_data_out(&request, key_wrap, ITERATIONS, &mut rng, &mut exact);
+        assert_eq!(made, Ok(len));
+        let short = secret.protect_pki_data_out(
+            &request,
+            key_wrap,
+            ITERATIONS,
+            &mut rng,
+            &mut exact[..len - 1],
+        );
+        assert!(short.is_err());
+
+        // Neither of the two for the other, an identifier of another, and no iterations.
+        let refused = secret.protect_pki_data(&response, key_wrap, ITERATIONS, &mut rng);
+        assert!(matches!(refused, Err(CMCError::ASN1(_))));
+        let refused = secret.protect_pki_response(&request, key_wrap, ITERATIONS, &mut rng);
+        assert!(matches!(refused, Err(CMCError::ASN1(_))));
+        let refused =
+            secret.protect_pki_response_out(&request, key_wrap, ITERATIONS, &mut rng, &mut exact);
+        assert!(matches!(refused, Err(CMCError::ASN1(_))));
+        let other = SharedSecret::new("client-18", SECRET).unwrap();
+        let mismatch = Err(CMCError::IdentificationMismatch);
+        assert_eq!(
+            other.protect_pki_data_out(&request, key_wrap, ITERATIONS, &mut rng, &mut exact),
+            mismatch
+        );
+        let refused = other.protect_pki_data(&request, key_wrap, ITERATIONS, &mut rng);
+        assert_eq!(refused, Err(CMCError::IdentificationMismatch));
+        let too_few = PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations");
+        let too_few = Err(CMCError::CMS(CMSError::PKIX(too_few)));
+        assert_eq!(secret.protect_pki_data(&request, key_wrap, 0, &mut rng), too_few);
+    }
+    salts.sort();
+    salts.dedup();
+    assert_eq!(salts.len(), 8);
+}
+
+/// An RNG whose draw numbered `bad` from 0 fails or, if `short`, gives one octet fewer.
+struct BadDraw {
+    bad: usize,
+    short: bool,
+    draws: usize,
+    rng: DefaultRNG,
+}
+
+impl RNG for BadDraw {
+    fn next_int(&mut self) -> Result<u32, RNGError> {
+        unimplemented!()
+    }
+
+    fn next_bytes_out(&mut self, out: &mut [u8]) -> Result<usize, RNGError> {
+        let draw = self.draws;
+        self.draws += 1;
+        match (draw == self.bad, self.short) {
+            (false, _) => self.rng.next_bytes_out(out),
+            (true, false) => Err(RNGError::ReseedRequired),
+            (true, true) => {
+                let len = out.len() - 1;
+                self.rng.next_bytes_out(&mut out[..len])
+            }
+        }
+    }
+
+    fn fill_keymaterial_out(&mut self, _: &mut dyn KeyMaterialTrait) -> Result<usize, RNGError> {
+        unimplemented!()
+    }
+
+    fn security_strength(&self) -> SecurityStrength {
+        self.rng.security_strength()
+    }
+}
+
+/// No message is made with a salt, a MAC key, a padding or an IV that the RNG did not give, and
+/// whatever the error is nothing is left in `out`.
+#[test]
+fn a_draw_that_fails_makes_no_message() {
+    let (request, response, secret) = (request(Some(IDENTIFIER)), pki_response(), secret());
+    // The salt and the MAC key, and for the PWRI-KEK wrap its padding and its IV.
+    for (key_wrap, draws) in [(SharedSecretKeyWrap::AES, 2), (SharedSecretKeyWrap::PWRI_KEK, 4)] {
+        for (bad, short) in (0..=draws).flat_map(|bad| [(bad, false), (bad, true)]) {
+            let rng = || BadDraw { bad, short, draws: 0, rng: DefaultRNG::default() };
+            let (mut first, mut second) = ([0xA5; 2048], [0xA5; 2048]);
+            let made = [
+                secret
+                    .protect_pki_data_out(&request, key_wrap, ITERATIONS, &mut rng(), &mut first)
+                    .map(|_| ()),
+                secret
+                    .protect_pki_response_out(
+                        &response,
+                        key_wrap,
+                        ITERATIONS,
+                        &mut rng(),
+                        &mut second,
+                    )
+                    .map(|_| ()),
+                secret.protect_pki_data(&request, key_wrap, ITERATIONS, &mut rng()).map(|_| ()),
+                secret
+                    .protect_pki_response(&response, key_wrap, ITERATIONS, &mut rng())
+                    .map(|_| ()),
+            ];
+            if bad == draws {
+                assert!(made.iter().all(Result::is_ok), "{made:?}");
+                continue;
+            }
+            for made in made {
+                let Err(CMCError::RNG(e)) = made else { panic!("{bad} {short}: {made:?}") };
+                // A key's draw has a text for the RNG's error.
+                assert!(short || bad == 1 || e == RNGError::ReseedRequired, "{bad}: {e:?}");
+            }
+            assert!(first.iter().chain(&second).all(|octet| *octet == 0), "{bad} {short}");
+        }
+    }
+
+    // Nor is anything for content that is not the message's, or that names another.
+    let mut rng = DefaultRNG::default();
+    let other = SharedSecret::new("client-18", SECRET).unwrap();
+    let wrap = SharedSecretKeyWrap::AES;
+    for (secret, content) in [(&secret, &response), (&other, &request)] {
+        let mut out = [0xA5; 64];
+        assert!(
+            secret.protect_pki_data_out(content, wrap, ITERATIONS, &mut rng, &mut out).is_err()
+        );
+        assert_eq!(out, [0; 64]);
+    }
+    let mut out = [0xA5; 64];
+    assert!(
+        secret.protect_pki_response_out(&request, wrap, ITERATIONS, &mut rng, &mut out).is_err()
+    );
+    assert_eq!(out, [0; 64]);
 }

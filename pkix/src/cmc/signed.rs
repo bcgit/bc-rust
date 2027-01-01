@@ -479,7 +479,7 @@ pub fn sign_pki_response_vec_backed<'a, 'b, S: ContentSigner>(
 }
 
 /// What the caller's own message is read under before it is signed: its length is no concern.
-const MADE_HERE: Config = Config::BER.with_max_value_len(u64::MAX);
+pub(in crate::cmc) const MADE_HERE: Config = Config::BER.with_max_value_len(u64::MAX);
 
 fn sign_as<'a, 'b, S: ContentSigner>(
     content: &'a [u8],
