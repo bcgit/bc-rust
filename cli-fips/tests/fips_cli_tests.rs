@@ -15,6 +15,8 @@ use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data, b
 
 #[path = "../../cli/tests/common/fips_install.rs"]
 mod fips_install;
+#[path = "../../cli/tests/common/lms_vectors.rs"]
+mod lms_vectors;
 
 /// The approved-mode CLI as built.
 const BC_RUST_FIPS: &str = env!("CARGO_BIN_EXE_bc-rust-fips");
@@ -896,6 +898,22 @@ fn slhdsa_gives_the_acvp_answers() {
     assert_eq!(sig, unhex(&record["signature"]));
 }
 
+/// The vectors of RFC 8554 and RFC 9858 through `hss` and `lms`: each verifies over its message
+/// and is refused, as invalid, over another.
+#[test]
+fn hss_and_lms_verify_the_rfc_vectors() {
+    let file = scratch("fips-cli-lms");
+    for (cmd, vectors) in [("hss", lms_vectors::hss()), ("lms", lms_vectors::lms())] {
+        for lms_vectors::Vector { name, pk, msg, sig } in vectors {
+            let pk = file(&format!("{cmd}-{name}.pk"), &pk);
+            let sig = file(&format!("{cmd}-{name}.sig"), &sig);
+            let args = [cmd, "verify", "--pkfile", &pk, "--sigfile", &sig];
+            assert_eq!(ok(run(&args, &msg)), b"Signature is valid.\n", "{cmd} {name}");
+            refused(run(&args, &[&msg[..], &[0]].concat()), "the signature is invalid.");
+        }
+    }
+}
+
 /// An all-zero seed is refused wherever a seed is taken, with nothing written: by
 /// `keygen-from-seed`, raw and in hex, and as the private key of each ML-KEM and ML-DSA action
 /// that reads one. A seed that is not all zero is taken.
@@ -1215,6 +1233,32 @@ fn a_known_answer_mismatch_in_a_pqc_algorithm_stops_its_commands() {
                 }
             }
         }
+    }
+}
+
+/// The same for LMS, whose one self-test is for `hss` and `lms`: both are stopped, whether the
+/// signature is good or is no signature. A key is decoded before the self-test is asked for,
+/// and one that is malformed is refused as ever. SHA-256 and SLH-DSA run.
+#[test]
+#[ignore = "builds the program again with --cfg bouncycastle_fips_corrupt_kat; CI runs it with -- --ignored"]
+fn a_known_answer_mismatch_in_lms_stops_hss_and_lms() {
+    let program = fips_install::built_with_corrupt_kat("cli-fips", "bc-rust-fips", "", "lms");
+    let file = scratch("fips-cli-lms-corrupt-kat");
+    let no_sig = file("no.sig", b"");
+    for (cmd, vectors) in [("hss", lms_vectors::hss()), ("lms", lms_vectors::lms())] {
+        let lms_vectors::Vector { pk, msg, sig, .. } = &vectors[0];
+        let short_pk = file(&format!("{cmd}-short.pk"), &pk[1..]);
+        let pk = file(&format!("{cmd}.pk"), pk);
+        let sig = file(&format!("{cmd}.sig"), sig);
+        let verify = |pk: &str, sig: &str| {
+            run_program(&program, &[cmd, "verify", "--pkfile", pk, "--sigfile", sig], msg)
+        };
+        stopped_by_a_failed_self_test(&verify(&pk, &sig), "LMS");
+        stopped_by_a_failed_self_test(&verify(&pk, &no_sig), "LMS");
+        refused(verify(&short_pk, &sig), "couldn't parse the input as a valid");
+    }
+    for args in [&["sha256"][..], &["slhdsa-sha2-128f", "keygen"]] {
+        assert!(!ok(run_program(&program, args, b"abc")).is_empty(), "{args:?}");
     }
 }
 

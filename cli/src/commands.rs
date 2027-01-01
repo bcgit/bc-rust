@@ -25,6 +25,7 @@ use crate::hkdf_cmd::HKDFVariant;
 use crate::kbkdf_cmd::{
     CounterPositionArg, IterationCounterPositionArg, KbkdfKmac, KbkdfPrf, KdfInputs,
 };
+use crate::lms_cmd::LMSAction;
 use crate::mac_cmd::HMACVariant;
 use crate::mldsa_cmd::MLDSAAction;
 #[cfg(not(bc_approved_only))]
@@ -4628,6 +4629,27 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
+    /// Verification of HSS signatures, hash-based and stateful (RFC 8554, SP 800-208).
+    ///
+    /// The public key is HSS's encoding, u32str(L) || pub[0] (RFC 8554 Section 6.1): the number
+    /// of levels in four bytes and then the LMS public key of the top tree, 52 or 60 bytes in
+    /// all. A single tree in this form is HSS with one level; a bare LMS public key, without the
+    /// number of levels, is for the lms subcommand. The key names the parameter sets of the top
+    /// tree and the signature those of the trees below it, all of them sets of SP 800-208. A
+    /// malformed signature is refused before the message is read. There is no key generation and
+    /// no signing.
+    HSS {
+        action: LMSAction,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+    },
+
     /// Compute or verify a KMAC128 (NIST SP 800-185 Sec 4) over the content provided on stdin.
     /// The tag length and customization string are bound into the computation, so the verifier
     /// must use the same values.
@@ -4761,6 +4783,25 @@ pub(crate) enum Subcommands {
         #[arg(short)]
         /// Output in hex format.
         x: bool,
+    },
+
+    /// Verification of bare LMS signatures, hash-based and stateful (RFC 8554, SP 800-208).
+    ///
+    /// The public key is LMS's encoding, u32str(type) || u32str(otstype) || I || T[1] (RFC 8554
+    /// Section 5.3), 48 or 56 bytes. One with the number of levels in four bytes before it is an
+    /// HSS public key, for the hss subcommand. The key names its own parameter sets, which are
+    /// those of SP 800-208 and no other. A malformed signature is refused before the message is
+    /// read. There is no key generation and no signing.
+    LMS {
+        action: LMSAction,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
     },
 
     /// The ML-DSA-44 signature algorithm.
@@ -11126,6 +11167,9 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
         Some(Subcommands::HMAC_SHA1 { key, key_file, verify, x }) => {
             mac_cmd::mac_cmd(HMACVariant::SHA1, key, key_file, verify, *x)?
         }
+        Some(Subcommands::HSS { action, pkfile, sigfile }) => {
+            lms_cmd::hss_cmd(action, pkfile, sigfile)?;
+        }
         Some(Subcommands::KMAC128 {
             length,
             customization,
@@ -11149,6 +11193,9 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
         }) => {
             let s = sha3_cmd::load_customization(customization, customization_hex)?;
             mac_cmd::kmac_cmd(Strength::Bits256, *length, &s, key, key_file, verify, *x)?
+        }
+        Some(Subcommands::LMS { action, pkfile, sigfile }) => {
+            lms_cmd::lms_cmd(action, pkfile, sigfile)?;
         }
         Some(Subcommands::MLDSA44 {
             action,

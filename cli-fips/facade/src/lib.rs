@@ -9,9 +9,8 @@
 //! `-modexp`, which is in it for RSA, which `bc-rust-fips` does not offer yet, and all of
 //! `bouncycastle-pqc`. Here the first two do not exist, and of
 //! the third [`pqc`] has ML-KEM, ML-DSA and SLH-DSA without the three `pqc::*::hazmat` paths, and
-//! LMS and HSS verification, which no command of `bc-rust-fips` offers yet, so
-//! a command that names anything else of those crates fails to compile instead of being offered
-//! by the approved-mode CLI.
+//! LMS and HSS verification, so a command that names anything else of those crates fails to
+//! compile instead of being offered by the approved-mode CLI.
 //!
 //! That is all this crate removes. The other crates of the boundary are re-exported whole, with
 //! their non-approved services (SM2, SM3, SM4, ...) and with `core::hazmat`, which the commands
@@ -69,7 +68,7 @@ pub use bouncycastle_symmetric as symmetric;
 
 /// `bouncycastle-pqc`'s algorithms with a FIPS 140-3 self-test, in the forms the CLI uses: ML-KEM
 /// (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205); and LMS and HSS verification (SP
-/// 800-208), which no command uses yet. The low-memory forms are not here, nor FrodoKEM, a
+/// 800-208). The low-memory forms are not here, nor FrodoKEM, a
 /// non-approved service of the module.
 ///
 /// Each module is the crate's own without its `hazmat` path (encapsulation with the caller's

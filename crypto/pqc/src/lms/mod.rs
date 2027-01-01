@@ -98,8 +98,8 @@
 //! `bouncycastle_fips::approved` names the two key types. SP 800-208, Section 8.2 is what a
 //! module that only verifies has to meet, and the parameter sets here meet it. LMS has CAVP
 //! testing, and HSS, which has none, can be vendor-affirmed over it (FIPS 140-3 IG C.O;
-//! crypto/fips/README.md, "Scope"). No command of either CLI verifies these signatures yet;
-//! `bouncycastle-pkix` does, in certificates and in CMS.
+//! crypto/fips/README.md, "Scope"). The `hss` and `lms` commands of both CLIs verify
+//! these signatures, and `bouncycastle-pkix` HSS ones in certificates and in CMS.
 //!
 //! # 🚨 Security Considerations 🚨
 //!

@@ -33,6 +33,7 @@ mod hkdf_cmd;
 mod kbkdf_cmd;
 mod kdf_cmd;
 mod kw_cmd;
+mod lms_cmd;
 mod mac_cmd;
 mod mldsa_cmd;
 mod mldsa_composite_cmd;

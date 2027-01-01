@@ -66,6 +66,8 @@ mod hkdf_cmd;
 mod kdf_cmd;
 #[path = "../../cli/src/kw_cmd.rs"]
 mod kw_cmd;
+#[path = "../../cli/src/lms_cmd.rs"]
+mod lms_cmd;
 #[path = "../../cli/src/mac_cmd.rs"]
 mod mac_cmd;
 #[path = "../../cli/src/mldsa_cmd.rs"]
@@ -461,6 +463,8 @@ mod tests {
         "-a,--additional-input-file=*",
         "-x",
     ];
+    // Verification only: the module makes no LMS or HSS key or signature.
+    const LMS: &[&str] = &["<action>=verify", "--pkfile=*", "--sigfile=*"];
     const MLDSA_ACTION: &str = "<action>=keygen|keygen-from-seed|pk-from-sk|check-consistency|\
                                 sign|verify|compute-mu|sign-mu|verify-mu";
     const SLHDSA_ACTION: &str = "<action>=keygen|pk-from-sk|check-consistency|sign|verify";
@@ -590,10 +594,12 @@ mod tests {
         ("hmac-sha512", MAC),
         ("hmac-sha512-224", MAC),
         ("hmac-sha512-256", MAC),
+        ("hss", LMS),
         ("kmac128", KMAC),
         ("kmac256", KMAC),
         ("kmacxof128", KMAC_XOF),
         ("kmacxof256", KMAC_XOF),
+        ("lms", LMS),
         ("mldsa44", MLDSA),
         ("mldsa65", MLDSA),
         ("mldsa87", MLDSA),

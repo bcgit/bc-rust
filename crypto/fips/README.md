@@ -780,8 +780,8 @@ Reading the results:
     1). That asks for at least one LM-OTS parameter set of Section 4 and, for each one
     supported, at least one LMS set of Section 4 over the same hash function. The module takes
     every set of Section 4 and no other, and so meets it.
-  The `approved` module names the two key types. `bc-rust-fips` has no command for them yet, and
-  `bouncycastle-pkix` no binding.
+  The `approved` module names the two key types, `bc-rust-fips` verifies under them (`hss`, `lms`),
+  and `bouncycastle-pkix` verifies HSS signatures in certificates and CMS.
 * **ML-KEM**: two statuses, `pqc::mlkem`'s and `pqc::mlkem_lowmemory`'s, IG 10.3.A GeneralNote1
   asking that "different implementations ... of a single algorithm" be "self-tested separately":
   the two share the known answers and the gate's logic (`mlkem_common::self_test_kat`,

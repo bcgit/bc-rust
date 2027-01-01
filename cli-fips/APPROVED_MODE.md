@@ -126,12 +126,9 @@ self-test: AES in every mode but GCM-SIV, SHA-2 and SHA-3 (and SHAKE, cSHAKE, KM
 ParallelHash), HMAC over SHA-2 and SHA-3, HKDF and the X9.63 KDF over SHA-256, SHA-384 and
 SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the Ascon hashes and
 Ascon-AEAD128, PBKDF2 over HMAC with SHA-2 and SHA-3, and scrypt (see below), ECDSA and ECC CDH
-on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG, the HMAC_DRBG and the CTR_DRBG with its derivation function (`rng --mechanism`), and ML-KEM,
-ML-DSA and SLH-DSA (see below). Not offered although inside
-the module: FrodoKEM, which is not an approved algorithm; LMS and HSS verification, which has
-its self-test and no subcommand in either CLI yet, and is an approved service on the conditions
-in crypto/fips/README.md, "Scope" (a CAVP certificate for LMS, and vendor affirmation under IG
-C.O for HSS); Triple-DES, approved for legacy
+on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG, the HMAC_DRBG and the CTR_DRBG with its derivation function (`rng --mechanism`), ML-KEM,
+ML-DSA and SLH-DSA (see below), and LMS and HSS verification (see below). Not offered although inside
+the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are
@@ -224,6 +221,14 @@ encapsulation (as specified in ML-KEM.Encaps) shall be performed by the cryptogr
 allowed and has no subcommand here. The library still runs Composite ML-DSA, HPKE and
 X25519 alone under `approved-only`; refusing them there is outstanding (crypto/fips/README.md,
 Deferred).
+
+**LMS and HSS** are offered to verify, and with no other action, the library making neither
+keys nor signatures: `hss` for an HSS public key (RFC 8554 Section 6.1) and `lms` for a bare LMS
+one (Section 5.3), on the parameter sets of SP 800-208 Section 4 and no other, in every build.
+Both wait for the one self-test, `pqc::lms`'s. In a validated module `lms` needs a CAVP
+certificate for LMS, and `hss` vendor affirmation over it (IG C.O): crypto/fips/README.md,
+"Scope", and its "Deferred" for the Security Policy's statements. If the certificate cannot cover
+a parameter set, the set goes from the library, not from these commands alone.
 
 **PBKDF2 and scrypt** are offered for storage applications (IG D.N): `pbkdf2` over HMAC with
 SHA-224, SHA-256, SHA-384, SHA-512 and the four SHA-3 hashes, the eight the `approved` module

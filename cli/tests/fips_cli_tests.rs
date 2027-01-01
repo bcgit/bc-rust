@@ -328,6 +328,8 @@ mod fips {
             &["--fips-simulate-failure", "mlkem512", "keygen"][..],
             &["--fips-simulate-failure", "mldsa44", "keygen"][..],
             &["--fips-simulate-failure", "slhdsa-sha2-128f", "keygen"][..],
+            &["--fips-simulate-failure", "hss", "verify"][..],
+            &["--fips-simulate-failure", "lms", "verify"][..],
             // Found before clap parses the arguments, wherever it is.
             &["sha256", "--fips-simulate-failure"][..],
             &["--fips-simulate-failure", "--help"][..],
