@@ -50,11 +50,16 @@ impl Password {
     /// [`KeyMaterialError::InputDataLongerThanKeyCapacity`](bouncycastle_core::errors::KeyMaterialError::InputDataLongerThanKeyCapacity)
     /// above [`MAX_PASSWORD_LEN`] octets.
     pub fn from_bytes(password: &[u8]) -> Result<Self, PKIXError> {
-        let mut octets = KeyMaterial::from_bytes_as_type(password, KeyType::MACKey)
-            .map_err(KDFError::KeyMaterialError)?;
-        // A password claims no strength, whatever its length.
-        let _ = octets.set_security_strength(SecurityStrength::None);
-        Ok(Password { octets })
+        match KeyMaterial::from_bytes_as_type(password, KeyType::MACKey) {
+            Ok(ref mut octets) => {
+                // A password claims no strength, whatever its length.
+                let _ = octets.set_security_strength(SecurityStrength::None);
+                // A copy, and the key it is of is zeroized where it was returned to: a move
+                // would leave the octets in this frame.
+                Ok(Password { octets: octets.clone() })
+            }
+            Err(e) => Err(KDFError::KeyMaterialError(e).into()),
+        }
     }
 
     /// The octets, typed as the key of the PRF they are and at no strength.
