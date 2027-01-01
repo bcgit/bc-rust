@@ -100,6 +100,11 @@
 //!   and ML-DSA are named, each having its self-test. Decapsulation, verification and the
 //!   deterministic variants (FIPS 204 Section 3.4, FIPS 205 Section 9.2) draw nothing, and are
 //!   used through `bouncycastle-pqc` directly.
+//! * LMS and HSS signature verification (SP 800-208), on every parameter set of its Section 4:
+//!   [`LMSPublicKey`] and [`HSSPublicKey`], whose own methods verify, drawing nothing. The module
+//!   makes no such signature and has no private key for one. LMS has CAVP testing, and HSS,
+//!   which has none, can be vendor-affirmed over it (FIPS 140-3 IG C.O):
+//!   [`ApprovedLMSVerification`] has what a validation needs.
 //! * X25519MLKEM768 (RFC 10024), **allowed and not an approved algorithm**, the one name here that
 //!   is not: ML-KEM-768 is approved, and X25519 is a "non-approved but allowed algorithm with no
 //!   security claimed" inside this hybrid only (FIPS 140-3 IG D.S, Scenario 2). Key generation
@@ -318,6 +323,7 @@ pub use bouncycastle_modexp::rsa::rsa_8192::{
     RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, RSA8192KEMPrivateKey,
 };
 pub use bouncycastle_modexp::rsa::{OAEPParams, RSAKEMPrivateKey, RSAPrivateKey};
+pub use bouncycastle_pqc::lms::{HSS, HSSPublicKey, LMS, LMSPublicKey};
 #[cfg(feature = "std")]
 pub use bouncycastle_rng::OsEntropy;
 pub use bouncycastle_rng::{
@@ -1706,6 +1712,44 @@ impl<P: slhdsa::SLHDSAParams> sealed::Sealed for slhdsa::SLHDSA<P> {}
 impl<P: slhdsa::SLHDSAParams> ApprovedSignature for slhdsa::SLHDSA<P> {}
 impl<P: slhdsa::SLHDSAParams, H: ApprovedPreHash> sealed::Sealed for slhdsa::HashSLHDSA<P, H> {}
 impl<P: slhdsa::SLHDSAParams, H: ApprovedPreHash> ApprovedSignature for slhdsa::HashSLHDSA<P, H> {}
+
+/// [`LMS`] or [`HSS`], whose verification is approved (SP 800-208) and the signing of which is not
+/// in this module. Sealed. A verification is the method of the [`LMSPublicKey`] or the
+/// [`HSSPublicKey`]:
+///
+/// ```
+/// use bouncycastle_core::errors::SignatureError;
+/// use bouncycastle_core::signature_key::OneShotVerifyingKey;
+/// use bouncycastle_fips::approved::{ApprovedLMSVerification, HSS, HSSPublicKey, LMS};
+///
+/// fn verify(pk: &HSSPublicKey, msg: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+///     pk.verify(msg, (), sig)
+/// }
+///
+/// fn approved<A: ApprovedLMSVerification>() {}
+/// approved::<LMS>();
+/// approved::<HSS>();
+/// ```
+///
+/// Neither is an [`ApprovedSignature`], which [`pqc_sign`] makes:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_fips::approved::{ApprovedSignature, HSS};
+///
+/// fn approved<A: ApprovedSignature>() {}
+/// approved::<HSS>();
+/// ```
+///
+/// A validation shows the two in different ways. LMS has CAVP testing, and needs a certificate
+/// for every parameter set the module implements; HSS has none, and is vendor-affirmed over that
+/// LMS, which the Security Policy has to say (FIPS 140-3 IG C.O; the crate's README has the
+/// conditions).
+pub trait ApprovedLMSVerification: SignatureAlgorithm + sealed::Sealed {}
+
+impl sealed::Sealed for LMS {}
+impl ApprovedLMSVerification for LMS {}
+impl sealed::Sealed for HSS {}
+impl ApprovedLMSVerification for HSS {}
 
 /// ML-KEM of either form, or one of its pairings with HKDF (ML-KEM-512 with HKDF-SHA-256,
 /// ML-KEM-768 and ML-KEM-1024 with HKDF-SHA-512), which derive from the shared secret as

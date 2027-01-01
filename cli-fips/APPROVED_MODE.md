@@ -51,7 +51,8 @@ What remains is:
    scheme (IG D.F, Scenario 1), not a KEM nor the whole of KAS1. It does the same
    for ML-KEM, ML-DSA and SLH-DSA key generation, ML-KEM encapsulation and hedged ML-DSA and
    SLH-DSA signing, through traits sealed to those algorithms and, for the pre-hash forms, to
-   SHA-256, SHA-512, SHAKE128 and SHAKE256 under their own names, which `AnyStrength` is not. And it
+   SHA-256, SHA-512, SHAKE128 and SHAKE256 under their own names, which `AnyStrength` is not. It
+   names the LMS and HSS public keys, which verify and draw nothing. And it
    names one service that is allowed and not an approved algorithm, X25519MLKEM768, whose ML-KEM is
    approved (IG D.S, Scenario 2): `AllowedHybridKEMKey` and `x25519mlkem768_encaps` draw from an
    approved DRBG, and the secret goes through HKDF, or the TLS 1.3 key schedule, before it keys
@@ -106,7 +107,7 @@ without embed the same module table and module HMAC. `tests/approved_mode_tests.
 the crates of the module boundary that offer an approved service through it: not `-hybrid`,
 which offers no approved algorithm (its X25519MLKEM768 is an allowed one, with no subcommand
 here), or `-modexp`, inside it for RSA, which `bc-rust-fips` does not offer yet
-(see below), and of `-pqc` the `mlkem`, `mldsa` and `slhdsa` modules without
+(see below), and of `-pqc` the `lms` module and the `mlkem`, `mldsa` and `slhdsa` ones without
 their three `hazmat` paths, so neither FrodoKEM nor the low-memory forms (its doctests are that
 those paths do not resolve). That is all the facade removes: `core` is re-exported whole, with
 `core::hazmat` (`AnyStrength`, `FixedSeedRNG`), and the generic methods take any hash or RNG, so
@@ -127,7 +128,10 @@ SHA-512, the one-step KDF over those and SHA3-256, SHA3-384 and SHA3-512, the As
 Ascon-AEAD128, PBKDF2 over HMAC with SHA-2 and SHA-3, and scrypt (see below), ECDSA and ECC CDH
 on the curves of their gates (ECC CDH without its DHKEM actions), the Hash_DRBG, the HMAC_DRBG and the CTR_DRBG with its derivation function (`rng --mechanism`), and ML-KEM,
 ML-DSA and SLH-DSA (see below). Not offered although inside
-the module: FrodoKEM, which is not an approved algorithm; Triple-DES, approved for legacy
+the module: FrodoKEM, which is not an approved algorithm; LMS and HSS verification, which has
+its self-test and no subcommand in either CLI yet, and is an approved service on the conditions
+in crypto/fips/README.md, "Scope" (a CAVP certificate for LMS, and vendor affirmation under IG
+C.O for HSS); Triple-DES, approved for legacy
 decryption only while the `tdes-*` commands also encrypt; KBKDF, which is an approved service
 with its self-test, but whose subcommands have not been added to the reviewed surface and take
 a key of any length; Ed25519, Ed25519ph, Ed448 and Ed448ph, which are

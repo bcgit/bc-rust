@@ -5,7 +5,7 @@ The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in t
 module.** It is the start of a FIPS 140-3 Security Level 1 module: the cryptographic algorithm
 self-tests (CASTs) of SHA-1, SHA-256, SHA-512, HMAC, SHA-3, AES, three-key Triple-DES, the Ascon
 hashes, Ascon-AEAD128, HKDF, the one-step and ANSI X9.63 KDFs, PBKDF2, the SP 800-108 KDFs, Hash_DRBG, HMAC_DRBG, CTR_DRBG, ECDSA, Ed25519,
-Ed448, ECC CDH, RSA (signatures, which RSAES-OAEP and RSASVE rest on), SLH-DSA and the two implementations of ML-KEM and of ML-DSA, which run on
+Ed448, ECC CDH, RSA (signatures, which RSAES-OAEP and RSASVE rest on), SLH-DSA, LMS and HSS verification and the two implementations of ML-KEM and of ML-DSA, which run on
 first use or at power-on, the gates that hold those algorithms back until the self-tests have passed, the
 pair-wise consistency test on every ECDSA, Ed25519, Ed448, ECC CDH, RSA, SLH-DSA, ML-KEM and ML-DSA key
 pair the module generates, the software integrity test over the program's own file, and the module
@@ -19,7 +19,7 @@ source pin (the module table and module HMAC).
    `::x963kdf::self_test`, `::pbkdf2::self_test`, `bouncycastle_symmetric::aes::self_test`, `::tdes::self_test`,
    `::ascon::self_test`, `::kbkdf::self_test`, `bouncycastle_rng::hash_drbg_self_test`, `::hmac_drbg_self_test`, `::ctr_drbg_self_test`, `bouncycastle_ec::ecdsa::self_test`,
    `::ed25519::self_test`, `::ed448::self_test`, `::eccdh::self_test`, `bouncycastle_modexp::rsa::self_test`,
-   `bouncycastle_pqc::slhdsa::self_test`, `::mlkem::self_test`,
+   `bouncycastle_pqc::slhdsa::self_test`, `::lms::self_test`, `::mlkem::self_test`,
    `::mlkem_lowmemory::self_test`, `::mldsa::self_test`, `::mldsa_lowmemory::self_test`), so
    nothing outside that crate
    can record a pass. With the KATs here and the statuses in a table in `bouncycastle-core`,
@@ -58,7 +58,9 @@ source pin (the module table and module HMAC).
    (`new_ungated`). The SLH-DSA KAT likewise calls the crate-private functions every
    key generation, signature and verification goes through, below the gates, and, their hashes
    being `bouncycastle-digest`'s public, gated ones, runs the SHA-256, SHA-512, HMAC and SHA-3
-   self-tests first. Each ML-KEM KAT calls its implementation's `keygen`, `encaps` and `decaps`
+   self-tests first. The LMS KAT calls the two functions every LMS and HSS verification goes
+   through (`hss_signed_keys`, `lms_verify`), and runs the SHA-256 and SHA-3 self-tests first.
+   Each ML-KEM KAT calls its implementation's `keygen`, `encaps` and `decaps`
    internals (FIPS 203, Algorithms 16 to 18), which every public entry point reaches after its
    gate, and runs the SHA-3 self-test first. Each ML-DSA KAT likewise calls its implementation's
    key generation, `sign_internal` and `verify_internal` (FIPS 204, Algorithms 6 to 8) through
@@ -106,9 +108,7 @@ source pin (the module table and module HMAC).
    FrodoKEM, and `bouncycastle-modexp`'s RSA but for its signatures, key generation, key
    validation, OAEP and RSASVE, pass the module-wide gate (Scope), and so does everything
    `bouncycastle-hybrid` offers, ahead of the gates of what it is built from; its X25519MLKEM768 waits
-   for ML-KEM's self-test besides. `bouncycastle-pqc`'s LMS and HSS signature verification
-   (SP 800-208) has no self-test or gate of its own yet, is not an approved service until it
-   has, and stops at SHA-256's or SHAKE256's gate (Scope). What else has no gate produces no
+   for ML-KEM's self-test besides. What else has no gate produces no
    cryptographic output; the crate docs list it.
 6. **A `fips` cargo feature** for the self-tests and gates, not a build-wide `--cfg`, because
    it is additive. The two switches that are not additive, the integrity test and the validated-HMAC
@@ -142,7 +142,7 @@ source pin (the module table and module HMAC).
    normal-dependency closure of this crate, `bouncycastle-core`, `-digest`, `-ec`,
    `-fips-image`, `-hybrid`, `-modexp`, `-pqc`, `-rng`, `-symmetric` and `-utils`, plus the crates.io crates they pull in
    (`getrandom` and what it needs), pinned with `=`, and this crate itself. `bouncycastle-pqc`
-   is in it for SLH-DSA, ML-KEM and ML-DSA, `bouncycastle-modexp` for RSA, and
+   is in it for SLH-DSA, LMS and HSS verification, ML-KEM and ML-DSA, `bouncycastle-modexp` for RSA, and
    `bouncycastle-hybrid` for X25519MLKEM768 (Scope). The AES and GHASH kernels on the CPU's
    instructions are `bouncycastle-symmetric`'s private `asm` module, under its `asm` feature:
    that crate's row hashes them in every build, and they are in the program when the feature is
@@ -323,12 +323,13 @@ source pin (the module table and module HMAC).
   output method, before it hashes or encrypts anything; an ECDSA,
   Ed25519 or Ed448 signer or verifier on every update and final, and an ECC CDH
   agreement before it computes `Z`, leaving the output buffer zeroized. A
-  panic is the only refusal those calls can give, since they return no `Result`. A KDF holds no
+  panic is the only refusal those calls can give, since they return no `Result`. An LMS or HSS
+  verifier panics on an update and returns the error from its final, which has one. A KDF holds no
   key or worker between calls, so every derivation goes through its gate; a streaming HKDF
   extract in progress stops at its next update or final, over any hash.
 * The feature is build-wide (Cargo unifies features), so `cargo test --workspace`, which builds
   this crate, runs every SHA-1, SHA-2, HMAC, SHA-3, KDF, AES, TDES, Ascon, Hash_DRBG, HMAC_DRBG, CTR_DRBG, ECDSA,
-  Ed25519, Ed448, ECC CDH, SLH-DSA, ML-KEM and ML-DSA test -- and every test of a crate built on
+  Ed25519, Ed448, ECC CDH, SLH-DSA, LMS, ML-KEM and ML-DSA test -- and every test of a crate built on
   them, every test that draws from a Hash_DRBG included -- with the gates on. That
   works because
   the first use runs the self-test. The build job of `rust-build.yml`, in `.github/workflows/` and `.gitea/workflows/` alike, also runs
@@ -346,7 +347,7 @@ source pin (the module table and module HMAC).
   `bouncycastle-hybrid`'s two of those names without the `rsa_`,
   `bouncycastle-rng`'s `hmac_drbg_integrity_fips_gate_tests` and
   `ctr_drbg_integrity_fips_gate_tests`, and `bouncycastle-pqc`'s
-  `slhdsa_`, `mlkem_`, `mlkem_lowmemory_`, `mldsa_`, `mldsa_lowmemory_` and
+  `slhdsa_`, `lms_`, `mlkem_`, `mlkem_lowmemory_`, `mldsa_`, `mldsa_lowmemory_` and
   `frodokem_integrity_fips_gate_tests`), the
   `*corrupt_kat_tests` with each value of
   `--cfg bouncycastle_fips_corrupt_kat`, and a build with `--cfg bouncycastle_fips_integrity` and
@@ -487,6 +488,9 @@ $M -p bouncycastle-pqc -f crypto/pqc/src/slhdsa/self_test.rs -- --lib --test 'sl
 $M -p bouncycastle-pqc -f crypto/pqc/src/slhdsa/slhdsa.rs -f crypto/pqc/src/slhdsa/hash_slhdsa.rs \
    -f crypto/pqc/src/slhdsa/hazmat.rs -f crypto/pqc/src/slhdsa/slhdsa_keys.rs \
    -- --lib --test 'slhdsa_fips_*' --test slhdsa_slhdsa_tests --test slhdsa_hash_slhdsa_tests
+# the LMS CAST, and its gate in the verification of LMS and HSS
+$M -p bouncycastle-pqc -f crypto/pqc/src/lms/self_test.rs -f crypto/pqc/src/lms/lms.rs \
+   -f crypto/pqc/src/lms/hss.rs -- --lib --test 'lms_*'
 # the ML-KEM CASTs and PCTs, and the gates of the two implementations
 $M -p bouncycastle-pqc -f crypto/pqc/src/mlkem/self_test.rs \
    -f crypto/pqc/src/mlkem_lowmemory/self_test.rs -f crypto/pqc/src/mlkem_common/self_test_gate.rs \
@@ -756,6 +760,28 @@ Reading the results:
   with it; a failure enters the
   error state and zeroizes both keys. Decoding a key computes nothing and is not gated; a
   private key's encoding passes the module-wide gate.
+* **LMS and HSS signature verification (SP 800-208)**: one status over both, on two known
+  answers of HSS (IG 10.3.A Resolution 5: "the HSS CASTs would cover the related LMS CAST
+  requirements"; the crate docs quote the rest): two levels over SHA-256 and one over
+  SHAKE256/256, of the lowest trees (Note5), each also rejected over a changed message, beyond
+  the IG. With one level, the SHAKE256 answer verifies no signed key: the SHA-256 one is the test
+  of HSS over LMS, and Note5 has a single parameter set suffice. The two are the CASTs the
+  Resolution asks of SHA-256 and SHAKE256/256 as well, and SHA-256/192 and SHAKE256/192 need none
+  beside them. The status gates the one-shot verification and the
+  making of a verifier under an `LMSPublicKey` and an `HSSPublicKey`, on every parameter set. A
+  verifier made before a failure stops at its next call. Decoding a key computes no hash and is
+  not gated, nor is a key's encoding, copy, comparison or `Debug`. What a validation needs:
+  * *LMS* has CAVP testing (ACVP `LMS / sigVer`). It needs a certificate: a vendor "shall
+    rely on the CAVP tests to claim compliance to SP 800-208" (IG C.N, Additional Comment 5).
+  * *HSS* has no CAVP testing, and can be vendor-affirmed over an LMS with its certificate (IG
+    C.O), which is for the Security Policy and the laboratory to do (Deferred).
+  * The module makes no key and no signature, which SP 800-208 Section 8.1 keeps for hardware
+    modules, and has no private key type, so of Section 8 only 8.2 applies (IG C.N Resolution
+    1). That asks for at least one LM-OTS parameter set of Section 4 and, for each one
+    supported, at least one LMS set of Section 4 over the same hash function. The module takes
+    every set of Section 4 and no other, and so meets it.
+  The `approved` module names the two key types. `bc-rust-fips` has no command for them yet, and
+  `bouncycastle-pkix` no binding.
 * **ML-KEM**: two statuses, `pqc::mlkem`'s and `pqc::mlkem_lowmemory`'s, IG 10.3.A GeneralNote1
   asking that "different implementations ... of a single algorithm" be "self-tested separately":
   the two share the known answers and the gate's logic (`mlkem_common::self_test_kat`,
@@ -865,7 +891,7 @@ Reading the results:
   has no stack wipes, with the feature or without it, so what the self-test and the pair-wise
   consistency test leave on the stack is what a signature already leaves there.
 * **FrodoKEM is in the boundary as a non-approved service, behind the module-wide gate.**
-  `bouncycastle-pqc` holds it beside SLH-DSA, ML-KEM and ML-DSA, so the source pin covers it.
+  `bouncycastle-pqc` holds it beside SLH-DSA, LMS, ML-KEM and ML-DSA, so the source pin covers it.
   It is not a NIST algorithm and gets no CAST and no pair-wise consistency test. Both forms
   (`frodokem`, `frodokem_lowmemory`) ask the gate in key generation, the making of a worker,
   encapsulation, decapsulation, the decoding and expanding of a key, the seed key's `pk` and
@@ -877,10 +903,6 @@ Reading the results:
   self-test where that has not run. A public key's encoding, the standard key's `pk` and
   `pub_key`, which copy what it holds, and a key's copy, comparison and `Debug` (a fold of
   that hash, the identifier the private key shows) have no gate. It is not offered in approved mode.
-* **LMS and HSS signature verification (SP 800-208) is in `bouncycastle-pqc` with no self-test
-  and no gate of its own yet**, and is not an approved service until it has them: it stops in
-  the error state at the gate of the SHA-256 or SHAKE256 it hashes with, where a verification
-  first hashes, and is not offered in approved mode.
 * **The rest of RSA is in the boundary as non-approved services, behind the module-wide gate**:
   all that `bouncycastle-modexp` holds but the signatures, key generation, key validation, OAEP
   and RSASVE above. The gate
@@ -1057,13 +1079,14 @@ through a gate.
 
 * **`--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'`** flips one bit of that algorithm's
   compiled-in known answer: `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `hmac_drbg`, `ctr_drbg`, `ecdsa`, `ed25519`,
-  `ed448`, `rsa`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, three
+  `ed448`, `rsa`, `slhdsa`, `lms`, `mlkem`, `mlkem_lowmemory`, `mldsa` or `mldsa_lowmemory`: one per algorithm crate, three
   in `bouncycastle-digest`, two in `bouncycastle-symmetric`, three in `bouncycastle-rng`, three in `bouncycastle-ec`, and in `bouncycastle-pqc` one per status; `sha512` is there for the self-test
   the software integrity test runs first. For `aes` it is one bit in an answer of each check (the
   GCM tag, a CBC plaintext, the CTR plaintext, a block of the cipher's output), and a unit test of that build shows every check
   failing at every tier. For `ed25519` and `ed448` it is an answer of each of the three checks (one
   bit of the signature to generate, one bit of the message whose signature is to verify, and the
   signature that verifies in place of the one to reject), with a unit test of that build likewise.
+  For `lms` it is one bit of each of the two roots, likewise.
   The implementation is untouched, so the self-test fails on its own comparison. The value
   names the algorithm because one switch for all of them would fail SHA-256 first in every crate,
   and ECDSA's own mismatch would never be reached. A `cfg`, set by no feature, recorded as
@@ -1080,7 +1103,8 @@ through a gate.
   `every_*_drbg_check_fails_on_the_corrupted_answers` ask the same of each record),
   `ecdsa_fips_corrupt_kat_tests`, `ed25519_fips_corrupt_kat_tests`, `ed448_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
   `hpke_fips_corrupt_kat_tests` (fips-tests), `rsa_signature_fips_corrupt_kat_tests` (modexp),
-  `slhdsa_fips_corrupt_kat_tests`,
+  `slhdsa_fips_corrupt_kat_tests`, `lms_fips_corrupt_kat_tests`, `lms_fips_sha256_corrupt_kat_tests` (the
+  hash's answer wrong under LMS),
   `mlkem_fips_corrupt_kat_tests`, `mlkem_lowmemory_fips_corrupt_kat_tests`,
   `mldsa_fips_corrupt_kat_tests` and `mldsa_lowmemory_fips_corrupt_kat_tests` (pqc), and, for
   `mlkem`, `x25519mlkem768_fips_corrupt_kat_tests` (hybrid), which ask
@@ -1190,6 +1214,19 @@ Not in this crate yet, and needed before a validation:
   the exponent's range: whether verifying a
   signature that exists under a smaller exponent is legacy use is a question for the laboratory, and
   until it is answered the policy has to put the condition on the operator.
+* The security policy's statements on LMS and HSS (IG C.O, resolution 7): "HSS shall be listed in
+  the “Vendor-Affirmed Algorithms” table of the Security Policy", which "shall state that the LMS
+  operations used by the HSS implementation were tested in accordance with this IG. This
+  statement shall reference the associated CAVP certificates and the LMS algorithm shall be
+  listed in the “Approved Algorithms” table." Before that, the LMS certificate itself, which
+  nobody has sought; the laboratory's review of the source of HSS verification against RFC 8554
+  Section 6.3 (resolution 6); and, once the CAVP tests HSS, the move from affirmation to testing
+  (Additional Comment 2). For the laboratory: resolution 5 has "All parameter sets implemented
+  by the cryptographic module within the HSS tree" covered by CAVP certificates, and the module
+  takes every pairing of an LMS and an LM-OTS set over one hash function, 80 of them. Whether a
+  registration of the sets, from whose pairings the ACVP server "MAY select", covers all 80, or
+  each has to be registered by itself (`specificCapabilities`), is open. If neither will do, the
+  sets have to be cut to those with a certificate.
 * The security policy's statements on X25519MLKEM768 (IG D.S, Scenario 2; Scope has how each
   condition is met): that X25519 is a non-approved algorithm allowed with no security claimed, inside
   the hybrid only; that the operator gives the secret to the module's HKDF, or in TLS 1.3 to that
@@ -1245,7 +1282,7 @@ Not in this crate yet, and needed before a validation:
 * The security policy's statement on decoding a public key. An ML-KEM, ML-DSA or FrodoKEM
   public key holds the hash of its encoding (H(ek), `tr`, 𝑝𝑘ℎ), computed when it is decoded:
   that is a use of SHA-3, so it passes the module-wide gate and is refused once the module is
-  not operational, and the hybrid and composite keys made of one with it, by their own gate. An SLH-DSA public
+  not operational, and the hybrid and composite keys made of one with it, by their own gate. An SLH-DSA, LMS or HSS public
   key holds no hash. Decoding any other public key passes no gate and runs in
   every state of the module: for the ECDSA, ECC CDH, SM2 signing, SM2 encryption, Ed25519,
   Ed448, X25519, X448 and RSA public keys it parses the encoding and, where the key type has such a

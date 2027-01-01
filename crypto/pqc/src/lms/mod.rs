@@ -84,12 +84,22 @@
 //!
 //! # The `fips` feature
 //!
-//! With the crate's off-by-default `fips` cargo feature, LMS and HSS verification has no
-//! self-test and no gate of its own yet. Every hash it computes is `bouncycastle-digest`'s
-//! gated SHA-256 or SHAKE256, so in the FIPS 140-3 error state a verification panics at its
-//! first hash; decoding a key, and refusing a signature for its length or its typecodes,
-//! compute none. It is not an approved service: neither `bouncycastle_fips::approved` nor the
-//! approved-mode CLI offers it.
+//! The crate's off-by-default `fips` cargo feature adds the FIPS 140-3 self-test of LMS and HSS
+//! verification (`self_test`: an HSS signature of two levels over SHA-256 and one of one level
+//! over SHAKE256, each accepted, and rejected over a changed message) and gates both on it:
+//! `verify` and `create_verifier_for` of either key run it on first use, and return
+//! `SignatureError::SelfTestNotPassed`, ahead of any error of the signature's, if it fails or the
+//! module is in the error state. A verifier made before a failure stops at its next call, its
+//! update with a panic and its final with that error. Decoding, encoding, copying, comparing and
+//! printing a key compute no hash and have no gate. The self-test takes some 10 ms and 4,048
+//! bytes of stack (release build, x86-64, 2027-01-01, measured as the table above is). It is a
+//! self-test, not a validated module.
+//!
+//! `bouncycastle_fips::approved` names the two key types. SP 800-208, Section 8.2 is what a
+//! module that only verifies has to meet, and the parameter sets here meet it. LMS has CAVP
+//! testing, and HSS, which has none, can be vendor-affirmed over it (FIPS 140-3 IG C.O;
+//! crypto/fips/README.md, "Scope"). No command of either CLI verifies these signatures yet, nor
+//! does `bouncycastle-pkix`, in a certificate or in CMS.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -119,10 +129,14 @@ mod lmots;
 #[allow(clippy::module_inception)]
 mod lms;
 mod params;
+#[cfg(feature = "fips")]
+mod self_test;
 
 pub use hss::{HSS, HSSPublicKey, HSSVerifier};
 pub use lms::{LMS, LMSPublicKey, LMSVerifier};
 pub use params::{LMOTSParameters, LMSHash, LMSParameters};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 pub use params::{
     HSS_MAX_LEVELS, HSS_MAX_PK_LEN, HSS_MAX_SIG_LEN, LMOTS_PARAMETER_SETS, LMS_MAX_PK_LEN,

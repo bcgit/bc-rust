@@ -11,7 +11,7 @@ use bouncycastle_digest::{concatkdf, hkdf, hmac, pbkdf2, sha1, sha2, sha3, x963k
 use bouncycastle_ec::{eccdh, ecdsa, ed448, ed25519};
 use bouncycastle_fips::{SelfTestError, power_on_self_tests};
 use bouncycastle_modexp::rsa;
-use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
+use bouncycastle_pqc::{lms, mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
 use bouncycastle_symmetric::{aes, ascon, kbkdf, tdes};
 
 /// The self-test of `algorithm`.
@@ -40,6 +40,7 @@ fn self_test_of(algorithm: SelfTestedAlgorithm) -> fn() -> Result<(), SelfTestEr
         SelfTestedAlgorithm::ECC_CDH => eccdh::self_test,
         SelfTestedAlgorithm::RSA => rsa::self_test,
         SelfTestedAlgorithm::SLHDSA => slhdsa::self_test,
+        SelfTestedAlgorithm::LMS => lms::self_test,
         SelfTestedAlgorithm::MLKEM => mlkem::self_test,
         SelfTestedAlgorithm::MLKEMLowMemory => mlkem_lowmemory::self_test,
         SelfTestedAlgorithm::MLDSA => mldsa::self_test,

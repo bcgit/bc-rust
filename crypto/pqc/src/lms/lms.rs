@@ -349,6 +349,8 @@ impl OneShotVerifyingKey<LMS, LMS_MAX_SIG_LEN> for LMSPublicKey {
     /// make a signature; [`SignatureError::DecodingError`] if its typecodes are not the key's
     /// or its q is not a leaf of the tree.
     fn verify(&self, msg: &[u8], _ctx: (), sig: &[u8]) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::require_passed()?;
         check_max_len(sig, LMS_MAX_SIG_LEN)?;
         lms_verify(self, msg, sig)
     }
@@ -367,6 +369,8 @@ impl SignatureFirstVerifyingKey<LMS, LMS_MAX_SIG_LEN> for LMSPublicKey {
         sig: &'k [u8],
         _ctx: (),
     ) -> Result<LMSVerifier<'k>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::require_passed()?;
         check_max_len(sig, LMS_MAX_SIG_LEN)?;
         LMSVerifier::begin(self, sig)
     }
@@ -385,10 +389,14 @@ impl AlgorithmInfo for LMSVerifier<'_> {
 
 impl SignatureFirstVerifier for LMSVerifier<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::assert_operational();
         self.update(msg_chunk);
     }
 
     fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::check_operational()?;
         self.finish()
     }
 }

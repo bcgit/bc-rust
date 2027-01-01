@@ -182,6 +182,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
             SelfTestedAlgorithm::ECC_CDH,
             SelfTestedAlgorithm::RSA,
             SelfTestedAlgorithm::SLHDSA,
+            SelfTestedAlgorithm::LMS,
             SelfTestedAlgorithm::MLKEM,
             SelfTestedAlgorithm::MLKEMLowMemory,
             SelfTestedAlgorithm::MLDSA,
@@ -213,6 +214,7 @@ fn algorithms_run_in_order_and_have_their_ig_names() {
     assert_eq!(SelfTestedAlgorithm::ECC_CDH.name(), "ECC CDH");
     assert_eq!(SelfTestedAlgorithm::RSA.name(), "RSA");
     assert_eq!(SelfTestedAlgorithm::SLHDSA.name(), "SLH-DSA");
+    assert_eq!(SelfTestedAlgorithm::LMS.name(), "LMS");
     assert_eq!(SelfTestedAlgorithm::MLKEM.name(), "ML-KEM");
     assert_eq!(SelfTestedAlgorithm::MLKEMLowMemory.name(), "ML-KEM (low-memory)");
     assert_eq!(SelfTestedAlgorithm::MLDSA.name(), "ML-DSA");

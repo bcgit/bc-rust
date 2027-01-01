@@ -484,14 +484,15 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   wait and the module-wide gate tests of `bouncycastle-digest`, `-symmetric` and `-ec` and
   `-symmetric`'s test of the modes over a foreign cipher, `-ec`'s of a private key's encoding,
   `-modexp`'s two of RSA's gate, `-hybrid`'s two of its three constructions', `-rng`'s of HMAC_DRBG's and CTR_DRBG's gates and
-  `-pqc`'s of SLH-DSA's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
+  `-pqc`'s of SLH-DSA's, LMS's, ML-KEM's, ML-DSA's and FrodoKEM's gates (the commands are in those tests' headers; each
   of these and of the next runs through
   `dev_scripts/test_nonempty.sh`, which fails on a test binary that held no test, as one is when its `cfg` is misspelt), with `--cfg
   'bouncycastle_fips_corrupt_kat="<algorithm>"'` for each of `sha256`, `sha512`, `aes`, `pbkdf2`, `kbkdf`, `hash_drbg`, `hmac_drbg`, `ctr_drbg`, `ecdsa`,
-  `ed25519`, `ed448`, `rsa`, `slhdsa`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
+  `ed25519`, `ed448`, `rsa`, `slhdsa`, `lms`, `mlkem`, `mlkem_lowmemory`, `mldsa` and `mldsa_lowmemory`, that algorithm
   crate's `*_fips_corrupt_kat_tests` and `bouncycastle-fips`'s `corrupt_kat_tests` (for `sha256` also `bouncycastle-ec`'s
   `dhkem_fips_corrupt_kat_tests` and `bouncycastle-fips-tests`'s `hpke_fips_corrupt_kat_tests`; for `mlkem` also
-  `bouncycastle-hybrid`'s `x25519mlkem768_fips_corrupt_kat_tests`; for `sha512` the
+  `bouncycastle-hybrid`'s `x25519mlkem768_fips_corrupt_kat_tests`; for `lms` also the unit test that each of its two
+  known answers fails by itself, and for `sha256` `bouncycastle-pqc`'s `lms_fips_sha256_corrupt_kat_tests`; for `sha512` the
   crate's test is `bouncycastle-digest`'s `integrity_fips_corrupt_kat_tests`, built with `--cfg bouncycastle_fips_integrity`
   as well; for `aes` also the unit test
   that every check of the AES self-test fails on the corrupted answers at every tier and

@@ -61,6 +61,7 @@ use bouncycastle_hybrid::mldsa_composite::{
 use bouncycastle_hybrid::x25519mlkem768::{X25519MLKEM768PrivateKey, X25519MLKEM768PublicKey};
 use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
 use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
+use bouncycastle_pqc::lms::HSSPublicKey;
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_SIG_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA44PublicKeyExpanded,
 };
@@ -227,6 +228,18 @@ const RETURNING: &[Service] = &[
         // Not a signature of the key's, which a verification that was not refused says.
         match key.verify(b"abc", &[], &[0u8; SLHDSA_SHA2_128f_SIG_LEN]) {
             Err(SignatureError::SignatureVerificationFailed) => Ok(()),
+            Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
+            other => panic!("{other:?}"),
+        }
+    }),
+    ("LMS", || {
+        // One level of LMS_SHA256_M32_H5 with LMOTS_SHA256_N32_W8.
+        let mut pk = [0x11; 60];
+        pk[..12].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 4]);
+        let key = HSSPublicKey::from_bytes(&pk).expect("a public key");
+        // No signature at all, which a verification that was not refused says.
+        match key.verify(b"abc", (), b"") {
+            Err(SignatureError::LengthError(_)) => Ok(()),
             Err(SignatureError::SelfTestNotPassed(status)) => Err(status),
             other => panic!("{other:?}"),
         }

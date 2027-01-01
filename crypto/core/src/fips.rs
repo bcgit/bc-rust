@@ -97,7 +97,8 @@ compile_error!(
     "`--cfg bouncycastle_fips_corrupt_kat` needs a value, the algorithm whose known answer is to \
      be wrong: `--cfg 'bouncycastle_fips_corrupt_kat=\"sha256\"'` (or \"sha512\", \"aes\", \
      \"pbkdf2\", \"kbkdf\", \"hash_drbg\", \"hmac_drbg\", \"ctr_drbg\", \"ecdsa\", \"ed25519\", \
-     \"ed448\", \"rsa\", \"slhdsa\", \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \"mldsa_lowmemory\")"
+     \"ed448\", \"rsa\", \"slhdsa\", \"lms\", \"mlkem\", \"mlkem_lowmemory\", \"mldsa\", \
+     \"mldsa_lowmemory\")"
 );
 
 // Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
@@ -404,6 +405,10 @@ pub enum SelfTestedAlgorithm {
     /// on a SHAKE parameter set (IG 10.3.A Resolution 16, Note29), which cover every parameter
     /// set and HashSLH-DSA (Notes 27, 28 and 30).
     SLHDSA,
+    /// LMS and HSS (SP 800-208, RFC 8554): signature verification, on an HSS signature over
+    /// SHA-256 and one over SHAKE256/256, which cover LMS and every parameter set, those over
+    /// SHA-256/192 and SHAKE256/192 included (IG 10.3.A Resolution 5, Note5).
+    LMS,
     /// ML-KEM (FIPS 203) as `bouncycastle-pqc`'s `mlkem` implements it: key generation,
     /// encapsulation and decapsulation, the last on a ciphertext that is accepted and on one
     /// that is implicitly rejected (IG 10.3.A Resolution 14, Note21), on one parameter set,
@@ -431,9 +436,10 @@ impl SelfTestedAlgorithm {
     /// self-test, and which must pass before any other algorithm is offered. The
     /// KDFs and the DRBGs, built on the hashes, HMAC and AES, follow them, then ECDSA, which hashes
     /// and keys an HMAC, Ed25519, which hashes with SHA-512, Ed448, which hashes with SHAKE256,
-    /// ECC CDH, RSA, which hashes with SHA-256, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC, and the two
-    /// implementations of ML-KEM and of ML-DSA, which hash with SHA-3.
-    pub const ALL: [Self; 29] = [
+    /// ECC CDH, RSA, which hashes with SHA-256, SLH-DSA, which hashes with SHA-2 and SHAKE256 and keys an HMAC,
+    /// LMS, which hashes with SHA-256 and SHAKE256, and the two implementations of ML-KEM and
+    /// of ML-DSA, which hash with SHA-3.
+    pub const ALL: [Self; 30] = [
         Self::SHA1,
         Self::SHA256,
         Self::SHA512,
@@ -459,6 +465,7 @@ impl SelfTestedAlgorithm {
         Self::ECC_CDH,
         Self::RSA,
         Self::SLHDSA,
+        Self::LMS,
         Self::MLKEM,
         Self::MLKEMLowMemory,
         Self::MLDSA,
@@ -493,10 +500,11 @@ impl SelfTestedAlgorithm {
             Self::ECC_CDH => 22,
             Self::RSA => 23,
             Self::SLHDSA => 24,
-            Self::MLKEM => 25,
-            Self::MLKEMLowMemory => 26,
-            Self::MLDSA => 27,
-            Self::MLDSALowMemory => 28,
+            Self::LMS => 25,
+            Self::MLKEM => 26,
+            Self::MLKEMLowMemory => 27,
+            Self::MLDSA => 28,
+            Self::MLDSALowMemory => 29,
         }
     }
 
@@ -528,6 +536,7 @@ impl SelfTestedAlgorithm {
             Self::ECC_CDH => "ECC CDH",
             Self::RSA => "RSA",
             Self::SLHDSA => "SLH-DSA",
+            Self::LMS => "LMS",
             Self::MLKEM => "ML-KEM",
             Self::MLKEMLowMemory => "ML-KEM (low-memory)",
             Self::MLDSA => "ML-DSA",

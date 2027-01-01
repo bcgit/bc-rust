@@ -8,7 +8,8 @@
 //! no approved algorithm (X25519MLKEM768 is an allowed one, which `bc-rust-fips` does not offer),
 //! `-modexp`, which is in it for RSA, which `bc-rust-fips` does not offer yet, and all of
 //! `bouncycastle-pqc`. Here the first two do not exist, and of
-//! the third [`pqc`] has ML-KEM, ML-DSA and SLH-DSA without the three `pqc::*::hazmat` paths, so
+//! the third [`pqc`] has ML-KEM, ML-DSA and SLH-DSA without the three `pqc::*::hazmat` paths, and
+//! LMS and HSS verification, which no command of `bc-rust-fips` offers yet, so
 //! a command that names anything else of those crates fails to compile instead of being offered
 //! by the approved-mode CLI.
 //!
@@ -53,6 +54,7 @@
 //! and beside each of those, what is here does:
 //!
 //! ```
+//! use bouncycastle_approved_facade::pqc::lms::{HSSPublicKey, LMSPublicKey};
 //! use bouncycastle_approved_facade::pqc::mldsa::{HashMLDSA, MLDSA44, MuBuilder};
 //! use bouncycastle_approved_facade::pqc::mlkem::{MLKEM512, MLKEM512_HKDF_SHA256};
 //! use bouncycastle_approved_facade::pqc::slhdsa::{HashSLHDSA, SLHDSA_SHA2_128f};
@@ -66,13 +68,14 @@ pub use bouncycastle_rng as rng;
 pub use bouncycastle_symmetric as symmetric;
 
 /// `bouncycastle-pqc`'s algorithms with a FIPS 140-3 self-test, in the forms the CLI uses: ML-KEM
-/// (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205). The low-memory forms are not here, nor
-/// FrodoKEM, a non-approved service of the module.
+/// (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205); and LMS and HSS verification (SP
+/// 800-208), which no command uses yet. The low-memory forms are not here, nor FrodoKEM, a
+/// non-approved service of the module.
 ///
 /// Each module is the crate's own without its `hazmat` path (encapsulation with the caller's
 /// randomness, its re-export of `AnyStrength`, SLH-DSA's internal functions): a private module of
-/// that name shadows the one the glob would bring in. `core::hazmat` is not shadowed; see the
-/// crate's docs.
+/// that name shadows the one the glob would bring in. LMS's module has no such path, and is the
+/// crate's whole. `core::hazmat` is not shadowed; see the crate's docs.
 pub mod pqc {
     /// ML-KEM, and its pairings with HKDF.
     pub mod mlkem {
@@ -87,6 +90,10 @@ pub mod pqc {
         #[allow(hidden_glob_reexports)]
         mod hazmat {}
         pub use bouncycastle_pqc::mldsa::*;
+    }
+    /// LMS and HSS signature verification.
+    pub mod lms {
+        pub use bouncycastle_pqc::lms::*;
     }
     /// SLH-DSA and HashSLH-DSA.
     pub mod slhdsa {

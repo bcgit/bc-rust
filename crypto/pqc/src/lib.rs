@@ -42,11 +42,11 @@
 //!
 //! `fips`, off by default and for `bouncycastle-fips` to turn on, adds the FIPS 140-3 self-tests
 //! and pair-wise consistency tests of SLH-DSA and of ML-KEM and ML-DSA in each of their two
-//! forms, and gates their services on them; see "The `fips` feature" in [`slhdsa`], [`mlkem`],
+//! forms, and the self-test of LMS and HSS verification, and gates their services on them; see
+//! "The `fips` feature" in [`slhdsa`], [`lms`], [`mlkem`],
 //! [`mlkem_lowmemory`], [`mldsa`] and [`mldsa_lowmemory`]. It is a self-test, not a validated
 //! module. FrodoKEM, which is not an approved algorithm, has no self-test: its services pass
-//! the module-wide gate; see "The `fips` feature" in [`frodokem`]. [`lms`] has neither a
-//! self-test nor a gate yet.
+//! the module-wide gate; see "The `fips` feature" in [`frodokem`].
 
 #![no_std]
 #![forbid(unsafe_code)]

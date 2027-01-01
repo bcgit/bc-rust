@@ -113,6 +113,7 @@ const SOURCES: &[Source] = {
         source("ec/src/eccdh/self_test.rs", &[ECC_CDH], 4, &["z"]),
         source("modexp/src/rsa/self_test.rs", &[RSA], 16, &["sig"]).refused("SIGVER_REJECT"),
         source("pqc/src/slhdsa/self_test.rs", &[SLHDSA], 14, &["keygen_sk", "sig_sha256"]),
+        source("pqc/src/lms/self_test.rs", &[LMS], 8, &["root"]),
         source(
             "pqc/src/mlkem_common/self_test_kat.rs",
             &[MLKEM, MLKEMLowMemory],

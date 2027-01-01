@@ -76,6 +76,7 @@
 //! | ECC CDH | `bouncycastle_ec::eccdh::self_test` | every ECC CDH key generation, public key and agreement on the NIST and Brainpool curves |
 //! | RSA | `bouncycastle_modexp::rsa::self_test` | every RSA key generation, key-pair validation, signer, verifier, signature, verification and EMSA-PSS encoding, RSASSA-PKCS1-v1_5 and RSASSA-PSS, every RSAES-OAEP encapsulator, decapsulator, key transport and recovery, and every RSASVE encapsulator and decapsulator, raw and with HKDF, of every modulus size and hash |
 //! | SLH-DSA | `bouncycastle_pqc::slhdsa::self_test` | every SLH-DSA and HashSLH-DSA key generation, key-pair check, signer, verifier, signature and verification, on all twelve parameter sets |
+//! | LMS | `bouncycastle_pqc::lms::self_test` | every LMS and HSS verification and verifier, on every parameter set of SP 800-208 Section 4 |
 //! | ML-KEM | `bouncycastle_pqc::mlkem::self_test` | every key generation, key-pair check, private-key decoding, key expansion, worker, encapsulation and decapsulation of `pqc::mlkem`, on all three parameter sets |
 //! | ML-KEM (low-memory) | `bouncycastle_pqc::mlkem_lowmemory::self_test` | the same of `pqc::mlkem_lowmemory`, with the deriving of a public key or of the FIPS 203 encoding from a private key |
 //! | ML-DSA | `bouncycastle_pqc::mldsa::self_test` | every key generation, key-pair check, private-key decoding, key expansion, signer, verifier, message representative builder, signature and verification of `pqc::mldsa`, ML-DSA and HashML-DSA, on all three parameter sets |
@@ -85,11 +86,11 @@
 //! runs over a hash that has passed; the KDFs and the DRBGs, built on the hashes, HMAC and AES,
 //! come after them, then ECDSA, whose KAT hashes with SHA-256 and keys RFC 6979's HMAC, Ed25519, which
 //! hashes with SHA-512, Ed448, which hashes with SHAKE256, ECC CDH, RSA, whose KAT hashes with
-//! SHA-256, and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, and the two
-//! implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every generated
+//! SHA-256, and SLH-DSA, which hashes with SHA-256 and SHAKE256 and keys an HMAC, LMS, which
+//! hashes with the same two, and the two implementations of ML-KEM and of ML-DSA, which hash with SHA-3 and SHAKE, last. Every generated
 //! ECDSA, Ed25519, Ed448, ECC CDH, RSA, SLH-DSA, ML-KEM and ML-DSA key pair also passes a pair-wise
 //! consistency test before it is returned. Each algorithm crate has one `fips` feature for all
-//! of its CASTs, so every build of this crate runs all twenty-seven.
+//! of its CASTs, so every build of this crate runs all twenty-eight.
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
@@ -142,12 +143,9 @@
 //!   EMSA-PKCS1-v1_5's encoding of a hash the caller computed;
 //! * `core::hazmat::FixedSeedRNG`, which is for tests.
 //!
-//! `bouncycastle-pqc` is in the boundary for SLH-DSA, ML-KEM and ML-DSA. Its FrodoKEM modules
+//! `bouncycastle-pqc` is in the boundary for SLH-DSA, LMS and HSS verification, ML-KEM and ML-DSA. Its FrodoKEM modules
 //! have no self-test and are not approved services of this module: their services pass the
-//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. Its LMS and HSS signature
-//! verification (SP 800-208) has no self-test or gate of its own yet, and is not an approved
-//! service until it has: it stops in the error state at the gate of the SHA-256 or SHAKE256 it
-//! hashes with. `bouncycastle-modexp` is in it
+//! module-wide gate, as `bouncycastle-ec`'s non-approved ones do. `bouncycastle-modexp` is in it
 //! for RSA. Its signatures have a self-test, which its key generation, key-pair validation,
 //! RSAES-OAEP and RSASVE wait for too, and the signatures over the approved hashes, the key
 //! generation, OAEP over SHA-2 and RSASVE, raw or with HKDF over SHA-2, are approved services;
@@ -163,7 +161,7 @@
 //! algorithm -- a SHA-1, SHA-2 or SHA-3 hash, an HMAC key, an AES or three-key Triple-DES key, an
 //! Ascon hash or key, a KDF derivation, a Hash_DRBG, HMAC_DRBG or CTR_DRBG, an ECDSA, Ed25519,
 //! Ed448 or ECC CDH key pair, signer, verifier or agreement, an RSA key pair, signer, verifier, signature, verification,
-//! OAEP or RSASVE operation, an SLH-DSA key pair, signature or verification, an ML-KEM key pair,
+//! OAEP or RSASVE operation, an SLH-DSA key pair, signature or verification, an LMS or HSS verification, an ML-KEM key pair,
 //! encapsulation or decapsulation, an ML-DSA key pair, signature or verification -- runs its
 //! self-test, and a failure there refuses that use and every later one):
 //!
@@ -215,7 +213,8 @@
 //! generation, RSA key generation, signatures, RSAES-OAEP and RSASVE, the pairs, the PSS salts,
 //! OAEP's keys and seeds and RSASVE's secret values drawn through wrappers that take only a
 //! Hash_DRBG, an HMAC_DRBG or a CTR_DRBG with its derivation function, and ECDSA and ECC CDH key generation and signing, and ML-KEM, ML-DSA and SLH-DSA key
-//! generation, encapsulation and hedged signing, through wrappers of the same kind. The aliased
+//! generation, encapsulation and hedged signing, through wrappers of the same kind, and LMS and
+//! HSS verification. The aliased
 //! types keep every method they have, so it narrows nothing for a caller who does not keep to those
 //! names; its docs list what stays reachable. The feature is recorded in [`toolchain`]; it adds no
 //! gate and removes nothing. cli-fips/APPROVED_MODE.md says why, and describes the approved-mode
@@ -291,7 +290,8 @@
 //! algorithm's compiled-in known answer, or answers, wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
 //! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` or `hmac_drbg` (the returned bits), `ctr_drbg` (the returned bits of each of its four records), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature to generate, and an
 //! answer of each of the other two checks of that self-test: the message of the signature to verify, and the signature to reject), `rsa` (the signature), `slhdsa`
-//! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
+//! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `lms` (the root of each of the two HSS
+//! public keys), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
 //! signature that implementation is to make). The
 //! implementation is untouched, so its self-test runs as in any build, computes the right
@@ -623,6 +623,25 @@
 //!   generation". That is the PCT on every generated SLH-DSA pair, PK.root compared with it; a
 //!   signature made and verified would cost from seven to twenty-eight key generations.
 //!
+//! What, for LMS and HSS, whose signatures the module verifies and does not make:
+//! * IG 10.3.A Resolution 5: "If the module implements signature verification for LMS, it shall
+//!   have a CAST for it", the same of HSS, and "Since HSS builds on LMS, the HSS CASTs would
+//!   cover the related LMS CAST requirements". Note5: "it is sufficient that the CASTs exercise
+//!   the smallest (or any other single) parameter set (e.g., a single table row with the lowest
+//!   height trees) supported by the module", and "It is also not necessary to test both LM-OTS +
+//!   LMS modes". Both CASTs here are of HSS, the first of two levels, over trees of height 5.
+//! * The same Resolution, of the hash functions under them: "a CAST for SHA-256 is required", "a
+//!   CAST for SHAKE256/256 is required", and one for SHA-256/192 or for SHAKE256/192 only where
+//!   it is implemented without the other of its pair, which it is not here; "These hash CASTs
+//!   can be satisfied as part of higher-level CASTs (e.g., LMS, HSS, XMSS, or XMSSMT)". So one
+//!   CAST is over SHA-256 and one over SHAKE256/256.
+//! * IG C.N Resolution 12 d has the tester confirm "that the combinations of LMS and LM-OTS
+//!   parameter set adhere to SP 800-208, Section 4 including checking n = m", that the two have
+//!   one hash function, and that the height is 5, 10, 15, 20 or 25: `bouncycastle_pqc::lms`
+//!   refuses every other key, and a signature whose parameter sets are not its key's.
+//! * IG C.O: HSS, for which the CAVP has no testing, can be vendor-affirmed over an LMS that has
+//!   its certificate. The conditions on the Security Policy are in the crate's README.
+//!
 //! What, for ML-KEM:
 //! * IG 10.3.A Resolution 14: a CAST for encapsulation, "using fixed/predetermined values (i.e.,
 //!   ek and m) to compare the resulting outputs to pre-computed values (i.e., c and K)", one for
@@ -834,6 +853,9 @@
 //! | | deterministic signature generation on both (Algorithm 19): the SHA-256 of the signature | 16, Note29, Note30, GeneralNote7 | ACVP sample `SLH-DSA-sigGen`, `vsId` 2622824, `tgId = 1`, `tcId = 6`, and `vsId` 2622830, `tgId = 1`, `tcId = 7` |
 //! | | signature verification on both (Algorithm 20): that signature is accepted | 16, Note29, Note30 | the same records |
 //! | | signature verification on both: the signature with one bit changed is rejected | beyond 16 | the same records |
+//! | LMS | HSS signature verification (RFC 8554, Section 6.3) over SHA-256, two levels of LMS_SHA256_M32_H5 with LMOTS_SHA256_N32_W8: the signature is accepted | 5, Note5 | RFC 8554, Appendix F, Test Case 1 |
+//! | | HSS signature verification over SHAKE256/256, one level of LMS_SHAKE_M32_H5 with LMOTS_SHAKE_N32_W8: the signature is accepted | 5, Note5 | RFC 9858, Appendix A.3 |
+//! | | both: the signature over a message with one bit changed is rejected | beyond 5 | the same test cases |
 //! | ML-KEM, and again for ML-KEM (low-memory) | ML-KEM-512 key generation (FIPS 203, Algorithm 16): the whole decapsulation key | 14, Note22 | ACVP sample `ML-KEM-keyGen`, `vsId` 2622882, `tgId = 1`, `tcId = 1` |
 //! | | ML-KEM-512 encapsulation (Algorithm 17): the ciphertext and the shared secret | 14, Note22 | ACVP sample `ML-KEM-encapDecap`, `vsId` 2622885, `tgId = 1`, `tcId = 1` |
 //! | | ML-KEM-512 decapsulation (Algorithm 18) of a ciphertext made to the key | 14, Note21, Note22 | the same set, `tgId = 2`, `tcId = 27` |
@@ -852,7 +874,7 @@
 //! not below the 112 bits under which IG C.M lists HMAC as legacy. The `self_test` module docs in
 //! `bouncycastle_digest::sha1`, `::sha2`, `::hmac`, `::sha3`, `::hkdf`, `::concatkdf`, `::x963kdf`, `::pbkdf2`,
 //! `bouncycastle_symmetric::aes`, `::tdes`, `::ascon`, `::kbkdf`, `bouncycastle_rng`,
-//! `bouncycastle_ec::ecdsa`, `::ed25519`, `::ed448`, `::eccdh`, `bouncycastle_modexp::rsa`, `bouncycastle_pqc::slhdsa`,
+//! `bouncycastle_ec::ecdsa`, `::ed25519`, `::ed448`, `::eccdh`, `bouncycastle_modexp::rsa`, `bouncycastle_pqc::slhdsa`, `::lms`,
 //! `bouncycastle_pqc::mlkem_common::self_test_kat` and `::mldsa_common::self_test_kat` (private
 //! modules; read them in the source) give the download each vector came from.
 //!
@@ -979,6 +1001,7 @@ pub const SELF_TESTED: &[SelfTestedAlgorithm] = &[
     SelfTestedAlgorithm::ECC_CDH,
     SelfTestedAlgorithm::RSA,
     SelfTestedAlgorithm::SLHDSA,
+    SelfTestedAlgorithm::LMS,
     SelfTestedAlgorithm::MLKEM,
     SelfTestedAlgorithm::MLKEMLowMemory,
     SelfTestedAlgorithm::MLDSA,
@@ -1150,6 +1173,12 @@ const SELF_TESTS: &[SelfTest] = &[
         algorithm: SelfTestedAlgorithm::SLHDSA,
         run: bouncycastle_pqc::slhdsa::self_test,
         status: bouncycastle_pqc::slhdsa::self_test_status,
+        pre_operational: false,
+    },
+    SelfTest {
+        algorithm: SelfTestedAlgorithm::LMS,
+        run: bouncycastle_pqc::lms::self_test,
+        status: bouncycastle_pqc::lms::self_test_status,
         pre_operational: false,
     },
     SelfTest {

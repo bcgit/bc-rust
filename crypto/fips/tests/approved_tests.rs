@@ -4,8 +4,8 @@
 //!
 //! The wrappers' signatures are what keeps a non-approved RNG, curve or hash out; that the traits
 //! are sealed is a compile-time property, so no test here could pass anything else to observe a
-//! refusal. For `AnyStrength`, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
-//! doctests of `ApprovedSignature`, `ApprovedKEM`, `AllowedHybridKEMKey`, `ApprovedRSAPSS`, `ApprovedRSAKey`,
+//! refusal. For `AnyStrength`, LMS signing, FrodoKEM and other RSASSA-PSS parameters that is the `compile_fail`
+//! doctests of `ApprovedSignature`, `ApprovedLMSVerification`, `ApprovedKEM`, `AllowedHybridKEMKey`, `ApprovedRSAPSS`, `ApprovedRSAKey`,
 //! `ApprovedOAEPHash` and `ApprovedRSASVE`.
 
 use std::any::TypeId;
@@ -622,6 +622,35 @@ fn slhdsa_wrappers_match_bouncycastle_pqc() {
         SLHDSA_SHAKE_128fParams,
         17088
     );
+}
+
+/// LMS and HSS verification through the approved names, which are `bouncycastle-pqc`'s own types:
+/// the LMS self-test has passed by the time either answers, and a signature of the right shape
+/// that is not the key's is refused at the comparison with the root. That good ones verify is
+/// `bouncycastle-pqc`'s `lms_*` tests'.
+#[test]
+fn lms_and_hss_verify_through_the_approved_names() {
+    use bouncycastle_core::fips::SelfTestStatus;
+    use bouncycastle_pqc::lms;
+
+    fn approved<A: ApprovedLMSVerification>() {}
+    approved::<LMS>();
+    approved::<HSS>();
+    assert_eq!(TypeId::of::<LMSPublicKey>(), TypeId::of::<lms::LMSPublicKey>());
+    assert_eq!(TypeId::of::<HSSPublicKey>(), TypeId::of::<lms::HSSPublicKey>());
+
+    // One level of LMS_SHAKE_M32_H5 with LMOTS_SHAKE_N32_W8.
+    let (lms_type, lmots_type) = (15u32.to_be_bytes(), 12u32.to_be_bytes());
+    let lms_pk = [&lms_type[..], &lmots_type, &[0x11; 48]].concat();
+    let hss_pk = [&1u32.to_be_bytes()[..], &lms_pk].concat();
+    let sig =
+        [&3u32.to_be_bytes()[..], &lmots_type, &[0x22; 32 * 35], &lms_type, &[0x33; 160]].concat();
+    let hss_sig = [&0u32.to_be_bytes()[..], &sig].concat();
+
+    let refused = Err(SignatureError::SignatureVerificationFailed);
+    assert_eq!(LMSPublicKey::from_bytes(&lms_pk).unwrap().verify(b"m", (), &sig), refused);
+    assert_eq!(HSSPublicKey::from_bytes(&hss_pk).unwrap().verify(b"m", (), &hss_sig), refused);
+    assert_eq!(lms::self_test_status(), SelfTestStatus::Passed);
 }
 
 /// An approved pre-hash is still held to the parameter set's strength, and a 128-bit Hash_DRBG

@@ -4,7 +4,7 @@
 //! public key takes that hash, and is refused there with the error a private key's decoding
 //! gives, as the hash computed again (`compute_hash`, `compute_tr`, FrodoKEM's 𝑝𝑘ℎ) is SHA-3's to
 //! refuse. The LMS and HSS public keys show a fold of their root and are decoded with no hash;
-//! a verification under one stops at its first hash. Its own test binary, as the error state
+//! a verification under one is refused by LMS's gate. Its own test binary, as the error state
 //! is process-global and permanent.
 
 use bouncycastle_core::errors::{KEMError, SignatureError};
@@ -176,18 +176,9 @@ fn public_keys_print_in_the_error_state() {
     assert!(hashed.is_err(), "FrodoKEM's pkh runs SHAKE256");
 
     // An LMS or HSS public key is decoded, there being no hash in it, and a verification under
-    // it stops at its first hash: a signature of the key's typecodes and length. One refused
-    // for its length, and one for its typecode, are refused before any hash.
+    // it is refused by LMS's own gate, whatever the signature.
     assert!(lms::HSSPublicKey::from_bytes(&hss_encoded).unwrap() == hss);
-    let mut sig = vec![0u8; lms_key.sig_len()];
-    sig[4..8].copy_from_slice(&lms_key.lmots_parameters().typecode().to_be_bytes());
-    let lms_type_at = sig.len() - 4 - 32 * 5;
-    sig[lms_type_at..lms_type_at + 4]
-        .copy_from_slice(&lms_key.lms_parameters().typecode().to_be_bytes());
-    let verified = std::panic::catch_unwind(|| lms_key.verify(b"", (), &sig));
-    assert!(verified.is_err(), "LMS verification runs SHA-256");
-    let mut longer = sig.clone();
-    longer.push(0);
-    assert!(matches!(lms_key.verify(b"", (), &longer), Err(SignatureError::LengthError(_))));
-    assert!(matches!(lms_key.verify(b"", (), &sig[1..]), Err(SignatureError::DecodingError(_))));
+    let refused = Err(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed));
+    assert_eq!(lms_key.verify(b"", (), &vec![0u8; lms_key.sig_len()]), refused);
+    assert_eq!(lms_key.verify(b"", (), b""), refused);
 }

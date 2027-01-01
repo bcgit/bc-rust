@@ -156,7 +156,7 @@ fn split_signed_public_key<'s>(
 /// is not a leaf of its tree; [`SignatureError::SignatureVerificationFailed`] if a signed
 /// public key does not verify.
 #[inline(never)]
-fn hss_signed_keys<'s>(
+pub(in crate::lms) fn hss_signed_keys<'s>(
     pub_: &HSSPublicKey,
     S: &'s [u8],
 ) -> Result<(LMSPublicKey, &'s [u8]), SignatureError> {
@@ -212,6 +212,8 @@ impl OneShotVerifyingKey<HSS, HSS_MAX_SIG_LEN> for HSSPublicKey {
     /// in it is not one or is of another hash function than the tree at level 0, or a q is
     /// not a leaf of its tree.
     fn verify(&self, msg: &[u8], _ctx: (), sig: &[u8]) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::require_passed()?;
         check_max_len(sig, HSS_MAX_SIG_LEN)?;
         let (key, sig) = hss_signed_keys(self, sig)?;
         lms_verify(&key, msg, sig)
@@ -232,6 +234,8 @@ impl SignatureFirstVerifyingKey<HSS, HSS_MAX_SIG_LEN> for HSSPublicKey {
         sig: &'k [u8],
         _ctx: (),
     ) -> Result<HSSVerifier<'k>, SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::require_passed()?;
         check_max_len(sig, HSS_MAX_SIG_LEN)?;
         let (key, sig) = hss_signed_keys(self, sig)?;
         LMSVerifier::begin(&key, sig).map(HSSVerifier)
@@ -263,10 +267,14 @@ impl AlgorithmInfo for HSSVerifier<'_> {
 
 impl SignatureFirstVerifier for HSSVerifier<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::assert_operational();
         self.0.update(msg_chunk);
     }
 
     fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        #[cfg(feature = "fips")]
+        crate::lms::self_test::check_operational()?;
         self.0.finish()
     }
 }

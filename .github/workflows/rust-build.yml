@@ -144,7 +144,7 @@ jobs:
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test integrity_fips_module_gate_tests --test integrity_fips_encode_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-modexp --features fips --test rsa_integrity_fips_module_gate_tests --test rsa_integrity_fips_encode_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-hybrid --features fips --test integrity_fips_module_gate_tests --test integrity_fips_encode_gate_tests
-          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_integrity_fips_gate_tests --test mlkem_integrity_fips_gate_tests --test mlkem_lowmemory_integrity_fips_gate_tests --test mldsa_integrity_fips_gate_tests --test mldsa_lowmemory_integrity_fips_gate_tests --test frodokem_integrity_fips_gate_tests
+          RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_integrity_fips_gate_tests --test lms_integrity_fips_gate_tests --test mlkem_integrity_fips_gate_tests --test mlkem_lowmemory_integrity_fips_gate_tests --test mldsa_integrity_fips_gate_tests --test mldsa_lowmemory_integrity_fips_gate_tests --test frodokem_integrity_fips_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hmac_drbg_integrity_fips_gate_tests --test ctr_drbg_integrity_fips_gate_tests
           RUSTFLAGS="--cfg bouncycastle_fips_integrity" dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test integrity_unwritten_slot_tests
 
@@ -158,6 +158,7 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test sha2_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test dhkem_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips-tests --test hpke_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test lms_fips_sha256_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha256"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_integrity --cfg bouncycastle_fips_corrupt_kat="sha512"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-digest --features fips --test integrity_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="sha512"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
@@ -190,6 +191,9 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="rsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test slhdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="slhdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="lms"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test lms_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="lms"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --lib every_known_answer_fails_on_the_corrupted_answers
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="lms"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-pqc --features fips --test mlkem_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-hybrid --features fips --test x25519mlkem768_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="mlkem"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests

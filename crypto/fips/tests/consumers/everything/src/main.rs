@@ -1,8 +1,8 @@
 //! One of the two programs of `two_consumers_tests.rs`: powers on, prints the module info, and
 //! uses a service of each family crate of the module: SHA-2, SHA-3 and HMAC from
 //! `bouncycastle-digest`, AES from `bouncycastle-symmetric`, a Hash_DRBG from
-//! `bouncycastle-rng`, an ECDSA and an ECC CDH key from `bouncycastle-ec`, and an RSA verifier
-//! from `bouncycastle-modexp`. Exits 0 only if all of that succeeds.
+//! `bouncycastle-rng`, an ECDSA and an ECC CDH key from `bouncycastle-ec`, an RSA verifier from
+//! `bouncycastle-modexp`, and ML-KEM encapsulators from `bouncycastle-pqc`. Exits 0 only if all of that succeeds.
 //!
 //! With the argument `rerun` it then runs the software integrity test again and again while
 //! other threads ask for services, and with `corrupt` it changes a byte of its own read-only
@@ -14,10 +14,14 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bouncycastle_core::agreement_key::AgreementKey;
+use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::fips::{SelfTestStatus, SelfTestedAlgorithm};
 use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kem_key::EncapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial128, KeyMaterial256, KeyType};
-use bouncycastle_core::signature_key::{DeterministicSigningKey, VerifyingKey};
+use bouncycastle_core::signature_key::{
+    DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
+};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial};
 use bouncycastle_core::traits::{
     HashOneShot, KDF, KeyAgreement, PrivateKey, PublicKey, SignatureSigner,
@@ -37,6 +41,15 @@ use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_fips::{SelfTestError, module_info, power_on_self_tests};
 use bouncycastle_modexp::rsa::RSAPublicKey;
 use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+use bouncycastle_pqc::frodokem::{
+    FRODOKEM976_CT_LEN, FRODOKEM976_PK_LEN, FRODOKEM976_SS_LEN, FrodoKEM976SHAKEPublicKey,
+};
+use bouncycastle_pqc::lms::HSSPublicKey;
+use bouncycastle_pqc::mldsa::MLDSA44PublicKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA44PublicKey as LowMemoryMLDSA44PublicKey;
+use bouncycastle_pqc::mlkem::MLKEM512PublicKey;
+use bouncycastle_pqc::mlkem_lowmemory::MLKEM512PublicKey as LowMemoryMLKEM512PublicKey;
+use bouncycastle_pqc::slhdsa::SLHDSA_SHA2_128fPublicKey;
 use bouncycastle_rng::hazmat::NewUninitialized;
 use bouncycastle_rng::{CTRDRBG_AES256, HMACDRBG_SHA512, HashDRBG_SHA512};
 use bouncycastle_symmetric::aes::AES128Key;
@@ -76,6 +89,10 @@ fn main() -> ExitCode {
     AgreementKey::<RawSharedSecret, 32>::create_agreement(&held.eccdh, RawSharedSecret)
         .expect("ECC CDH has passed");
     held.rsa.create_verifier(()).expect("RSA has passed");
+    EncapsulatingKey::<(), 768, 32>::create_encapsulator(&held.mlkem, ())
+        .expect("ML-KEM has passed");
+    EncapsulatingKey::<(), 768, 32>::create_encapsulator(&held.mlkem_lowmemory, ())
+        .expect("the low-memory ML-KEM has passed");
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("rerun") => rerun(),
@@ -96,6 +113,13 @@ struct Held {
     eccdh: ECCDHPrivateKey<P256>,
     eccdh_peer: ECCDHPublicKey<P256>,
     rsa: RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>,
+    slhdsa: SLHDSA_SHA2_128fPublicKey,
+    hss: HSSPublicKey,
+    mlkem: MLKEM512PublicKey,
+    mlkem_lowmemory: LowMemoryMLKEM512PublicKey,
+    mldsa: MLDSA44PublicKey,
+    mldsa_lowmemory: LowMemoryMLDSA44PublicKey,
+    frodokem: FrodoKEM976SHAKEPublicKey,
 }
 
 fn held() -> &'static Held {
@@ -111,7 +135,20 @@ fn held() -> &'static Held {
             rsa[254..256].copy_from_slice(&low.to_be_bytes());
             RSAPublicKey::from_bytes(&rsa).ok()
         });
+        // One level of LMS_SHA256_M32_H5 with LMOTS_SHA256_N32_W8, of no private key.
+        let mut hss = [0x11; 60];
+        hss[..12].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 4]);
         Held {
+            slhdsa: SLHDSA_SHA2_128fPublicKey::from_bytes(&[0x11; 32]).expect("a public key"),
+            hss: HSSPublicKey::from_bytes(&hss).expect("a public key"),
+            mlkem: MLKEM512PublicKey::from_bytes(&[0; 800]).expect("a public key"),
+            mlkem_lowmemory: LowMemoryMLKEM512PublicKey::from_bytes(&[0; 800])
+                .expect("a public key"),
+            mldsa: MLDSA44PublicKey::from_bytes(&[0x11; 1312]).expect("a public key"),
+            mldsa_lowmemory: LowMemoryMLDSA44PublicKey::from_bytes(&[0x11; 1312])
+                .expect("a public key"),
+            frodokem: FrodoKEM976SHAKEPublicKey::from_bytes(&[0x11; FRODOKEM976_PK_LEN])
+                .expect("a public key"),
             rsa: rsa.expect("a public key"),
             ecdsa: ECDSAPrivateKey::from_bytes(&[0x11; 32]).expect("a P-256 scalar"),
             eccdh_peer: peer.pub_key().expect("ECC CDH has passed"),
@@ -126,13 +163,20 @@ fn derives(kdf: &dyn KDF) -> bool {
     kdf.derive_key_out(&ikm.expect("32 bytes"), b"info", 32, &mut KeyMaterial::<32>::new()).is_ok()
 }
 
+/// Whether the gate let a call through that is then refused for a length, before it hashes: a
+/// hash's own gate would hold the call too, and hide that the algorithm's had not.
+fn past_the_gate<T>(result: Result<T, SignatureError>) -> bool {
+    matches!(result, Err(SignatureError::LengthError(_)))
+}
+
 /// The services [`service`] asks for.
-const SERVICES: usize = 21;
+const SERVICES: usize = 28;
 
 /// The `n`th service asked for, each through its gate. `true` if it was provided: a gate
 /// returns the refusal or panics on it, and a service already past its gate when the module
 /// fails panics at its next step. One for each self-tested algorithm of the module that has a
-/// gate of its own, and SM3, which has no self-test and passes the module-wide gate.
+/// gate of its own, but for SHA-1, Ed25519 and Ed448, and SM3 and FrodoKEM, which have no
+/// self-test and pass the module-wide gate.
 fn service(n: usize) -> bool {
     std::panic::catch_unwind(|| match n % SERVICES {
         0 => {
@@ -198,6 +242,20 @@ fn service(n: usize) -> bool {
             let _ = CTRDRBG_AES256::new_uninitialized();
             true
         }
+        // The gates of `bouncycastle-pqc`, each alone: a signature or a context of a length the
+        // call refuses, and the making of an encapsulator, compute no hash.
+        20 => past_the_gate(held().slhdsa.verify(b"abc", &[], b"")),
+        21 => past_the_gate(held().hss.verify(b"abc", (), b"")),
+        22 => EncapsulatingKey::<(), 768, 32>::create_encapsulator(&held().mlkem, ()).is_ok(),
+        23 => EncapsulatingKey::<(), 768, 32>::create_encapsulator(&held().mlkem_lowmemory, ())
+            .is_ok(),
+        24 => past_the_gate(held().mldsa.create_verifier(&[0; 256])),
+        25 => past_the_gate(held().mldsa_lowmemory.create_verifier(&[0; 256])),
+        26 => EncapsulatingKey::<(), FRODOKEM976_CT_LEN, FRODOKEM976_SS_LEN>::create_encapsulator(
+            &held().frodokem,
+            (),
+        )
+        .is_ok(),
         // A key schedule on its own: the AES gate alone, where a key of a mode passes the
         // module-wide gate first.
         _ => AES128Internal::new_from_raw_key(&[0x42; 16]).is_ok(),
