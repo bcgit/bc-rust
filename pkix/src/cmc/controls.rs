@@ -1,6 +1,8 @@
 //! What the controls have in common, and those that are neither a status (`status.rs`) nor a
 //! proof (`proofs.rs`).
 
+use bouncycastle_core::traits::{RNG, RNGExt};
+
 use crate::asn1::codec::Header;
 use crate::asn1::{
     Any, Asn1, Class, Config, Decode, DecodeValue, Encode, EncodeValue, Error, ErrorKind, FixedTag,
@@ -9,6 +11,7 @@ use crate::asn1::{
 };
 use crate::cms::IssuerAndSerialNumber;
 use crate::crmf::{CertTemplate, PKIPublicationInfo};
+use crate::x509::signature::random_positive;
 use crate::x509::{
     AlgorithmIdentifier, CRLReason, Extension, GeneralName, GeneralNames, Name, ReasonFlags,
 };
@@ -17,6 +20,11 @@ use crate::cmc::body_part::{BodyPartID, BodyPartList, BodyPartPath, BodyPartRefe
 use crate::cmc::error::CMCError;
 use crate::cmc::message::{TaggedAttribute, TaggedRequest};
 use crate::cmc::oid;
+use crate::cmc::proofs::secrets_match;
+
+/// The octets of a nonce or a transaction identifier that is made here. Those of a peer may be of
+/// any length.
+pub const NONCE_LEN: usize = 16;
 
 /// Where RFC 10002 lets a [`Control`] be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,6 +290,20 @@ impl<'a> Control<'a> for DataReturn<'a> {
 #[asn1(transparent)]
 pub struct TransactionId<'a>(pub Int<'a>);
 
+impl<'a> TransactionId<'a> {
+    /// A new identifier, positive and 126 bits of it from `rng`, whose octets are written into
+    /// `octets`. A client keeps them until the transaction is complete: over them,
+    /// [`Int::new`] is this number.
+    ///
+    /// # Errors
+    /// [`CMCError::RNG`] if `rng` fails, with `octets` all zero.
+    pub fn from_rng(rng: &mut dyn RNG, octets: &'a mut [u8; NONCE_LEN]) -> Result<Self, CMCError> {
+        octets.fill(0);
+        *octets = random_positive(rng)?;
+        Ok(TransactionId(Int::new(octets)?))
+    }
+}
+
 impl<'a> Control<'a> for TransactionId<'a> {
     const ATTR_TYPE: OID<'static> = oid::ID_CMC_TRANSACTION_ID;
 }
@@ -291,6 +313,18 @@ impl<'a> Control<'a> for TransactionId<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 #[asn1(transparent)]
 pub struct SenderNonce<'a>(pub OctetString<'a>);
+
+impl<'a> SenderNonce<'a> {
+    /// A new nonce from `rng`, which is written into `octets`: the sender keeps them, to compare
+    /// with the [`RecipientNonce`] of the answer.
+    ///
+    /// # Errors
+    /// [`CMCError::RNG`] if `rng` fails, with `octets` all zero.
+    pub fn from_rng(rng: &mut dyn RNG, octets: &'a mut [u8; NONCE_LEN]) -> Result<Self, CMCError> {
+        rng.next_bytes_exact_out(octets)?;
+        Ok(SenderNonce(OctetString::new(octets)))
+    }
+}
 
 impl<'a> Control<'a> for SenderNonce<'a> {
     const ATTR_TYPE: OID<'static> = oid::ID_CMC_SENDER_NONCE;
@@ -405,8 +439,9 @@ impl<'a> Control<'a> for GetCRL<'a> {
 /// invalidityDate GeneralizedTime OPTIONAL, sharedSecret OCTET STRING OPTIONAL, comment
 /// UTF8String OPTIONAL }` (RFC 10002 Section 6.11): asks for a certificate to be revoked.
 ///
-/// `Debug` does not show the shared secret, which is one until the certificate is revoked, and
-/// there is no comparison of two of these: compare the secret in constant time.
+/// `Debug` does not show the shared secret, which is one until the certificate is revoked, and two
+/// of these are not compared: [`shared_secret_matches`](Self::shared_secret_matches) compares the
+/// secret.
 #[derive(Asn1, Clone)]
 pub struct RevokeRequest<'a> {
     /// The issuer of the certificate.
@@ -423,6 +458,55 @@ pub struct RevokeRequest<'a> {
     pub shared_secret: Option<OctetString<'a>>,
     /// A comment, for a person to read.
     pub comment: Option<UTF8String<'a>>,
+}
+
+impl<'a> RevokeRequest<'a> {
+    /// A request for the certificate that `issuer_name` issued under `serial_number`, with none of
+    /// the optional fields.
+    pub const fn new(issuer_name: Name<'a>, serial_number: Int<'a>, reason: CRLReason) -> Self {
+        RevokeRequest {
+            issuer_name,
+            serial_number,
+            reason,
+            invalidity_date: None,
+            shared_secret: None,
+            comment: None,
+        }
+    }
+
+    /// With the date to suggest for the CRL entry's Invalidity Date extension: a
+    /// [`GeneralizedTime`] or a [`Time`](crate::x509::Time).
+    pub fn with_invalidity_date(mut self, invalidity_date: impl Into<GeneralizedTime>) -> Self {
+        self.invalidity_date = Some(invalidity_date.into());
+        self
+    }
+
+    /// With the secret that was registered for the certificate. It is sent as it is, and used up
+    /// by being sent.
+    pub fn with_shared_secret(mut self, shared_secret: &'a [u8]) -> Self {
+        self.shared_secret = Some(OctetString::new(shared_secret));
+        self
+    }
+
+    /// With a comment.
+    pub fn with_comment(mut self, comment: &'a str) -> Self {
+        self.comment = Some(UTF8String::new(comment));
+        self
+    }
+
+    /// Whether the request has the shared secret `registered`, the one the server has for the
+    /// certificate. Whether the certificate is then revoked, and for what reason, is the server's
+    /// policy.
+    ///
+    /// The time it takes depends on the two lengths, and not on the octets or on where they
+    /// differ. A request without a secret does not match, and nothing matches an empty
+    /// `registered`. A server that keeps a hash of the secret makes the same hash of
+    /// `shared_secret`, and compares the two with [`secrets_match`](crate::cmc::secrets_match).
+    pub fn shared_secret_matches(&self, registered: &[u8]) -> bool {
+        self.shared_secret
+            .as_ref()
+            .is_some_and(|secret| secrets_match(secret.as_bytes(), registered))
+    }
 }
 
 impl core::fmt::Debug for RevokeRequest<'_> {
@@ -569,6 +653,23 @@ pub struct ControlsProcessed<'a> {
     /// The controls, in this message and in those nested in it.
     #[asn1(constraint = "SIZE (1..MAX)")]
     pub body_list: SequenceOf<'a, BodyPartReference<'a>>,
+}
+
+impl ControlsProcessed<'_> {
+    /// Whether the control numbered `id` of the message this is in is one of them. What is in a
+    /// nested message is not looked for. The whole list is read, which the sender chose the length
+    /// of.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if a reference does not decode, wherever it is in the list.
+    pub fn has(&self, id: BodyPartID) -> Result<bool, CMCError> {
+        let mut found = false;
+        for reference in self.body_list.iter() {
+            found |= reference?.sole_number()? == Some(id);
+        }
+        // 0 is the message, and no control.
+        Ok(found && id != BodyPartID::CURRENT)
+    }
 }
 
 impl<'a> Control<'a> for ControlsProcessed<'a> {

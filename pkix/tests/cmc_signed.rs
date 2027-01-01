@@ -5,18 +5,19 @@
 mod cmc_cms_common;
 
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{Any, Config, OID, OctetString, oid as new_oid};
+use bouncycastle_pkix::asn1::{Any, Config, Int, OID, OctetString, SequenceOf, oid as new_oid};
 use bouncycastle_pkix::cmc::{
     BodyPartID, BodyPartPath, CMCError, CMCUnsignedData, CertificateSignedRequest,
-    CertificateSignedResponse, MAX_SIGNERS, PKIData, PKIDataBuilder, SelfSignedRequest,
-    SenderNonce, SimplePKIResponse, TaggedRequest, oid, sign_with_requested_key,
-    sign_with_requested_key_vec_backed,
+    CertificateSignedResponse, MAX_SIGNERS, PKIData, PKIDataBuilder, RevokeRequest,
+    SelfSignedRequest, SenderNonce, SimplePKIResponse, TaggedRequest, TransactionId,
+    UnsignedRevocationRequest, oid, sign_with_requested_key, sign_with_requested_key_vec_backed,
+    unvalidated_signer_certificates, unvalidated_sole_signer_certificate,
 };
 use bouncycastle_pkix::cms::{
     CMSError, ContentInfo, EncodedAttribute, SignedDataBuilder, SignerAttributes, SignerIdentifier,
 };
 use bouncycastle_pkix::operator::AnyKeyVerifierProvider;
-use bouncycastle_pkix::x509::Certificate;
+use bouncycastle_pkix::x509::{CRLBuilder, CRLReason, Certificate, CertificateList, Name, Time};
 
 use cmc_cms_common::{
     Key, by_key, by_name, der, in_segments, pki_data, pki_response, pki_response_to, signed_data,
@@ -231,6 +232,235 @@ fn what_no_certificate_signed_is_refused() {
             assert_eq!((kind.verify)(&detached, &certificates), Err(absent));
         }
     }
+}
+
+/// The certificates of the signers, each named either way and by one that signed twice, are those
+/// that verification takes, whatever else is in the message and in whatever order.
+#[test]
+fn the_signers_certificates_are_collected() {
+    let (client, ra, other) = (Key::new(), Key::new(), Key::new());
+    let ders = [other.certificate("other", 3), ra.certificate("RA", 2), client.certificate("c", 1)];
+    let all = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let [_, of_ra, of_client] = &all;
+    for kind in Kind::both() {
+        let signers =
+            [(&client, by_name(of_client)), (&ra, by_key(of_ra)), (&client, by_key(of_client))];
+        let message = signed(&kind.content, kind.content_type.clone(), &signers, &all);
+        let mut scratch = Vec::new();
+        let data = signed_data(&message, &mut scratch);
+        let found: Vec<_> =
+            unvalidated_signer_certificates(&data).unwrap().collect::<Result<_, _>>().unwrap();
+        for (signer, certificate) in data.signers().zip(&found) {
+            let sid = signer.unwrap().sid;
+            assert!(sid == by_name(certificate) || sid == by_key(certificate));
+        }
+        let of = |wanted| found.iter().filter(|found| *found == wanted).count();
+        assert_eq!((found.len(), of(of_client), of(of_ra)), (3, 2, 1));
+        assert_eq!((kind.verify)(&message, &found), Ok(kind.content.clone()));
+        assert_eq!(unvalidated_sole_signer_certificate(&data), Err(CMCError::SignerCount));
+
+        // One signer's certificate is not there, and the other's still is.
+        let message = signed(&kind.content, kind.content_type.clone(), &signers[..2], &all[..2]);
+        let mut scratch = Vec::new();
+        let data = signed_data(&message, &mut scratch);
+        let found: Vec<_> = unvalidated_signer_certificates(&data).unwrap().collect();
+        assert_eq!(found.len(), 2);
+        assert!(found.contains(&Err(CMCError::NoSignerCertificate)));
+        assert!(found.contains(&Ok(of_ra.clone())));
+    }
+}
+
+/// The one signer's certificate, which may be anywhere in the message or not in it, and not that
+/// of the first of two.
+#[test]
+fn the_sole_signers_certificate() {
+    let (client, other) = (Key::new(), Key::new());
+    let ders = [other.certificate("other", 3), client.certificate("c", 1)];
+    let all = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let sole = |signers: &[_], certificates: &[_]| {
+        let message = signed(&pki_response(), oid::ID_CCT_PKI_RESPONSE, signers, certificates);
+        let mut scratch = Vec::new();
+        unvalidated_sole_signer_certificate(&signed_data(&message, &mut scratch))
+            .map(|certificate| certificate.encode().unwrap())
+    };
+    for sid in [by_name(&all[1]), by_key(&all[1])] {
+        let signers = [(&client, sid), (&other, by_name(&all[0]))];
+        assert_eq!(sole(&signers[..1], &all), Ok(ders[1].clone()));
+        assert_eq!(sole(&signers[..1], &all[..1]), Err(CMCError::NoSignerCertificate));
+        assert_eq!(sole(&signers, &all), Err(CMCError::SignerCount));
+    }
+}
+
+/// As many as are verified are collected and no more, and none of a message without a signer.
+#[test]
+fn the_certificates_collected_are_bounded() {
+    let client = Key::new();
+    let certificate = client.certificate("client", 1);
+    let certificates = [Certificate::from_der(&certificate).unwrap()];
+    let content = pki_response();
+    for (count, expected) in [
+        (0, Err(CMCError::SignerCount)),
+        (1, Ok(1)),
+        (16, Ok(16)),
+        (17, Err(CMCError::TooManySigners)),
+    ] {
+        let mut scratch = vec![0u8; 16384];
+        let mut builder = SignedDataBuilder::<17>::new_bounded(&content, &mut scratch)
+            .with_content_type(oid::ID_CCT_PKI_RESPONSE)
+            .with_certificates(&certificates);
+        for _ in 0..count {
+            builder.add_signer(&by_name(&certificates[0]), client.signer()).unwrap();
+        }
+        let message = builder.finish().unwrap();
+        let mut scratch = Vec::new();
+        let data = signed_data(&message, &mut scratch);
+        assert_eq!(unvalidated_signer_certificates(&data).map(Iterator::count), expected);
+        let sole =
+            if count == 1 { Ok(certificates[0].clone()) } else { Err(CMCError::SignerCount) };
+        assert_eq!(unvalidated_sole_signer_certificate(&data), sole);
+    }
+}
+
+/// RFC 10002 Section 6.11's "SignedData with no signatures": taken only without a signer, and as a
+/// revocation request only.
+#[test]
+fn an_unsigned_revocation_request() {
+    let client = Key::new();
+    let certificate = client.certificate("client", 1);
+    let certificate = Certificate::from_der(&certificate).unwrap();
+    let pkcs10 = client.pkcs10(None);
+    let pkcs10 = bouncycastle_pkix::pkcs::CertificationRequest::from_der(&pkcs10).unwrap();
+    let request = |revocations: usize, certification: bool| {
+        let mut scratch = Vec::new();
+        let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+        builder.add_control(&SenderNonce(OctetString::new(&[1; 16]))).unwrap();
+        for _ in 0..revocations {
+            let name = Name(SequenceOf::from_slice(&[]));
+            let revoke = RevokeRequest::new(name, Int::small(7), CRLReason::KeyCompromise)
+                .with_shared_secret(b"registered");
+            builder.add_control(&revoke).unwrap();
+        }
+        builder.add_control(&TransactionId(Int::small(1))).unwrap();
+        if certification {
+            builder.add_certification_request(&pkcs10).unwrap();
+        }
+        builder.finish().unwrap().to_vec()
+    };
+    let take = |message: &[u8]| {
+        let mut scratch = Vec::new();
+        let taken =
+            UnsignedRevocationRequest::from_signed_data(&signed_data(message, &mut scratch))?;
+        let pki_data = taken.pki_data_of_unidentified_sender()?;
+        let mut matched = 0;
+        for revoke in pki_data.controls::<RevokeRequest<'_>>() {
+            let (_, revoke) = revoke?;
+            assert!(!revoke.shared_secret_matches(b"registere"));
+            matched += usize::from(revoke.shared_secret_matches(b"registered"));
+        }
+        Ok((taken.content_of_unidentified_sender().to_vec(), matched))
+    };
+    for count in [1, 2] {
+        let content = request(count, false);
+        let message = signed(&content, oid::ID_CCT_PKI_DATA, &[], &[]);
+        assert_eq!(take(&in_segments(&message, &content)), Ok((content.clone(), count)));
+        assert_eq!(take(&message), Ok((content, count)));
+    }
+    let content = request(1, false);
+    let signed_one =
+        signed(&content, oid::ID_CCT_PKI_DATA, &[(&client, by_name(&certificate))], &[]);
+    assert_eq!(take(&signed_one), Err(CMCError::SignerCount));
+    assert_eq!(
+        take(&signed(&content, oid::ID_CCT_PKI_RESPONSE, &[], &[])),
+        Err(CMCError::ContentType)
+    );
+    for content in [request(0, false), request(0, true), request(1, true)] {
+        assert_eq!(
+            take(&signed(&content, oid::ID_CCT_PKI_DATA, &[], &[])),
+            Err(CMCError::NotRevocationRequest)
+        );
+    }
+    let detached = SignedDataBuilder::new(&content, &mut [])
+        .with_content_type(oid::ID_CCT_PKI_DATA)
+        .detached()
+        .finish()
+        .unwrap();
+    assert_eq!(take(&detached), Err(CMCError::CMS(CMSError::NoEncapsulatedContent)));
+
+    let message = signed(&content, oid::ID_CCT_PKI_DATA, &[], &[]);
+    let mut scratch = Vec::new();
+    let taken = UnsignedRevocationRequest::from_signed_data(&signed_data(&message, &mut scratch));
+    let shown = format!("UnsignedRevocationRequest(<{} octets>)", content.len());
+    assert_eq!(format!("{:?}", taken.unwrap()), shown);
+}
+
+/// An unsigned revocation request with a message nested in it is refused, as is one with a control
+/// that does not decode, before or after the revocation.
+#[test]
+fn an_unsigned_revocation_request_is_read_whole() {
+    let name = || Name(SequenceOf::from_slice(&[]));
+    let revoke = RevokeRequest::new(name(), Int::small(7), CRLReason::Superseded);
+    let take = |content: &[u8]| {
+        let message = signed(content, oid::ID_CCT_PKI_DATA, &[], &[]);
+        let mut scratch = Vec::new();
+        UnsignedRevocationRequest::from_signed_data(&signed_data(&message, &mut scratch))
+            .map(|taken| taken.content_of_unidentified_sender().len())
+    };
+    let inner = signed(&pki_data(&[], &[]), oid::ID_CCT_PKI_DATA, &[], &[]);
+    let mut inner_scratch = Vec::new();
+    let inner = ContentInfo::from_ber_vec_backed(&inner, &mut inner_scratch).unwrap();
+    for nested in [false, true] {
+        let mut scratch = Vec::new();
+        let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+        builder.add_control(&revoke).unwrap();
+        if nested {
+            builder.add_content_info(&inner).unwrap();
+        }
+        let content = builder.finish().unwrap();
+        let expected = if nested { Err(CMCError::NotRevocationRequest) } else { Ok(content.len()) };
+        assert_eq!(take(content), expected);
+    }
+    for first in [false, true] {
+        let mut scratch = Vec::new();
+        let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+        let other = new_oid!("1.2.3");
+        if first {
+            builder.add_other_control(&other, &Int::small(1)).unwrap();
+        }
+        builder.add_control(&revoke).unwrap();
+        if !first {
+            builder.add_other_control(&other, &Int::small(1)).unwrap();
+        }
+        let mut content = builder.finish().unwrap().to_vec();
+        assert!(take(&content).is_ok());
+        // The other control's identifier becomes an OCTET STRING.
+        let at = content.windows(4).position(|w| w == [0x06, 2, 0x2A, 3]).unwrap();
+        content[at] = 0x04;
+        assert!(matches!(take(&content), Err(CMCError::ASN1(_))), "{first}");
+    }
+}
+
+/// An unsigned revocation request that repeats a number is taken, for its answer, and its parts
+/// are not given out as a request's.
+#[test]
+fn an_unsigned_revocation_request_with_a_repeated_number() {
+    let mut scratch = Vec::new();
+    let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+    let name = Name(SequenceOf::from_slice(&[]));
+    builder.add_control(&RevokeRequest::new(name, Int::small(7), CRLReason::Superseded)).unwrap();
+    builder.add_control(&SenderNonce(OctetString::new(&[1]))).unwrap();
+    let mut content = builder.finish().unwrap().to_vec();
+    // The second control is the last: SEQUENCE { INTEGER 2, .. }.
+    let at = content.windows(3).rposition(|w| w == [0x02, 0x01, 0x02]).unwrap();
+    content[at + 2] = 1;
+    let message = signed(&content, oid::ID_CCT_PKI_DATA, &[], &[]);
+    let mut scratch = Vec::new();
+    let taken =
+        UnsignedRevocationRequest::from_signed_data(&signed_data(&message, &mut scratch)).unwrap();
+    assert_eq!(taken.content_of_unidentified_sender(), content);
+    assert_eq!(
+        taken.pki_data_of_unidentified_sender().map(|_| ()),
+        Err(CMCError::RepeatedBodyPartID(BodyPartID(1)))
+    );
 }
 
 /// A message no one signed is refused however many certificates are given, none among them, and so
@@ -664,6 +894,31 @@ fn a_simple_response() {
         assert_eq!(read(&message), Err(CMCError::NotCertsOnly));
     }
     assert_eq!(read(&with(true, None, false, false)), Err(CMCError::NoCertificates));
+}
+
+/// The CRLs of a Simple PKI Response, in the order they were given.
+#[test]
+fn a_simple_response_has_its_crls() {
+    let ca = Key::new();
+    let certificate = ca.certificate("CA", 1);
+    let certificates = [Certificate::from_der(&certificate).unwrap()];
+    let ders = [2, 1].map(|day| {
+        let this_update = Time::new(2026, 12, day, 0, 0, 0).unwrap();
+        CRLBuilder::new(certificates[0].tbs().subject.clone(), this_update)
+            .sign(ca.signer())
+            .unwrap()
+    });
+    let crls = ders.each_ref().map(|der| CertificateList::from_der(der).unwrap());
+    let message = SignedDataBuilder::new(&[], &mut [])
+        .detached()
+        .with_certificates(&certificates)
+        .with_crls(&crls)
+        .finish()
+        .unwrap();
+    let mut scratch = Vec::new();
+    let response =
+        SimplePKIResponse::from_signed_data(signed_data(&message, &mut scratch)).unwrap();
+    assert!(response.unauthenticated_crls().map(|crl| der(&crl.unwrap())).eq(ders));
 }
 
 /// RFC 10002 Section 3.2.3: one CMC Unsigned Data attribute, and the same in every signer.

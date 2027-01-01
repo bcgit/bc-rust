@@ -105,6 +105,16 @@ impl BodyPartReference<'_> {
             BodyPartReference::BodyPartPath(path) => path.clone(),
         }
     }
+
+    /// The number, if the reference is one number or a path of one. The whole path is read.
+    pub(in crate::cmc) fn sole_number(&self) -> Result<Option<BodyPartID>, CMCError> {
+        let (mut first, mut count) = (None, 0usize);
+        for id in self.path().iter() {
+            first = first.or(Some(id?));
+            count = count.saturating_add(1);
+        }
+        Ok(first.filter(|_| count == 1))
+    }
 }
 
 /// What a [`BodyPartID`] names in a message, from [`PKIData::find`](crate::cmc::PKIData::find)

@@ -5,7 +5,10 @@
 #[path = "tsp_common/mod.rs"]
 mod common;
 
-use bouncycastle_core::traits::{HashOneShot, KeyPairGenerator};
+use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::traits::{HashOneShot, KeyPairGenerator, RNG};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
@@ -672,4 +675,37 @@ fn an_error_body_carries_the_failure_bit() {
     assert_eq!(bits_of(&CMPError::Rejected), PKIFailureInfo::systemFailure);
     let asn1 = PKIMessage::from_der(&[0x30]).unwrap_err();
     assert_eq!(bits_of(&asn1), PKIFailureInfo::badDataFormat);
+}
+
+/// An RNG that reports fewer octets than it was asked for, from its second draw or its first.
+struct Short {
+    whole_draws: usize,
+}
+
+impl RNG for Short {
+    fn next_int(&mut self) -> Result<u32, RNGError> {
+        Err(RNGError::ReseedRequired)
+    }
+    fn next_bytes_out(&mut self, out: &mut [u8]) -> Result<usize, RNGError> {
+        out.fill(0xEE);
+        let whole = self.whole_draws > 0;
+        self.whole_draws = self.whole_draws.saturating_sub(1);
+        Ok(if whole { out.len() } else { out.len() - 1 })
+    }
+    fn fill_keymaterial_out(&mut self, _: &mut dyn KeyMaterialTrait) -> Result<usize, RNGError> {
+        Err(RNGError::ReseedRequired)
+    }
+    fn security_strength(&self) -> SecurityStrength {
+        SecurityStrength::_256bit
+    }
+}
+
+/// No identifier and no nonce is made of fewer octets than it has.
+#[test]
+fn a_short_draw_starts_no_transaction() {
+    for whole_draws in [0, 1] {
+        let started = Transaction::start(&mut Short { whole_draws });
+        assert!(matches!(started, Err(CMPError::RNG(_))), "{whole_draws}");
+    }
+    assert!(Transaction::start(&mut Short { whole_draws: 2 }).is_ok());
 }

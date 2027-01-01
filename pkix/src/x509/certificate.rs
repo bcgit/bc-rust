@@ -559,6 +559,17 @@ impl Time {
     }
 }
 
+/// The same time as a GeneralizedTime whatever its year, which most structures other than a
+/// certificate have.
+impl From<Time> for GeneralizedTime {
+    fn from(time: Time) -> Self {
+        match time {
+            Time::UTCTime(time) => time.into(),
+            Time::GeneralTime(time) => time,
+        }
+    }
+}
+
 /// `2026-12-14 10:30:05Z`, as [`UTCTime`]'s and [`GeneralizedTime`]'s.
 impl core::fmt::Display for Time {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

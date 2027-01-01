@@ -745,6 +745,30 @@ fn the_names_are_of_rfc_10002s_values() {
     assert!(failures.iter().map(|f| f.0).eq(0..=13));
 }
 
+/// Each name is written as RFC 10002 Sections 6.1.3 and 6.1.4 write it.
+#[test]
+fn a_status_and_a_failure_are_shown_by_name() {
+    let shown = |values: [i64; 10]| values.map(|value| CMCStatus(value).to_string());
+    assert_eq!(
+        shown([0, 1, 2, 3, 4, 5, 6, 7, 8, -1]),
+        [
+            "success", "1", "failed", "pending", "noSupport", "confirmRequired", "popRequired",
+            "partial", "8", "-1"
+        ]
+    );
+    let shown: Vec<String> = (-1..=14).map(|value| CMCFailInfo(value).to_string()).collect();
+    assert_eq!(
+        shown,
+        [
+            "-1", "badAlg", "badMessageCheck", "badRequest", "badTime", "badCertId",
+            "unsupportedExt", "mustArchiveKeys", "badIdentity", "popRequired", "popFailed",
+            "noKeyReuse", "internalCAError", "tryLater", "authDataFail", "14"
+        ]
+    );
+    assert_eq!(CMCFailInfo(1999).to_string(), "1999");
+    assert_eq!(format!("{:>8}|{:<5}|", CMCStatus::FAILED, CMCStatus(9)), "  failed|9    |");
+}
+
 /// What is read whatever it says is written only as RFC 10002 has it.
 #[test]
 fn a_status_is_written_as_rfc_10002_has_it() {
@@ -980,6 +1004,87 @@ fn a_sha1_proof_is_not_added_by_its_identifier() {
     }
     let v2 = oid::ID_CMC_IDENTITY_PROOF_V2;
     assert_eq!(data.add_other_control(&v2, &octets(&[1; 20])), Ok(BodyPartID(1)));
+}
+
+/// The comparison of each proof and of the revocation secret: the same octets and no others, of
+/// the same length, and never an empty value.
+#[test]
+fn a_proof_and_a_secret_are_compared_in_their_types() {
+    let algorithm = bouncycastle_pkix::x509::AlgorithmIdentifier {
+        algorithm: new_oid!("2.16.840.1.101.3.4.2.1"),
+        parameters: None,
+    };
+    let pkcs10 = from_hex(PKCS10);
+    let tcr = encoded(&TaggedRequest::tcr(TaggedCertificationRequest {
+        body_part_id: BodyPartID(1),
+        certification_request: CertificationRequest::from_der(&pkcs10).unwrap(),
+    }));
+    let matches = |received: &[u8], expected: &[u8]| {
+        let received = octets(received);
+        let revoke = RevokeRequest {
+            issuer_name: Name(SequenceOf::from_slice(&[])),
+            serial_number: Int::new(&[7]).unwrap(),
+            reason: CRLReason::KeyCompromise,
+            invalidity_date: None,
+            shared_secret: Some(received.clone()),
+            comment: None,
+        };
+        let identity = IdentityProofV2 {
+            proof_alg_id: algorithm.clone(),
+            mac_alg_id: algorithm.clone(),
+            witness: received.clone(),
+        };
+        let link = PopLinkWitnessV2 {
+            key_gen_algorithm: algorithm.clone(),
+            mac_algorithm: algorithm.clone(),
+            witness: received.clone(),
+        };
+        let encrypted = EncryptedPOP {
+            request: decode_from_slice(&tcr, &Config::DER).unwrap(),
+            cms: ContentInfo { content_type: OTHER, content: Any::from_der(&[5, 0]).unwrap() },
+            the_pop_alg_id: algorithm.clone(),
+            witness_alg_id: algorithm.clone(),
+            witness: received.clone(),
+        };
+        let decrypted = DecryptedPOP {
+            body_part_id: BodyPartID(1),
+            the_pop_alg_id: algorithm.clone(),
+            the_pop: received.clone(),
+        };
+        [
+            revoke.shared_secret_matches(expected),
+            identity.witness_matches(expected),
+            link.witness_matches(expected),
+            encrypted.witness_matches(expected),
+            decrypted.the_pop_matches(expected),
+            IdentityProof(received.clone()).matches(expected),
+            PopLinkWitness(received.clone()).matches(expected),
+            bouncycastle_pkix::cmc::secrets_match(received.as_bytes(), expected),
+        ]
+    };
+    let value: Vec<u8> = (1..=20).collect();
+    assert_eq!(matches(&value, &value), [true; 8]);
+    for i in 0..value.len() {
+        let mut other = value.clone();
+        other[i] ^= 0x80;
+        assert_eq!(matches(&value, &other), [false; 8], "{i}");
+    }
+    assert_eq!(matches(&value, &value[..19]), [false; 8]);
+    assert_eq!(matches(&value[..19], &value), [false; 8]);
+    assert_eq!(matches(&value, &[]), [false; 8]);
+    assert_eq!(matches(&[], &value), [false; 8]);
+    // A record without a secret is not one that an empty secret matches.
+    assert_eq!(matches(&[], &[]), [false; 8]);
+
+    let none = RevokeRequest {
+        issuer_name: Name(SequenceOf::from_slice(&[])),
+        serial_number: Int::new(&[7]).unwrap(),
+        reason: CRLReason::KeyCompromise,
+        invalidity_date: None,
+        shared_secret: None,
+        comment: None,
+    };
+    assert!(!none.shared_secret_matches(&value) && !none.shared_secret_matches(&[]));
 }
 
 /// A secret is not in what `Debug` shows.

@@ -12,7 +12,7 @@
 //! is not checked here: path validation and authorization of the protection certificate,
 //! that `sender` names it, and `messageTime`.
 
-use bouncycastle_core::traits::RNG;
+use bouncycastle_core::traits::{RNG, RNGExt};
 
 use crate::asn1::{Any, Int, OctetString};
 use crate::cmp::body::{CertOrEncCert, CertStatus, ErrorMsgContent, PKIBody};
@@ -119,9 +119,7 @@ pub struct Transaction {
 
 impl Transaction {
     fn fresh(rng: &mut dyn RNG) -> Result<[u8; NONCE_LEN], CMPError> {
-        let mut value = [0u8; NONCE_LEN];
-        rng.next_bytes_out(&mut value).map_err(CMPError::RNG)?;
-        Ok(value)
+        rng.next_array().map_err(CMPError::RNG)
     }
 
     /// A new operation: a transaction identifier and a first nonce, each 128 bits from

@@ -5,7 +5,9 @@ use crate::asn1::{Config, OctetString};
 use crate::cmc::body_part::BodyPartID;
 use crate::cmc::error::CMCError;
 use crate::cmc::message::{CMCUnsignedData, PKIData, PKIResponse, TaggedRequest};
-use crate::cmc::oid::{ID_AA_CMC_UNSIGNED_DATA, ID_CCT_PKI_DATA, ID_CCT_PKI_RESPONSE};
+use crate::cmc::oid::{
+    ID_AA_CMC_UNSIGNED_DATA, ID_CCT_PKI_DATA, ID_CCT_PKI_RESPONSE, ID_CMC_REVOKE_REQUEST,
+};
 use crate::cms::oid::ID_DATA;
 use crate::cms::{
     Attribute, AuthenticatedData, CMSError, EncapsulatedContentInfo, SignedData, SignedDataBuilder,
@@ -20,6 +22,49 @@ use crate::x509::{Certificate, CertificateList, SubjectPublicKeyInfo};
 /// the message's maker chooses how many signers there are, and each costs a signature
 /// verification over the content and a search of the certificates.
 pub const MAX_SIGNERS: usize = 16;
+
+/// The certificates in `signed_data` that its signers name, one for each signer and in their order.
+///
+/// **They are candidates, and nothing says that they are good**: anyone can put a certificate in a
+/// message. Validate each, and check that its holder may send what the message is, before giving
+/// them all to [`CertificateSignedRequest::verify`] or [`CertificateSignedResponse::verify`]. The
+/// message is from all of them: to go by the first alone is to pass over who else signed. For a
+/// message that is to have one sender there is [`unvalidated_sole_signer_certificate`].
+///
+/// # Errors
+/// [`CMCError::TooManySigners`] above [`MAX_SIGNERS`] and [`CMCError::SignerCount`] if there is no
+/// signer. Each item is a certificate, [`CMCError::NoSignerCertificate`] if the message has none
+/// for that signer, which may be the requested key ([`SelfSignedRequest`]), or [`CMCError::CMS`]
+/// or [`CMCError::ASN1`] for a signer or a certificate that does not decode.
+pub fn unvalidated_signer_certificates<'a>(
+    signed_data: &SignedData<'a>,
+) -> Result<impl Iterator<Item = Result<Certificate<'a>, CMCError>>, CMCError> {
+    if signer_count(signed_data)? == 0 {
+        return Err(CMCError::SignerCount);
+    }
+    Ok(signed_data.signers().map(|signer| {
+        signed_data.find_certificate(&signer?.sid)?.ok_or(CMCError::NoSignerCertificate)
+    }))
+}
+
+/// The certificate in `signed_data` that its one signer names.
+///
+/// **It is a candidate, and nothing says that it is good**, as [`unvalidated_signer_certificates`]
+/// has it. The [module's examples](crate::cmc#usage-examples) validate it and verify the message
+/// with it.
+///
+/// # Errors
+/// [`CMCError::SignerCount`] unless there is one signer exactly, and those of an item of
+/// [`unvalidated_signer_certificates`].
+pub fn unvalidated_sole_signer_certificate<'a>(
+    signed_data: &SignedData<'a>,
+) -> Result<Certificate<'a>, CMCError> {
+    let mut signers = signed_data.signers();
+    let (Some(signer), None) = (signers.next(), signers.next()) else {
+        return Err(CMCError::SignerCount);
+    };
+    signed_data.find_certificate(&signer?.sid)?.ok_or(CMCError::NoSignerCertificate)
+}
 
 /// A Full PKI Request every signature of which verified with the key of a certificate the
 /// caller gave (RFC 10002 Section 3.2: "a previously certified signature key").
@@ -37,10 +82,7 @@ impl<'a> CertificateSignedRequest<'a> {
     /// is one for each signer, in any order.
     ///
     /// The certificates are ones the caller has validated, or holds from elsewhere:
-    /// [`SignedData::find_certificate`] finds the one a signer names among those in the message,
-    /// which anyone can put there. Going over the signers to collect them, stop at the one after
-    /// [`MAX_SIGNERS`]: the message says how many there are. A signer that has none may be the
-    /// requested key: [`SelfSignedRequest`].
+    /// [`unvalidated_signer_certificates`] gives those in the message, which anyone can put there.
     ///
     /// # Errors
     /// [`CMCError::ContentType`] if the content is not a `PKIData`,
@@ -153,6 +195,64 @@ impl<'a> SelfSignedRequest<'a> {
     /// The request whose private key the sender holds, the first if several ask for that key.
     pub fn signing_request(&self) -> &TaggedRequest<'a> {
         &self.signing_request
+    }
+
+    /// The encoding of the `PKIData`, as [`CertificateSignedRequest::content`] gives it, from a
+    /// sender nobody has identified.
+    pub fn content_of_unidentified_sender(&self) -> &'a [u8] {
+        self.content
+    }
+
+    /// The request, from a sender nobody has identified.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::from_ber_with`].
+    pub fn pki_data_of_unidentified_sender(&self) -> Result<PKIData<'a>, CMCError> {
+        PKIData::from_ber_with(self.content, &Config::BER)
+    }
+}
+
+/// A revocation request that nobody signed (RFC 10002 Section 6.11: "the unsigned message
+/// consisting of a SignedData with no signatures"), from a client that has lost its key. "Servers
+/// MUST be capable of accepting both forms of revocation requests", this one and a signed one.
+///
+/// **Nobody has been authenticated, and the message may have been changed on its way.** What can
+/// authorize a revocation is the secret that was registered for that certificate, which
+/// [`RevokeRequest::shared_secret_matches`](crate::cmc::RevokeRequest::shared_secret_matches)
+/// looks for, and that for each [`RevokeRequest`](crate::cmc::RevokeRequest) by itself: "The
+/// acceptability of this practice is a matter of local security policy". Nothing else in the
+/// message is to be acted on.
+///
+/// A [`SignedDataBuilder`] of the content type [`ID_CCT_PKI_DATA`] that has no signer writes one.
+pub struct UnsignedRevocationRequest<'a> {
+    content: &'a [u8],
+}
+
+impl<'a> UnsignedRevocationRequest<'a> {
+    /// Takes `signed_data` as an unsigned revocation request.
+    ///
+    /// # Errors
+    /// [`CMCError::SignerCount`] if it has a signer, [`CMCError::ContentType`] if the content is
+    /// not a `PKIData`, [`CMCError::NotRevocationRequest`] if that has no Revocation Request
+    /// control, or has a certification request, for which a signature or a MAC is needed (Section
+    /// 3.2), or a message nested in its `cmsSequence`, and those of
+    /// [`PKIData::from_ber_allow_any_body_part_id`].
+    pub fn from_signed_data(signed_data: &SignedData<'a>) -> Result<Self, CMCError> {
+        if signed_data.signers().next().is_some() {
+            return Err(CMCError::SignerCount);
+        }
+        let content = content_of(&signed_data.encap_content_info, &ID_CCT_PKI_DATA)?;
+        let pki_data = PKIData::from_ber_allow_any_body_part_id(content, &Config::BER)?;
+        let mut revokes = false;
+        for control in pki_data.control_sequence.iter() {
+            revokes |= control?.attr_type == ID_CMC_REVOKE_REQUEST;
+        }
+        let asks_more =
+            !pki_data.req_sequence.value.is_empty() || !pki_data.cms_sequence.is_empty();
+        if !revokes || asks_more {
+            return Err(CMCError::NotRevocationRequest);
+        }
+        Ok(UnsignedRevocationRequest { content })
     }
 
     /// The encoding of the `PKIData`, as [`CertificateSignedRequest::content`] gives it, from a
@@ -417,6 +517,12 @@ pub(in crate::cmc) fn content_of<'a>(
     }
 }
 
+/// The number of signers, counted before a signature or a certificate is worked on.
+fn signer_count(signed_data: &SignedData<'_>) -> Result<usize, CMCError> {
+    let signers = signed_data.signers().take(MAX_SIGNERS + 1).count();
+    if signers > MAX_SIGNERS { Err(CMCError::TooManySigners) } else { Ok(signers) }
+}
+
 /// RFC 10002 Section 3.2.1.3.4: "As part of processing a PKI Request/Response, the signature(s)
 /// MUST be verified."
 fn verify_signers<P, F>(
@@ -428,11 +534,7 @@ where
     P: ContentVerifierProvider,
     F: Fn(&SubjectPublicKeyInfo<'_>) -> Result<P, PKIXError>,
 {
-    // Counted before a signature or a certificate is worked on.
-    let signers = signed_data.signers().take(MAX_SIGNERS + 1).count();
-    if signers > MAX_SIGNERS {
-        return Err(CMCError::TooManySigners);
-    }
+    let signers = signer_count(signed_data)?;
     if signers == 0 || signers != certificates.len() {
         return Err(CMCError::SignerCount);
     }
@@ -516,6 +618,12 @@ impl core::fmt::Debug for CertificateSignedRequest<'_> {
 impl core::fmt::Debug for SelfSignedRequest<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "SelfSignedRequest(<{} octets>)", self.content.len())
+    }
+}
+
+impl core::fmt::Debug for UnsignedRevocationRequest<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "UnsignedRevocationRequest(<{} octets>)", self.content.len())
     }
 }
 

@@ -405,6 +405,14 @@ impl fmt::Display for GeneralizedTime {
     }
 }
 
+/// The same time, with no fraction.
+impl From<UTCTime> for GeneralizedTime {
+    fn from(time: UTCTime) -> Self {
+        let UTCTime { year, month, day, hour, minute, second } = time;
+        GeneralizedTime { year, month, day, hour, minute, second, nanos: 0 }
+    }
+}
+
 fixed_tag!(GeneralizedTime, Tag::GENERALIZED_TIME);
 
 impl<'a> ContentCodec<'a> for GeneralizedTime {

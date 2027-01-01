@@ -1,5 +1,7 @@
 //! Making a PKIData or a PKIResponse.
 
+use bouncycastle_core::traits::RNG;
+
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Config, Encode, Error, ErrorKind, Implicit, OID, Tag, Writer, encode_to_slice, header_len,
@@ -10,7 +12,10 @@ use crate::pkcs::CertificationRequest;
 use crate::scratch::Scratch;
 
 use crate::cmc::body_part::BodyPartID;
-use crate::cmc::controls::{Control, ControlPlace, check_for_creation};
+use crate::cmc::controls::{
+    Control, ControlPlace, DataReturn, NONCE_LEN, RecipientNonce, SenderNonce, TransactionId,
+    check_for_creation,
+};
 use crate::cmc::error::CMCError;
 use crate::cmc::message::{
     Constructed, OtherMsg, PKIData, PKIResponse, SEQUENCE, TaggedAttribute, TaggedContentInfo,
@@ -104,6 +109,18 @@ impl<'s> PartsBuilder<'s> {
         }
         self.highest = self.highest.max(id);
         Ok(id)
+    }
+
+    /// Takes back the controls added since `lens` and `highest` were as given, nothing else having
+    /// been added.
+    fn take_controls_back(&mut self, lens: [usize; 4], highest: BodyPartID) {
+        let added = self.total() - lens.iter().sum::<usize>();
+        let (end, used) = (self.end_of(Sequence::Control), self.total());
+        // What comes after the controls moves to where the first of these was.
+        if let Some(moved) = self.scratch.get_mut(end - added..used) {
+            moved.rotate_left(added);
+        }
+        (self.lens, self.highest) = (lens, highest);
     }
 
     /// Adds `SEQUENCE { id, type, value }`, tagged `tag`, under the next number.
@@ -431,6 +448,67 @@ impl<'s> PKIResponseBuilder<'s> {
     ) -> Result<BodyPartID, CMCError> {
         check_for_creation(control, ControlPlace::PKIResponse)?;
         self.0.add_control(&T::ATTR_TYPE, control)
+    }
+
+    /// Adds what an answer to `request` has to give back (RFC 10002 Sections 6.4 and 6.6): its
+    /// transaction identifier, each of its [`DataReturn`] controls, and for a [`SenderNonce`] that
+    /// value as the [`RecipientNonce`] and a new nonce from `rng`. Each only where the request has
+    /// it; without a nonce in the request `rng` is not drawn from, and there is none in the answer.
+    ///
+    /// Call it once for a response, and **before acting on the request**: it is what checks the
+    /// controls it answers, which [`PKIData::unrecognized_controls`] leaves out, and a server that
+    /// has issued a certificate first may find that it cannot answer. Nothing here relies on
+    /// `request`, which may be one that is refused and did not verify.
+    ///
+    /// The nonce that was made is returned, for a server that expects another request in the
+    /// transaction, which is to have it as its [`RecipientNonce`]: keep it with the transaction. A
+    /// client may not have had the last answer, so the nonces sent since the last one that came
+    /// back stay valid.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::control`], of a transaction identifier or nonce that is there twice for
+    /// one, [`CMCError::RNG`] if `rng` fails, and those of
+    /// [`PKIDataBuilder::add_control`]. On an error nothing is added. For a control of `request`
+    /// that is repeated or does not decode, the answer is
+    /// [`BAD_REQUEST`](crate::cmc::CMCFailInfo::BAD_REQUEST) for its number, which
+    /// [`CMCError::body_part_id`] gives.
+    ///
+    /// That answer "MUST include" the client's nonce too, if it can be read, and the transaction
+    /// identifier. Add those that [`PKIData::control`] gives by themselves: the
+    /// [`SenderNonce`]'s value as a [`RecipientNonce`], with a new [`SenderNonce::from_rng`], and
+    /// the [`TransactionId`]. A [`DataReturn`] too large for the scratch space is left out so.
+    pub fn add_returned_controls(
+        &mut self,
+        request: &PKIData<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Option<[u8; NONCE_LEN]>, CMCError> {
+        let (lens, highest) = (self.0.lens, self.0.highest);
+        let added = self.add_returned(request, rng);
+        if added.is_err() {
+            self.0.take_controls_back(lens, highest);
+        }
+        added
+    }
+
+    fn add_returned(
+        &mut self,
+        request: &PKIData<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Option<[u8; NONCE_LEN]>, CMCError> {
+        if let Some(transaction_id) = request.control::<TransactionId<'_>>()? {
+            self.add_control(&transaction_id)?;
+        }
+        let mut made = None;
+        if let Some(SenderNonce(nonce)) = request.control()? {
+            self.add_control(&RecipientNonce(nonce))?;
+            let mut octets = [0; NONCE_LEN];
+            self.add_control(&SenderNonce::from_rng(rng, &mut octets)?)?;
+            made = Some(octets);
+        }
+        for data_return in request.controls::<DataReturn<'_>>() {
+            self.add_control(&data_return?.1)?;
+        }
+        Ok(made)
     }
 
     /// As [`PKIDataBuilder::add_other_control`].

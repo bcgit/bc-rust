@@ -1,6 +1,8 @@
 //! The syntax of the proofs of identity and of possession, RFC 10002 Sections 6.2, 6.3, 6.7
 //! and 6.8.
 
+use bouncycastle_utils::ct::ct_eq_bytes;
+
 use crate::asn1::{
     Asn1, Decode, Error, OID, OctetString, SequenceOf, SliceReader, UTF8String, WithRaw,
 };
@@ -15,6 +17,17 @@ use crate::cmc::error::CMCError;
 use crate::cmc::message::TaggedRequest;
 use crate::cmc::oid;
 
+/// Whether `received` is `expected`, in a time that depends on their lengths alone. It is for what
+/// a server derives from a secret itself: the hash of the `shared_secret` of a
+/// [`RevokeRequest`](crate::cmc::RevokeRequest), where the server keeps a hash and not the secret.
+/// For what is compared as the message has it, the types have methods that make this comparison.
+///
+/// Nothing is an empty `expected`: a store that has no value for the sender must not admit an
+/// empty one.
+pub fn secrets_match(received: &[u8], expected: &[u8]) -> bool {
+    !expected.is_empty() && ct_eq_bytes(received, expected)
+}
+
 /// `Identification ::= UTF8String` (RFC 10002 Section 6.2.3): says which shared secret the
 /// client's proofs are made with, and is hashed with it.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
@@ -28,11 +41,15 @@ impl<'a> Control<'a> for Identification<'a> {
 /// `IdentityProof ::= OCTET STRING` (RFC 10002 Section 6.2.2): the older form of
 /// [`IdentityProofV2`], in which "the hash algorithm is fixed to SHA-1 and the MAC algorithm
 /// is fixed to HMAC-SHA1". It is read and not written: the type does not encode.
-///
-/// Compare the value with the one computed for it in constant time, as those of the other
-/// proofs.
 #[derive(Clone, Debug)]
 pub struct IdentityProof<'a>(pub OctetString<'a>);
+
+impl IdentityProof<'_> {
+    /// Whether the proof is `computed`, compared as [`IdentityProofV2::witness_matches`] does.
+    pub fn matches(&self, computed: &[u8]) -> bool {
+        secrets_match(self.0.as_bytes(), computed)
+    }
+}
 
 impl<'a> Decode<'a> for IdentityProof<'a> {
     fn decode(r: &mut SliceReader<'a>) -> Result<Self, Error> {
@@ -56,6 +73,16 @@ pub struct IdentityProofV2<'a> {
     /// The MAC, over the request's `reqSequence` as it was encoded
     /// ([`PKIData::req_sequence`](crate::cmc::PKIData::req_sequence)).
     pub witness: OctetString<'a>,
+}
+
+impl IdentityProofV2<'_> {
+    /// Whether the witness is `computed`, the MAC the server made with the secret it holds.
+    ///
+    /// The time it takes depends on the two lengths, and not on the octets or on where they
+    /// differ. An empty `computed` is no MAC, and matches nothing.
+    pub fn witness_matches(&self, computed: &[u8]) -> bool {
+        secrets_match(self.witness.as_bytes(), computed)
+    }
 }
 
 impl<'a> Control<'a> for IdentityProofV2<'a> {
@@ -84,6 +111,13 @@ impl<'a> Control<'a> for PopLinkRandom<'a> {
 #[derive(Clone, Debug)]
 pub struct PopLinkWitness<'a>(pub OctetString<'a>);
 
+impl PopLinkWitness<'_> {
+    /// Whether the witness is `computed`, compared as [`IdentityProofV2::witness_matches`] does.
+    pub fn matches(&self, computed: &[u8]) -> bool {
+        secrets_match(self.0.as_bytes(), computed)
+    }
+}
+
 impl<'a> Decode<'a> for PopLinkWitness<'a> {
     fn decode(r: &mut SliceReader<'a>) -> Result<Self, Error> {
         r.read().map(PopLinkWitness)
@@ -109,6 +143,13 @@ pub struct PopLinkWitnessV2<'a> {
     pub witness: OctetString<'a>,
 }
 
+impl PopLinkWitnessV2<'_> {
+    /// Whether the witness is `computed`, compared as [`IdentityProofV2::witness_matches`] does.
+    pub fn witness_matches(&self, computed: &[u8]) -> bool {
+        secrets_match(self.witness.as_bytes(), computed)
+    }
+}
+
 impl<'a> Control<'a> for PopLinkWitnessV2<'a> {
     const ATTR_TYPE: OID<'static> = oid::ID_CMC_POP_LINK_WITNESS_V2;
     const PLACE: ControlPlace = ControlPlace::CertificationRequest;
@@ -131,6 +172,14 @@ pub struct EncryptedPOP<'a> {
     pub witness_alg_id: AlgorithmIdentifier<'a>,
     /// The hash of the POP Proof Value.
     pub witness: OctetString<'a>,
+}
+
+impl EncryptedPOP<'_> {
+    /// Whether the witness is `computed`, the hash the client made of the value it decrypted,
+    /// compared as [`IdentityProofV2::witness_matches`] does.
+    pub fn witness_matches(&self, computed: &[u8]) -> bool {
+        secrets_match(self.witness.as_bytes(), computed)
+    }
 }
 
 impl<'a> Control<'a> for EncryptedPOP<'a> {
@@ -160,6 +209,14 @@ pub struct DecryptedPOP<'a> {
     pub the_pop_alg_id: AlgorithmIdentifier<'a>,
     /// The proof: a MAC over the request, keyed with the POP Proof Value.
     pub the_pop: OctetString<'a>,
+}
+
+impl DecryptedPOP<'_> {
+    /// Whether the proof is `computed`, the MAC the server made with the value it encrypted,
+    /// compared as [`IdentityProofV2::witness_matches`] does.
+    pub fn the_pop_matches(&self, computed: &[u8]) -> bool {
+        secrets_match(self.the_pop.as_bytes(), computed)
+    }
 }
 
 impl core::fmt::Debug for DecryptedPOP<'_> {

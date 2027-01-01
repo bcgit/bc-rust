@@ -125,8 +125,8 @@
 //! | [`CertPath`] | 32 |
 //! | a decoded `Certificate`, one element of a builder's storage | 672 |
 //! | [`TrustAnchor`] | 1024 |
-//! | [`PKIXParameters`], with the `sm2` feature's signer's identifier | 392 |
-//! | [`PKIXParameters`] without it | 376 |
+//! | [`PKIXParameters`], with the `sm2` feature's signer's identifier | 408 |
+//! | [`PKIXParameters`] without it | 392 |
 //! | [`PolicyTree`], [`MAX_POLICY_NODES`] nodes of 120 | 7688 |
 //! | [`PKIXCertPathValidatorResult`] | 7840 |
 //!
@@ -162,7 +162,7 @@
 //!   label. Internationalized names are compared in the form the certificate has them.
 //! - **A valid path says who holds the key, not what it may be used for.** The target's
 //!   key usage and extended key usage are the application's to check, through the target
-//!   constraints or on the certificate.
+//!   constraints ([`X509CertSelector`]) or on the certificate.
 //! - **Validation costs a signature verification per certificate and per CRL tried**, on
 //!   input an attacker may choose, and every CRL of a certificate's issuer is tried. The
 //!   policy tree is bounded ([`MAX_POLICY_NODES`]), and so are the comparisons of names

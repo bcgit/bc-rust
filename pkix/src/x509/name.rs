@@ -11,6 +11,7 @@ use crate::asn1::{
 use crate::scratch::Scratch;
 
 use crate::PKIXError;
+use crate::x509::name_match::names_match;
 use crate::x509::oid::{
     ID_AT_COMMON_NAME, ID_AT_COUNTRY_NAME, ID_AT_DN_QUALIFIER, ID_AT_GENERATION_QUALIFIER,
     ID_AT_GIVEN_NAME, ID_AT_INITIALS, ID_AT_LOCALITY_NAME, ID_AT_NAME, ID_AT_ORGANIZATION_NAME,
@@ -610,6 +611,30 @@ fn invalid_value(e: crate::asn1::ValueError) -> PKIXError {
     crate::asn1::Error::new(crate::asn1::ErrorKind::InvalidValue(e), 0).into()
 }
 
+impl Name<'_> {
+    /// Whether the two are one name by the comparison of RFC 5280 Section 7.1, which path
+    /// validation makes of an issuer and a subject: the same attributes in the same order, with
+    /// ASCII letters of either case alike, spaces at the ends of a value left out and runs of them
+    /// made one, whether a value is a PrintableString, a UTF8String or an IA5String.
+    ///
+    /// Two names of no attributes match, so a caller that gives a right to whoever has the name
+    /// refuses an [empty](Self::is_empty) one first. A certificate with an empty subject has its
+    /// names in `subjectAltName`, which is not looked at here, whatever the subject is.
+    ///
+    /// Of the section's string preparation that is all that is done: letters outside ASCII match
+    /// in one case only, and a value of another string type only its own encoding. Names that
+    /// match need not be equal ([`PartialEq`] compares encodings), so that one cannot stand for the
+    /// other where octets are compared or hashed. A CA that takes a request because its subject
+    /// matches the one in a certificate it holds should issue under the name as that certificate
+    /// has it, and not as the request spells it.
+    pub fn matches(&self, other: &Name<'_>) -> bool {
+        names_match(self, other)
+    }
+}
+
+/// Equal attributes, encoded alike, in the same order. This is not the comparison of RFC 5280
+/// Section 7.1, under which names that differ in case or in string type can match:
+/// [`matches`](Name::matches).
 impl PartialEq for Name<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len()

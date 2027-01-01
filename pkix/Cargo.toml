@@ -43,7 +43,7 @@ sm2 = ["ecdsa"]
 # (RFC 8018) with HMAC over SHA-2 or SHA3-512: CRMF's proof-of-possession MAC and CMP's
 # shared-secret message protection. Also HMAC under a key of the message's own, with which
 # CMS authenticated-data (RFC 5652 Section 9) is written and verified.
-mac = ["digest", "dep:bouncycastle-utils"]
+mac = ["digest"]
 # Encryption under a password: PBES2 (RFC 8018) with PBKDF2 under HMAC over SHA-2 or SHA3-512,
 # or scrypt (RFC 7914), and AES in CBC, in CCM or as the key wrap with padding, for an
 # encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292, with RFC 9879's
@@ -57,7 +57,7 @@ bcfks = ["pbe"]
 # SubjectPublicKeyInfo. There is no signer: the keys are stateful.
 lms = ["dep:bouncycastle-pqc", "digest"]
 # The PKIXSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
-mldsa = ["dep:bouncycastle-pqc", "dep:bouncycastle-utils", "digest"]
+mldsa = ["dep:bouncycastle-pqc", "digest"]
 # Composite ML-DSA (RFC 10073, RFC 10082): the keys' serializations, SubjectPublicKeyInfo and
 # PrivateKeyInfo, which carry an RSA or ECDSA component's key as the DER the other features
 # write, the 18 algorithms' identifiers, and their PKIXVariableLengthSignatureAlgorithm
@@ -67,10 +67,10 @@ mldsa_composite = ["dep:bouncycastle-hybrid", "ecdsa", "eddsa", "mldsa", "rsa"]
 kem = ["aes", "digest"]
 # ML-KEM-512, -768 and -1024 as that wrapper's KEM (RFC 9936), and their public keys'
 # SubjectPublicKeyInfo (RFC 9935).
-mlkem = ["kem", "dep:bouncycastle-pqc", "dep:bouncycastle-utils"]
+mlkem = ["kem", "dep:bouncycastle-pqc"]
 # The PKIXSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, the
 # RSA public key's SubjectPublicKeyInfo.
-rsa = ["dep:bouncycastle-modexp", "digest", "dep:bouncycastle-utils"]
+rsa = ["dep:bouncycastle-modexp", "digest"]
 # The PKIXSignatureAlgorithm bindings for the twelve pure SLH-DSA parameter sets (RFC 9909,
 # RFC 9814), their signer and verifier provider, and the keys' SubjectPublicKeyInfo and
 # PrivateKeyInfo.
@@ -85,7 +85,7 @@ bouncycastle-hybrid = { workspace = true, optional = true }
 bouncycastle-modexp = { workspace = true, optional = true }
 bouncycastle-pqc = { workspace = true, optional = true }
 bouncycastle-symmetric = { workspace = true, optional = true }
-bouncycastle-utils = { workspace = true, optional = true }
+bouncycastle-utils.workspace = true
 heapless = { version = "0.9", optional = true, default-features = false }
 
 [dev-dependencies]

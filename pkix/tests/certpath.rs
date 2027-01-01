@@ -21,6 +21,7 @@ use bouncycastle_pqc::mldsa::{
     MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65PrivateKey, MLDSA87PrivateKey,
 };
 use bouncycastle_rng::DefaultRNG;
+use std::slice::from_ref;
 use std::time::Duration;
 
 /// A name's key pair.
@@ -561,6 +562,58 @@ fn refusals() {
     assert!(
         !X509CertSelector::new().with_key_usage(KeyUsage::digitalSignature).matches(&intermediate)
     );
+}
+
+/// The extended key usage a target has to have: every purpose asked for, by its own identifier, in
+/// the extension.
+#[test]
+fn the_target_is_to_have_the_extended_key_usage() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+    let (ra, client) = (bouncycastle_pkix::cmc::oid::ID_KP_CMC_RA, oid::ID_KP_CLIENT_AUTH);
+    let any = oid::ANY_EXTENDED_KEY_USAGE;
+    let with = |purposes: &[OID<'_>]| {
+        root.issue(&ee, 2, |e| match purposes {
+            [] => e,
+            purposes => e.with_extended_key_usage(false, purposes),
+        })
+    };
+    let malformed =
+        root.issue(&ee, 2, |e| e.with_value(oid::ID_CE_EXT_KEY_USAGE, false, &Int::small(5)));
+    // The purpose that is asked for, and then what is no identifier.
+    let mut purpose = [0; 16];
+    let purpose = bouncycastle_pkix::asn1::encode_to_slice(&ra, &mut purpose).unwrap();
+    let list = [Any::from_der(purpose).unwrap(), Any::from_der(&[0x02, 1, 5]).unwrap()];
+    let list = SequenceOf::from_slice(&list);
+    let not_an_oid = root.issue(&ee, 2, |e| e.with_value(oid::ID_CE_EXT_KEY_USAGE, false, &list));
+    for (der, none, one, both) in [
+        (with(&[]), true, false, false),
+        (with(from_ref(&client)), true, false, false),
+        (with(&[any]), true, false, false),
+        (with(from_ref(&ra)), true, true, false),
+        (with(&[client.clone(), ra.clone()]), true, true, true),
+        (malformed, true, false, false),
+        (not_an_oid, true, false, false),
+    ] {
+        let path = [Certificate::from_der(&der).unwrap()];
+        for (purposes, matches) in
+            [(&[][..], none), (from_ref(&ra), one), (&[ra.clone(), client.clone()], both)]
+        {
+            let selector = X509CertSelector::new().with_extended_key_usage(purposes);
+            assert_eq!(selector.matches(&path[0]), matches, "{purposes:?}");
+            let params = params.clone().with_target_constraints(selector);
+            let cert_path = CertPath::new(&path);
+            let result = CertPathValidator::new().validate(&cert_path, &params);
+            if matches {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(refusal(result), (CertPathReason::TargetConstraints, 0));
+            }
+        }
+    }
 }
 
 /// RFC 9881 Section 5: "ML-DSA subject public keys cannot be used to establish keys or

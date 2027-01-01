@@ -2,7 +2,7 @@
 
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
 use bouncycastle_core::errors::{
-    KDFError, KEMError, KeyAgreementError, KeyDecodingError, KeyTransportError, MACError,
+    KDFError, KEMError, KeyAgreementError, KeyDecodingError, KeyTransportError, MACError, RNGError,
     SignatureError, SymmetricCipherError,
 };
 
@@ -54,6 +54,8 @@ pub enum PKIXError {
     Cipher(SymmetricCipherError),
     /// A MAC did not verify, or its key was refused.
     MAC(MACError),
+    /// The RNG a value that is not a key was drawn from failed.
+    RNG(RNGError),
 }
 
 impl core::fmt::Display for PKIXError {
@@ -77,6 +79,7 @@ impl core::fmt::Display for PKIXError {
             PKIXError::KeyTransport(e) => write!(f, "key transport: {e}"),
             PKIXError::Cipher(e) => write!(f, "cipher: {e}"),
             PKIXError::MAC(e) => write!(f, "MAC: {e}"),
+            PKIXError::RNG(e) => write!(f, "RNG: {e}"),
         }
     }
 }
@@ -92,6 +95,7 @@ impl core::error::Error for PKIXError {
             PKIXError::KeyTransport(e) => Some(e),
             PKIXError::Cipher(e) => Some(e),
             PKIXError::MAC(e) => Some(e),
+            PKIXError::RNG(e) => Some(e),
             _ => None,
         }
     }
@@ -156,5 +160,11 @@ impl From<KDFError> for PKIXError {
 impl From<MACError> for PKIXError {
     fn from(e: MACError) -> Self {
         PKIXError::MAC(e)
+    }
+}
+
+impl From<RNGError> for PKIXError {
+    fn from(e: RNGError) -> Self {
+        PKIXError::RNG(e)
     }
 }

@@ -4,7 +4,6 @@
 
 mod cmc_cms_common;
 
-use bouncycastle_core::errors::MACError;
 use bouncycastle_core::traits::{HashOneShot, RNG};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
@@ -95,11 +94,6 @@ fn verify_response(message: &[u8], secret: &SharedSecret<'_>) -> Result<Vec<u8>,
     Ok(verified.content().to_vec())
 }
 
-/// Whether the key did not unwrap, or, once in some 2^24, unwrapped to another.
-fn wrong_secret(result: &Result<Vec<u8>, CMCError>) -> bool {
-    matches!(result, Err(CMCError::CMS(CMSError::PKIX(PKIXError::Cipher(_) | PKIXError::MAC(_)))))
-}
-
 /// The server reads the identifier, finds the secret and verifies, for each key wrap and in BER.
 #[test]
 fn a_request_and_a_response() {
@@ -165,8 +159,7 @@ fn a_wrong_secret_or_a_changed_message_is_refused() {
         SharedSecret::new("client-18", SECRET).unwrap(),
         SharedSecret::new("", SECRET).unwrap(),
     ] {
-        let refused = verify_request(&message, &wrong);
-        assert!(wrong_secret(&refused), "{refused:?}");
+        assert_eq!(verify_request(&message, &wrong), Err(CMCError::SharedSecretRefused));
     }
 
     let at = message.windows(content.len()).position(|w| w == content).unwrap();
@@ -177,8 +170,35 @@ fn a_wrong_secret_or_a_changed_message_is_refused() {
     // The last octet is the MAC's.
     let mut changed = message.clone();
     *changed.last_mut().unwrap() ^= 1;
-    let mac = CMCError::CMS(CMSError::PKIX(PKIXError::MAC(MACError::VerificationFailed)));
-    assert_eq!(verify_request(&changed, &secret()), Err(mac));
+    assert_eq!(verify_request(&changed, &secret()), Err(CMCError::SharedSecretRefused));
+}
+
+/// A wrong secret is one error, in a request and a response and under each key wrap, whatever the
+/// wrong key makes of the wrapped one. What is found without the secret keeps its own.
+#[test]
+fn a_wrong_secret_has_one_error() {
+    let (request, response) = (request(None), pki_response());
+    let mut parameters = [0u8; 64];
+    let secret = secret();
+    let aes = secret.aes_key_wrapper::<SHA256, 16>(&[7; 16], ITERATIONS, &mut parameters).unwrap();
+    let requests = [
+        for_secret(&request, oid::ID_CCT_PKI_DATA, &secret),
+        message(&request, oid::ID_CCT_PKI_DATA, &[&aes]),
+    ];
+    let answer = for_secret(&response, oid::ID_CCT_PKI_RESPONSE, &secret);
+    for i in 0..100u8 {
+        let wrong = [&[i][..], SECRET].concat();
+        let wrong = SharedSecret::new(IDENTIFIER, &wrong).unwrap();
+        for message in &requests {
+            assert_eq!(verify_request(message, &wrong), Err(CMCError::SharedSecretRefused));
+        }
+        assert_eq!(verify_response(&answer, &wrong), Err(CMCError::SharedSecretRefused));
+    }
+    let refused = verify_request(&requests[0], &secret.with_max_iterations(1));
+    let policy = CMCError::CMS(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
+    assert_eq!(refused, Err(policy));
+    let said = CMCError::SharedSecretRefused.to_string();
+    assert_eq!(said, "the shared secret is another, or the message was changed");
 }
 
 /// Two identifiers and secrets that make one password are told apart by the control, and a
@@ -211,8 +231,7 @@ fn the_mac_is_checked_before_the_identifier() {
     let mut message = for_secret(&with, oid::ID_CCT_PKI_DATA, &secret);
     assert_eq!(verify_request(&message, &secret), Err(CMCError::IdentificationMismatch));
     *message.last_mut().unwrap() ^= 1;
-    let mac = CMCError::CMS(CMSError::PKIX(PKIXError::MAC(MACError::VerificationFailed)));
-    assert_eq!(verify_request(&message, &secret), Err(mac));
+    assert_eq!(verify_request(&message, &secret), Err(CMCError::SharedSecretRefused));
 }
 
 /// RFC 10002 Section 10: whoever else has the MAC key could have made the message. Section 3.2:
@@ -273,7 +292,7 @@ fn the_default_limit_of_the_iterations() {
     };
     assert_eq!(DEFAULT_MAX_ITERATIONS, 1_000_000);
     let at_it = with_count(DEFAULT_MAX_ITERATIONS);
-    assert!(wrong_secret(&at_it), "{at_it:?}");
+    assert_eq!(at_it, Err(CMCError::SharedSecretRefused));
     let refused = CMCError::CMS(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
     assert_eq!(with_count(DEFAULT_MAX_ITERATIONS + 1), Err(refused));
 }

@@ -122,7 +122,8 @@ pub enum ErrorKind {
     InvalidState,
     /// An output buffer is too small; nothing was written.
     InsufficientSize {
-        /// The size needed.
+        /// The size that what failed needed: all of the output for most calls, and for one that
+        /// writes its output in parts, as reading BER does, no more than the part it was at.
         required: usize,
     },
 }

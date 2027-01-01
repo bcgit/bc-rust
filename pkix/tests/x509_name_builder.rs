@@ -344,3 +344,46 @@ fn string_types_convert_to_their_alternative() {
         AttributeValue::TeletexString(TeletexString::new(b"a"))
     );
 }
+
+/// RFC 5280 Section 7.1's comparison against equality: what is one name under it, and what is not.
+#[test]
+fn names_match_by_rfc_5280() {
+    let attribute = |r#type, value| AttributeTypeAndValue { r#type, value };
+    let (cn, o) = (oid::ID_AT_COMMON_NAME, oid::ID_AT_ORGANIZATION_NAME);
+    let printable = |text| AttributeValue::PrintableString(PrintableString::new(text).unwrap());
+    let ia5 = |text| AttributeValue::IA5String(IA5String::new(text).unwrap());
+    let utf8 = |text| AttributeValue::UTF8String(UTF8String::new(text));
+    let compared = |a: &[&[AttributeTypeAndValue<'_>]], b: &[&[AttributeTypeAndValue<'_>]]| {
+        let (mut x, mut y) = ([0u8; 128], [0u8; 128]);
+        let (a, b) = (Name::from_rdns(a, &mut x).unwrap(), Name::from_rdns(b, &mut y).unwrap());
+        assert_eq!(a.matches(&b), b.matches(&a));
+        assert!(a.matches(&a) && b.matches(&b));
+        (a.matches(&b), a == b)
+    };
+    // Two names of nothing are one, which is for the caller to refuse.
+    assert_eq!(compared(&[], &[]), (true, true));
+    let name = [attribute(cn.clone(), utf8("Example CA"))];
+    let org = [attribute(o.clone(), utf8("Example"))];
+    for (value, expected) in [
+        (utf8("Example CA"), (true, true)),
+        (utf8("EXAMPLE ca"), (true, false)),
+        (utf8("  Example   CA "), (true, false)),
+        (printable("Example CA"), (true, false)),
+        (ia5("example ca"), (true, false)),
+        (utf8("ExampleCA"), (false, false)),
+        (utf8("Example CB"), (false, false)),
+        (utf8("Example"), (false, false)),
+    ] {
+        assert_eq!(compared(&[&name], &[&[attribute(cn.clone(), value)]]), expected);
+    }
+    // Another type of attribute, another order, and one relative name more.
+    let other = [attribute(o, utf8("Example CA"))];
+    assert_eq!(compared(&[&name], &[&other]), (false, false));
+    assert_eq!(compared(&[&org, &name], &[&name, &org]), (false, false));
+    assert_eq!(compared(&[&org, &name], &[&org]), (false, false));
+    assert_eq!(compared(&[&org, &name], &[&org, &name]), (true, true));
+    // Only ASCII is folded.
+    let lower = [attribute(cn.clone(), utf8("caf\u{e9}"))];
+    let upper = [attribute(cn, utf8("CAF\u{c9}"))];
+    assert_eq!(compared(&[&lower], &[&upper]), (false, false));
+}

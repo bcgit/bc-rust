@@ -6,7 +6,7 @@ use crate::asn1::{
     Writer,
 };
 
-use crate::cmc::body_part::{BodyPartList, BodyPartReference};
+use crate::cmc::body_part::{BodyPartID, BodyPartList, BodyPartReference};
 use crate::cmc::controls::Control;
 use crate::cmc::error::CMCError;
 use crate::cmc::oid;
@@ -39,6 +39,22 @@ impl CMCStatus {
     /// `partial`: "a partial PKI Response is returned", and the requester asks again for the
     /// rest.
     pub const PARTIAL: CMCStatus = CMCStatus(7);
+}
+
+/// RFC 10002's name, `noSupport` for one, or the number of a value that has none.
+impl core::fmt::Display for CMCStatus {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.pad(match *self {
+            Self::SUCCESS => "success",
+            Self::FAILED => "failed",
+            Self::PENDING => "pending",
+            Self::NO_SUPPORT => "noSupport",
+            Self::CONFIRM_REQUIRED => "confirmRequired",
+            Self::POP_REQUIRED => "popRequired",
+            Self::PARTIAL => "partial",
+            CMCStatus(value) => return core::fmt::Display::fmt(&value, f),
+        })
+    }
 }
 
 /// `CMCFailInfo ::= INTEGER { badAlg (0), .., authDataFail (13) }` (RFC 10002 Section 6.1.4).
@@ -82,6 +98,29 @@ impl CMCFailInfo {
     pub const AUTH_DATA_FAIL: CMCFailInfo = CMCFailInfo(13);
 }
 
+/// RFC 10002's name, `badRequest` for one, or the number of a value that has none.
+impl core::fmt::Display for CMCFailInfo {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.pad(match *self {
+            Self::BAD_ALG => "badAlg",
+            Self::BAD_MESSAGE_CHECK => "badMessageCheck",
+            Self::BAD_REQUEST => "badRequest",
+            Self::BAD_TIME => "badTime",
+            Self::BAD_CERT_ID => "badCertId",
+            Self::UNSUPPORTED_EXT => "unsupportedExt",
+            Self::MUST_ARCHIVE_KEYS => "mustArchiveKeys",
+            Self::BAD_IDENTITY => "badIdentity",
+            Self::POP_REQUIRED => "popRequired",
+            Self::POP_FAILED => "popFailed",
+            Self::NO_KEY_REUSE => "noKeyReuse",
+            Self::INTERNAL_CA_ERROR => "internalCAError",
+            Self::TRY_LATER => "tryLater",
+            Self::AUTH_DATA_FAIL => "authDataFail",
+            CMCFailInfo(value) => return core::fmt::Display::fmt(&value, f),
+        })
+    }
+}
+
 /// `PendInfo ::= SEQUENCE { pendToken OCTET STRING, pendTime GeneralizedTime }` (RFC 10002
 /// Section 6.1.1).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
@@ -90,6 +129,14 @@ pub struct PendInfo<'a> {
     pub pend_token: OctetString<'a>,
     /// "the suggested time the server wants to be queried".
     pub pend_time: GeneralizedTime,
+}
+
+impl<'a> PendInfo<'a> {
+    /// The token, and the time to ask again at: a [`GeneralizedTime`] or a
+    /// [`Time`](crate::x509::Time).
+    pub fn new(pend_token: &'a [u8], pend_time: impl Into<GeneralizedTime>) -> Self {
+        PendInfo { pend_token: OctetString::new(pend_token), pend_time: pend_time.into() }
+    }
 }
 
 /// The `extendedFailInfo` of a [`CMCStatusInfoV2`]: `SEQUENCE { failInfoOID OBJECT IDENTIFIER,
@@ -189,7 +236,7 @@ impl Encode for OtherInfoV2<'_> {
 
 /// `CMCStatusInfo ::= SEQUENCE { cMCStatus CMCStatus, bodyList BodyPartList, statusString
 /// UTF8String OPTIONAL, otherInfo CHOICE { .. } OPTIONAL }` (RFC 10002 Section 6.1.2): the
-/// older form of [`CMCStatusInfoV2`], to which what that says applies.
+/// older form of [`CMCStatusInfoV2`], to which what that says applies. A server may send both.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct CMCStatusInfo<'a> {
     /// The status.
@@ -207,11 +254,12 @@ pub struct CMCStatusInfo<'a> {
 /// (RFC 10002 Section 6.1.1): the status of a request, or of what is in it.
 ///
 /// "Clients MUST be able to deal with multiple CMC Status Info controls in a PKI Response",
-/// for one part too: they are read with [`PKIResponse::controls`]. A client sends one as well,
-/// to accept or reject a certificate (Section 6.14) or to give up on a proof of possession
+/// for one part too, and a refusal may come in a [`CMCStatusInfo`] alone: a client that reads this
+/// form only takes that for success. [`PKIResponse::statuses`] reads both. A client sends one as
+/// well, to accept or reject a certificate (Section 6.14) or to give up on a proof of possession
 /// (Section 6.7).
 ///
-/// [`PKIResponse::controls`]: crate::cmc::PKIResponse::controls
+/// [`PKIResponse::statuses`]: crate::cmc::PKIResponse::statuses
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct CMCStatusInfoV2<'a> {
     /// The status.
@@ -266,6 +314,123 @@ impl<'a> CMCStatusInfoV2<'a> {
     pub fn with_other_info(mut self, other_info: OtherInfoV2<'a>) -> Self {
         self.other_info = Some(other_info);
         self
+    }
+}
+
+/// A status from [`PKIResponse::statuses`](crate::cmc::PKIResponse::statuses), whichever of the two
+/// controls it came in.
+#[derive(Clone, Debug)]
+pub struct Status<'a> {
+    /// The status.
+    pub cmc_status: CMCStatus,
+    /// A description, for a person to read.
+    pub status_string: Option<UTF8String<'a>>,
+    /// What there is to add to the status.
+    pub other_info: Option<OtherInfoV2<'a>>,
+    body_list: StatusBodyList<'a>,
+}
+
+#[derive(Clone, Debug)]
+enum StatusBodyList<'a> {
+    Numbers(BodyPartList<'a>),
+    References(SequenceOf<'a, BodyPartReference<'a>>),
+}
+
+impl<'a> Status<'a> {
+    /// The description, for a person to read.
+    pub fn text(&self) -> Option<&'a str> {
+        self.status_string.as_ref().map(UTF8String::as_str)
+    }
+
+    /// Why it failed, if it says. For an [`extended_fail_info`](Self::extended_fail_info) that is
+    /// [`INTERNAL_CA_ERROR`](CMCFailInfo::INTERNAL_CA_ERROR), which "may be assumed if the extended
+    /// error is not recognized" (RFC 10002 Section 6.1.1).
+    pub fn fail_info(&self) -> Option<CMCFailInfo> {
+        match &self.other_info {
+            Some(OtherInfoV2::failInfo(info)) => Some(*info),
+            Some(OtherInfoV2::extendedFailInfo(_)) => Some(CMCFailInfo::INTERNAL_CA_ERROR),
+            Some(OtherInfoV2::pendInfo(_)) | None => None,
+        }
+    }
+
+    /// Why it failed, if it says so in an application's own codes.
+    pub fn extended_fail_info(&self) -> Option<&ExtendedFailInfo<'a>> {
+        match &self.other_info {
+            Some(OtherInfoV2::extendedFailInfo(info)) => Some(info),
+            _ => None,
+        }
+    }
+
+    /// When to ask again, and with what token, if it says.
+    pub fn pend_info(&self) -> Option<&PendInfo<'a>> {
+        match &self.other_info {
+            Some(OtherInfoV2::pendInfo(info)) => Some(info),
+            _ => None,
+        }
+    }
+
+    /// The parts of the request it is about. A number is a part of the request itself, and a path
+    /// of several a part of a message nested in it. A Simple PKI Request is the number 1 (RFC 10002
+    /// Section 6.1.1).
+    ///
+    /// # Errors
+    /// An item is [`CMCError::ASN1`] for a reference that does not decode.
+    pub fn body_list(
+        &self,
+    ) -> impl Iterator<Item = Result<BodyPartReference<'a>, CMCError>> + use<'a> {
+        let (numbers, references) = match &self.body_list {
+            StatusBodyList::Numbers(list) => (Some(list.iter()), None),
+            StatusBodyList::References(list) => (None, Some(list.iter())),
+        };
+        let numbers = numbers.into_iter().flatten().map(|id| id.map(BodyPartReference::BodyPartID));
+        numbers.chain(references.into_iter().flatten()).map(|part| part.map_err(CMCError::from))
+    }
+
+    /// Whether it names the part of the request numbered `id`, or the whole request with
+    /// [`BodyPartID::CURRENT`], as the refusal of a request that did not verify does. A path of
+    /// several numbers names neither, one of 0 and `id` too.
+    ///
+    /// **`false` does not mean that the part was granted.** A request is refused as well by a
+    /// status that names one of the controls sent with it, such as one the server does not
+    /// recognize, a proof of identity or an Add Extensions, and that status does not apply to the
+    /// request's own number: PKIResponse's [`first_unsuccessful_status`] is what to ask first.
+    ///
+    /// [`first_unsuccessful_status`]: crate::cmc::PKIResponse::first_unsuccessful_status
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if any of its references does not decode.
+    pub fn applies_to(&self, id: BodyPartID) -> Result<bool, CMCError> {
+        let mut found = false;
+        for part in self.body_list() {
+            let number = part?.sole_number()?;
+            found |= number == Some(id) || number == Some(BodyPartID::CURRENT);
+        }
+        Ok(found)
+    }
+}
+
+impl<'a> From<CMCStatusInfo<'a>> for Status<'a> {
+    fn from(status: CMCStatusInfo<'a>) -> Self {
+        Status {
+            cmc_status: status.cmc_status,
+            status_string: status.status_string,
+            other_info: status.other_info.map(|info| match info {
+                OtherInfo::failInfo(info) => OtherInfoV2::failInfo(info),
+                OtherInfo::pendInfo(info) => OtherInfoV2::pendInfo(info),
+            }),
+            body_list: StatusBodyList::Numbers(status.body_list),
+        }
+    }
+}
+
+impl<'a> From<CMCStatusInfoV2<'a>> for Status<'a> {
+    fn from(status: CMCStatusInfoV2<'a>) -> Self {
+        Status {
+            cmc_status: status.cmc_status,
+            status_string: status.status_string,
+            other_info: status.other_info,
+            body_list: StatusBodyList::References(status.body_list),
+        }
     }
 }
 

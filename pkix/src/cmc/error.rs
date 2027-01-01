@@ -4,6 +4,7 @@ use crate::PKIXError;
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
 use crate::cmc::BodyPartID;
 use crate::cms::CMSError;
+use bouncycastle_core::errors::RNGError;
 
 /// What can go wrong decoding or creating a PKI Request or Response.
 #[derive(PartialEq, Eq, Debug)]
@@ -43,7 +44,10 @@ pub enum CMCError {
     TooManySigners,
     /// There is no signer, or not one for each certificate given, or several where the requested
     /// key signs: "there MUST be only one SignerInfo in the SignedData" (RFC 10002 Section 3.2).
+    /// Or there is one where there is to be none.
     SignerCount,
+    /// The message has no certificate for one of its signers.
+    NoSignerCertificate,
     /// The signers and the certificates given for them do not name each other one for one.
     SignerCertificateMismatch,
     /// The signer is not named by subject key identifier, as the requested key has to be (RFC
@@ -65,9 +69,16 @@ pub enum CMCError {
     /// The recipient of an authenticated-data is not a password recipient, which it has to be
     /// (RFC 10002 Section 3.2).
     RecipientNotPassword,
+    /// The MAC key did not unwrap under the shared secret, or the MAC did not verify: the secret is
+    /// not the one the message was made with, or the message is not as it was made. Which of them
+    /// is not known.
+    SharedSecretRefused,
     /// The Identification control of a request names another shared secret than the one it
     /// verified under.
     IdentificationMismatch,
+    /// A message without a signature that is no revocation request: it has no Revocation Request
+    /// control, or it has a certification request or a message nested in it.
+    NotRevocationRequest,
     /// A signed-data that is no Simple PKI Response: it has content, a content type other than
     /// `id-data` or a signer.
     NotCertsOnly,
@@ -76,6 +87,25 @@ pub enum CMCError {
     /// The CMC Unsigned Data attribute is there twice, has no value, or is not the same in all
     /// signers (RFC 10002 Section 3.2.3).
     UnsignedData,
+    /// The RNG a nonce or a transaction identifier was drawn from failed.
+    RNG(RNGError),
+}
+
+impl CMCError {
+    /// The number of the control or request that the error is about, for the status a server
+    /// answers with. `None` if it is about no one part, and then the status is for
+    /// [`BodyPartID::CURRENT`], the whole message: so also for a
+    /// [`RepeatedBodyPartID`](Self::RepeatedBodyPartID), a number that two parts have.
+    pub fn body_part_id(&self) -> Option<BodyPartID> {
+        match self {
+            CMCError::InvalidControlValue(id, _)
+            | CMCError::ControlValueCount(id)
+            | CMCError::RepeatedControl(id)
+            | CMCError::MisplacedControl(id)
+            | CMCError::InvalidRequestExtensions(id, _) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 impl core::fmt::Display for CMCError {
@@ -98,6 +128,9 @@ impl core::fmt::Display for CMCError {
             CMCError::ContentType => f.write_str("the content is not of the type asked for"),
             CMCError::TooManySigners => f.write_str("there are more signers than are verified"),
             CMCError::SignerCount => f.write_str("not the number of signers there has to be"),
+            CMCError::NoSignerCertificate => {
+                f.write_str("the message has no certificate for a signer")
+            }
             CMCError::SignerCertificateMismatch => {
                 f.write_str("the signers are not those of the certificates")
             }
@@ -118,14 +151,21 @@ impl core::fmt::Display for CMCError {
             CMCError::RecipientNotPassword => {
                 f.write_str("the recipient is not a password recipient")
             }
+            CMCError::SharedSecretRefused => {
+                f.write_str("the shared secret is another, or the message was changed")
+            }
             CMCError::IdentificationMismatch => {
                 f.write_str("the request names another shared secret")
+            }
+            CMCError::NotRevocationRequest => {
+                f.write_str("the message has no signature and is no revocation request")
             }
             CMCError::NotCertsOnly => f.write_str("the signed-data has content or a signer"),
             CMCError::NoCertificates => f.write_str("the response has no certificate"),
             CMCError::UnsignedData => {
                 f.write_str("the CMC Unsigned Data attribute is not as it has to be")
             }
+            CMCError::RNG(e) => write!(f, "RNG: {e}"),
         }
     }
 }
@@ -136,6 +176,7 @@ impl core::error::Error for CMCError {
             CMCError::ASN1(e) | CMCError::InvalidControlValue(_, e) => Some(e),
             CMCError::CMS(e) => Some(e),
             CMCError::InvalidRequestExtensions(_, e) => Some(e),
+            CMCError::RNG(e) => Some(e),
             _ => None,
         }
     }
@@ -156,6 +197,12 @@ impl From<CMSError> for CMCError {
 impl From<PKIXError> for CMCError {
     fn from(e: PKIXError) -> Self {
         CMCError::CMS(e.into())
+    }
+}
+
+impl From<RNGError> for CMCError {
+    fn from(e: RNGError) -> Self {
+        CMCError::RNG(e)
     }
 }
 

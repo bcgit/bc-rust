@@ -1,5 +1,6 @@
 //! A PKI Request or Response in an authenticated-data, under a shared secret.
 
+use bouncycastle_core::errors::{MACError, SymmetricCipherError};
 use bouncycastle_digest::pbkdf2::admit_password;
 use bouncycastle_utils::secret::Secret;
 
@@ -10,7 +11,7 @@ use crate::cmc::message::{PKIData, PKIResponse};
 use crate::cmc::oid::{ID_CCT_PKI_DATA, ID_CCT_PKI_RESPONSE};
 use crate::cmc::proofs::Identification;
 use crate::cmc::signed::content_of;
-use crate::cms::{AuthenticatedData, RecipientInfo};
+use crate::cms::{AuthenticatedData, CMSError, RecipientInfo};
 use crate::operator::aes::{AESAlgorithm, AESKeyLen};
 use crate::operator::mac::{
     DEFAULT_MAX_ITERATIONS, HMACInputVerifierProvider, InputMACVerifierProvider, MACHash,
@@ -117,8 +118,8 @@ impl<'a> SharedSecret<'a> {
         })
     }
 
-    /// As [`aes_key_wrapper`](Self::aes_key_wrapper) with `id-alg-PWRI-KEK`, the one form that
-    /// OpenSSL and bc-java read.
+    /// As [`aes_key_wrapper`](Self::aes_key_wrapper) with `id-alg-PWRI-KEK`, the one of the
+    /// two that bc-java reads.
     ///
     /// # Errors
     /// Those of [`aes_key_wrapper`](Self::aes_key_wrapper).
@@ -166,8 +167,20 @@ impl<'a> SharedSecret<'a> {
         self.with_password(|password| {
             let unwrapper =
                 PBKDF2KeyUnwrapper::new(password).with_max_iterations(self.max_iterations);
-            Ok(authenticated_data.verify_with(&recipient.into(), &unwrapper, provider)?)
+            authenticated_data.verify_with(&recipient.into(), &unwrapper, provider).map_err(refusal)
         })
+    }
+}
+
+/// What a wrong secret gives, in one error: nearly always a key that does not unwrap, and else a
+/// MAC that does not verify. Everything else is found without the secret.
+fn refusal(e: CMSError) -> CMCError {
+    match e {
+        CMSError::PKIX(
+            PKIXError::Cipher(SymmetricCipherError::DecryptionFailed)
+            | PKIXError::MAC(MACError::VerificationFailed),
+        ) => CMCError::SharedSecretRefused,
+        e => e.into(),
     }
 }
 
@@ -202,8 +215,9 @@ impl<'a> SharedSecretRequest<'a> {
     /// # Errors
     /// [`CMCError::ContentType`] if the content is not a `PKIData`, [`CMCError::RecipientCount`]
     /// unless there is one recipient, [`CMCError::RecipientNotPassword`] if it is of another
-    /// kind, [`CMCError::CMS`] with what [`AuthenticatedData::verify_with`] refuses, a wrong
-    /// secret among it, [`CMCError::IdentificationMismatch`], and then those of
+    /// kind, [`CMCError::SharedSecretRefused`] for a wrong secret or a changed message,
+    /// [`CMCError::CMS`] with what else [`AuthenticatedData::verify_with`] refuses,
+    /// [`CMCError::IdentificationMismatch`], and then those of
     /// [`unauthenticated_identification`](Self::unauthenticated_identification).
     pub fn verify(
         authenticated_data: &AuthenticatedData<'a>,

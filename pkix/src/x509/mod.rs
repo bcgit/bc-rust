@@ -163,14 +163,6 @@ mod info_access;
 mod key_identifier;
 mod name;
 mod name_constraints;
-#[cfg(any(
-    feature = "pbe",
-    feature = "ecdsa",
-    feature = "lms",
-    feature = "mldsa",
-    feature = "rsa",
-    feature = "slhdsa"
-))]
 pub(crate) mod name_match;
 pub mod oid;
 mod policies;

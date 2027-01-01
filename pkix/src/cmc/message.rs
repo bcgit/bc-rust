@@ -13,6 +13,8 @@ use crate::pkcs::CertificationRequest;
 use crate::cmc::body_part::{BodyPart, BodyPartID, BodyPartPath, Parts};
 use crate::cmc::controls::{Control, ControlPlace, control, controls};
 use crate::cmc::error::CMCError;
+use crate::cmc::oid;
+use crate::cmc::status::{CMCStatus, CMCStatusInfo, CMCStatusInfoV2, Status};
 
 /// Decodes the whole of `ber` as one `T` under `config`.
 fn decode_whole<'a, T: Decode<'a>>(ber: &'a [u8], config: &Config) -> Result<T, CMCError> {
@@ -64,6 +66,10 @@ fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, CMCError>
     Ok(encode_to_slice(value, out)?.len())
 }
 
+/// The controls that are not for a server to act on but to give back.
+const ANSWERED_CONTROLS: [OID<'static>; 3] =
+    [oid::ID_CMC_TRANSACTION_ID, oid::ID_CMC_SENDER_NONCE, oid::ID_CMC_DATA_RETURN];
+
 /// `PKIData ::= SEQUENCE { controlSequence SEQUENCE SIZE(0..MAX) OF TaggedAttribute,
 /// reqSequence SEQUENCE SIZE(0..MAX) OF TaggedRequest, cmsSequence SEQUENCE SIZE(0..MAX) OF
 /// TaggedContentInfo, otherMsgSequence SEQUENCE SIZE(0..MAX) OF OtherMsg }` (RFC 10002 Section
@@ -94,7 +100,8 @@ impl<'a> PKIData<'a> {
     /// [`from_ber_with`](Self::from_ber_with).
     ///
     /// Of each part the number is read here, and the rest when the part is read from its
-    /// sequence, so that one which does not decode can be answered for by its number.
+    /// sequence. One that does not decode is a [`CMCError::ASN1`] there, which has no number: a
+    /// server answers for the whole message, [`BodyPartID::CURRENT`].
     ///
     /// # Errors
     /// [`CMCError::RepeatedBodyPartID`], [`CMCError::ReservedBodyPartID`] and
@@ -201,11 +208,70 @@ impl<'a> PKIData<'a> {
     ///
     /// # Errors
     /// Each item is a control or the error it has, as [`control`](Self::control) gives them; a
-    /// repeated one is none.
+    /// repeated one is none. After a [`CMCError::ASN1`] there are no more items, whatever the
+    /// message has: an error is never to be skipped.
     pub fn controls<T: Control<'a>>(
         &self,
     ) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
         controls(&self.control_sequence, ControlPlace::PKIData)
+    }
+
+    /// The first of the [`unrecognized_controls`](Self::unrecognized_controls), with the same
+    /// `recognized`: for a server to ask before it does anything that the message asks, and to go
+    /// on only if the answer is `Ok(None)`.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if a control before the first of them, or any if there is none, does not
+    /// decode: the message is to be refused as for a control that is not recognized.
+    pub fn first_unrecognized_control(
+        &self,
+        recognized: &[OID<'_>],
+    ) -> Result<Option<BodyPartID>, CMCError> {
+        self.unrecognized_controls(recognized).next().transpose()
+    }
+
+    /// The numbers of the controls that are of none of the types `recognized`, in the order of the
+    /// message. With one there, a server that passes the request to no other "MUST fail the
+    /// processing of an entire PKIData", and answer with
+    /// [`BAD_REQUEST`](crate::cmc::CMCFailInfo::BAD_REQUEST) and these numbers (RFC 10002 Section
+    /// 3.2.1.1). Whether there is one is [`first_unrecognized_control`]'s to say.
+    ///
+    /// [`first_unrecognized_control`]: Self::first_unrecognized_control
+    ///
+    /// `recognized` is what the server acts on, which is its own to say and need not be all that
+    /// this library has a type for. Three are never among the numbers: those that
+    /// [`add_returned_controls`](crate::cmc::PKIResponseBuilder::add_returned_controls) answers.
+    /// Name [`RecipientNonce`](crate::cmc::RecipientNonce) if it is compared with the nonce the
+    /// server sent: "in the first message of a transaction, a Recipient Nonce control is not
+    /// transmitted" (RFC 10002 Section 6.6).
+    ///
+    /// A control is recognized by its type alone, so one that is named passes wherever it is: a
+    /// Recipient Nonce in a first message, or a control of a certification request, such as
+    /// [`PopLinkWitnessV2`](crate::cmc::PopLinkWitnessV2), among the message's. Not looked at are
+    /// the controls and attributes of the certification requests, and the controls of a message
+    /// nested in this one.
+    ///
+    /// The rule leaves out a control "already marked as processed by a Control Processed control".
+    /// Whether the one who sent that is authorized to is for the caller to know: for an RA that
+    /// is, name [`ControlsProcessed`](crate::cmc::ControlsProcessed) in `recognized` and pass over
+    /// the numbers it [has](crate::cmc::ControlsProcessed::has).
+    ///
+    /// # Errors
+    /// An item is [`CMCError::ASN1`] for a control that does not decode, and the last: what comes
+    /// after it is not known. It fails the message and is never to be skipped, as `flatten` does,
+    /// which can leave nothing of a message full of unknown controls.
+    pub fn unrecognized_controls<'k>(
+        &self,
+        recognized: &'k [OID<'k>],
+    ) -> impl Iterator<Item = Result<BodyPartID, CMCError>> + use<'a, 'k> {
+        self.control_sequence.iter().filter_map(move |control| match control {
+            Ok(control) => {
+                let known = ANSWERED_CONTROLS.contains(&control.attr_type)
+                    || recognized.contains(&control.attr_type);
+                (!known).then_some(Ok(control.body_part_id))
+            }
+            Err(e) => Some(Err(e.into())),
+        })
     }
 
     /// The part that the next number of `path` names, as [`find`](Self::find) has it, and
@@ -364,7 +430,8 @@ impl<'a> PKIResponse<'a> {
     }
 
     /// The control `T`, as [`PKIData::control`] has it. A status is read with
-    /// [`controls`](Self::controls).
+    /// [`first_unsuccessful_status`](Self::first_unsuccessful_status) and
+    /// [`statuses`](Self::statuses).
     ///
     /// # Errors
     /// Those of [`PKIData::control`].
@@ -372,7 +439,9 @@ impl<'a> PKIResponse<'a> {
         control(&self.control_sequence, ControlPlace::PKIResponse)
     }
 
-    /// Every control `T` with its number, as [`PKIData::controls`] has them.
+    /// Every control `T` with its number, as [`PKIData::controls`] has them. A status is in one of
+    /// two controls, and one type of them here misses a refusal in the other:
+    /// [`statuses`](Self::statuses) has both.
     ///
     /// # Errors
     /// Those of [`PKIData::controls`].
@@ -380,6 +449,53 @@ impl<'a> PKIResponse<'a> {
         &self,
     ) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
         controls(&self.control_sequence, ControlPlace::PKIResponse)
+    }
+
+    /// The first of the [`statuses`](Self::statuses) that is not
+    /// [`SUCCESS`](CMCStatus::SUCCESS), whatever part it names: with one there, take nothing for
+    /// granted. A client that asked several things may do otherwise about one that it knows does
+    /// not depend on the part named.
+    ///
+    /// `Ok(None)` is no refusal, and no proof either that what was asked was done:
+    /// [`statuses`](Self::statuses) has what that takes.
+    ///
+    /// # Errors
+    /// Those of [`statuses`](Self::statuses), for the first error that comes before such a status.
+    /// The response is then not to be relied on.
+    pub fn first_unsuccessful_status(&self) -> Result<Option<Status<'a>>, CMCError> {
+        let success = |status: &Status<'_>| status.cmc_status == CMCStatus::SUCCESS;
+        self.statuses().find(|status| !status.as_ref().is_ok_and(success)).transpose()
+    }
+
+    /// Every status, of a [`CMCStatusInfoV2`] or of the older [`CMCStatusInfo`], in the order of
+    /// the message. "Servers MUST use the Extended CMC Status Info control, but they MAY
+    /// additionally use the CMC Status Info control" (RFC 10002 Section 6.1), and some send the
+    /// older alone.
+    ///
+    /// There may be several about one part, and they may disagree. A status other than success
+    /// means that a request was not granted, even one that does not
+    /// [apply to](Status::applies_to) its number, unless the client knows that the part it names
+    /// is independent of the request.
+    ///
+    /// A response without a status is not an answer about a part. The RFC has it that "the value of
+    /// success is assumed" for the request, but what shows that a certificate was issued is the
+    /// certificate, and that one was revoked, a status that applies to the Revocation Request
+    /// control.
+    ///
+    /// # Errors
+    /// Those of [`controls`](Self::controls), each in its place. After a [`CMCError::ASN1`] there
+    /// are no more items, and a refusal that the message has may be missing: an error fails the
+    /// response and is never to be skipped, as `flatten` does.
+    pub fn statuses(&self) -> impl Iterator<Item = Result<Status<'a>, CMCError>> + use<'a> {
+        self.control_sequence.iter().filter_map(|control| {
+            let read = |control: TaggedAttribute<'a>| {
+                Ok(match control.value::<CMCStatusInfoV2<'a>>()? {
+                    Some(status) => Some(status.into()),
+                    None => control.value::<CMCStatusInfo<'a>>()?.map(Status::from),
+                })
+            };
+            control.map_err(CMCError::from).and_then(read).transpose()
+        })
     }
 
     /// The part that the next number of `path` names, as [`PKIData::resolve`] has it.
@@ -504,7 +620,9 @@ pub struct OtherRequest<'a> {
 }
 
 /// `TaggedContentInfo ::= SEQUENCE { bodyPartID BodyPartID, contentInfo ContentInfo }` (RFC
-/// 10002 Section 3.2.1.3): a CMS message. It is not opened here, whatever is nested in it.
+/// 10002 Section 3.2.1.3): a CMS message. It is not opened here, whatever is nested in it. One that
+/// has strings in segments, as BER allows, is opened by encoding `content_info` and reading that
+/// with [`ContentInfo::from_ber`] and a scratch of its own.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct TaggedContentInfo<'a> {
     /// "a unique integer that identifies this content info object".

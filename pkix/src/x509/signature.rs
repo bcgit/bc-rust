@@ -9,6 +9,8 @@ use crate::operator::{ContentVerifierProvider, verify_signed};
 use crate::x509::certificate::{Certificate, SubjectPublicKeyInfo, TBSCertificate, Validity};
 use crate::x509::extensions::Extensions;
 use crate::x509::name::Name;
+use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::traits::{RNG, RNGExt};
 
 impl<'a> Certificate<'a> {
     /// Checks the signature with a verifier from `provider`, which holds the key the caller
@@ -230,18 +232,33 @@ impl<'a> CertificateBuilder<'a> {
 }
 
 /// A certificate's serial number as a [`CertificateBuilder`] takes it and a CRL is searched
-/// for it: an [`Int`] over the caller's octets, or a `u64`, which is held here.
+/// for it: an [`Int`] over the caller's octets, or a `u64` or a
+/// [random number](Self::from_rng), which is held here.
 ///
 /// Signing refuses one that is not positive, zero among them, or is of more than 20 octets
 /// (RFC 5280 Section 4.1.2.2).
 #[derive(Clone, Debug)]
 pub struct SerialNumber<'a>(Serial<'a>);
 
+/// "Conforming CAs MUST NOT use serialNumber values longer than 20 octets" (Section 4.1.2.2).
+const MAX_SERIAL_NUMBER_LEN: usize = 20;
+
+/// `N` octets from `rng` that are, as they are, the content of a positive INTEGER of `N` octets.
+/// The two bits that see to that are fixed, and the others random.
+pub(crate) fn random_positive<const N: usize>(rng: &mut dyn RNG) -> Result<[u8; N], RNGError> {
+    let mut octets = rng.next_array::<N>()?;
+    if let Some(first) = octets.first_mut() {
+        *first = 0x40 | (*first & 0x3F);
+    }
+    Ok(octets)
+}
+
 #[derive(Clone, Debug)]
 enum Serial<'a> {
     Borrowed(Int<'a>),
-    /// The value big-endian after an octet of zero.
-    Held([u8; 9]),
+    /// The value big-endian, after as many octets of zero as there is room for. It is not
+    /// negative: the first octet is under 0x80.
+    Held([u8; MAX_SERIAL_NUMBER_LEN]),
 }
 
 impl<'a> From<Int<'a>> for SerialNumber<'a> {
@@ -258,7 +275,7 @@ impl<'a> From<&Int<'a>> for SerialNumber<'a> {
 
 impl From<u64> for SerialNumber<'_> {
     fn from(serial_number: u64) -> Self {
-        let mut held = [0u8; 9];
+        let mut held = [0u8; MAX_SERIAL_NUMBER_LEN];
         if let Some(value) = held.last_chunk_mut::<8>() {
             *value = serial_number.to_be_bytes();
         }
@@ -266,9 +283,26 @@ impl From<u64> for SerialNumber<'_> {
     }
 }
 
+impl SerialNumber<'static> {
+    /// A positive number of 20 octets, 158 bits of them from `rng`.
+    ///
+    /// A number "MUST be unique for each certificate issued by a given CA" (RFC 5280 Section
+    /// 4.1.2.2), which as many random bits as these make it. A CA that records its numbers has
+    /// this one from [`as_int`](Self::as_int).
+    ///
+    /// # Errors
+    /// [`PKIXError::RNG`] if `rng` fails.
+    pub fn from_rng(rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        Ok(SerialNumber(Serial::Held(random_positive(rng)?)))
+    }
+}
+
 impl SerialNumber<'_> {
-    /// The number as an INTEGER's content, a held one in the fewest octets.
-    pub(in crate::x509) fn as_int(&self) -> Result<Int<'_>, PKIXError> {
+    /// The number as an INTEGER's content, in the fewest octets.
+    ///
+    /// # Errors
+    /// None for a number of any of the forms a [`SerialNumber`] is made from.
+    pub fn as_int(&self) -> Result<Int<'_>, PKIXError> {
         match &self.0 {
             Serial::Borrowed(serial_number) => Ok(serial_number.clone()),
             Serial::Held(held) => {

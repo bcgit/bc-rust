@@ -4,11 +4,12 @@ use core::mem::size_of;
 
 use bouncycastle_pkix::cmc::{
     AddExtensions, BodyPart, CMCPublicationInfo, CMCStatusInfo, CMCStatusInfoV2, EncryptedPOP,
-    GetCRL, ModCertTemplate, OtherMsg, PKIData, PKIDataBuilder, PKIResponse, RevokeRequest,
+    GetCRL, ModCertTemplate, OtherMsg, PKIData, PKIDataBuilder, PKIResponse, RevokeRequest, Status,
     TaggedAttribute, TaggedContentInfo, TaggedRequest,
 };
 use bouncycastle_pkix::cmc::{
     CertificateSignedRequest, CertificateSignedResponse, SelfSignedRequest, SimplePKIResponse,
+    UnsignedRevocationRequest,
 };
 
 #[test]
@@ -28,6 +29,7 @@ fn type_sizes() {
     let controls = [
         size_of::<CMCStatusInfoV2<'_>>(),
         size_of::<CMCStatusInfo<'_>>(),
+        size_of::<Status<'_>>(),
         size_of::<EncryptedPOP<'_>>(),
         size_of::<ModCertTemplate<'_>>(),
         size_of::<GetCRL<'_>>(),
@@ -35,14 +37,15 @@ fn type_sizes() {
         size_of::<AddExtensions<'_>>(),
         size_of::<CMCPublicationInfo<'_>>(),
     ];
-    assert_eq!(controls, [192, 144, 1488, 712, 208, 152, 168, 256]);
+    assert_eq!(controls, [192, 144, 200, 1488, 712, 208, 152, 168, 256]);
     let verified = [
         size_of::<CertificateSignedRequest<'_>>(),
         size_of::<CertificateSignedResponse<'_>>(),
         size_of::<SelfSignedRequest<'_>>(),
         size_of::<SimplePKIResponse<'_>>(),
+        size_of::<UnsignedRevocationRequest<'_>>(),
     ];
-    assert_eq!(verified, [16, 16, 1208, 360]);
+    assert_eq!(verified, [16, 16, 1208, 360, 16]);
 }
 
 #[test]

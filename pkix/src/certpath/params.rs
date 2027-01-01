@@ -77,6 +77,7 @@ pub struct X509CertSelector<'s, 'a> {
     serial_number: Option<Int<'s>>,
     subject_key_identifier: Option<&'s [u8]>,
     key_usage: u16,
+    extended_key_usage: &'s [OID<'s>],
 }
 
 impl<'s, 'a> X509CertSelector<'s, 'a> {
@@ -89,6 +90,7 @@ impl<'s, 'a> X509CertSelector<'s, 'a> {
             serial_number: None,
             subject_key_identifier: None,
             key_usage: 0,
+            extended_key_usage: &[],
         }
     }
 
@@ -131,6 +133,19 @@ impl<'s, 'a> X509CertSelector<'s, 'a> {
         self
     }
 
+    /// Matches certificates whose extended key usage extension lists every one of `purposes`.
+    ///
+    /// A certificate without the extension does not match, unlike one without a key usage under
+    /// [`with_key_usage`](Self::with_key_usage), and nor does one that has `anyExtendedKeyUsage`
+    /// in place of a purpose: "applications MAY require that the extended key usage extension be
+    /// present and that a particular purpose be indicated" (RFC 5280 Section 4.2.1.12). It is
+    /// for a purpose that gives its holder authority, such as `id-kp-cmcRA`. No `purposes` is no
+    /// condition, and a certificate without the extension then matches.
+    pub const fn with_extended_key_usage(mut self, purposes: &'s [OID<'s>]) -> Self {
+        self.extended_key_usage = purposes;
+        self
+    }
+
     /// The certificate given to [`with_certificate`](Self::with_certificate).
     pub const fn certificate(&self) -> Option<&'s Certificate<'a>> {
         self.certificate
@@ -156,6 +171,12 @@ impl<'s, 'a> X509CertSelector<'s, 'a> {
             })
             && (self.key_usage == 0
                 || certificate.key_usage_allows(self.key_usage).unwrap_or(false))
+            && (self.extended_key_usage.is_empty()
+                || extensions
+                    .and_then(|extensions| extensions.extended_key_usage().ok().flatten())
+                    .is_some_and(|usage| {
+                        self.extended_key_usage.iter().all(|p| usage.has(p).unwrap_or(false))
+                    }))
     }
 }
 
