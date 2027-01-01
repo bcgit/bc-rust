@@ -264,7 +264,10 @@ fn each_character_section_2_4_lists_is_escaped() {
     let plain =
         "!~\u{A0}\u{E9}\u{061B}\u{061D}\u{200D}\u{2010}\u{2027}\u{202F}\u{2065}\u{206A}\u{4E2D}";
     assert_eq!(cn(plain), format!("CN={plain}"));
-    assert_eq!(cn(""), "CN=");
+    // `NameBuilder` writes no empty commonName.
+    let mut scratch = [0u8; 32];
+    let empty = Name::from_rdns(&[&[utf8(oid::ID_AT_COMMON_NAME, "")]], &mut scratch).unwrap();
+    assert_eq!(empty.to_string(), "CN=");
 }
 
 #[cfg(feature = "alloc")]

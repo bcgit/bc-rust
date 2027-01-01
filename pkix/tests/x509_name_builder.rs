@@ -2,7 +2,9 @@
 //! wrote, and a step that cannot be encoded is reported by `finish`.
 
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{ErrorKind, IA5String, PrintableString, UTF8String, encode_to_slice};
+use bouncycastle_pkix::asn1::{
+    Config, ErrorKind, IA5String, PrintableString, UTF8String, decode_from_slice, encode_to_slice,
+};
 use bouncycastle_pkix::x509::{AttributeTypeAndValue, AttributeValue, Name, NameBuilder, oid};
 
 fn utf8<'a>(r#type: bouncycastle_pkix::asn1::OID<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
@@ -189,6 +191,12 @@ fn the_first_failure_is_reported() {
         .finish();
     assert!(matches!(by_rdn, Err(PKIXError::InvalidForCreation(_))));
     let mut scratch = [0u8; 128];
+    // A country is a PrintableString, so a type with no `str` is not one of two characters.
+    let teletex = bouncycastle_pkix::asn1::TeletexString::new(b"AUS");
+    let by_type =
+        NameBuilder::new(&mut scratch).with_atv(oid::ID_AT_COUNTRY_NAME, teletex).finish();
+    assert!(matches!(by_type, Err(PKIXError::InvalidForCreation(_))));
+    let mut scratch = [0u8; 128];
     let country =
         AttributeTypeAndValue { r#type: oid::ID_AT_COUNTRY_NAME, value: three.clone().into() };
     let attributes = [utf8(oid::ID_AT_COMMON_NAME, "A"), country];
@@ -228,6 +236,91 @@ fn the_first_failure_is_reported() {
     let mut scratch = [0u8; 128];
     let first = NameBuilder::new(&mut scratch).with_country("AUS").with_serial_number("a_b");
     assert!(matches!(first.finish(), Err(PKIXError::InvalidForCreation(_))));
+}
+
+const TOO_SHORT: PKIXError =
+    PKIXError::InvalidForCreation("the attribute is at least one character");
+
+/// RFC 5280 Appendix A.1: `SIZE (1..ub)`, by whichever step the attribute is given.
+#[test]
+fn an_attribute_with_a_minimum_length_is_not_empty() {
+    use bouncycastle_pkix::asn1::{Any, BMPString, TeletexString, UniversalString};
+    type Step = for<'s> fn(NameBuilder<'s>) -> NameBuilder<'s>;
+    let named: [Step; 7] = [
+        |b| b.with_state_or_province(""),
+        |b| b.with_locality(""),
+        |b| b.with_organization(""),
+        |b| b.with_organizational_unit(""),
+        |b| b.with_common_name(""),
+        |b| b.with_serial_number(""),
+        |b| b.with_email_address(""),
+    ];
+    for step in named {
+        let mut scratch = [0u8; 64];
+        assert_eq!(step(NameBuilder::new(&mut scratch)).finish(), Err(TOO_SHORT));
+    }
+
+    let with_minimum = [
+        oid::ID_AT_NAME,
+        oid::ID_AT_SURNAME,
+        oid::ID_AT_GIVEN_NAME,
+        oid::ID_AT_INITIALS,
+        oid::ID_AT_GENERATION_QUALIFIER,
+        oid::ID_AT_COMMON_NAME,
+        oid::ID_AT_LOCALITY_NAME,
+        oid::ID_AT_STATE_OR_PROVINCE_NAME,
+        oid::ID_AT_ORGANIZATION_NAME,
+        oid::ID_AT_ORGANIZATIONAL_UNIT_NAME,
+        oid::ID_AT_TITLE,
+        oid::ID_AT_SERIAL_NUMBER,
+        oid::ID_AT_PSEUDONYM,
+        oid::ID_EMAIL_ADDRESS,
+    ];
+    for r#type in with_minimum {
+        let mut scratch = [0u8; 64];
+        let none = NameBuilder::new(&mut scratch).with_atv(r#type.clone(), UTF8String::new(""));
+        assert_eq!(none.finish(), Err(TOO_SHORT), "{type:?}");
+        // One character is enough, a space among them.
+        let mut scratch = [0u8; 64];
+        let one = NameBuilder::new(&mut scratch).with_atv(r#type.clone(), UTF8String::new(" "));
+        assert!(one.finish().is_ok(), "{type:?}");
+    }
+
+    let every_alternative: [AttributeValue<'_>; 7] = [
+        TeletexString::new(b"").into(),
+        PrintableString::new("").unwrap().into(),
+        UniversalString::new(&[]).unwrap().into(),
+        UTF8String::new("").into(),
+        BMPString::new(&[]).unwrap().into(),
+        IA5String::new("").unwrap().into(),
+        AttributeValue::Unknown(Any::from_der(&[0x0C, 0x00]).unwrap()),
+    ];
+    for value in every_alternative {
+        let mut scratch = [0u8; 64];
+        let none = NameBuilder::new(&mut scratch).with_atv(oid::ID_AT_COMMON_NAME, value.clone());
+        assert_eq!(none.finish(), Err(TOO_SHORT), "{value:?}");
+    }
+
+    // In a multi-valued RDN, the other attribute with a value.
+    let attributes = [utf8(oid::ID_AT_COMMON_NAME, ""), utf8(oid::ID_AT_ORGANIZATION_NAME, "A")];
+    let mut scratch = [0u8; 64];
+    assert_eq!(NameBuilder::new(&mut scratch).with_rdns(&attributes).finish(), Err(TOO_SHORT));
+}
+
+/// RFC 5280 gives these no minimum, and a name that holds an empty attribute is still read.
+#[test]
+fn an_empty_attribute_is_written_where_it_may_be_and_read_anywhere() {
+    let mut scratch = [0u8; 64];
+    let name = NameBuilder::new(&mut scratch)
+        .with_domain_component("")
+        .with_atv(oid::ID_AT_DN_QUALIFIER, PrintableString::new("").unwrap())
+        .finish();
+    assert_eq!(name.unwrap().len(), 2);
+
+    // commonName, a UTF8String of no octets.
+    let encoded = [0x30, 0x0B, 0x31, 0x09, 0x30, 0x07, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0C, 0x00];
+    let name: Name<'_> = decode_from_slice(&encoded, &Config::DER).unwrap();
+    assert_eq!(name.len(), 1);
 }
 
 /// Each string type an attribute value has an alternative for converts to that alternative.

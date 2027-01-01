@@ -13,7 +13,7 @@ use crate::scratch::Scratch;
 use crate::PKIXError;
 use crate::x509::oid::{
     ID_AT_COMMON_NAME, ID_AT_COUNTRY_NAME, ID_AT_DN_QUALIFIER, ID_AT_GENERATION_QUALIFIER,
-    ID_AT_GIVEN_NAME, ID_AT_INITIALS, ID_AT_LOCALITY_NAME, ID_AT_ORGANIZATION_NAME,
+    ID_AT_GIVEN_NAME, ID_AT_INITIALS, ID_AT_LOCALITY_NAME, ID_AT_NAME, ID_AT_ORGANIZATION_NAME,
     ID_AT_ORGANIZATIONAL_UNIT_NAME, ID_AT_PSEUDONYM, ID_AT_SERIAL_NUMBER,
     ID_AT_STATE_OR_PROVINCE_NAME, ID_AT_SURNAME, ID_AT_TITLE, ID_DOMAIN_COMPONENT,
     ID_EMAIL_ADDRESS,
@@ -89,7 +89,8 @@ impl<'a> Name<'a> {
     }
 
     /// A name from its relative distinguished names, each a slice of attributes in DER order
-    /// ([`sort_attributes`]), encoded into `scratch` and borrowed from it.
+    /// ([`sort_attributes`]), encoded into `scratch` and borrowed from it. The lengths of the
+    /// values are not checked, as [`NameBuilder`] checks them.
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] if `scratch` is too small
@@ -390,9 +391,11 @@ fn fmt_string_value(f: &mut fmt::Formatter<'_>, chars: impl Iterator<Item = char
 /// ```
 ///
 /// The first step that fails is reported by [`finish`](Self::finish), and the steps after
-/// it do nothing. A `countryName` is two characters, by whichever step it is given. The named steps write the type RFC 5280 Appendix A.1 gives the attribute:
-/// a `UTF8String` for a `DirectoryString`, a `PrintableString` for the country and the
-/// serial number, an `IA5String` for a domain component and an e-mail address.
+/// it do nothing. By whichever step it is given, a `countryName` is two characters, and an
+/// attribute that RFC 5280 Appendix A.1 gives a minimum length is at least one. The named
+/// steps write the type that appendix gives the attribute: a `UTF8String` for a
+/// `DirectoryString`, a `PrintableString` for the country and the serial number, an
+/// `IA5String` for a domain component and an e-mail address.
 #[derive(Debug)]
 pub struct NameBuilder<'s> {
     scratch: Scratch<'s>,
@@ -429,10 +432,15 @@ impl<'s> NameBuilder<'s> {
         // X520countryName ::= PrintableString (SIZE (2))
         let short_or_long = |attribute: &AttributeTypeAndValue<'_>| {
             attribute.r#type == ID_AT_COUNTRY_NAME
-                && attribute.value.as_str().is_some_and(|country| country.len() != 2)
+                && attribute.value.as_str().is_none_or(|country| country.len() != 2)
         };
         if attributes.iter().any(short_or_long) {
             self.error = Some(PKIXError::InvalidForCreation("countryName is two characters"));
+            return self;
+        }
+        if attributes.iter().any(is_below_minimum_length) {
+            self.error =
+                Some(PKIXError::InvalidForCreation("the attribute is at least one character"));
             return self;
         }
         let rdn = SetOf::from_slice(attributes);
@@ -513,9 +521,9 @@ impl<'s> NameBuilder<'s> {
     /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), a
     /// string has a character its type does not, or the attributes of
     /// [`with_rdns`](Self::with_rdns) are not in DER order, and
-    /// [`PKIXError::InvalidForCreation`] if a country is not two characters or
-    /// [`with_rdns`](Self::with_rdns) was given no attributes. The buffer
-    /// must also hold the name's own header, of up to four octets for a name under 64 KiB.
+    /// [`PKIXError::InvalidForCreation`] if a country is not two characters, an attribute with a
+    /// minimum length has none, or [`with_rdns`](Self::with_rdns) was given no attributes. The
+    /// buffer must also hold the name's own header, of up to four octets for a name under 64 KiB.
     pub fn finish(self) -> Result<Name<'s>, PKIXError> {
         let NameBuilder { mut scratch, len, error } = self;
         if let Some(error) = error {
@@ -565,6 +573,37 @@ impl<'s> NameBuilder<'s> {
             }
         }
     }
+}
+
+/// Whether `attribute` has an empty value, and is of a type RFC 5280 Appendix A.1 gives a
+/// `SIZE (1..ub)`. Its `DomainComponent` and `X520dnQualifier` have no size.
+fn is_below_minimum_length(attribute: &AttributeTypeAndValue<'_>) -> bool {
+    const AT_LEAST_ONE: [OID<'static>; 14] = [
+        ID_AT_NAME,
+        ID_AT_SURNAME,
+        ID_AT_GIVEN_NAME,
+        ID_AT_INITIALS,
+        ID_AT_GENERATION_QUALIFIER,
+        ID_AT_COMMON_NAME,
+        ID_AT_LOCALITY_NAME,
+        ID_AT_STATE_OR_PROVINCE_NAME,
+        ID_AT_ORGANIZATION_NAME,
+        ID_AT_ORGANIZATIONAL_UNIT_NAME,
+        ID_AT_TITLE,
+        ID_AT_SERIAL_NUMBER,
+        ID_AT_PSEUDONYM,
+        ID_EMAIL_ADDRESS,
+    ];
+    let is_empty = match &attribute.value {
+        AttributeValue::TeletexString(s) => s.as_bytes().is_empty(),
+        AttributeValue::PrintableString(s) => s.as_str().is_empty(),
+        AttributeValue::UniversalString(s) => s.as_bytes().is_empty(),
+        AttributeValue::UTF8String(s) => s.as_str().is_empty(),
+        AttributeValue::BMPString(s) => s.as_bytes().is_empty(),
+        AttributeValue::IA5String(s) => s.as_str().is_empty(),
+        AttributeValue::Unknown(value) => value.contents().is_empty(),
+    };
+    is_empty && AT_LEAST_ONE.contains(&attribute.r#type)
 }
 
 fn invalid_value(e: crate::asn1::ValueError) -> PKIXError {
