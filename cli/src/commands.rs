@@ -4631,7 +4631,7 @@ pub(crate) enum Subcommands {
 
     /// Verification of HSS signatures, hash-based and stateful (RFC 8554, SP 800-208).
     ///
-    /// The public key is HSS's encoding, u32str(L) || pub[0] (RFC 8554 Section 6.1): the number
+    /// The public key is HSS's encoding (RFC 8554 Section 6.1), the number
     /// of levels in four bytes and then the LMS public key of the top tree, 52 or 60 bytes in
     /// all. A single tree in this form is HSS with one level; a bare LMS public key, without the
     /// number of levels, is for the lms subcommand. The key names the parameter sets of the top
@@ -4787,10 +4787,10 @@ pub(crate) enum Subcommands {
 
     /// Verification of bare LMS signatures, hash-based and stateful (RFC 8554, SP 800-208).
     ///
-    /// The public key is LMS's encoding, u32str(type) || u32str(otstype) || I || T[1] (RFC 8554
-    /// Section 5.3), 48 or 56 bytes. One with the number of levels in four bytes before it is an
-    /// HSS public key, for the hss subcommand. The key names its own parameter sets, which are
-    /// those of SP 800-208 and no other. A malformed signature is refused before the message is
+    /// The public key is LMS's encoding (RFC 8554 Section 5.3), the two typecodes, the identifier
+    /// and the root of the tree, 48 or 56 bytes. One with the number of levels in four bytes before
+    /// it is an HSS public key, for the hss subcommand. The key names its own parameter sets, which
+    /// are those of SP 800-208 and no other. A malformed signature is refused before the message is
     /// read. There is no key generation and no signing.
     LMS {
         action: LMSAction,
