@@ -15,13 +15,14 @@
 //! answer. A constant written another way stops the test, each file has its count of vectors
 //! in [`SOURCES`], and every `0x` of a file must be in a vector read from it or flip a bit
 //! ([`vectors_in`]), so none is passed over unseen. One of [`SHORTEST`] bytes or more is
-//! looked for in the program by its bytes. A shorter one may be there by chance, so it is looked
-//! for beside the longer ones of its constant.
+//! looked for in the program's read-only data by its bytes. A shorter one may be there by chance,
+//! so it is looked for beside the longer ones of its constant.
 
 #![cfg(target_os = "linux")]
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
+use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -549,10 +550,34 @@ fn image() -> &'static [u8] {
     IMAGE.get_or_init(|| fs::read(build()).unwrap())
 }
 
-/// Where each vector of [`SOURCES`] of [`SHORTEST`] bytes or more is in the program as built:
-/// every place, since two constants may hold it, and none if it is not there. A place inside a
-/// longer vector is that one's: an SLH-DSA private key's answer holds the seeds that are its
-/// inputs, and both changed alike would agree. Found in one pass, once per test run.
+/// Where the read-only data of the program, its `.rodata` section, is in the file. The constants
+/// are there, and a vector's bytes elsewhere are there by chance: 15 zeros and another byte, an
+/// IV of AES's, are also two addresses and the start of a size in the ELF file's table of
+/// segments for some lengths of the path the sources are at, and the program does not start with
+/// those changed.
+fn read_only_data() -> Range<usize> {
+    let image = image();
+    assert!(image.starts_with(b"\x7fELF\x02\x01"), "a 64-bit little-endian ELF file");
+    let number = |at: usize, len: usize| {
+        image[at..at + len].iter().rev().fold(0, |n, &byte| n << 8 | usize::from(byte))
+    };
+    // The ELF-64 header's e_shoff, e_shentsize, e_shnum and e_shstrndx, and a section header's
+    // sh_name, sh_offset and sh_size.
+    let header = |i: usize| number(0x28, 8) + i * number(0x3a, 2);
+    let place = |header: usize| (number(header + 0x18, 8), number(header + 0x20, 8));
+    let (names, _) = place(header(number(0x3e, 2)));
+    let (start, len) = (0..number(0x3c, 2))
+        .map(header)
+        .find(|&header| image[names + number(header, 4)..].starts_with(b".rodata\0"))
+        .map(place)
+        .expect("the program has read-only data");
+    start..start + len
+}
+
+/// Where each vector of [`SOURCES`] of [`SHORTEST`] bytes or more is in the program's
+/// [`read_only_data`]: every place, since two constants may hold it, and none if it is not there.
+/// A place inside a longer vector is that one's: an SLH-DSA private key's answer holds the seeds
+/// that are its inputs, and both changed alike would agree. Found in one pass, once per test run.
 fn places(vector: &[u8]) -> &'static [usize] {
     static PLACES: OnceLock<HashMap<Vec<u8>, Vec<usize>>> = OnceLock::new();
     let places = PLACES.get_or_init(|| {
@@ -566,10 +591,11 @@ fn places(vector: &[u8]) -> &'static [usize] {
         for vectors in by_start.values_mut() {
             vectors.sort_by_key(|vector| std::cmp::Reverse(vector.len()));
         }
-        let image = image();
+        let Range { start: first, end: last } = read_only_data();
+        let image = &image()[..last];
         // The end of the vector that reaches furthest of those found so far.
         let mut end = 0;
-        for (at, start) in image.windows(SHORTEST).enumerate() {
+        for (at, start) in image.windows(SHORTEST).enumerate().skip(first) {
             for vector in by_start.get(start).into_iter().flatten() {
                 if at + vector.len() > end && image[at..].starts_with(vector) {
                     places.get_mut(vector).unwrap().push(at);
