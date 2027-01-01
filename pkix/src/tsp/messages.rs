@@ -9,6 +9,7 @@ use crate::asn1::{
 };
 use crate::cms::ContentInfo;
 use crate::x509::{AlgorithmIdentifier, Extensions, GeneralName};
+use bouncycastle_core::traits::RNGExt;
 
 use crate::tsp::error::TSPError;
 use crate::tsp::token::TimeStampToken;
@@ -124,7 +125,7 @@ impl<'a> TimeStampReq<'a> {
         rng: &mut dyn bouncycastle_core::traits::RNG,
         scratch: &'a mut [u8; 8],
     ) -> Result<Self, TSPError> {
-        rng.next_bytes_out(scratch).map_err(TSPError::RNG)?;
+        rng.next_bytes_exact_out(scratch).map_err(TSPError::RNG)?;
         scratch[0] = (scratch[0] & 0x7F) | 0x40;
         Ok(self.with_nonce(Int::new(scratch)?))
     }

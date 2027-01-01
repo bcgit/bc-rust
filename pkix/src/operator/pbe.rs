@@ -188,8 +188,8 @@ where
     }
 
     fn ccm(dk: &KeyMaterial<MAX_MAC_LEN>, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
-        let mut nonce = [0u8; CCM_NONCE_LEN];
-        rng.next_bytes_out(&mut nonce)
+        let nonce: [u8; CCM_NONCE_LEN] = rng
+            .next_array()
             .map_err(|_| PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
         Ok(Cipher::Ccm { key: typed(dk)?, nonce })
     }

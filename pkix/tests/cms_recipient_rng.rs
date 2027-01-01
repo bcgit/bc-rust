@@ -14,12 +14,13 @@
 use bouncycastle_core::errors::RNGError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{KeyPairGenerator, RNG};
+use bouncycastle_core::traits::{HashOneShot, KeyPairGenerator, RNG};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::x25519::{X25519, X25519PrivateKey};
 use bouncycastle_modexp::rsa::{RSA2048, RSAKEMPrivateKey};
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, ContentInfo, EnvelopedDataBuilder, OriginatorIdentifierOrKey,
@@ -33,9 +34,13 @@ use bouncycastle_pkix::operator::ecdh::ECDHKeyWrapper;
 use bouncycastle_pkix::operator::kem::{KEM_AESKeyUnwrapper, KEM_AESKeyWrapper};
 use bouncycastle_pkix::operator::key_agree::KeyAgreeRecipientKeyUnwrapper;
 use bouncycastle_pkix::operator::mac::MIN_ITERATIONS;
-use bouncycastle_pkix::operator::pbe::{PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper};
+use bouncycastle_pkix::operator::oid::ID_SHA256;
+use bouncycastle_pkix::operator::pbe::{
+    PBES2Encryptor, PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper,
+};
 use bouncycastle_pkix::operator::rsa_oaep::{RSA_OAEPKeyUnwrapper, RSA_OAEPKeyWrapper};
 use bouncycastle_pkix::operator::xdh::{XDH_HKDF, XDHKeyWrapper};
+use bouncycastle_pkix::tsp::{MessageImprint, TSPError, TimeStampReq};
 use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 use bouncycastle_rng::DefaultRNG;
 
@@ -269,4 +274,50 @@ fn a_failing_rng_refuses_the_recipient_and_leaves_the_builder_usable() {
     assert_eq!(auth.recipients().count(), 1);
     let by = auth.recipient_for(&rid(b"rsa")).unwrap();
     assert_eq!(auth.decrypt(&by, &rsa).unwrap(), CONTENT);
+}
+
+/// An RNG whose keys are whole and whose every other draw is an octet short.
+struct Short(DefaultRNG);
+
+impl RNG for Short {
+    fn next_int(&mut self) -> Result<u32, RNGError> {
+        self.0.next_int()
+    }
+
+    fn next_bytes_out(&mut self, out: &mut [u8]) -> Result<usize, RNGError> {
+        Ok(self.0.next_bytes_out(out)? - 1)
+    }
+
+    fn fill_keymaterial_out(&mut self, out: &mut dyn KeyMaterialTrait) -> Result<usize, RNGError> {
+        self.0.fill_keymaterial_out(out)
+    }
+
+    fn security_strength(&self) -> SecurityStrength {
+        self.0.security_strength()
+    }
+}
+
+/// No IV and no nonce is made of fewer octets than it has.
+#[test]
+fn a_short_draw_makes_no_iv_or_nonce() {
+    let mut rng = Short(DefaultRNG::default());
+    for mode in [AESMode::CBC, AESMode::CFB] {
+        let refused = AESOutputEncryptor::<16>::new(mode, &mut rng);
+        assert!(matches!(refused, Err(PKIXError::Cipher(_))));
+    }
+    let refused = AES_GCMOutputEncryptor::<16>::new(&mut rng);
+    assert!(matches!(refused, Err(PKIXError::Cipher(_))));
+
+    let pw = Password::from_bytes(b"a longer pass phrase").unwrap();
+    let mut scratch = [0u8; 160];
+    let refused = PBES2Encryptor::<SHA256, 16>::new_ccm(
+        &pw, &[0x5A; 16], MIN_ITERATIONS, &mut rng, &mut scratch,
+    );
+    assert!(matches!(refused, Err(PKIXError::Cipher(_))));
+
+    let digest = SHA256::hash(CONTENT);
+    let imprint = MessageImprint::new(ID_SHA256, &digest);
+    let mut nonce = [0u8; 8];
+    let refused = TimeStampReq::new(imprint).with_random_nonce(&mut rng, &mut nonce);
+    assert!(matches!(refused, Err(TSPError::RNG(_))));
 }

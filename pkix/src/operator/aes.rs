@@ -12,9 +12,9 @@ use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, KeyStrength, KeyUnwrappingKey, KeyWrappingKey, SymmetricDecryptionKey,
     SymmetricEncryptionKey,
 };
-use bouncycastle_core::traits::RNG;
 use bouncycastle_core::traits::{
-    AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
+    AEADCipherDecryptor, AEADCipherEncryptor, RNG, RNGExt, SymmetricCipherDecryptor,
+    SymmetricCipherEncryptor,
 };
 use bouncycastle_symmetric::Decrypting;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -232,8 +232,8 @@ where
         key: KeyMaterial<KEY_LEN>,
         rng: &mut dyn RNG,
     ) -> Result<Self, PKIXError> {
-        let mut iv = [0u8; BLOCK_LEN];
-        rng.next_bytes_out(&mut iv)
+        let iv: [u8; BLOCK_LEN] = rng
+            .next_array()
             .map_err(|_| PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
         let mut params = [0u8; PARAMS_CAPACITY];
         let params_len = match mode {
@@ -591,8 +591,8 @@ where
         let key_type = <Key<KEY_LEN> as FromKeyMaterial<KEY_LEN>>::KEY_TYPE;
         let key =
             KeyMaterial::<KEY_LEN>::from_rng_as_type(rng, KEY_LEN, key_type).map_err(key_error)?;
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        rng.next_bytes_out(&mut nonce)
+        let nonce: [u8; GCM_NONCE_LEN] = rng
+            .next_array()
             .map_err(|_| PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
         let mut params = [0u8; PARAMS_CAPACITY];
         let parameters =
