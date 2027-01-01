@@ -120,13 +120,11 @@ fn a_control_is_found_by_its_type() {
     let repeated = Err(CMCError::RepeatedControl(BodyPartID(10)));
     assert_eq!(request.control::<DataReturn>(), repeated);
     assert_eq!(response.control::<DataReturn>(), repeated);
-    let all = [
-        Ok((BodyPartID(9), DataReturn(octets(b"nonce")))),
-        Ok((BodyPartID(10), DataReturn(octets(b"")))),
-    ];
-    assert_eq!(request.controls::<DataReturn>().collect::<Vec<_>>(), all);
-    assert_eq!(response.controls::<DataReturn>().collect::<Vec<_>>(), all);
-    assert_eq!(request.controls::<QueryPending>().count(), 0);
+    let all =
+        [(BodyPartID(9), DataReturn(octets(b"nonce"))), (BodyPartID(10), DataReturn(octets(b"")))];
+    assert_eq!(request.controls::<DataReturn>().unwrap().collect::<Vec<_>>(), all);
+    assert_eq!(response.controls::<DataReturn>().unwrap().collect::<Vec<_>>(), all);
+    assert_eq!(request.controls::<QueryPending>().unwrap().count(), 0);
 
     // One that no type is for is there to be seen, with its number and its octets.
     let unknown = request.control_sequence.iter().next().unwrap().unwrap();
@@ -147,14 +145,19 @@ fn a_control_without_one_good_value_is_refused_by_its_number() {
     ] {
         let good = control_of(nonce.clone(), &[&first]);
         let bad = control_of(nonce.clone(), values);
+        // The bad one is an error also where it is the last: the good one is then not given.
+        let (last, _) = messages(&[good.clone(), bad.clone()]);
+        let last = PKIData::from_der(&last).unwrap();
+        let refused = last.controls::<SenderNonce>().map(|all| all.count()).unwrap_err();
+        assert_eq!(refused.body_part_id(), Some(BodyPartID(8)));
         let (request, response) = messages(&[bad.clone(), good]);
         // The message is read, and its other controls are.
         let request = PKIData::from_der(&request).unwrap();
         let response = PKIResponse::from_der(&response).unwrap();
-        let all: Vec<_> = request.controls::<SenderNonce>().collect();
-        assert_eq!(all[0].as_ref().unwrap_err(), &refusal);
-        assert_eq!(all[1], Ok((BodyPartID(8), SenderNonce(octets(&[1])))));
-        assert_eq!(response.controls::<SenderNonce>().next(), Some(Err(refusal)));
+        let refused = request.controls::<SenderNonce>().map(|all| all.count());
+        assert_eq!(refused.unwrap_err(), refusal);
+        let refused = response.controls::<SenderNonce>().map(|all| all.count());
+        assert_eq!(refused, Err(refusal));
         // That it is there twice comes before what is wrong with the first.
         let repeated = Err(CMCError::RepeatedControl(BodyPartID(8)));
         assert_eq!(request.control::<SenderNonce>(), repeated);
@@ -184,9 +187,9 @@ fn a_control_is_refused_where_it_may_not_be() {
     let misplaced = |id| CMCError::MisplacedControl(BodyPartID(id));
     assert_eq!(response.control::<RaIdentityWitness>(), Err(misplaced(7)));
     assert_eq!(request.control::<ResponseBody>(), Err(misplaced(8)));
-    assert_eq!(request.controls::<ResponseBody>().next(), Some(Err(misplaced(8))));
-    assert_eq!(response.controls::<RaIdentityWitness>().next(), Some(Err(misplaced(7))));
-    assert!(response.controls::<ResponseBody>().next().unwrap().is_ok());
+    assert_eq!(request.controls::<ResponseBody>().map(|all| all.count()), Err(misplaced(8)));
+    assert_eq!(response.controls::<RaIdentityWitness>().map(|all| all.count()), Err(misplaced(7)));
+    assert_eq!(response.controls::<ResponseBody>().unwrap().count(), 1);
     assert_eq!(request.control::<PopLinkWitness>().unwrap_err(), misplaced(9));
     assert_eq!(response.control::<PopLinkWitness>().unwrap_err(), misplaced(9));
     // Where there is none, none is misplaced.
@@ -485,10 +488,10 @@ fn a_control_that_does_not_decode_hides_nothing() {
         assert_eq!(request.control::<SenderNonce>(), Err(error()));
         assert_eq!(response.control::<SenderNonce>(), Err(error()));
         assert_eq!(request.control::<DataReturn>(), Err(error()));
-        let all: Vec<_> = request.controls::<SenderNonce>().collect();
-        assert_eq!(all.iter().filter(|c| c.is_ok()).count(), found);
-        assert_eq!(all[found], Err(error()));
-        assert_eq!(response.controls::<DataReturn>().collect::<Vec<_>>(), [Err(error())]);
+        let read = request.control_sequence.iter().filter(|control| control.is_ok()).count();
+        assert_eq!(read, found);
+        assert_eq!(request.controls::<SenderNonce>().map(|all| all.count()), Err(error()));
+        assert_eq!(response.controls::<DataReturn>().map(|all| all.count()), Err(error()));
     }
 }
 
@@ -502,7 +505,7 @@ fn a_second_value_of_another_type_is_a_second_value() {
         let (request, response) = messages(&[control]);
         let request = PKIData::from_der(&request).unwrap();
         assert_eq!(request.control::<SenderNonce>(), Err(count(7)));
-        assert_eq!(request.controls::<SenderNonce>().next(), Some(Err(count(7))));
+        assert_eq!(request.controls::<SenderNonce>().map(|all| all.count()), Err(count(7)));
         let response = PKIResponse::from_der(&response).unwrap();
         assert_eq!(response.control::<SenderNonce>(), Err(count(7)));
         with_requests(&[(oid::ID_CMC_POP_LINK_WITNESS, &[&good, second])], |request| {
@@ -698,7 +701,8 @@ fn status_and_failure_values_with_no_name_are_kept() {
         ]);
         // In a request, where RFC 10002 Sections 6.7 and 6.14 have a client send one.
         let request = PKIData::from_der(&request).unwrap();
-        let found: Vec<_> = request.controls::<CMCStatusInfoV2>().map(|s| s.unwrap().1).collect();
+        let found: Vec<_> =
+            request.controls::<CMCStatusInfoV2>().unwrap().map(|(_, s)| s).collect();
         assert_eq!(found[0].cmc_status, CMCStatus(n));
         assert_eq!(found[1].other_info, Some(OtherInfoV2::failInfo(CMCFailInfo(n))));
         let old = request.control::<CMCStatusInfo>().unwrap().unwrap();
@@ -1129,7 +1133,7 @@ fn changed_controls_are_read_or_refused() {
         let Ok(request) = PKIData::from_ber_with(message, &Config::BER) else { return };
         macro_rules! read {
             ($($control:ident)*) => { $(
-                let _ = request.controls::<$control>().map(|c| c.map(|c| format!("{c:?}"))).count();
+                let _ = request.controls::<$control>().map(|all| all.map(|c| format!("{c:?}")).count());
                 let _ = request.control::<$control>();
             )* };
         }

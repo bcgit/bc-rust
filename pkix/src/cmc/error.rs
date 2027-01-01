@@ -2,9 +2,11 @@
 
 use crate::PKIXError;
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
-use crate::cmc::BodyPartID;
+use crate::cmc::{BodyPartID, CMCFailInfo};
 use crate::cms::CMSError;
-use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::errors::{
+    KeyTransportError, RNGError, SignatureError, SymmetricCipherError,
+};
 
 /// What can go wrong decoding or creating a PKI Request or Response.
 #[derive(PartialEq, Eq, Debug)]
@@ -69,9 +71,9 @@ pub enum CMCError {
     /// The recipient of an authenticated-data is not a password recipient, which it has to be
     /// (RFC 10002 Section 3.2).
     RecipientNotPassword,
-    /// The MAC key did not unwrap under the shared secret, or the MAC did not verify: the secret is
-    /// not the one the message was made with, or the message is not as it was made. Which of them
-    /// is not known.
+    /// The MAC key did not unwrap under the shared secret, or the MAC or the content's digest did
+    /// not verify: the secret is not the one the message was made with, or the message is not as it
+    /// was made. Which of them is not known.
     SharedSecretRefused,
     /// The Identification control of a request names another shared secret than the one it
     /// verified under.
@@ -87,6 +89,18 @@ pub enum CMCError {
     /// The CMC Unsigned Data attribute is there twice, has no value, or is not the same in all
     /// signers (RFC 10002 Section 3.2.3).
     UnsignedData,
+    /// A response returns another transaction identifier or nonce than the request had, or one
+    /// where it had none: it answers another request.
+    ReturnedControlMismatch,
+    /// A response does not return the transaction identifier or the nonce of the request, which it
+    /// has to (RFC 10002 Section 6.6).
+    MissingReturnedControl,
+    /// A transaction identifier or nonce has more octets than
+    /// [`MAX_STORED_LEN`](crate::cmc::MAX_STORED_LEN).
+    TooLongToStore,
+    /// A message under a shared secret asks for more iterations of PBKDF2 than the limit the reader
+    /// has set. Nothing was derived, and the secret may be the right one.
+    TooManyIterations,
     /// The RNG a nonce or a transaction identifier was drawn from failed.
     RNG(RNGError),
 }
@@ -103,6 +117,57 @@ impl CMCError {
             | CMCError::RepeatedControl(id)
             | CMCError::MisplacedControl(id)
             | CMCError::InvalidRequestExtensions(id, _) => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// The reason that RFC 10002 has a server give for this error, in a refusal of the part
+    /// [`body_part_id`](Self::body_part_id) names or else of the whole message:
+    ///
+    /// * [`BAD_MESSAGE_CHECK`](CMCFailInfo::BAD_MESSAGE_CHECK) for a signature that does not verify
+    ///   and for encrypted content that does not decrypt (Sections 3.2.1.3.3 to 3.2.1.3.5). Signed
+    ///   attributes that are missing, repeated or without one value, or that name another content
+    ///   type or other algorithms, are a signature that does not verify (RFC 5652 Sections 5.3,
+    ///   5.6, 11.1 and 11.2, RFC 6211 Section 3), and the same of an authenticated-data gives the
+    ///   same;
+    /// * [`BAD_REQUEST`](CMCFailInfo::BAD_REQUEST) for a control of the request that is not valid
+    ///   (Section 3.2.1.1).
+    ///
+    /// **`None` is not that there is no error**: the RFC does not say what the answer to it is, and
+    /// the server decides. So for a shared secret that is refused, parts with one number, too many
+    /// signers and a request that does not decode, and for a failure of the server's own, which the
+    /// client is not to have the detail of.
+    ///
+    /// A message whose signature does not verify may be one not to answer
+    /// ([`PKIData::is_status_only`](crate::cmc::PKIData::is_status_only)).
+    pub fn fail_info(&self) -> Option<CMCFailInfo> {
+        match self {
+            CMCError::InvalidControlValue(..)
+            | CMCError::ControlValueCount(_)
+            | CMCError::RepeatedControl(_)
+            | CMCError::MisplacedControl(_) => Some(CMCFailInfo::BAD_REQUEST),
+            // A signature of the wrong length or form is one that does not verify.
+            CMCError::CMS(
+                CMSError::MessageDigestMismatch
+                | CMSError::ContentTypeMismatch
+                | CMSError::AlgorithmProtectionMismatch
+                | CMSError::NoSignedAttributes
+                | CMSError::MissingAttribute(_)
+                | CMSError::RepeatedAttribute(_)
+                | CMSError::AttributeValueCount
+                | CMSError::Signature(
+                    SignatureError::SignatureVerificationFailed
+                    | SignatureError::DecodingError(_)
+                    | SignatureError::LengthError(_),
+                )
+                | CMSError::PKIX(
+                    PKIXError::Cipher(
+                        SymmetricCipherError::AEADTagCheckFailed
+                        | SymmetricCipherError::DecryptionFailed,
+                    )
+                    | PKIXError::KeyTransport(KeyTransportError::DecryptionFailed),
+                ),
+            ) => Some(CMCFailInfo::BAD_MESSAGE_CHECK),
             _ => None,
         }
     }
@@ -164,6 +229,18 @@ impl core::fmt::Display for CMCError {
             CMCError::NoCertificates => f.write_str("the response has no certificate"),
             CMCError::UnsignedData => {
                 f.write_str("the CMC Unsigned Data attribute is not as it has to be")
+            }
+            CMCError::ReturnedControlMismatch => {
+                f.write_str("the response answers another request")
+            }
+            CMCError::MissingReturnedControl => {
+                f.write_str("the response does not say which request it answers")
+            }
+            CMCError::TooLongToStore => {
+                f.write_str("the transaction identifier or nonce is too long to store")
+            }
+            CMCError::TooManyIterations => {
+                f.write_str("the message asks for more iterations than are allowed")
             }
             CMCError::RNG(e) => write!(f, "RNG: {e}"),
         }

@@ -3,7 +3,8 @@
 
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Config, ErrorKind, IA5String, PrintableString, UTF8String, decode_from_slice, encode_to_slice,
+    Any, BMPString, Config, ErrorKind, IA5String, PrintableString, TeletexString, UTF8String,
+    UniversalString, decode_from_slice, encode_to_slice,
 };
 use bouncycastle_pkix::x509::{AttributeTypeAndValue, AttributeValue, Name, NameBuilder, oid};
 
@@ -358,9 +359,12 @@ fn names_match_by_rfc_5280() {
         let (a, b) = (Name::from_rdns(a, &mut x).unwrap(), Name::from_rdns(b, &mut y).unwrap());
         assert_eq!(a.matches(&b), b.matches(&a));
         assert!(a.matches(&a) && b.matches(&b));
+        for (a, b) in [(&a, &b), (&b, &a), (&a, &a)] {
+            assert_eq!(a.matches_non_empty(b), a.matches(b) && !a.is_empty());
+        }
         (a.matches(&b), a == b)
     };
-    // Two names of nothing are one, which is for the caller to refuse.
+    // Two names of nothing are one, but not for `matches_non_empty`.
     assert_eq!(compared(&[], &[]), (true, true));
     let name = [attribute(cn.clone(), utf8("Example CA"))];
     let org = [attribute(o.clone(), utf8("Example"))];
@@ -386,4 +390,45 @@ fn names_match_by_rfc_5280() {
     let lower = [attribute(cn.clone(), utf8("caf\u{e9}"))];
     let upper = [attribute(cn, utf8("CAF\u{c9}"))];
     assert_eq!(compared(&[&lower], &[&upper]), (false, false));
+
+    // A name whose values have no characters says as little as an empty one, in every string type.
+    fn non_empty<'a>(values: &[AttributeValue<'a>]) -> bool {
+        let cn = |value: &AttributeValue<'a>| {
+            [AttributeTypeAndValue::new(oid::ID_AT_COMMON_NAME, value.clone())]
+        };
+        let rdns: Vec<_> = values.iter().map(cn).collect();
+        let rdns: Vec<&[_]> = rdns.iter().map(|rdn| &rdn[..]).collect();
+        let mut scratch = [0u8; 128];
+        let name = Name::from_rdns(&rdns, &mut scratch).unwrap();
+        assert!(name.matches(&name));
+        name.matches_non_empty(&name)
+    }
+    let bmp = |octets| AttributeValue::BMPString(BMPString::new(octets).unwrap());
+    let universal = |octets| AttributeValue::UniversalString(UniversalString::new(octets).unwrap());
+    let teletex = |octets| AttributeValue::TeletexString(TeletexString::new(octets));
+    let unknown = |der| AttributeValue::Unknown(Any::from_der(der).unwrap());
+    for empty in [
+        utf8(""),
+        utf8("  "),
+        printable(""),
+        ia5(""),
+        bmp(&[]),
+        universal(&[]),
+        teletex(&[]),
+        unknown(&[0x05, 0]),
+    ] {
+        assert!(!non_empty(std::slice::from_ref(&empty)), "{empty:?}");
+        assert!(non_empty(&[empty, utf8("x")]));
+    }
+    for value in [
+        utf8(" x"),
+        printable("x"),
+        ia5("x"),
+        bmp(&[0, 0x78]),
+        universal(&[0, 0, 0, 0x78]),
+        teletex(b"x"),
+        unknown(&[0x02, 1, 5]),
+    ] {
+        assert!(non_empty(std::slice::from_ref(&value)), "{value:?}");
+    }
 }

@@ -4,14 +4,15 @@ use bouncycastle_core::traits::RNG;
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Config, Encode, Error, ErrorKind, Implicit, OID, Tag, Writer, encode_to_slice, header_len,
+    Config, Encode, Error, ErrorKind, Implicit, OID, OctetString, Tag, Writer, encode_to_slice,
+    header_len,
 };
 use crate::cms::ContentInfo;
 use crate::crmf::{CertReqMsg, POPOPrivKey, ProofOfPossession, SubsequentMessage};
 use crate::pkcs::CertificationRequest;
 use crate::scratch::Scratch;
 
-use crate::cmc::body_part::BodyPartID;
+use crate::cmc::body_part::{BodyPartID, BodyPartList};
 use crate::cmc::controls::{
     Control, ControlPlace, DataReturn, NONCE_LEN, RecipientNonce, SenderNonce, TransactionId,
     check_for_creation,
@@ -22,6 +23,7 @@ use crate::cmc::message::{
     TaggedRequest, crm_number,
 };
 use crate::cmc::oid;
+use crate::cmc::status::{CMCFailInfo, CMCStatus, CMCStatusInfoV2, OtherInfoV2, PendInfo};
 
 const SET: Identifier = Identifier { tag: Tag::SET, constructed: true };
 
@@ -35,6 +37,64 @@ impl Encode for Crm<'_, '_> {
 
     fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
         Implicit::<1, CertReqMsg<'_>>::encode_of(self.0, w)
+    }
+}
+
+/// A `bodyList` of parts of the request itself: a BodyPartReference that is a number is encoded as
+/// the number, and a list of such as a BodyPartList.
+fn numbers(body_list: &[BodyPartID]) -> Result<BodyPartList<'_>, CMCError> {
+    if body_list.is_empty() {
+        return Err(CMCError::InvalidForCreation("a status names the parts it is about"));
+    }
+    Ok(BodyPartList::from_slice(body_list))
+}
+
+/// The control `T` of `request`, unless there is another or its value does not decode. What comes
+/// after a control that does not decode is not known, and is passed over.
+fn sole_readable<'a, T: Control<'a>>(request: &PKIData<'a>) -> Option<T> {
+    let controls = request.control_sequence.iter().flatten();
+    let mut found = controls.filter(|control| control.attr_type == T::ATTR_TYPE);
+    let (Some(control), None) = (found.next(), found.next()) else { return None };
+    control.value().ok().flatten()
+}
+
+/// The numbers of the controls of `request` that are not `recognized`, as [`numbers`] has a list.
+struct Unrecognized<'m, 'a> {
+    request: &'m PKIData<'a>,
+    recognized: &'m [OID<'m>],
+}
+
+impl Unrecognized<'_, '_> {
+    fn value_len(&self) -> Result<usize, Error> {
+        let mut len = 0usize;
+        self.for_each(&mut |id| {
+            len = len.saturating_add(id.encoded_len()?);
+            Ok(())
+        })?;
+        Ok(len)
+    }
+
+    fn for_each(&self, each: &mut dyn FnMut(BodyPartID) -> Result<(), Error>) -> Result<(), Error> {
+        for id in self.request.unrecognized_controls(self.recognized) {
+            match id {
+                Ok(id) => each(id)?,
+                Err(CMCError::ASN1(e)) => return Err(e),
+                Err(_) => return Err(Error::new(ErrorKind::ConstraintViolated, 0)),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Encode for Unrecognized<'_, '_> {
+    fn encoded_len(&self) -> Result<usize, Error> {
+        let len = self.value_len()?;
+        Ok(header_len(Tag::SEQUENCE, true, len).saturating_add(len))
+    }
+
+    fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
+        w.write_header(SEQUENCE, u64::try_from(self.value_len()?).unwrap_or(u64::MAX))?;
+        self.for_each(&mut |id| id.encode(w))
     }
 }
 
@@ -450,6 +510,67 @@ impl<'s> PKIResponseBuilder<'s> {
         self.0.add_control(&T::ATTR_TYPE, control)
     }
 
+    /// Adds a [`CMCStatusInfoV2`] of [`SUCCESS`](CMCStatus::SUCCESS) for the parts of the request
+    /// numbered `body_list`, or for the whole of it, [`BodyPartID::CURRENT`]. What is in a message
+    /// nested in the request has a path, and its status is added with
+    /// [`add_control`](Self::add_control).
+    ///
+    /// # Errors
+    /// [`CMCError::InvalidForCreation`] if `body_list` is empty, and those of
+    /// [`add_control`](Self::add_control).
+    pub fn add_success(&mut self, body_list: &[BodyPartID]) -> Result<BodyPartID, CMCError> {
+        self.add_status(&numbers(body_list)?, CMCStatusInfoV2::new(CMCStatus::SUCCESS, &[]))
+    }
+
+    /// As [`add_success`](Self::add_success), of [`FAILED`](CMCStatus::FAILED) for the reason
+    /// `fail_info`. `text` goes to whoever sent the request, and is for a person: nothing in it
+    /// that only the operator should know.
+    ///
+    /// # Errors
+    /// Those of [`add_success`](Self::add_success), and [`CMCError::InvalidForCreation`] for a
+    /// `fail_info` that is none of RFC 10002's and not in the range from 1000 to 1999.
+    pub fn add_failure(
+        &mut self,
+        body_list: &[BodyPartID],
+        fail_info: CMCFailInfo,
+        text: Option<&str>,
+    ) -> Result<BodyPartID, CMCError> {
+        let mut status = CMCStatusInfoV2::new(CMCStatus::FAILED, &[])
+            .with_other_info(OtherInfoV2::failInfo(fail_info));
+        if let Some(text) = text {
+            status = status.with_status_string(text);
+        }
+        self.add_status(&numbers(body_list)?, status)
+    }
+
+    /// As [`add_success`](Self::add_success), of [`PENDING`](CMCStatus::PENDING): the client asks
+    /// again with the token, not before the time. Whoever has the token can ask, so that it is one
+    /// that nobody can guess, and is not by itself a reason to hand anything out.
+    ///
+    /// # Errors
+    /// Those of [`add_success`](Self::add_success).
+    pub fn add_pending(
+        &mut self,
+        body_list: &[BodyPartID],
+        pend_info: &PendInfo<'_>,
+    ) -> Result<BodyPartID, CMCError> {
+        let status = CMCStatusInfoV2::new(CMCStatus::PENDING, &[])
+            .with_other_info(OtherInfoV2::pendInfo(pend_info.clone()));
+        self.add_status(&numbers(body_list)?, status)
+    }
+
+    /// Adds `status` with `body_list` for its own, which is empty.
+    fn add_status(
+        &mut self,
+        body_list: &dyn Encode,
+        status: CMCStatusInfoV2<'_>,
+    ) -> Result<BodyPartID, CMCError> {
+        status.check_for_creation()?;
+        let members: [&dyn Encode; 4] =
+            [&status.cmc_status, body_list, &status.status_string, &status.other_info];
+        self.0.add_control(&CMCStatusInfoV2::ATTR_TYPE, &Constructed(SEQUENCE, &members))
+    }
+
     /// Adds what an answer to `request` has to give back (RFC 10002 Sections 6.4 and 6.6): its
     /// transaction identifier, each of its [`DataReturn`] controls, and for a [`SenderNonce`] that
     /// value as the [`RecipientNonce`] and a new nonce from `rng`. Each only where the request has
@@ -474,9 +595,8 @@ impl<'s> PKIResponseBuilder<'s> {
     /// [`CMCError::body_part_id`] gives.
     ///
     /// That answer "MUST include" the client's nonce too, if it can be read, and the transaction
-    /// identifier. Add those that [`PKIData::control`] gives by themselves: the
-    /// [`SenderNonce`]'s value as a [`RecipientNonce`], with a new [`SenderNonce::from_rng`], and
-    /// the [`TransactionId`]. A [`DataReturn`] too large for the scratch space is left out so.
+    /// identifier: [`add_readable_returned_controls`](Self::add_readable_returned_controls) is for
+    /// it.
     pub fn add_returned_controls(
         &mut self,
         request: &PKIData<'_>,
@@ -490,6 +610,87 @@ impl<'s> PKIResponseBuilder<'s> {
         added
     }
 
+    /// As [`add_returned_controls`](Self::add_returned_controls) for the answer that **refuses**
+    /// `request`, which may be why: of the same controls it adds those that can be read, and leaves
+    /// out without a word a transaction identifier or a nonce that is there twice and whatever does
+    /// not decode. **Everything behind a control that does not decode as a [`TaggedAttribute`] is
+    /// left out too**, since where the next one starts is not known. A client may not know such an
+    /// answer for its own. Only `add_returned_controls` shows that a request can be answered as it
+    /// has to be before it is acted on.
+    ///
+    /// # Errors
+    /// [`CMCError::RNG`] if `rng` fails, and [`CMCError::ASN1`] if the scratch space is too small,
+    /// a [`DataReturn`] being as long as the client made it. On an error nothing is added.
+    pub fn add_readable_returned_controls(
+        &mut self,
+        request: &PKIData<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Option<[u8; NONCE_LEN]>, CMCError> {
+        let (lens, highest) = (self.0.lens, self.0.highest);
+        let added = self.add_readable(request, rng);
+        if added.is_err() {
+            self.0.take_controls_back(lens, highest);
+        }
+        added
+    }
+
+    fn add_readable(
+        &mut self,
+        request: &PKIData<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Option<[u8; NONCE_LEN]>, CMCError> {
+        if let Some(transaction_id) = sole_readable::<TransactionId<'_>>(request) {
+            self.add_control(&transaction_id)?;
+        }
+        let mut made = None;
+        if let Some(SenderNonce(nonce)) = sole_readable(request) {
+            made = Some(self.add_nonces(nonce, rng)?);
+        }
+        for control in request.control_sequence.iter().flatten() {
+            if let Ok(Some(data_return)) = control.value::<DataReturn<'_>>() {
+                self.add_control(&data_return)?;
+            }
+        }
+        Ok(made)
+    }
+
+    /// Adds `nonce`, the client's, as the recipient's, and a new one, which is returned.
+    fn add_nonces(
+        &mut self,
+        nonce: OctetString<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<[u8; NONCE_LEN], CMCError> {
+        self.add_control(&RecipientNonce(nonce))?;
+        let mut octets = [0; NONCE_LEN];
+        self.add_control(&SenderNonce::from_rng(rng, &mut octets)?)?;
+        Ok(octets)
+    }
+
+    /// If `request` has [`unrecognized_controls`](PKIData::unrecognized_controls), with the same
+    /// `recognized`, adds the one status that refuses it for them, [`FAILED`](CMCStatus::FAILED)
+    /// with [`BAD_REQUEST`](CMCFailInfo::BAD_REQUEST) and all their numbers, and gives `true`:
+    /// **nothing that the request asks is then to be done**. `false` is that there is none, and
+    /// nothing was added. Controls that an RA has processed
+    /// ([`ControlsProcessed`](crate::cmc::ControlsProcessed)) are refused too: a CA that takes them
+    /// goes over `unrecognized_controls` itself.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if a control does not decode, and the message is to be refused too, or if
+    /// the scratch space is too small, and nothing was added.
+    pub fn refuse_unrecognized_controls(
+        &mut self,
+        request: &PKIData<'_>,
+        recognized: &[OID<'_>],
+    ) -> Result<bool, CMCError> {
+        if request.first_unrecognized_control(recognized)?.is_none() {
+            return Ok(false);
+        }
+        let status = CMCStatusInfoV2::new(CMCStatus::FAILED, &[])
+            .with_other_info(OtherInfoV2::failInfo(CMCFailInfo::BAD_REQUEST));
+        self.add_status(&Unrecognized { request, recognized }, status)?;
+        Ok(true)
+    }
+
     fn add_returned(
         &mut self,
         request: &PKIData<'_>,
@@ -500,13 +701,10 @@ impl<'s> PKIResponseBuilder<'s> {
         }
         let mut made = None;
         if let Some(SenderNonce(nonce)) = request.control()? {
-            self.add_control(&RecipientNonce(nonce))?;
-            let mut octets = [0; NONCE_LEN];
-            self.add_control(&SenderNonce::from_rng(rng, &mut octets)?)?;
-            made = Some(octets);
+            made = Some(self.add_nonces(nonce, rng)?);
         }
-        for data_return in request.controls::<DataReturn<'_>>() {
-            self.add_control(&data_return?.1)?;
+        for data_return in request.controls::<DataReturn<'_>>()? {
+            self.add_control(&data_return.1)?;
         }
         Ok(made)
     }

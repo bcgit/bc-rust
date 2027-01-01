@@ -11,7 +11,7 @@ use crate::asn1::{
 use crate::scratch::Scratch;
 
 use crate::PKIXError;
-use crate::x509::name_match::names_match;
+use crate::x509::name_match::{has_characters, names_match};
 use crate::x509::oid::{
     ID_AT_COMMON_NAME, ID_AT_COUNTRY_NAME, ID_AT_DN_QUALIFIER, ID_AT_GENERATION_QUALIFIER,
     ID_AT_GIVEN_NAME, ID_AT_INITIALS, ID_AT_LOCALITY_NAME, ID_AT_NAME, ID_AT_ORGANIZATION_NAME,
@@ -618,8 +618,8 @@ impl Name<'_> {
     /// made one, whether a value is a PrintableString, a UTF8String or an IA5String.
     ///
     /// Two names of no attributes match, so a caller that gives a right to whoever has the name
-    /// refuses an [empty](Self::is_empty) one first. A certificate with an empty subject has its
-    /// names in `subjectAltName`, which is not looked at here, whatever the subject is.
+    /// asks [`matches_non_empty`](Self::matches_non_empty). A certificate with an empty subject
+    /// has its names in `subjectAltName`, which is not looked at here, whatever the subject is.
     ///
     /// Of the section's string preparation that is all that is done: letters outside ASCII match
     /// in one case only, and a value of another string type only its own encoding. Names that
@@ -629,6 +629,14 @@ impl Name<'_> {
     /// has it, and not as the request spells it.
     pub fn matches(&self, other: &Name<'_>) -> bool {
         names_match(self, other)
+    }
+
+    /// Whether the two [match](Self::matches) and say something: at least one attribute has a value
+    /// of more than spaces, where `CN=` with no characters is one name with every other such. For a
+    /// right that whoever has a name is given, such as a new certificate in it. The subject alone
+    /// is compared. The names in a `subjectAltName` are neither looked at nor allowed by this.
+    pub fn matches_non_empty(&self, other: &Name<'_>) -> bool {
+        has_characters(self) && self.matches(other)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Name comparison, RFC 5280 Section 7.1.
 
-use crate::x509::{AttributeTypeAndValue, Name, RelativeDistinguishedName};
+use crate::x509::{AttributeTypeAndValue, AttributeValue, Name, RelativeDistinguishedName};
 
 /// The characters of `text` as caseIgnoreMatch compares them, to the extent done here:
 /// leading and trailing spaces dropped, inner runs of them made one, and ASCII letters
@@ -65,4 +65,17 @@ pub(crate) fn starts_with(a: &Name<'_>, b: &Name<'_>) -> bool {
 /// in the same order in both DNs."
 pub(crate) fn names_match(a: &Name<'_>, b: &Name<'_>) -> bool {
     a.len() == b.len() && starts_with(a, b)
+}
+
+/// Whether any attribute of `name` has a value that is not empty once [`prepared`]; one that is no
+/// string here counts if it has contents.
+pub(crate) fn has_characters(name: &Name<'_>) -> bool {
+    let attributes = name.iter().flatten().flat_map(|rdn| rdn.iter().flatten());
+    attributes.map(|attribute| attribute.value).any(|value| match value {
+        AttributeValue::TeletexString(s) => !s.as_bytes().is_empty(),
+        AttributeValue::UniversalString(s) => !s.as_bytes().is_empty(),
+        AttributeValue::BMPString(s) => !s.as_bytes().is_empty(),
+        AttributeValue::Unknown(value) => !value.contents().is_empty(),
+        value => value.as_str().is_some_and(|text| prepared(text).next().is_some()),
+    })
 }

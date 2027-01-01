@@ -94,6 +94,16 @@ impl<'a> Certificate<'a> {
         Self::from_ber_with(der, &Config::DER)
     }
 
+    /// The certificates in `ders`, one in each as [`from_der`](Self::from_der) reads it, in that
+    /// order: a chain read from files or a database.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der) for the first that has one, and then no certificate.
+    #[cfg(feature = "alloc")]
+    pub fn from_ders<D: AsRef<[u8]>>(ders: &'a [D]) -> Result<alloc::vec::Vec<Self>, PKIXError> {
+        ders.iter().map(|der| Self::from_der(der.as_ref())).collect()
+    }
+
     /// Decodes a certificate in BER, the whole of `ber`: any length form, an encoded DEFAULT
     /// and the members of a SET in any order, as [`from_ber_with`](Self::from_ber_with)
     /// reads under [`Config::BER`] with every tolerance, and beyond that a string in

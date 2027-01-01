@@ -35,6 +35,8 @@ pub enum CMSError {
     UnsupportedRecipient,
     /// The message has no entry for the recipient asked for.
     NoRecipient,
+    /// There are several certificates for the key that one was looked for.
+    SeveralCertificates,
     /// A stream reader or writer kept no digest of the content under the signer's digest
     /// algorithm: it is none of the hashes kept, or one more than are kept at once.
     NoContentDigest,
@@ -101,6 +103,7 @@ impl core::fmt::Display for CMSError {
             CMSError::NoAuthenticatedAttributes => "no authenticated attributes",
             CMSError::UnsupportedRecipient => "unsupported recipient",
             CMSError::NoRecipient => "no entry for the recipient",
+            CMSError::SeveralCertificates => "several certificates for the key",
             CMSError::NoContentDigest => "no digest of the content under the signer's algorithm",
             CMSError::NoSignedAttributes => "no signed attributes",
             CMSError::NoEncapsulatedContent => "the content is not in the message",

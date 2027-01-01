@@ -9,7 +9,8 @@ use crate::asn1::{
     definite_out, has_constructed_strings, is_der_form_of_set, write_der_form_of_set,
 };
 use crate::x509::{
-    AlgorithmIdentifier, Certificate, CertificateList, Name, TBSCertificate, Time, oid as x509_oid,
+    AlgorithmIdentifier, Certificate, CertificateList, Name, SubjectPublicKeyInfo, TBSCertificate,
+    Time, oid as x509_oid,
 };
 
 use crate::cms::error::CMSError;
@@ -317,6 +318,38 @@ impl<'a> SignedData<'a> {
         sid: &SignerIdentifier<'_>,
     ) -> Result<Option<Certificate<'a>>, CMSError> {
         find_certificate(&self.certificates, sid)
+    }
+
+    /// The one certificate for `key` among [`certificates`](Self::certificates), or `None`: for
+    /// whoever asked for a certificate and looks for it in what came back.
+    ///
+    /// **Nothing says that it is good.** The certificates are under no signature but their own, and
+    /// anyone can put one here. Validate its path, and check that it has the name and the
+    /// extensions that are wanted.
+    ///
+    /// The key's algorithm identifier is compared too, as it is encoded.
+    ///
+    /// # Errors
+    /// [`CMSError::SeveralCertificates`] if there are two for the key that are not the same, a
+    /// renewed certificate beside the one before it: which one is meant is for the caller to
+    /// decide, over [`certificates`](Self::certificates). [`CMSError::ASN1`] if any certificate
+    /// does not decode, also when one for the key was found.
+    pub fn find_unvalidated_certificate_for_key(
+        &self,
+        key: &SubjectPublicKeyInfo<'_>,
+    ) -> Result<Option<Certificate<'a>>, CMSError> {
+        let mut found: Option<Certificate<'a>> = None;
+        for certificate in self.certificates() {
+            let certificate = certificate?;
+            if certificate.subject_public_key_info() != key {
+                continue;
+            }
+            if found.as_ref().is_some_and(|first| *first != certificate) {
+                return Err(CMSError::SeveralCertificates);
+            }
+            found = Some(certificate);
+        }
+        Ok(found)
     }
 }
 

@@ -32,11 +32,10 @@
 //! does not recognize; and the client reading the answer:
 //!
 //! ```
-//! use bouncycastle_pkix::asn1::{Config, OctetString};
+//! use bouncycastle_pkix::asn1::Config;
 //! use bouncycastle_pkix::cmc::{
-//!     BodyPartReference, CMCFailInfo, CMCStatus, CMCStatusInfoV2, Control, GetCert, NONCE_LEN,
-//!     OtherInfoV2, PKIData, PKIDataBuilder, PKIResponse, PKIResponseBuilder, RecipientNonce,
-//!     SenderNonce, TransactionId,
+//!     CMCFailInfo, CMCStatus, Control, GetCert, NONCE_LEN, PKIData, PKIDataBuilder, PKIResponse,
+//!     PKIResponseBuilder, SenderNonce, TransactionId,
 //! };
 //!
 //! # use bouncycastle_pkix::asn1::{Null, oid as new_oid};
@@ -44,9 +43,11 @@
 //! // The client keeps `id` and `nonce` until the answer.
 //! let (mut id, mut nonce) = ([0; NONCE_LEN], [0; NONCE_LEN]);
 //! let mut scratch = [0u8; 128];
+//! let id = TransactionId::from_rng(&mut rng, &mut id)?;
+//! let nonce = SenderNonce::from_rng(&mut rng, &mut nonce)?;
 //! let mut builder = PKIDataBuilder::new(&mut scratch);
-//! builder.add_control(&TransactionId::from_rng(&mut rng, &mut id)?)?;
-//! builder.add_control(&SenderNonce::from_rng(&mut rng, &mut nonce)?)?;
+//! builder.add_control(&id)?;
+//! builder.add_control(&nonce)?;
 //! # let unknown = builder.add_other_control(&new_oid!("1.3.6.1.4.1.22554.999.1"), &Null)?;
 //! let received = builder.finish()?;
 //!
@@ -55,20 +56,14 @@
 //! let mut scratch = [0u8; 256];
 //! let mut response = PKIResponseBuilder::new(&mut scratch);
 //! response.add_returned_controls(&request, &mut rng)?;
-//! let recognized = [GetCert::ATTR_TYPE];
-//! if request.first_unrecognized_control(&recognized)?.is_some() {
-//!     // The answer names all of them, and nothing that was asked is done.
-//!     for id in request.unrecognized_controls(&recognized) {
-//!         let body_list = [BodyPartReference::BodyPartID(id?)];
-//!         let status = CMCStatusInfoV2::new(CMCStatus::FAILED, &body_list)
-//!             .with_other_info(OtherInfoV2::failInfo(CMCFailInfo::BAD_REQUEST));
-//!         response.add_control(&status)?;
-//!     }
+//! if !response.refuse_unrecognized_controls(&request, &[GetCert::ATTR_TYPE])? {
+//!     // Only here is anything done that was asked.
 //! }
 //! let answer = response.finish()?;
 //!
 //! let response = PKIResponse::from_ber_with(answer, &Config::BER)?;
-//! assert_eq!(response.control()?, Some(RecipientNonce(OctetString::new(&nonce))));
+//! // An answer to another request is an error.
+//! response.check_returned_controls(Some(&id), Some(&nonce))?;
 //! // Any status other than success is a refusal, whichever part it names.
 //! let refusal = response.first_unsuccessful_status()?.expect("a refusal");
 //! assert_eq!(refusal.cmc_status, CMCStatus::FAILED);
@@ -137,34 +132,30 @@
 //!
 //! // Once it has established that in another way: certificates, no content and no signer.
 //! let certificates = [Certificate::from_der(&issued)?];
-//! let response = SignedDataBuilder::new(&[], &mut [])
-//!     .detached()
-//!     .with_certificates(&certificates)
-//!     .finish()?;
+//! let response = SignedDataBuilder::new_certificates_only(&certificates).finish()?;
 //!
-//! // The client validates what it is given: none of it is authenticated.
+//! // The client validates the certificate it is given for its key: nothing authenticates it.
 //! let mut scratch = Vec::new();
 //! let info = ContentInfo::from_ber_vec_backed(&response, &mut scratch)?;
 //! let response = SimplePKIResponse::from_signed_data(info.signed_data()?)?;
-//! assert_eq!(response.unauthenticated_certificates().count(), 1);
+//! let key = &certification_request.info().subject_pk_info;
+//! assert!(response.find_unvalidated_certificate_for_key(key)?.is_some());
 //! # }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! A request signed with a key that has a certificate, and the CA's Full PKI Response. Each is a
-//! [`SignedDataBuilder`](crate::cms::SignedDataBuilder)'s, and the reader of each decides which
-//! certificate it accepts before it verifies:
+//! A request signed with a key that has a certificate, and the CA's Full PKI Response. The reader
+//! of each decides which certificate it accepts before it verifies:
 //!
 //! ```
 //! # #[cfg(all(feature = "ecdsa", feature = "std"))] {
-//! use bouncycastle_pkix::asn1::OctetString;
 //! use bouncycastle_pkix::certpath::{CertPath, CertPathValidator, PKIXParameters, TrustAnchor};
 //! use bouncycastle_pkix::cmc::{
-//!     BodyPartReference, CMCStatus, CMCStatusInfoV2, CertificateSignedRequest,
-//!     CertificateSignedResponse, NONCE_LEN, PKIDataBuilder, PKIResponseBuilder, RecipientNonce,
-//!     SenderNonce, TaggedRequest, oid, unvalidated_sole_signer_certificate,
+//!     CertificateSignedRequest, CertificateSignedResponse, NONCE_LEN, PKIDataBuilder,
+//!     PKIResponseBuilder, SenderNonce, sign_pki_data, sign_pki_response,
+//!     unvalidated_sole_signer_certificate,
 //! };
-//! use bouncycastle_pkix::cms::{ContentInfo, SignedDataBuilder, SignerIdentifier};
+//! use bouncycastle_pkix::cms::ContentInfo;
 //! use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
 //! # use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 //! # use bouncycastle_digest::sha2::SHA256;
@@ -203,16 +194,15 @@
 //! let mut content = [0u8; 1024];
 //! let mut builder = PKIDataBuilder::new(&mut content);
 //! let mut nonce = [0; NONCE_LEN];
-//! builder.add_control(&SenderNonce::from_rng(&mut rng, &mut nonce)?)?;
+//! let nonce = SenderNonce::from_rng(&mut rng, &mut nonce)?;
+//! builder.add_control(&nonce)?;
 //! let number = builder.add_certification_request(&certification_request)?;
 //! let pki_data = builder.finish()?;
 //! let (mut scratch, certificates) = ([0u8; 1024], [client_certificate]);
-//! let mut builder = SignedDataBuilder::new(pki_data, &mut scratch)
-//!     .with_content_type(oid::ID_CCT_PKI_DATA)
-//!     .with_certificates(&certificates);
-//! let sid = SignerIdentifier::from_certificate(&certificates[0]);
-//! builder.add_signer(&sid, KeySigner::new(&key, &mut rng)?)?;
-//! let message = builder.finish()?;
+//! let signer = KeySigner::new(&key, &mut rng)?;
+//! let message = sign_pki_data(pki_data, &certificates[0], signer, &mut scratch)?
+//!     .with_certificates(&certificates)
+//!     .finish()?;
 //!
 //! // The CA, which takes a message with one signer. The certificate comes from the message and
 //! // anyone can put one there, so it is validated first, here with no CRLs to check it against.
@@ -222,7 +212,7 @@
 //! let client = [unvalidated_sole_signer_certificate(&data)?];
 //! let anchors = [TrustAnchor::from_certificate(&ca_certificate)];
 //! let params = PKIXParameters::new(&anchors, now).with_revocation_enabled(false);
-//! CertPathValidator::new().validate(&CertPath::new(&client), &params)?;
+//! CertPathValidator::new().validate(&CertPath::from_certificate(&client[0]), &params)?;
 //! let verified =
 //!     CertificateSignedRequest::verify(&data, &client, AnyKeyVerifierProvider::from_spki)?;
 //!
@@ -237,33 +227,25 @@
 //!     return Err(format!("control {id} is not recognized").into());
 //! }
 //! // This CA takes one request at a time, and refuses a message with several.
-//! let mut requests = request.req_sequence.value.iter();
-//! let (Some(asked), None) = (requests.next(), requests.next()) else {
+//! let mut requests = request.requests()?;
+//! let (Some((id, asked)), None) = (requests.next(), requests.next()) else {
 //!     return Err("not one request".into());
 //! };
-//! let asked = asked?;
-//! let TaggedRequest::tcr(tagged) = &asked else { return Err("not a PKCS #10 request".into()) };
-//! let csr = &tagged.certification_request;
-//! // Possession of the key is shown by the request's own signature.
-//! csr.verify_signature(&AnyKeyVerifierProvider::from_spki(&csr.info().subject_pk_info)?)?;
-//! // What the client may have is the CA's to decide: here, a new certificate in its own name. Two
-//! // empty names match, and say nothing of who the client is.
-//! let subject = &client[0].tbs().subject;
-//! if subject.is_empty() || !csr.info().subject.matches(subject) {
+//! let csr = asked.certification_request().ok_or("not a PKCS #10 request")?;
+//! csr.verify_proof_of_possession(AnyKeyVerifierProvider::from_spki)?;
+//! // What the client may have is the CA's to decide: here, a new certificate in its own name.
+//! if !csr.info().subject.matches_non_empty(&client[0].tbs().subject) {
 //!     return Err("not the client's own name".into());
 //! }
 //! // The extensions that are asked for need a decision of their own, a subjectAltName above all,
 //! // which names the holder as the subject does. This CA issues with none of them.
-//! let body_list = [BodyPartReference::BodyPartID(asked.body_part_id()?)];
-//! builder.add_control(&CMCStatusInfoV2::new(CMCStatus::SUCCESS, &body_list))?;
+//! builder.add_success(&[id])?;
 //! let pki_response = builder.finish()?;
 //! let (mut scratch, issued) = ([0u8; 1024], [Certificate::from_der(&issued_der)?]);
-//! let mut builder = SignedDataBuilder::new(pki_response, &mut scratch)
-//!     .with_content_type(oid::ID_CCT_PKI_RESPONSE)
-//!     .with_certificates(&issued);
-//! let sid = SignerIdentifier::from_certificate(&ca_certificate);
-//! builder.add_signer(&sid, KeySigner::new(&ca_key, &mut rng)?)?;
-//! let answer = builder.finish()?;
+//! let signer = KeySigner::new(&ca_key, &mut rng)?;
+//! let answer = sign_pki_response(pki_response, &ca_certificate, signer, &mut scratch)?
+//!     .with_certificates(&issued)
+//!     .finish()?;
 //!
 //! // The client has the CA's certificate already, and takes an answer from no other signer.
 //! let mut scratch = Vec::new();
@@ -272,9 +254,7 @@
 //! let ca = [ca_certificate];
 //! let verified = CertificateSignedResponse::verify(&data, &ca, AnyKeyVerifierProvider::from_spki)?;
 //! let response = verified.pki_response()?;
-//! if response.control()? != Some(RecipientNonce(OctetString::new(&nonce))) {
-//!     return Err("an answer to another request".into());
-//! }
+//! response.check_returned_controls(None, Some(&nonce))?;
 //! // Any status other than success is a refusal, also one that names another part than `number`.
 //! if let Some(status) = response.first_unsuccessful_status()? {
 //!     return Err(format!("{}: {:?}", status.cmc_status, status.text()).into());
@@ -282,16 +262,10 @@
 //! # assert!(response.statuses().next().ok_or("no status")??.applies_to(number)?);
 //! // The certificates are beside the signed content and not under its signature, and in no order.
 //! // The client takes the one for the key it asked about, and validates it.
-//! let asked_for = &certification_request.info().subject_pk_info;
-//! let mut issued = None;
-//! for certificate in data.certificates() {
-//!     let certificate = certificate?;
-//!     if certificate.subject_public_key_info() == asked_for {
-//!         issued = Some(certificate);
-//!     }
-//! }
-//! let certificate = issued.ok_or("no certificate for the key")?;
-//! CertPathValidator::new().validate(&CertPath::new(&[certificate]), &params)?;
+//! let key = &certification_request.info().subject_pk_info;
+//! let certificate =
+//!     data.find_unvalidated_certificate_for_key(key)?.ok_or("no certificate for the key")?;
+//! CertPathValidator::new().validate(&CertPath::from_certificate(&certificate), &params)?;
 //! # }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -332,8 +306,9 @@
 //! if let Some(id) = pki_data.first_unrecognized_control(&[RevokeRequest::ATTR_TYPE])? {
 //!     return Err(format!("control {id} is not recognized").into());
 //! }
-//! for revoke in pki_data.controls::<RevokeRequest>() {
-//!     let (id, revoke) = revoke?;
+//! // All are checked before the first certificate is revoked.
+//! let mut to_revoke = Vec::new();
+//! for (id, revoke) in pki_data.controls::<RevokeRequest>()? {
 //!     // The secret of the certificate that this control names, and of no other.
 //!     let (_, _, secret) = registered
 //!         .iter()
@@ -344,8 +319,9 @@
 //!     if !revoke.shared_secret_matches(secret) {
 //!         return Err(format!("control {id} does not have the secret").into());
 //!     }
-//!     // That certificate may be revoked.
+//!     to_revoke.push((revoke.issuer_name, revoke.serial_number));
 //! }
+//! # assert_eq!(to_revoke.len(), 1);
 //! # }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -428,6 +404,7 @@
 //! | `SelfSignedRequest` | 1208 |
 //! | `SimplePKIResponse` | 360 |
 //! | `SharedSecret` | 40 |
+//! | `StoredTransactionId`, `StoredNonce` | 72 |
 //! | `UnsignedRevocationRequest` and the other verified messages | 16 |
 //!
 //! A message is decoded in place and borrows from its encoding. Checking that no two parts
@@ -459,7 +436,15 @@
 //! A server must answer a request whose signature does not verify, unless it holds nothing but
 //! status controls: "a Full PKI Response containing an Extended CMC Status Info or a CMC Status
 //! Info control MUST be returned using a CMCFailInfo with a value of badMessageCheck and a
-//! bodyPartID of 0" (RFC 10002 Section 3.2.1.3.4).
+//! bodyPartID of 0" (RFC 10002 Section 3.2.1.3.4). [`unauthenticated_pki_data`] reads what that
+//! answer has to give back, [`PKIData::is_status_only`] is when there is none to give, and
+//! [`CMCError::fail_info`] has the reasons that the RFC fixes.
+//!
+//! Read and decide on all that a message asks before doing any of it: a later part may be one that
+//! the message has to be refused for. [`PKIData::requests`] and [`PKIData::controls`] give nothing
+//! before they have read all they have to give, but for the values and lists that their docs name.
+//! What is in a message nested in another is asked for by neither
+//! ([`PKIData::has_cms_or_other_messages`]).
 //!
 //! No control is processed here, and the types of the proofs of identity and of possession are
 //! their syntax: none is made or checked. A server must recognize every control it is given, or
@@ -503,8 +488,9 @@ pub use body_part::{BodyPart, BodyPartID, BodyPartList, BodyPartPath, BodyPartRe
 pub use controls::{
     AddExtensions, AuthPublish, BatchRequests, BatchResponses, CMCCertId, CMCPublicationInfo,
     ChangeSubjectName, Control, ControlPlace, ControlsProcessed, DataReturn, GetCRL, GetCert,
-    ModCertTemplate, NONCE_LEN, PublishTrustAnchors, QueryPending, RaIdentityWitness,
-    RecipientNonce, RegInfo, ResponseBody, ResponseInfo, RevokeRequest, SenderNonce, TransactionId,
+    MAX_STORED_LEN, ModCertTemplate, NONCE_LEN, PublishTrustAnchors, QueryPending,
+    RaIdentityWitness, RecipientNonce, RegInfo, ResponseBody, ResponseInfo, RevokeRequest,
+    SenderNonce, StoredNonce, StoredTransactionId, TransactionId,
 };
 pub use create::{PKIDataBuilder, PKIResponseBuilder};
 pub use error::CMCError;
@@ -516,12 +502,15 @@ pub use proofs::{
     DecryptedPOP, EncryptedPOP, Identification, IdentityProof, IdentityProofV2, LraPopWitness,
     PopLinkRandom, PopLinkWitness, PopLinkWitnessV2, secrets_match,
 };
-#[cfg(feature = "alloc")]
-pub use signed::sign_with_requested_key_vec_backed;
 pub use signed::{
     CertificateSignedRequest, CertificateSignedResponse, MAX_SIGNERS, SelfSignedRequest,
-    SimplePKIResponse, UnsignedRevocationRequest, sign_with_requested_key,
-    unvalidated_signer_certificates, unvalidated_sole_signer_certificate,
+    SimplePKIResponse, UnsignedRevocationRequest, sign_pki_data, sign_pki_response,
+    sign_with_requested_key, unauthenticated_pki_data, unvalidated_signer_certificates,
+    unvalidated_sole_signer_certificate,
+};
+#[cfg(feature = "alloc")]
+pub use signed::{
+    sign_pki_data_vec_backed, sign_pki_response_vec_backed, sign_with_requested_key_vec_backed,
 };
 pub use status::{
     CMCFailInfo, CMCStatus, CMCStatusInfo, CMCStatusInfoV2, ExtendedFailInfo, OtherInfo,

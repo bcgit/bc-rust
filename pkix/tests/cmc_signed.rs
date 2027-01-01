@@ -4,20 +4,31 @@
 
 mod cmc_cms_common;
 
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::{JoinHandle, spawn};
+
+use bouncycastle_core::traits::HashOneShot;
+use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{Any, Config, Int, OID, OctetString, SequenceOf, oid as new_oid};
+use bouncycastle_pkix::asn1::{
+    Any, Config, ErrorKind, Int, OID, OctetString, SequenceOf, oid as new_oid,
+};
 use bouncycastle_pkix::cmc::{
     BodyPartID, BodyPartPath, CMCError, CMCUnsignedData, CertificateSignedRequest,
     CertificateSignedResponse, MAX_SIGNERS, PKIData, PKIDataBuilder, RevokeRequest,
     SelfSignedRequest, SenderNonce, SimplePKIResponse, TaggedRequest, TransactionId,
-    UnsignedRevocationRequest, oid, sign_with_requested_key, sign_with_requested_key_vec_backed,
-    unvalidated_signer_certificates, unvalidated_sole_signer_certificate,
+    UnsignedRevocationRequest, oid, sign_pki_data, sign_pki_data_vec_backed, sign_pki_response,
+    sign_pki_response_vec_backed, sign_with_requested_key, sign_with_requested_key_vec_backed,
+    unauthenticated_pki_data, unvalidated_signer_certificates, unvalidated_sole_signer_certificate,
 };
 use bouncycastle_pkix::cms::{
     CMSError, ContentInfo, EncodedAttribute, SignedDataBuilder, SignerAttributes, SignerIdentifier,
 };
-use bouncycastle_pkix::operator::AnyKeyVerifierProvider;
-use bouncycastle_pkix::x509::{CRLBuilder, CRLReason, Certificate, CertificateList, Name, Time};
+use bouncycastle_pkix::operator::oid::ID_SHA256;
+use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, ContentSigner, MAX_DIGEST_LEN};
+use bouncycastle_pkix::x509::{
+    AlgorithmIdentifier, CRLBuilder, CRLReason, Certificate, CertificateList, Name, Time,
+};
 
 use cmc_cms_common::{
     Key, by_key, by_name, der, in_segments, pki_data, pki_response, pki_response_to, signed_data,
@@ -352,8 +363,8 @@ fn an_unsigned_revocation_request() {
             UnsignedRevocationRequest::from_signed_data(&signed_data(message, &mut scratch))?;
         let pki_data = taken.pki_data_of_unidentified_sender()?;
         let mut matched = 0;
-        for revoke in pki_data.controls::<RevokeRequest<'_>>() {
-            let (_, revoke) = revoke?;
+        for revoke in pki_data.controls::<RevokeRequest<'_>>()? {
+            let (_, revoke) = revoke;
             assert!(!revoke.shared_secret_matches(b"registere"));
             matched += usize::from(revoke.shared_secret_matches(b"registered"));
         }
@@ -821,6 +832,32 @@ fn a_self_signed_request_with_a_repeated_number() {
     assert_eq!(read.check_body_part_ids(), Err(repeated()));
 }
 
+/// A request that is refused is read for the answer as it is, with a repeated number too.
+#[test]
+fn an_unauthenticated_request_is_read() {
+    // Two controls of the number 1.
+    let content = {
+        let control = [0x30, 8, 0x02, 1, 1, 0x06, 1, 0x2A, 0x31, 0];
+        let controls = [&[0x30, 20][..], &control, &control].concat();
+        [&[0x30, 28][..], &controls, &[0x30, 0, 0x30, 0, 0x30, 0]].concat()
+    };
+    let read = |content_type, detached| {
+        let mut builder = SignedDataBuilder::new(&content, &mut []).with_content_type(content_type);
+        if detached {
+            builder = builder.detached();
+        }
+        let message = builder.finish().unwrap();
+        let mut scratch = Vec::new();
+        let data = signed_data(&message, &mut scratch);
+        unauthenticated_pki_data(&data.encap_content_info).map(|data| data.check_body_part_ids())
+    };
+    let repeated = CMCError::RepeatedBodyPartID(BodyPartID(1));
+    assert_eq!(read(oid::ID_CCT_PKI_DATA, false), Ok(Err(repeated)));
+    assert_eq!(read(oid::ID_CCT_PKI_RESPONSE, false), Err(CMCError::ContentType));
+    let none = CMCError::CMS(CMSError::NoEncapsulatedContent);
+    assert_eq!(read(oid::ID_CCT_PKI_DATA, true), Err(none));
+}
+
 /// A Full PKI Response with its certificates in the order given, whatever that is.
 #[test]
 fn a_response_has_its_certificates_in_order() {
@@ -896,6 +933,74 @@ fn a_simple_response() {
     assert_eq!(read(&with(true, None, false, false)), Err(CMCError::NoCertificates));
 }
 
+/// The short way of writing one gives the same octets, and has no room for a signer.
+#[test]
+fn certificates_only() {
+    let ca = Key::new();
+    let ders = [2, 1].map(|n| ca.certificate(&format!("CA {n}"), n));
+    let certificates = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let long = SignedDataBuilder::new(&[], &mut []).detached().with_certificates(&certificates);
+    let short = SignedDataBuilder::new_certificates_only(&certificates).finish().unwrap();
+    assert_eq!(short, long.finish().unwrap());
+    let mut scratch = Vec::new();
+    let response = SimplePKIResponse::from_signed_data(signed_data(&short, &mut scratch)).unwrap();
+    assert!(response.unauthenticated_certificates().map(|c| der(&c.unwrap())).eq(ders.clone()));
+
+    let mut builder = SignedDataBuilder::new_certificates_only(&certificates);
+    let refused = builder.add_signer(&by_name(&certificates[0]), ca.signer());
+    assert!(
+        matches!(&refused, Err(CMSError::ASN1(e)) if *e.kind() == ErrorKind::CapacityExceeded),
+        "{refused:?}"
+    );
+}
+
+/// The certificate for a key is found wherever it is, one that is there twice is one, and of two
+/// that differ neither is given.
+#[test]
+fn the_certificate_for_a_key() {
+    let (key, other) = (Key::new(), Key::new());
+    let ders = [
+        other.certificate("other", 1),
+        key.certificate("client", 2),
+        key.certificate("client", 3),
+        other.certificate("other", 4),
+    ];
+    let all = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let [first, mine, renewed, last] = &all;
+    for (list, expected) in [
+        (vec![], Ok(None)),
+        (vec![first, last], Ok(None)),
+        (vec![mine], Ok(Some(mine))),
+        (vec![mine, first, last], Ok(Some(mine))),
+        (vec![first, last, renewed], Ok(Some(renewed))),
+        (vec![mine, first, mine], Ok(Some(mine))),
+        (vec![mine, renewed], Err(CMSError::SeveralCertificates)),
+        (vec![renewed, first, mine, last], Err(CMSError::SeveralCertificates)),
+    ] {
+        let list: Vec<_> = list.into_iter().cloned().collect();
+        let message = SignedDataBuilder::new_certificates_only(&list).finish().unwrap();
+        let mut scratch = Vec::new();
+        let data = signed_data(&message, &mut scratch);
+        let expected = expected.map(|found| found.cloned());
+        assert_eq!(data.find_unvalidated_certificate_for_key(&key.spki()), expected);
+        if !list.is_empty() {
+            let response = SimplePKIResponse::from_signed_data(data).unwrap();
+            assert_eq!(response.find_unvalidated_certificate_for_key(&key.spki()), expected);
+        }
+    }
+
+    // One that does not decode, after the one that is looked for: the version is an OCTET STRING.
+    let list = [mine.clone(), first.clone()];
+    let mut message = SignedDataBuilder::new_certificates_only(&list).finish().unwrap();
+    let version = [0xA0, 3, 0x02, 1, 2];
+    let at = message.windows(5).rposition(|w| w == version).unwrap();
+    message[at + 2] = 0x04;
+    let mut scratch = Vec::new();
+    let found =
+        signed_data(&message, &mut scratch).find_unvalidated_certificate_for_key(&key.spki());
+    assert!(matches!(found, Err(CMSError::ASN1(_))), "{found:?}");
+}
+
 /// The CRLs of a Simple PKI Response, in the order they were given.
 #[test]
 fn a_simple_response_has_its_crls() {
@@ -919,6 +1024,144 @@ fn a_simple_response_has_its_crls() {
     let response =
         SimplePKIResponse::from_signed_data(signed_data(&message, &mut scratch)).unwrap();
     assert!(response.unauthenticated_crls().map(|crl| der(&crl.unwrap())).eq(ders));
+}
+
+/// A signer as a program has one for a key in a device: it holds an algorithm identifier and the two
+/// ends of a channel, and the key is elsewhere.
+struct RemoteSigner {
+    algorithm: AlgorithmIdentifier<'static>,
+    content: Vec<u8>,
+    ask: Sender<Vec<u8>>,
+    signature: Receiver<Vec<u8>>,
+}
+
+impl RemoteSigner {
+    /// The signer, and the device that has `key`.
+    fn connect(key: Key) -> (Self, JoinHandle<()>) {
+        let algorithm = key.signer().algorithm_identifier();
+        let ((ask, asked), (sign, signature)) = (channel::<Vec<u8>>(), channel());
+        let device = spawn(move || {
+            for content in asked {
+                let mut signer = key.signer();
+                signer.do_update(&content);
+                let mut out = vec![0; signer.max_signature_value_len()];
+                let len = signer.do_final_out(&mut out).unwrap();
+                out.truncate(len);
+                sign.send(out).unwrap();
+            }
+        });
+        (RemoteSigner { algorithm, content: Vec::new(), ask, signature }, device)
+    }
+}
+
+impl ContentSigner for RemoteSigner {
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        self.algorithm.clone()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        72
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.content.extend_from_slice(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        self.ask.send(self.content).unwrap();
+        let signature = self.signature.recv().unwrap();
+        out[..signature.len()].copy_from_slice(&signature);
+        Ok(signature.len())
+    }
+
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+        Ok(AlgorithmIdentifier::new(ID_SHA256))
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PKIXError> {
+        Ok(SHA256::hash_out(content, out))
+    }
+}
+
+/// A request and a response signed by a key that the process signing them does not have.
+#[test]
+fn a_message_signed_with_a_certificate() {
+    for request in [true, false] {
+        let key = Key::new();
+        let certificate = key.certificate("signer", 1);
+        let certificate = [Certificate::from_der(&certificate).unwrap()];
+        let (signer, device) = RemoteSigner::connect(key);
+        let pkcs10 = Key::new().pkcs10(None);
+        let content = if request { pki_data(&[&pkcs10], &[]) } else { pki_response() };
+        let mut scratch = [0; 1024];
+        let message = if request {
+            sign_pki_data(&content, &certificate[0], signer, &mut scratch)
+        } else {
+            sign_pki_response(&content, &certificate[0], signer, &mut scratch)
+        };
+        let message = message.unwrap().finish().unwrap();
+        device.join().unwrap();
+
+        let verified = if request {
+            verify_request(&message, &certificate)
+        } else {
+            verify_response(&message, &certificate)
+        };
+        assert_eq!(verified.as_deref(), Ok(&content[..]));
+        let mut scratch = Vec::new();
+        let data = signed_data(&message, &mut scratch);
+        assert_eq!(data.certificates().count(), 0);
+        assert_eq!(data.signers().next().unwrap().unwrap().sid, by_name(&certificate[0]));
+        // The certificate is there if the caller puts it there.
+        let refused = unvalidated_sole_signer_certificate(&data).unwrap_err();
+        assert_eq!(refused, CMCError::NoSignerCertificate);
+    }
+}
+
+/// The forms over a `Vec` write the same message, with what the caller adds beside it, and each
+/// takes its own content alone.
+#[test]
+fn a_message_signed_with_a_certificate_into_a_vec() {
+    let key = Key::new();
+    let ders = [key.certificate("signer", 1), key.certificate("another", 2)];
+    let certificates = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let (request, response) = (pki_data(&[&key.pkcs10(None)], &[]), pki_response());
+
+    let mut scratch = Vec::new();
+    let message = sign_pki_data_vec_backed(&request, &certificates[0], key.signer(), &mut scratch)
+        .unwrap()
+        .with_certificates(&certificates)
+        .finish()
+        .unwrap();
+    assert_eq!(verify_request(&message, &certificates[..1]), Ok(request.clone()));
+    let mut buffer = Vec::new();
+    let data = signed_data(&message, &mut buffer);
+    assert_eq!(unvalidated_sole_signer_certificate(&data).as_ref(), Ok(&certificates[0]));
+    let message =
+        sign_pki_response_vec_backed(&response, &certificates[1], key.signer(), &mut scratch)
+            .unwrap()
+            .with_certificates(&certificates)
+            .finish()
+            .unwrap();
+    assert_eq!(verify_response(&message, &certificates[1..]), Ok(response.clone()));
+    let mut buffer = Vec::new();
+    let data = signed_data(&message, &mut buffer);
+    assert!(data.certificates().map(Result::unwrap).eq(certificates.clone()));
+
+    // A response given as a request, and the other way about.
+    let (certificate, mut fixed) = (&certificates[0], [0; 1024]);
+    for refused in [
+        sign_pki_data(&response, certificate, key.signer(), &mut fixed).map(|_| ()),
+        sign_pki_response(&request, certificate, key.signer(), &mut fixed).map(|_| ()),
+        sign_pki_data_vec_backed(&response, certificate, key.signer(), &mut scratch).map(|_| ()),
+        sign_pki_response_vec_backed(&request, certificate, key.signer(), &mut scratch).map(|_| ()),
+    ] {
+        assert!(matches!(refused, Err(CMCError::ASN1(_))), "{refused:?}");
+    }
 }
 
 /// RFC 10002 Section 3.2.3: one CMC Unsigned Data attribute, and the same in every signer.
@@ -1055,4 +1298,83 @@ fn debug_shows_lengths() {
     let info = ContentInfo::from_ber(&simple, &mut []).unwrap();
     let simple = SimplePKIResponse::from_signed_data(info.signed_data().unwrap()).unwrap();
     assert_eq!(format!("{simple:?}"), "SimplePKIResponse(<1 certificates>)");
+}
+
+/// What a request's lists hold is read before any request is given, whichever request is the bad
+/// one: a certificate issued for the first cannot be taken back for the second.
+#[test]
+fn the_lists_in_the_requests_are_read_first() {
+    let keys = [Key::new(), Key::new()];
+    let pkcs10 = keys.each_ref().map(|key| key.pkcs10(Some(&key.identifier())));
+    let crmf = keys[0].crmf(100, Some(&keys[0].identifier()));
+    let tlv = |tag: u8, parts: &[&[u8]]| {
+        let contents = parts.concat();
+        let len = (contents.len() as u16).to_be_bytes();
+        [&[tag, 0x82, len[0], len[1]][..], &contents].concat()
+    };
+    // A CRMF request numbered 201, with one control and, which no builder writes, a regInfo.
+    let list = [0x30, 9, 0x30, 7, 0x06, 2, 0x2A, 7, 0x0C, 1, b'c'];
+    let subject = [0xA5, 14, 0x30, 12, 0x31, 10, 0x30, 8, 0x06, 3, 0x55, 4, 3, 0x0C, 1, b'x'];
+    let request = tlv(0x30, &[&[0x02, 2, 0, 201], &tlv(0x30, &[&subject]), &list]);
+    let requests = [
+        tlv(0xA0, &[&[0x02, 1, 1], &pkcs10[0]]),
+        tlv(0xA0, &[&[0x02, 1, 2], &pkcs10[1]]),
+        tlv(0xA1, &[&crmf[if crmf[1] == 0x81 { 3 } else { 4 }..]]),
+        tlv(0xA1, &[&request, &list]),
+    ]
+    .concat();
+    let good = tlv(0x30, &[&[0x30, 0], &tlv(0x30, &[&requests]), &[0x30, 0, 0x30, 0]]);
+    let read = PKIData::from_ber_with(&good, &Config::BER).unwrap();
+    let numbers = read.requests().unwrap().map(|(id, _)| id);
+    assert!(numbers.eq([1, 2, 100, 201].map(BodyPartID)));
+
+    // The OBJECT IDENTIFIER that an element starts with made an OCTET STRING, in the nth place.
+    let changed = |oid: &[u8], n: usize| {
+        let at = good.windows(oid.len()).enumerate().filter(|(_, w)| *w == oid).nth(n).unwrap().0;
+        let mut bad = good.clone();
+        bad[at] = 0x04;
+        bad
+    };
+    let refusal = |bad: &[u8]| {
+        let read = PKIData::from_ber_with(bad, &Config::BER).unwrap();
+        read.requests().map(|requests| requests.count()).unwrap_err()
+    };
+    let subject_key_identifier = [0x06, 3, 0x55, 0x1D, 0x0E];
+    for (n, id) in [(0, 1), (1, 2), (2, 100)] {
+        let refused = refusal(&changed(&subject_key_identifier, n));
+        assert!(
+            matches!(refused, CMCError::InvalidRequestExtensions(number, _) if number == BodyPartID(id)),
+            "{n}: {refused:?}"
+        );
+    }
+    let extension_request = [0x06, 9, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 9, 0x0E];
+    // The extensions themselves, in the SET OF the attribute's values, which are no SEQUENCE.
+    for (n, id) in [(0, 1), (1, 2)] {
+        let mut bad = changed(&extension_request, n);
+        let at = bad.iter().zip(&good).position(|(bad, good)| bad != good).unwrap();
+        bad[at] = 0x06;
+        assert_eq!((bad[at + 11], bad[at + 13]), (0x31, 0x30));
+        bad[at + 13] = 0x31;
+        let refused = refusal(&bad);
+        assert!(
+            matches!(refused, CMCError::InvalidRequestExtensions(number, _) if number == BodyPartID(id)),
+            "{n}: {refused:?}"
+        );
+    }
+    let common_name = [0x06, 3, 0x55, 4, 3];
+    let other = [0x06, 2, 0x2A, 7];
+    for (oid, n) in [
+        (&extension_request[..], 0),
+        (&extension_request, 1),
+        (&common_name, 0),
+        (&common_name, 1),
+        (&common_name, 2),
+        (&common_name, 3),
+        // The control and the regInfo.
+        (&other, 0),
+        (&other, 1),
+    ] {
+        let refused = refusal(&changed(oid, n));
+        assert!(matches!(refused, CMCError::ASN1(_)), "{oid:?} {n}: {refused:?}");
+    }
 }

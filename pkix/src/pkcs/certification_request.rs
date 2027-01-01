@@ -190,6 +190,24 @@ impl<'a> CertificationRequest<'a> {
             self.signature.data(),
         )
     }
+
+    /// Checks that the request is signed by the key it asks a certificate for, `provider_for`
+    /// making the verifier for that key (`AnyKeyVerifierProvider::from_spki`, for one): whoever
+    /// made the request held the private key. It says nothing of who that is, nor that the name
+    /// and the extensions may be had, and a copy of the request passes as well as the first.
+    ///
+    /// A key that cannot sign, one for key agreement or a KEM, has no such signature, and shows
+    /// possession in another way: for it this is an error.
+    ///
+    /// # Errors
+    /// What `provider_for` refuses, and those of [`verify_signature`](Self::verify_signature).
+    pub fn verify_proof_of_possession<P, F>(&self, provider_for: F) -> Result<(), PKIXError>
+    where
+        P: ContentVerifierProvider,
+        F: FnOnce(&SubjectPublicKeyInfo<'_>) -> Result<P, PKIXError>,
+    {
+        self.verify_signature(&provider_for(&self.info().subject_pk_info)?)
+    }
 }
 
 /// A certification request to be signed: the subject's name and public key, and the

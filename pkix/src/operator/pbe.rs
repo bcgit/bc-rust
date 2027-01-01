@@ -1666,6 +1666,11 @@ impl<'k> PBKDF2KeyUnwrapper<'k> {
         })
     }
 
+    /// Whether `kdf` is refused for its iterations alone.
+    pub(crate) fn exceeds_max_iterations(&self, kdf: &AlgorithmIdentifier<'_>) -> bool {
+        matches!(self.derivation(kdf), Err(PKIXError::NotAcceptedByPolicy))
+    }
+
     /// The PBKDF2 `kdf` describes, if it is one served and within the iteration limit.
     fn derivation<'a>(&self, kdf: &AlgorithmIdentifier<'a>) -> Result<Derivation<'a>, PKIXError> {
         if kdf.algorithm != ID_PBKDF2 {

@@ -165,8 +165,7 @@ fn a_wrong_secret_or_a_changed_message_is_refused() {
     let at = message.windows(content.len()).position(|w| w == content).unwrap();
     let mut swapped = message.clone();
     swapped[at..at + other.len()].copy_from_slice(&other);
-    let mismatch = CMCError::CMS(CMSError::MessageDigestMismatch);
-    assert_eq!(verify_request(&swapped, &secret()), Err(mismatch));
+    assert_eq!(verify_request(&swapped, &secret()), Err(CMCError::SharedSecretRefused));
     // The last octet is the MAC's.
     let mut changed = message.clone();
     *changed.last_mut().unwrap() ^= 1;
@@ -195,8 +194,7 @@ fn a_wrong_secret_has_one_error() {
         assert_eq!(verify_response(&answer, &wrong), Err(CMCError::SharedSecretRefused));
     }
     let refused = verify_request(&requests[0], &secret.with_max_iterations(1));
-    let policy = CMCError::CMS(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
-    assert_eq!(refused, Err(policy));
+    assert_eq!(refused, Err(CMCError::TooManyIterations));
     let said = CMCError::SharedSecretRefused.to_string();
     assert_eq!(said, "the shared secret is another, or the message was changed");
 }
@@ -270,7 +268,11 @@ fn the_iterations_are_bounded() {
     let message = for_secret(&content, oid::ID_CCT_PKI_DATA, &secret());
     let bounded = |max| verify_request(&message, &secret().with_max_iterations(max));
     assert_eq!(bounded(ITERATIONS), Ok(content.clone()));
-    assert!(matches!(bounded(ITERATIONS - 1), Err(CMCError::CMS(CMSError::PKIX(_)))));
+    assert_eq!(bounded(ITERATIONS - 1), Err(CMCError::TooManyIterations));
+    let response = pki_response();
+    let message = for_secret(&response, oid::ID_CCT_PKI_RESPONSE, &secret());
+    let refused = verify_response(&message, &secret().with_max_iterations(ITERATIONS - 1));
+    assert_eq!(refused, Err(CMCError::TooManyIterations));
 }
 
 /// The limit there is unless another is set, at it and over it. The message is made under fewer
@@ -293,8 +295,7 @@ fn the_default_limit_of_the_iterations() {
     assert_eq!(DEFAULT_MAX_ITERATIONS, 1_000_000);
     let at_it = with_count(DEFAULT_MAX_ITERATIONS);
     assert_eq!(at_it, Err(CMCError::SharedSecretRefused));
-    let refused = CMCError::CMS(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
-    assert_eq!(with_count(DEFAULT_MAX_ITERATIONS + 1), Err(refused));
+    assert_eq!(with_count(DEFAULT_MAX_ITERATIONS + 1), Err(CMCError::TooManyIterations));
 }
 
 /// HMAC with SHA-1, which no calculator of the library's makes and its builder refuses: it is

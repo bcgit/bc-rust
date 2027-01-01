@@ -391,6 +391,18 @@ fn a_chain_validates_and_is_built() {
     assert!(!owned.is_validated());
     assert!(CertPathValidator::new().validate(&owned, &params).unwrap().cert_path().is_validated());
 
+    // Of one certificate, which an anchor issued or did not.
+    let one = CertPath::from_certificate(&certificates[1]);
+    assert!(!one.is_validated());
+    assert!(one.certificates().eq(&certificates[1..]));
+    assert!(CertPathValidator::new().validate(&one, &params).unwrap().cert_path().is_validated());
+    let one = CertPath::from_certificate(&certificates[0]);
+    assert!(CertPathValidator::new().validate(&one, &params).is_err());
+    let ders = [&chain.ee_der, &chain.ca_der];
+    assert_eq!(Certificate::from_ders(&ders).unwrap(), certificates);
+    assert_eq!(Certificate::from_ders::<&[u8]>(&[]).unwrap(), []);
+    assert!(Certificate::from_ders(&[&chain.ee_der[..], &chain.ca_der[1..]]).is_err());
+
     // And read from the certificates as DER, in the order given.
     let read = CertPath::from_ders(&[&chain.ee_der, &chain.ca_der]).unwrap();
     assert!(!read.is_validated());

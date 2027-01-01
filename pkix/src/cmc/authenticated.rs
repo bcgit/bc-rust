@@ -10,7 +10,7 @@ use crate::cmc::error::CMCError;
 use crate::cmc::message::{PKIData, PKIResponse};
 use crate::cmc::oid::{ID_CCT_PKI_DATA, ID_CCT_PKI_RESPONSE};
 use crate::cmc::proofs::Identification;
-use crate::cmc::signed::content_of;
+use crate::cmc::signed::{content_of, unauthenticated_pki_data};
 use crate::cms::{AuthenticatedData, CMSError, RecipientInfo};
 use crate::operator::aes::{AESAlgorithm, AESKeyLen};
 use crate::operator::mac::{
@@ -161,22 +161,27 @@ impl<'a> SharedSecret<'a> {
         };
         let recipient = recipient?;
         // Section 3.2: "The Password Recipient Info option of RecipientInfo MUST be used."
-        if !matches!(recipient, RecipientInfo::Password(_)) {
+        let RecipientInfo::Password(password_recipient) = &recipient else {
             return Err(CMCError::RecipientNotPassword);
-        }
+        };
+        let kdf = password_recipient.key_derivation_algorithm.clone();
         self.with_password(|password| {
             let unwrapper =
                 PBKDF2KeyUnwrapper::new(password).with_max_iterations(self.max_iterations);
+            if kdf.is_some_and(|kdf| unwrapper.exceeds_max_iterations(&kdf)) {
+                return Err(CMCError::TooManyIterations);
+            }
             authenticated_data.verify_with(&recipient.into(), &unwrapper, provider).map_err(refusal)
         })
     }
 }
 
-/// What a wrong secret gives, in one error: nearly always a key that does not unwrap, and else a
-/// MAC that does not verify. Everything else is found without the secret.
+/// What a wrong secret or a changed message gives, in one error: a key that does not unwrap, a
+/// MAC that does not verify, or content that is not what the MAC covers the digest of.
 fn refusal(e: CMSError) -> CMCError {
     match e {
-        CMSError::PKIX(
+        CMSError::MessageDigestMismatch
+        | CMSError::PKIX(
             PKIXError::Cipher(SymmetricCipherError::DecryptionFailed)
             | PKIXError::MAC(MACError::VerificationFailed),
         ) => CMCError::SharedSecretRefused,
@@ -204,8 +209,7 @@ impl<'a> SharedSecretRequest<'a> {
     pub fn unauthenticated_identification(
         authenticated_data: &AuthenticatedData<'a>,
     ) -> Result<Option<Identification<'a>>, CMCError> {
-        let content = content_of(&authenticated_data.encap_content_info, &ID_CCT_PKI_DATA)?;
-        PKIData::from_ber_allow_any_body_part_id(content, &Config::BER)?.control()
+        unauthenticated_pki_data(&authenticated_data.encap_content_info)?.control()
     }
 
     /// Verifies the MAC of `authenticated_data` under `secret`, with the algorithms of
@@ -215,7 +219,8 @@ impl<'a> SharedSecretRequest<'a> {
     /// # Errors
     /// [`CMCError::ContentType`] if the content is not a `PKIData`, [`CMCError::RecipientCount`]
     /// unless there is one recipient, [`CMCError::RecipientNotPassword`] if it is of another
-    /// kind, [`CMCError::SharedSecretRefused`] for a wrong secret or a changed message,
+    /// kind, [`CMCError::TooManyIterations`] over the limit of `secret`,
+    /// [`CMCError::SharedSecretRefused`] for a wrong secret or a changed message,
     /// [`CMCError::CMS`] with what else [`AuthenticatedData::verify_with`] refuses,
     /// [`CMCError::IdentificationMismatch`], and then those of
     /// [`unauthenticated_identification`](Self::unauthenticated_identification).

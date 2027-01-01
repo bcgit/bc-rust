@@ -9,9 +9,12 @@ use crate::asn1::{
 use crate::cms::ContentInfo;
 use crate::crmf::CertReqMsg;
 use crate::pkcs::CertificationRequest;
+use crate::x509::{Extensions, Name};
 
 use crate::cmc::body_part::{BodyPart, BodyPartID, BodyPartPath, Parts};
-use crate::cmc::controls::{Control, ControlPlace, control, controls};
+use crate::cmc::controls::{
+    Control, ControlPlace, RecipientNonce, SenderNonce, TransactionId, control, controls,
+};
 use crate::cmc::error::CMCError;
 use crate::cmc::oid;
 use crate::cmc::status::{CMCStatus, CMCStatusInfo, CMCStatusInfoV2, Status};
@@ -69,6 +72,8 @@ fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, CMCError>
 /// The controls that are not for a server to act on but to give back.
 const ANSWERED_CONTROLS: [OID<'static>; 3] =
     [oid::ID_CMC_TRANSACTION_ID, oid::ID_CMC_SENDER_NONCE, oid::ID_CMC_DATA_RETURN];
+
+const STATUS_CONTROLS: [OID<'static>; 2] = [oid::ID_CMC_STATUS_INFO, oid::ID_CMC_STATUS_INFO_V2];
 
 /// `PKIData ::= SEQUENCE { controlSequence SEQUENCE SIZE(0..MAX) OF TaggedAttribute,
 /// reqSequence SEQUENCE SIZE(0..MAX) OF TaggedRequest, cmsSequence SEQUENCE SIZE(0..MAX) OF
@@ -203,17 +208,78 @@ impl<'a> PKIData<'a> {
     }
 
     /// Every control `T` with its number, in the order of the message: for one that it may
-    /// have several of. To go over all the controls, whatever they are, take
-    /// `control_sequence` and ask each for its [`value`](TaggedAttribute::value).
+    /// have several of. All of them are read before the first is given: if one does not decode
+    /// there is an error and no control, so that no certificate is revoked for one before it is
+    /// known that the message has to be refused. **A list in a control is read when it is gone
+    /// over**, as the numbers of a [`BatchRequests`](crate::cmc::BatchRequests) and the extensions
+    /// of an [`AddExtensions`](crate::cmc::AddExtensions) or a
+    /// [`ModCertTemplate`](crate::cmc::ModCertTemplate) are: evaluate every control before acting
+    /// on any. To go over all the controls, whatever they are, take `control_sequence` and ask each
+    /// for its [`value`](TaggedAttribute::value).
     ///
     /// # Errors
-    /// Each item is a control or the error it has, as [`control`](Self::control) gives them; a
-    /// repeated one is none. After a [`CMCError::ASN1`] there are no more items, whatever the
-    /// message has: an error is never to be skipped.
+    /// Those of [`control`](Self::control), for the first control that has one; that there are
+    /// several is none.
     pub fn controls<T: Control<'a>>(
         &self,
-    ) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
+    ) -> Result<impl Iterator<Item = (BodyPartID, T)> + use<'a, T>, CMCError> {
         controls(&self.control_sequence, ControlPlace::PKIData)
+    }
+
+    /// The certification requests with their numbers, in the order of the message. All of them are
+    /// read before the first is given, with the lists in them: the subject's name, a PKCS #10
+    /// request's attributes and the extensions it asks for, and a CRMF request's extensions,
+    /// controls and `regInfo`. If one does not decode there is an error and no request.
+    ///
+    /// **The value of an extension or of a control is read when it is asked for**, its type being
+    /// the caller's to know, and what is in an [`OtherRequest`] too: a server evaluates every
+    /// request before it issues a certificate for any.
+    ///
+    /// # Errors
+    /// [`CMCError::InvalidRequestExtensions`], with the request's number, if the extensions of any
+    /// do not decode or an `extensionRequest` is there twice, and [`CMCError::ASN1`] if anything
+    /// else in any does not: the answer is then for the whole message, [`BodyPartID::CURRENT`].
+    pub fn requests(
+        &self,
+    ) -> Result<impl Iterator<Item = (BodyPartID, TaggedRequest<'a>)> + use<'a>, CMCError> {
+        for request in self.req_sequence.value.iter() {
+            request?.check_lists()?;
+        }
+        // Each was read above.
+        Ok(self.req_sequence.value.iter().filter_map(|request| {
+            let request = request.ok()?;
+            Some((request.body_part_id().ok()?, request))
+        }))
+    }
+
+    /// Whether the message has anything in its `cmsSequence` or `otherMsgSequence`, which a server
+    /// that reads the controls and the certification requests alone has not looked at: a whole
+    /// request may be nested there. RFC 10002 has them "ignored unless a control references" them
+    /// (Section 3.2.1.3), and a server does not act on a control of a kind it does not know, so
+    /// that going on is not wrong; but the sender is not told that they were ignored.
+    pub fn has_cms_or_other_messages(&self) -> bool {
+        !self.cms_sequence.is_empty() || !self.other_msg_sequence.is_empty()
+    }
+
+    /// Whether the message has nothing but [`CMCStatusInfoV2`] and [`CMCStatusInfo`] controls, or
+    /// nothing at all: one that is not to be answered where its signature does not verify, so that
+    /// two servers do not answer each other's refusals without end. To any other, a response with
+    /// [`BAD_MESSAGE_CHECK`](crate::cmc::CMCFailInfo::BAD_MESSAGE_CHECK) for
+    /// [`BodyPartID::CURRENT`] "MUST be returned" (RFC 10002 Section 3.2.1.3.4). It is asked of a
+    /// message that nothing authenticates ([`unauthenticated_pki_data`]).
+    ///
+    /// [`unauthenticated_pki_data`]: crate::cmc::unauthenticated_pki_data
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if a control does not decode.
+    pub fn is_status_only(&self) -> Result<bool, CMCError> {
+        let mut statuses_only = self.req_sequence.value.is_empty()
+            && self.cms_sequence.is_empty()
+            && self.other_msg_sequence.is_empty();
+        for control in self.control_sequence.iter() {
+            statuses_only &= STATUS_CONTROLS.contains(&control?.attr_type);
+        }
+        Ok(statuses_only)
     }
 
     /// The first of the [`unrecognized_controls`](Self::unrecognized_controls), with the same
@@ -447,14 +513,54 @@ impl<'a> PKIResponse<'a> {
     /// Those of [`PKIData::controls`].
     pub fn controls<T: Control<'a>>(
         &self,
-    ) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
+    ) -> Result<impl Iterator<Item = (BodyPartID, T)> + use<'a, T>, CMCError> {
         controls(&self.control_sequence, ControlPlace::PKIResponse)
+    }
+
+    /// Checks that this answers the request that was sent with `transaction_id` and `sender_nonce`,
+    /// each `None` if it was not in that request, and gives the server's own nonce for the next
+    /// request of the transaction to return as its [`RecipientNonce`] (RFC 10002 Section 6.6).
+    /// `Ok(None)` is that the server sent none, which it has to where the request had one: the next
+    /// request then has none to return, and a caller that wants one refuses the response. Ask it of
+    /// a response that has verified, and before anything else in it.
+    ///
+    /// Each control that the request had "MUST" be returned, so that a response without it is an
+    /// error and no match, and one that the request did not have is an answer to another. With
+    /// neither in the request nothing ties an answer to it, and an older answer passes here.
+    ///
+    /// # Errors
+    /// [`CMCError::ReturnedControlMismatch`] if either is another than was sent: nothing in the
+    /// response is an answer to the request, a refusal neither. Otherwise
+    /// [`CMCError::MissingReturnedControl`] if one that was sent is not there: a server that could
+    /// not read the request may have to refuse it so, and then
+    /// [`first_unsuccessful_status`](Self::first_unsuccessful_status) has the reason, but a success
+    /// is not to be taken from it. And those of [`control`](Self::control).
+    pub fn check_returned_controls(
+        &self,
+        transaction_id: Option<&TransactionId<'_>>,
+        sender_nonce: Option<&SenderNonce<'_>>,
+    ) -> Result<Option<SenderNonce<'a>>, CMCError> {
+        let returned_id = self.control::<TransactionId<'_>>()?;
+        let returned_nonce = self.control::<RecipientNonce<'_>>()?;
+        let of_another = returned_id.as_ref().is_some_and(|id| Some(id) != transaction_id)
+            || returned_nonce
+                .as_ref()
+                .is_some_and(|nonce| Some(&nonce.0) != sender_nonce.map(|sent| &sent.0));
+        if of_another {
+            return Err(CMCError::ReturnedControlMismatch);
+        }
+        if returned_id.is_some() != transaction_id.is_some()
+            || returned_nonce.is_some() != sender_nonce.is_some()
+        {
+            return Err(CMCError::MissingReturnedControl);
+        }
+        self.control()
     }
 
     /// The first of the [`statuses`](Self::statuses) that is not
     /// [`SUCCESS`](CMCStatus::SUCCESS), whatever part it names: with one there, take nothing for
-    /// granted. A client that asked several things may do otherwise about one that it knows does
-    /// not depend on the part named.
+    /// granted. A client that sent several requests asks
+    /// [`unsuccessful_status_of`](Self::unsuccessful_status_of) for each.
     ///
     /// `Ok(None)` is no refusal, and no proof either that what was asked was done:
     /// [`statuses`](Self::statuses) has what that takes.
@@ -465,6 +571,42 @@ impl<'a> PKIResponse<'a> {
     pub fn first_unsuccessful_status(&self) -> Result<Option<Status<'a>>, CMCError> {
         let success = |status: &Status<'_>| status.cmc_status == CMCStatus::SUCCESS;
         self.statuses().find(|status| !status.as_ref().is_ok_and(success)).transpose()
+    }
+
+    /// The first status other than [`SUCCESS`](CMCStatus::SUCCESS) that may be about the request
+    /// numbered `id`, where the message had several and one may be granted without the other.
+    /// `requests` are the numbers of all of them, as
+    /// [`add_certification_request`](crate::cmc::PKIDataBuilder::add_certification_request) gave
+    /// them, **and of nothing else the client sent**: a status is passed over only if each part it
+    /// names is another of these. One that names a control, the whole message, a part of a nested
+    /// message or a number the client did not use counts against every request, and so does one
+    /// that names `id` among others.
+    ///
+    /// Where there are several, one that is [`PENDING`](CMCStatus::PENDING) is given only if there
+    /// is no other kind. `Ok(None)` is no refusal, and no proof that a certificate was issued,
+    /// which is the certificate for the request's key.
+    ///
+    /// # Errors
+    /// Those of [`statuses`](Self::statuses), wherever in the message, and [`CMCError::ASN1`] if a
+    /// reference in an unsuccessful status does not decode: nothing is known of any request then.
+    pub fn unsuccessful_status_of(
+        &self,
+        id: BodyPartID,
+        requests: &[BodyPartID],
+    ) -> Result<Option<Status<'a>>, CMCError> {
+        let (mut refused, mut pending) = (None, None);
+        for status in self.statuses() {
+            let status = status?;
+            if status.cmc_status == CMCStatus::SUCCESS
+                || status.is_only_about_others(id, requests)?
+            {
+                continue;
+            }
+            let first =
+                if status.cmc_status == CMCStatus::PENDING { &mut pending } else { &mut refused };
+            first.get_or_insert(status);
+        }
+        Ok(refused.or(pending))
     }
 
     /// Every status, of a [`CMCStatusInfoV2`] or of the older [`CMCStatusInfo`], in the order of
@@ -483,9 +625,9 @@ impl<'a> PKIResponse<'a> {
     /// control.
     ///
     /// # Errors
-    /// Those of [`controls`](Self::controls), each in its place. After a [`CMCError::ASN1`] there
-    /// are no more items, and a refusal that the message has may be missing: an error fails the
-    /// response and is never to be skipped, as `flatten` does.
+    /// Those of [`control`](Self::control), each in its place; that there are several is none.
+    /// After a [`CMCError::ASN1`] there are no more items, and a refusal that the message has may
+    /// be missing: an error fails the response and is never to be skipped, as `flatten` does.
     pub fn statuses(&self) -> impl Iterator<Item = Result<Status<'a>, CMCError>> + use<'a> {
         self.control_sequence.iter().filter_map(|control| {
             let read = |control: TaggedAttribute<'a>| {
@@ -576,7 +718,16 @@ pub enum TaggedRequest<'a> {
     orm(OtherRequest<'a>),
 }
 
-impl TaggedRequest<'_> {
+impl<'a> TaggedRequest<'a> {
+    /// The PKCS #10 request, if it is one. `None` is a CRMF request or one of another kind, which
+    /// needs an answer as well: a server that takes PKCS #10 alone refuses it by its number.
+    pub fn certification_request(&self) -> Option<&CertificationRequest<'a>> {
+        match self {
+            TaggedRequest::tcr(request) => Some(&request.certification_request),
+            TaggedRequest::crm(_) | TaggedRequest::orm(_) => None,
+        }
+    }
+
     /// The request's number in the message.
     ///
     /// # Errors
@@ -589,6 +740,47 @@ impl TaggedRequest<'_> {
             TaggedRequest::orm(request) => Ok(request.body_part_id),
         }
     }
+}
+
+impl TaggedRequest<'_> {
+    /// Reads what decoding the request leaves for when it is asked for, but for the values whose
+    /// type is not known here.
+    fn check_lists(&self) -> Result<(), CMCError> {
+        let id = self.body_part_id()?;
+        let (subject, extensions) = match self {
+            TaggedRequest::tcr(request) => {
+                let info = request.certification_request.info();
+                for attribute in info.attributes() {
+                    read_all(attribute?.values())?;
+                }
+                let extensions = info.extension_request();
+                let extensions =
+                    extensions.map_err(|e| CMCError::InvalidRequestExtensions(id, e))?;
+                (Some(&info.subject), extensions)
+            }
+            TaggedRequest::crm(request) => {
+                if let Some(controls) = &request.cert_request().controls {
+                    read_all(controls.iter())?;
+                }
+                if let Some(reg_info) = &request.reg_info {
+                    read_all(reg_info.iter())?;
+                }
+                let template = request.cert_template();
+                (template.subject.as_ref(), template.extensions.clone())
+            }
+            TaggedRequest::orm(_) => return Ok(()),
+        };
+        for rdn in subject.into_iter().flat_map(Name::iter) {
+            read_all(rdn?.iter())?;
+        }
+        let extensions = extensions.iter().flat_map(Extensions::iter);
+        read_all(extensions).map_err(|e| CMCError::InvalidRequestExtensions(id, e.into()))
+    }
+}
+
+/// The first error of `elements`, if there is one.
+fn read_all<T>(mut elements: impl Iterator<Item = Result<T, Error>>) -> Result<(), Error> {
+    elements.try_for_each(|element| element.map(drop))
 }
 
 /// The `certReqId` of a CRMF request as the number it is in a message.

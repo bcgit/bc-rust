@@ -386,6 +386,22 @@ impl<'a> Status<'a> {
         numbers.chain(references.into_iter().flatten()).map(|part| part.map_err(CMCError::from))
     }
 
+    /// Whether it names nothing but parts that are in `requests` and are not `id`. It names one at
+    /// least, or it did not decode.
+    pub(in crate::cmc) fn is_only_about_others(
+        &self,
+        id: BodyPartID,
+        requests: &[BodyPartID],
+    ) -> Result<bool, CMCError> {
+        let mut others = true;
+        for part in self.body_list() {
+            others &= part?.sole_number()?.is_some_and(|number| {
+                number != id && number != BodyPartID::CURRENT && requests.contains(&number)
+            });
+        }
+        Ok(others)
+    }
+
     /// Whether it names the part of the request numbered `id`, or the whole request with
     /// [`BodyPartID::CURRENT`], as the refusal of a request that did not verify does. A path of
     /// several numbers names neither, one of 0 and `id` too.

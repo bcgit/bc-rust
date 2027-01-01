@@ -5,7 +5,7 @@ use core::mem::size_of;
 use bouncycastle_pkix::cmc::{
     AddExtensions, BodyPart, CMCPublicationInfo, CMCStatusInfo, CMCStatusInfoV2, EncryptedPOP,
     GetCRL, ModCertTemplate, OtherMsg, PKIData, PKIDataBuilder, PKIResponse, RevokeRequest, Status,
-    TaggedAttribute, TaggedContentInfo, TaggedRequest,
+    StoredNonce, StoredTransactionId, TaggedAttribute, TaggedContentInfo, TaggedRequest,
 };
 use bouncycastle_pkix::cmc::{
     CertificateSignedRequest, CertificateSignedResponse, SelfSignedRequest, SimplePKIResponse,
@@ -38,6 +38,7 @@ fn type_sizes() {
         size_of::<CMCPublicationInfo<'_>>(),
     ];
     assert_eq!(controls, [192, 144, 200, 1488, 712, 208, 152, 168, 256]);
+    assert_eq!([size_of::<StoredTransactionId>(), size_of::<StoredNonce>()], [72; 2]);
     let verified = [
         size_of::<CertificateSignedRequest<'_>>(),
         size_of::<CertificateSignedResponse<'_>>(),

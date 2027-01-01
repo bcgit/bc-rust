@@ -4,6 +4,10 @@
 #[path = "x509_common/mod.rs"]
 mod common;
 
+use bouncycastle_core::errors::{
+    KDFError, KEMError, KeyAgreementError, KeyTransportError, MACError, RNGError, SignatureError,
+    SymmetricCipherError,
+};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
     BitString, Config, ErrorKind, Int, Tolerance, Tolerances, UTF8String,
@@ -285,4 +289,26 @@ fn the_builders_refuse_what_the_decoder_refuses() {
     assert!(zero.serial_number_is_conforming());
     assert!(zero.encode_out(&mut out).is_ok());
     let _ = KeyUsage::ALL;
+}
+
+/// The error a [`PKIXError`] wraps is in its text and is its source.
+#[test]
+fn an_error_says_what_it_wraps() {
+    use std::error::Error;
+    fn check<E: Error + PartialEq + 'static>(wrap: fn(E) -> PKIXError, inner: fn() -> E, of: &str) {
+        let error = wrap(inner());
+        assert_eq!(error.to_string(), format!("{of}: {}", inner()));
+        assert_eq!(error.source().and_then(|e| e.downcast_ref()), Some(&inner()), "{of}");
+    }
+    let asn1 = || bouncycastle_pkix::asn1::Error::new(ErrorKind::CapacityExceeded, 7);
+    check(PKIXError::ASN1, asn1, "ASN.1");
+    check(PKIXError::Signature, || SignatureError::RejectionLimitExceeded, "signature");
+    check(PKIXError::KEM, || KEMError::DecapsulationFailed, "KEM");
+    check(PKIXError::KDF, || KDFError::InvalidLength("too long"), "key derivation");
+    check(PKIXError::KeyAgreement, || KeyAgreementError::AgreementFailed, "key agreement");
+    check(PKIXError::KeyTransport, || KeyTransportError::DecryptionFailed, "key transport");
+    check(PKIXError::Cipher, || SymmetricCipherError::AEADTagCheckFailed, "cipher");
+    check(PKIXError::MAC, || MACError::InvalidLength("too short"), "MAC");
+    check(PKIXError::RNG, || RNGError::ReseedRequired, "RNG");
+    assert!(PKIXError::AlgorithmMismatch.source().is_none());
 }

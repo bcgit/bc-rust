@@ -164,15 +164,22 @@ impl<'a> TaggedAttribute<'a> {
     }
 }
 
-/// The controls `T` of a message's `controls`, which are of a message of the kind `place`.
+/// The controls `T` of a message's `controls`, which are of a message of the kind `place`, once all
+/// of them have been read.
 pub(in crate::cmc) fn controls<'a, T: Control<'a>>(
     controls: &SequenceOf<'a, TaggedAttribute<'a>>,
     place: ControlPlace,
-) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
-    of_type::<T>(controls, place).map(|control| {
+) -> Result<impl Iterator<Item = (BodyPartID, T)> + use<'a, T>, CMCError> {
+    let read = |control: Result<TaggedAttribute<'a>, CMCError>| {
         let control = control?;
-        Ok((control.body_part_id, one_value(&control.attr_values, control.body_part_id)?))
-    })
+        let value = one_value::<T>(&control.attr_values, control.body_part_id)?;
+        Ok::<_, CMCError>((control.body_part_id, value))
+    };
+    for control in of_type::<T>(controls, place) {
+        read(control)?;
+    }
+    // Each was read above.
+    Ok(of_type::<T>(controls, place).filter_map(move |control| read(control).ok()))
 }
 
 /// The control `T` of a message's `controls`, if it is there once.
@@ -338,6 +345,92 @@ pub struct RecipientNonce<'a>(pub OctetString<'a>);
 
 impl<'a> Control<'a> for RecipientNonce<'a> {
     const ATTR_TYPE: OID<'static> = oid::ID_CMC_RECIPIENT_NONCE;
+}
+
+/// The most octets of a transaction identifier or nonce that [`StoredTransactionId`] and
+/// [`StoredNonce`] hold. RFC 10002 sets no limit, and those made here have [`NONCE_LEN`].
+pub const MAX_STORED_LEN: usize = 64;
+
+/// Octets of a peer's choosing, with zeros after them: equal where they are, and as a key of a map.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StoredOctets {
+    octets: [u8; MAX_STORED_LEN],
+    len: usize,
+}
+
+impl StoredOctets {
+    fn new(value: &[u8]) -> Result<Self, CMCError> {
+        let mut octets = [0; MAX_STORED_LEN];
+        octets.get_mut(..value.len()).ok_or(CMCError::TooLongToStore)?.copy_from_slice(value);
+        Ok(StoredOctets { octets, len: value.len() })
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.octets.get(..self.len).unwrap_or_default()
+    }
+}
+
+impl core::fmt::Debug for StoredOctets {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.as_bytes().fmt(f)
+    }
+}
+
+/// A [`TransactionId`] that owns its octets: what a server keeps of a transaction while a request
+/// is pending, to know the client's next message by. It may be the key of a map, but the client
+/// chose it, and two clients may choose one: a server looks it up among those of the client that
+/// the message verified as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoredTransactionId(StoredOctets);
+
+impl StoredTransactionId {
+    /// A copy of `transaction_id`.
+    ///
+    /// # Errors
+    /// [`CMCError::TooLongToStore`] if it has more than [`MAX_STORED_LEN`] octets.
+    pub fn new(transaction_id: &TransactionId<'_>) -> Result<Self, CMCError> {
+        StoredOctets::new(transaction_id.0.as_bytes()).map(StoredTransactionId)
+    }
+
+    /// The contents of the INTEGER, as [`Int::new`] takes them.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    /// Whether it is `transaction_id`.
+    pub fn matches(&self, transaction_id: &TransactionId<'_>) -> bool {
+        self.as_bytes() == transaction_id.0.as_bytes()
+    }
+}
+
+/// A nonce that owns its octets: the one a message was sent with, kept to compare with the
+/// [`RecipientNonce`] of the next one, or the other side's [`SenderNonce`], kept to give back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoredNonce(StoredOctets);
+
+impl StoredNonce {
+    /// A copy of `nonce`, of one's own or of the other side's.
+    ///
+    /// # Errors
+    /// [`CMCError::TooLongToStore`] if it has more than [`MAX_STORED_LEN`] octets.
+    pub fn new(nonce: &SenderNonce<'_>) -> Result<Self, CMCError> {
+        StoredOctets::new(nonce.0.as_bytes()).map(StoredNonce)
+    }
+
+    /// Its octets.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    /// Whether a message gives it back as `recipient_nonce`.
+    pub fn matches(&self, recipient_nonce: &RecipientNonce<'_>) -> bool {
+        self.as_bytes() == recipient_nonce.0.as_bytes()
+    }
+
+    /// The control that gives it back to the side that sent it.
+    pub fn to_recipient_nonce(&self) -> RecipientNonce<'_> {
+        RecipientNonce(OctetString::new(self.as_bytes()))
+    }
 }
 
 /// `AddExtensions ::= SEQUENCE { pkiDataReference BodyPartID, certReferences SEQUENCE OF
@@ -656,19 +749,37 @@ pub struct ControlsProcessed<'a> {
 }
 
 impl ControlsProcessed<'_> {
-    /// Whether the control numbered `id` of the message this is in is one of them. What is in a
-    /// nested message is not looked for. The whole list is read, which the sender chose the length
-    /// of.
+    /// Whether the control numbered `id` of the message this is in is one of them, for one in a
+    /// nested message see [`has_path`](Self::has_path). The whole list is read, which the sender
+    /// chose the length of.
     ///
     /// # Errors
     /// [`CMCError::ASN1`] if a reference does not decode, wherever it is in the list.
     pub fn has(&self, id: BodyPartID) -> Result<bool, CMCError> {
+        self.has_path(&[id])
+    }
+
+    /// Whether the control at `path` is one of them: the numbers of the `cmsSequence` members that
+    /// lead to the message it is in, from the message this is in, and its own number last. This is
+    /// for a CA that an RA sends a client's request to as it was, nested in its own. The whole list
+    /// is read.
+    ///
+    /// # Errors
+    /// Those of [`has`](Self::has).
+    pub fn has_path(&self, path: &[BodyPartID]) -> Result<bool, CMCError> {
         let mut found = false;
         for reference in self.body_list.iter() {
-            found |= reference?.sole_number()? == Some(id);
+            let reference = reference?;
+            let (mut listed, mut asked) = (reference.path().0.iter(), path.iter());
+            // To its end, whatever it differs in: an error in it is one.
+            let mut same = true;
+            for id in listed.by_ref() {
+                same &= asked.next() == Some(&id?);
+            }
+            found |= same && asked.next().is_none();
         }
         // 0 is the message, and no control.
-        Ok(found && id != BodyPartID::CURRENT)
+        Ok(found && !path.contains(&BodyPartID::CURRENT))
     }
 }
 

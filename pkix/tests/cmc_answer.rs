@@ -1,22 +1,26 @@
 //! What a client and a server of CMC (RFC 10002) make and give back: nonces, transaction
 //! identifiers and the values with constructors. Nothing here needs a feature or a heap.
 
-use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::errors::{
+    KeyTransportError, RNGError, SignatureError, SymmetricCipherError,
+};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Encode, Error, ErrorKind, GeneralizedTime, Int, Null, OID, OctetString, SequenceOf, UTF8String,
-    encode_to_slice, oid as new_oid,
+    Any, Config, Encode, Error, ErrorKind, GeneralizedTime, Int, Null, OID, OctetString,
+    SequenceOf, UTF8String, encode_to_slice, oid as new_oid,
 };
 use bouncycastle_pkix::cmc::{
     BodyPartID, BodyPartList, BodyPartPath, BodyPartReference, CMCError, CMCFailInfo, CMCStatus,
     CMCStatusInfo, CMCStatusInfoV2, Control, ControlsProcessed, DataReturn, ExtendedFailInfo,
-    GetCRL, NONCE_LEN, OtherInfo, OtherInfoV2, PKIData, PKIDataBuilder, PKIResponse,
-    PKIResponseBuilder, PendInfo, RecipientNonce, RevokeRequest, SenderNonce, Status,
-    TransactionId,
+    GetCRL, MAX_STORED_LEN, NONCE_LEN, OtherInfo, OtherInfoV2, PKIData, PKIDataBuilder,
+    PKIResponse, PKIResponseBuilder, PendInfo, RecipientNonce, RevokeRequest, SenderNonce, Status,
+    StoredNonce, StoredTransactionId, TransactionId,
 };
+use bouncycastle_pkix::cms::{CMSError, ContentInfo};
 use bouncycastle_pkix::x509::{CRLReason, Name, Time};
 
 /// An RNG that fails, after it has written to its buffer.
@@ -169,7 +173,7 @@ fn a_response_gives_back_what_the_request_has() {
                 assert_eq!(response.control(), Ok(theirs));
                 let ours = nonce.as_ref().map(|nonce| SenderNonce(OctetString::new(nonce)));
                 assert_eq!(response.control(), Ok(ours));
-                let returned = response.controls::<DataReturn<'_>>().map(|data| data.unwrap().1);
+                let returned = response.controls::<DataReturn<'_>>().unwrap().map(|data| data.1);
                 let sent = data_returns.iter().map(|data| DataReturn(OctetString::new(data)));
                 assert!(returned.eq(sent));
                 let count = ids + 2 * nonces + data_returns.len();
@@ -277,16 +281,36 @@ fn the_controls_a_server_does_not_recognize() {
         .filter(|id| !marked.has(*id).unwrap());
     assert!(left.eq([second]));
 
-    // The answer has each of them.
-    let mut response = PKIResponseBuilder::new(&mut out);
-    for id in request.unrecognized_controls(&recognized) {
-        let body_list = [BodyPartReference::BodyPartID(id.unwrap())];
-        let status = CMCStatusInfoV2::new(CMCStatus::FAILED, &body_list)
-            .with_other_info(OtherInfoV2::failInfo(CMCFailInfo::BAD_REQUEST));
-        response.add_control(&status).unwrap();
+    // The answer names all of them in one status, and is nothing where there is none.
+    for (recognized, expected) in [
+        (&[][..], &[first, nonce, revoke, second, marks][..]),
+        (&all[1..2], &[first, nonce, second, marks]),
+        (&all, &[]),
+    ] {
+        let mut response = PKIResponseBuilder::new(&mut out);
+        let refused = response.refuse_unrecognized_controls(&request, recognized);
+        assert_eq!(refused, Ok(!expected.is_empty()));
+        let response = PKIResponse::from_der(response.finish().unwrap()).unwrap();
+        assert_eq!(response.control_sequence.iter().count(), usize::from(!expected.is_empty()));
+        let Some(status) = response.first_unsuccessful_status().unwrap() else { continue };
+        assert_eq!(status.cmc_status, CMCStatus::FAILED);
+        assert_eq!(status.fail_info(), Some(CMCFailInfo::BAD_REQUEST));
+        let numbers = expected.iter().copied().map(BodyPartReference::BodyPartID);
+        assert!(status.body_list().map(Result::unwrap).eq(numbers));
     }
+    // Too many for a length of one octet.
+    let (mut scratch, mut out) = (vec![0; 8192], vec![0; 4096]);
+    let mut builder = PKIDataBuilder::new(&mut scratch);
+    for _ in 0..300 {
+        builder.add_other_control(&OTHER, &Null).unwrap();
+    }
+    let request = PKIData::from_der(builder.finish().unwrap()).unwrap();
+    let mut response = PKIResponseBuilder::new(&mut out);
+    assert_eq!(response.refuse_unrecognized_controls(&request, &[]), Ok(true));
     let response = PKIResponse::from_der(response.finish().unwrap()).unwrap();
-    assert_eq!(response.controls::<CMCStatusInfoV2<'_>>().count(), 2);
+    let status = response.first_unsuccessful_status().unwrap().unwrap();
+    let numbers = (1..=300).map(|id| BodyPartReference::BodyPartID(BodyPartID(id)));
+    assert!(status.body_list().map(Result::unwrap).eq(numbers));
 }
 
 /// A control that does not decode is an error in its place, and the end: what comes after it is not
@@ -329,23 +353,58 @@ fn a_control_that_does_not_decode_is_not_passed_over() {
 /// is given back by itself.
 #[test]
 fn a_refusal_gives_back_what_can_be_read() {
-    let (mut scratch, mut out, mut octets) = ([0; 256], [0; 256], [0; NONCE_LEN]);
-    let request = request(&mut scratch, 2, 1, &[]);
-    let mut builder = PKIResponseBuilder::new(&mut out);
-    let mut rng = FixedSeedRNG::new([0xA5]);
-    let error = builder.add_returned_controls(&request, &mut rng).unwrap_err();
+    let (make, data): (_, [&[u8]; 2]) = (request, [b"one", b"two"]);
+    for (ids, nonces) in [(0, 0), (1, 1), (2, 1), (1, 2), (2, 2)] {
+        let (mut scratch, mut out) = ([0; 256], [0; 256]);
+        let request = make(&mut scratch, ids, nonces, &data);
+        let mut builder = PKIResponseBuilder::new(&mut out);
+        let mut rng = FixedSeedRNG::new([0xA5]);
+        let strict = builder.add_returned_controls(&request, &mut rng);
+        assert_eq!(strict.is_err(), ids == 2 || nonces == 2);
+        let mut builder = PKIResponseBuilder::new(&mut out);
+        let made = builder.add_readable_returned_controls(&request, &mut rng);
+        assert_eq!(made, Ok((nonces == 1).then_some([0xA5; NONCE_LEN])));
+        let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+        let id = (ids == 1).then_some(TransactionId(Int::small(77)));
+        assert_eq!(response.control(), Ok(id));
+        let theirs = (nonces == 1).then_some(RecipientNonce(OctetString::new(&[0x11; 9])));
+        assert_eq!(response.control(), Ok(theirs));
+        assert_eq!(response.control::<SenderNonce<'_>>().unwrap().is_some(), nonces == 1);
+        let returned = response.controls::<DataReturn<'_>>().unwrap().map(|(_, data)| data);
+        assert!(returned.eq(data.map(|data| DataReturn(OctetString::new(data)))));
+    }
+
+    // Data Return controls of which one is an INTEGER, a nonce that is one, and then a control that
+    // does not decode at all: what is good before that is given back.
+    let mut scratch = [0; 256];
+    let mut builder = PKIDataBuilder::new(&mut scratch);
+    builder.add_control(&TransactionId(Int::small(9))).unwrap();
+    builder.add_control(&DataReturn(OctetString::new(b"good"))).unwrap();
+    builder.add_other_control(&DataReturn::ATTR_TYPE, &Int::small(5)).unwrap();
+    builder.add_other_control(&SenderNonce::ATTR_TYPE, &Int::small(5)).unwrap();
+    builder.add_other_control(&OTHER, &Null).unwrap();
+    let mut der = builder.finish().unwrap().to_vec();
+    let at = der.windows(3).rposition(|w| w == [0x02, 1, 5]).unwrap();
+    assert_eq!(der[at + 3], 0x06, "the type of the last control");
+    der[at + 3] = 0x04;
+    let request = PKIData::from_ber_with(&der, &Config::BER).unwrap();
     assert!(request.control::<TransactionId<'_>>().is_err());
-    let SenderNonce(nonce) = request.control().unwrap().unwrap();
-    builder.add_control(&RecipientNonce(nonce)).unwrap();
-    builder.add_control(&SenderNonce::from_rng(&mut rng, &mut octets).unwrap()).unwrap();
-    let body_list = [BodyPartReference::BodyPartID(error.body_part_id().unwrap())];
-    builder.add_control(&CMCStatusInfoV2::new(CMCStatus::FAILED, &body_list)).unwrap();
+    let mut out = [0; 256];
+    let mut builder = PKIResponseBuilder::new(&mut out);
+    assert_eq!(builder.add_readable_returned_controls(&request, &mut Failing), Ok(None));
     let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
-    assert_eq!(response.control(), Ok(Some(RecipientNonce(OctetString::new(&[0x11; 9])))));
-    assert!(response.control::<SenderNonce<'_>>().unwrap().is_some());
-    assert!(
-        response.first_unsuccessful_status().unwrap().unwrap().applies_to(BodyPartID(3)).unwrap()
-    );
+    assert_eq!(response.control(), Ok(Some(TransactionId(Int::small(9)))));
+    assert_eq!(response.control(), Ok(Some(DataReturn(OctetString::new(b"good")))));
+    assert_eq!(response.control_sequence.iter().count(), 2);
+
+    // On an error nothing is added.
+    let mut scratch = [0; 256];
+    let request = make(&mut scratch, 1, 1, &[]);
+    let mut builder = PKIResponseBuilder::new(&mut out);
+    builder.add_success(&[BodyPartID(1)]).unwrap();
+    assert_eq!(builder.add_readable_returned_controls(&request, &mut Failing), Err(FAILED));
+    let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+    assert_eq!(response.control_sequence.iter().count(), 1);
 }
 
 /// A control is one of an RA's by its number in this message, as a number or as a path of one.
@@ -361,6 +420,28 @@ fn the_controls_an_ra_has_processed() {
     let processed = ControlsProcessed { body_list: SequenceOf::from_slice(&references) };
     let has: [_; 9] = core::array::from_fn(|id| processed.has(BodyPartID(id as u32)).unwrap());
     assert_eq!(has, [false, false, false, false, true, true, false, false, false]);
+    // By the whole path, and no part of one.
+    for (path, expected) in [
+        (&[4][..], true),
+        (&[5], true),
+        (&[6, 7], true),
+        (&[], false),
+        (&[0], false),
+        (&[6], false),
+        (&[7], false),
+        (&[7, 6], false),
+        (&[6, 8], false),
+        (&[8, 7], false),
+        (&[6, 7, 8], false),
+        (&[4, 5], false),
+    ] {
+        let numbers: Vec<_> = path.iter().copied().map(BodyPartID).collect();
+        assert_eq!(processed.has_path(&numbers), Ok(expected), "{path:?}");
+    }
+    let through_zero = [BodyPartID(6), BodyPartID::CURRENT];
+    let through_zero = [BodyPartReference::BodyPartPath(BodyPartPath::from_slice(&through_zero))];
+    let odd = ControlsProcessed { body_list: SequenceOf::from_slice(&through_zero) };
+    assert_eq!(odd.has_path(&[BodyPartID(6), BodyPartID::CURRENT]), Ok(false));
 
     // A reference that does not decode is an error wherever it is.
     let mut scratch = [0; 64];
@@ -387,6 +468,7 @@ fn the_controls_an_ra_has_processed() {
             bouncycastle_pkix::asn1::decode_from_slice(der, &config).unwrap();
         for id in [5, 9] {
             assert!(matches!(read.has(BodyPartID(id)), Err(CMCError::ASN1(_))));
+            assert!(matches!(read.has_path(&[BodyPartID(7); 4]), Err(CMCError::ASN1(_))));
         }
     }
 }
@@ -414,6 +496,47 @@ fn an_error_has_the_number_of_its_part() {
         assert_eq!(error.body_part_id(), None, "{error:?}");
     }
 
+    // The reason is the RFC's, and there is none where it has none.
+    let (bad_request, bad_check) =
+        (Some(CMCFailInfo::BAD_REQUEST), Some(CMCFailInfo::BAD_MESSAGE_CHECK));
+    let signature = |e| CMCError::CMS(CMSError::Signature(e));
+    let cipher = |e| CMCError::CMS(CMSError::PKIX(PKIXError::Cipher(e)));
+    let transport = |e| CMCError::CMS(CMSError::PKIX(PKIXError::KeyTransport(e)));
+    for (error, reason) in [
+        (CMCError::InvalidControlValue(id, asn1()), bad_request),
+        (CMCError::ControlValueCount(id), bad_request),
+        (CMCError::RepeatedControl(id), bad_request),
+        (CMCError::MisplacedControl(id), bad_request),
+        (signature(SignatureError::SignatureVerificationFailed), bad_check),
+        (signature(SignatureError::DecodingError("")), bad_check),
+        (signature(SignatureError::LengthError("")), bad_check),
+        (CMCError::CMS(CMSError::MessageDigestMismatch), bad_check),
+        (cipher(SymmetricCipherError::AEADTagCheckFailed), bad_check),
+        (cipher(SymmetricCipherError::DecryptionFailed), bad_check),
+        (transport(KeyTransportError::DecryptionFailed), bad_check),
+        (CMCError::CMS(CMSError::ContentTypeMismatch), bad_check),
+        (CMCError::CMS(CMSError::AlgorithmProtectionMismatch), bad_check),
+        (CMCError::CMS(CMSError::NoSignedAttributes), bad_check),
+        (CMCError::CMS(CMSError::MissingAttribute("content-type")), bad_check),
+        (CMCError::CMS(CMSError::MissingAttribute("message-digest")), bad_check),
+        (CMCError::CMS(CMSError::RepeatedAttribute("message-digest")), bad_check),
+        (CMCError::CMS(CMSError::AttributeValueCount), bad_check),
+        (CMCError::CMS(CMSError::SignatureAlgorithmMismatch), None),
+        (signature(SignatureError::ComputationFault), None),
+        (cipher(SymmetricCipherError::EngineUnavailable), None),
+        (transport(KeyTransportError::KeyTooLong), None),
+        (CMCError::InvalidRequestExtensions(id, asn1().into()), None),
+        (CMCError::ASN1(asn1()), None),
+        (CMCError::CMS(CMSError::ASN1(asn1())), None),
+        (CMCError::CMS(CMSError::PKIX(PKIXError::AlgorithmMismatch)), None),
+        (CMCError::RepeatedBodyPartID(id), None),
+        (CMCError::TooManySigners, None),
+        (CMCError::SharedSecretRefused, None),
+        (FAILED, None),
+    ] {
+        assert_eq!(error.fail_info(), reason, "{error:?}");
+    }
+
     // A Data Return that is an INTEGER.
     let (mut scratch, mut out) = ([0; 64], [0; 64]);
     let mut builder = PKIDataBuilder::new(&mut scratch);
@@ -439,7 +562,7 @@ fn a_status_is_read_in_either_form() {
         .with_other_info(OtherInfo::failInfo(CMCFailInfo::BAD_REQUEST));
     builder.add_control(&older).unwrap();
     let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
-    assert_eq!(response.controls::<CMCStatusInfoV2<'_>>().count(), 0);
+    assert_eq!(response.controls::<CMCStatusInfoV2<'_>>().unwrap().count(), 0);
     assert_eq!(response.statuses().count(), 1);
     let status = nth_status(&response, 0).unwrap().unwrap();
     assert_eq!(status.cmc_status, CMCStatus::FAILED);
@@ -642,4 +765,300 @@ fn what_a_status_adds() {
         assert_eq!((status.text(), status.fail_info()), (None, None));
         assert_eq!((status.extended_fail_info(), status.pend_info()), (None, pend_info));
     }
+}
+
+/// Each of the three is the status that is written in the long way, octet for octet.
+#[test]
+fn a_status_is_added_by_its_numbers() {
+    type Add = fn(&mut PKIResponseBuilder<'_>, &[BodyPartID]) -> Result<BodyPartID, CMCError>;
+    let pend_info =
+        || PendInfo::new(b"token", GeneralizedTime::new(2027, 6, 2, 12, 0, 0, 0).unwrap());
+    let bad = OtherInfoV2::failInfo(CMCFailInfo::BAD_REQUEST);
+    let cases: [(Add, CMCStatus, Option<&str>, Option<OtherInfoV2<'_>>); 4] = [
+        (|builder, ids| builder.add_success(ids), CMCStatus::SUCCESS, None, None),
+        (
+            |builder, ids| builder.add_failure(ids, CMCFailInfo::BAD_REQUEST, None),
+            CMCStatus::FAILED,
+            None,
+            Some(bad.clone()),
+        ),
+        (
+            |builder, ids| builder.add_failure(ids, CMCFailInfo::BAD_REQUEST, Some("no")),
+            CMCStatus::FAILED,
+            Some("no"),
+            Some(bad),
+        ),
+        (
+            |builder, ids| {
+                let time = GeneralizedTime::new(2027, 6, 2, 12, 0, 0, 0).unwrap();
+                builder.add_pending(ids, &PendInfo::new(b"token", time))
+            },
+            CMCStatus::PENDING,
+            None,
+            Some(OtherInfoV2::pendInfo(pend_info())),
+        ),
+    ];
+    let ids = [BodyPartID::CURRENT, BodyPartID(7), BodyPartID(u32::MAX)];
+    for (add, cmc_status, text, other_info) in cases {
+        for ids in [&ids[..1], &ids[1..2], &ids[..]] {
+            let (mut short, mut long) = ([0; 128], [0; 128]);
+            let mut builder = PKIResponseBuilder::new(&mut short);
+            assert_eq!(add(&mut builder, ids), Ok(BodyPartID(1)));
+            let short = builder.finish().unwrap();
+
+            let references = [0, 1, 2]
+                .map(|at| BodyPartReference::BodyPartID(ids.get(at).copied().unwrap_or(ids[0])));
+            let mut status = CMCStatusInfoV2::new(cmc_status, &references[..ids.len()]);
+            status.status_string = text.map(UTF8String::new);
+            status.other_info = other_info.clone();
+            let mut builder = PKIResponseBuilder::new(&mut long);
+            builder.add_control(&status).unwrap();
+            assert_eq!(short, builder.finish().unwrap());
+        }
+    }
+}
+
+/// What may not be written is refused, and nothing is added.
+#[test]
+fn a_status_that_may_not_be_made() {
+    let mut scratch = [0; 128];
+    let mut builder = PKIResponseBuilder::new(&mut scratch);
+    let time = GeneralizedTime::new(2027, 6, 2, 12, 0, 0, 0).unwrap();
+    let empty = CMCError::InvalidForCreation("a status names the parts it is about");
+    assert_eq!(builder.add_success(&[]), Err(empty));
+    for refused in [
+        builder.add_failure(&[], CMCFailInfo::BAD_REQUEST, None),
+        builder.add_pending(&[], &PendInfo::new(b"token", time)),
+        builder.add_failure(&[BodyPartID(1)], CMCFailInfo(14), None),
+        builder.add_failure(&[BodyPartID(1)], CMCFailInfo(2000), Some("no")),
+    ] {
+        assert!(matches!(refused, Err(CMCError::InvalidForCreation(_))), "{refused:?}");
+    }
+    let mut none = [0; 128];
+    let none = PKIResponseBuilder::new(&mut none).finish().unwrap();
+    assert_eq!(builder.finish().unwrap(), none);
+    // One of an application's own codes.
+    let mut builder = PKIResponseBuilder::new(&mut scratch);
+    assert!(builder.add_failure(&[BodyPartID(1)], CMCFailInfo(1000), None).is_ok());
+}
+
+/// `requests` gives all of them or none, whichever it is that does not decode.
+#[test]
+fn the_requests_are_read_before_one_is_given() {
+    let mut scratch = [0; 128];
+    let mut builder = PKIDataBuilder::new(&mut scratch);
+    for value in [0x41, 0x42, 0x43] {
+        builder.add_other_request(&OTHER, &Int::small(value)).unwrap();
+    }
+    let good = builder.finish().unwrap().to_vec();
+    let request = PKIData::from_der(&good).unwrap();
+    let read = request.requests().unwrap().map(|(id, request)| {
+        assert!(request.certification_request().is_none());
+        assert_eq!(request.body_part_id(), Ok(id));
+        id
+    });
+    assert!(read.eq([1, 2, 3].map(BodyPartID)));
+
+    for value in [0x41, 0x42, 0x43] {
+        // The value goes on past the end of its request.
+        let at = good.windows(3).position(|w| w == [0x02, 1, value]).unwrap();
+        let mut bad = good.clone();
+        bad[at + 1] = 2;
+        let request = PKIData::from_ber_with(&bad, &Config::BER).unwrap();
+        let refused = request.requests().map(|requests| requests.count());
+        assert!(matches!(refused, Err(CMCError::ASN1(_))), "{value}: {refused:?}");
+    }
+}
+
+/// RFC 10002 Section 3.2.1.3.4: "anything other than an Extended CMC Status Info or a CMC Status
+/// Info control" is answered, in whichever sequence it is.
+#[test]
+fn a_message_of_statuses_alone() {
+    type Add = fn(&mut PKIDataBuilder<'_>) -> Result<BodyPartID, CMCError>;
+    let older: Add = |builder| {
+        let list = [BodyPartID(1)];
+        builder.add_control(&CMCStatusInfo::new(CMCStatus::FAILED, BodyPartList::from_slice(&list)))
+    };
+    let newer: Add = |builder| {
+        let list = [BodyPartReference::BodyPartID(BodyPartID(1))];
+        builder.add_control(&CMCStatusInfoV2::new(CMCStatus::SUCCESS, &list))
+    };
+    let control: Add = |builder| builder.add_control(&TransactionId(Int::small(1)));
+    let request: Add = |builder| builder.add_other_request(&OTHER, &Null);
+    let other: Add = |builder| builder.add_other_msg(&OTHER, &Null);
+    let message: Add = |builder| {
+        let data: [u8; 17] =
+            [0x30, 0x0F, 0x06, 9, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 7, 1, 0xA0, 2, 0x04, 0];
+        builder.add_content_info(&ContentInfo::from_ber(&data, &mut []).unwrap())
+    };
+    for (parts, only, beside) in [
+        (&[][..], true, false),
+        (&[older], true, false),
+        (&[newer], true, false),
+        (&[newer, older, newer], true, false),
+        (&[control], false, false),
+        (&[control, newer], false, false),
+        (&[newer, control], false, false),
+        (&[newer, request], false, false),
+        (&[newer, message], false, true),
+        (&[message], false, true),
+        (&[other], false, true),
+        (&[newer, other], false, true),
+    ] {
+        let mut scratch = [0; 128];
+        let mut builder = PKIDataBuilder::new(&mut scratch);
+        for add in parts {
+            add(&mut builder).unwrap();
+        }
+        let read = PKIData::from_der(builder.finish().unwrap()).unwrap();
+        assert_eq!(read.is_status_only(), Ok(only), "{parts:?}");
+        assert_eq!(read.has_cms_or_other_messages(), beside, "{parts:?}");
+    }
+}
+
+/// A response is an answer to a request if it returns what the request had, and nothing it did not
+/// have: each is another error than a control that is not there.
+#[test]
+fn the_controls_that_come_back() {
+    let (id, other_id) = (TransactionId(Int::small(5)), TransactionId(Int::small(6)));
+    let (nonce, other_nonce): (&[u8], &[u8]) = (&[1; 16], &[2; 16]);
+    let (sent, answer) = (SenderNonce(OctetString::new(nonce)), [3; NONCE_LEN]);
+    let mismatch = || Err(CMCError::ReturnedControlMismatch);
+    let missing = || Err(CMCError::MissingReturnedControl);
+    let check = |returned_id: Option<&TransactionId<'_>>,
+                 returned: Option<&[u8]>,
+                 expected: [_; 4]| {
+        let mut scratch = [0; 128];
+        let mut builder = PKIResponseBuilder::new(&mut scratch);
+        if let Some(id) = returned_id {
+            builder.add_control(id).unwrap();
+        }
+        if let Some(nonce) = returned {
+            builder.add_control(&RecipientNonce(OctetString::new(nonce))).unwrap();
+            builder.add_control(&SenderNonce(OctetString::new(&answer))).unwrap();
+        }
+        let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+        let asked =
+            [(Some(&id), Some(&sent)), (Some(&id), None), (None, Some(&sent)), (None, None)];
+        for ((id, nonce), expected) in asked.into_iter().zip(expected) {
+            assert_eq!(response.check_returned_controls(id, nonce), expected, "{id:?} {nonce:?}");
+        }
+    };
+    let theirs = || Ok(Some(SenderNonce(OctetString::new(&answer))));
+    // By what the request had: both, the identifier alone, the nonce alone, neither.
+    check(Some(&id), Some(nonce), [theirs(), mismatch(), mismatch(), mismatch()]);
+    check(Some(&id), None, [missing(), Ok(None), mismatch(), mismatch()]);
+    check(None, Some(nonce), [missing(), mismatch(), theirs(), mismatch()]);
+    check(None, None, [missing(), missing(), missing(), Ok(None)]);
+    // One of them another's: it is a mismatch also where the other control is not there.
+    check(Some(&other_id), Some(nonce), [mismatch(), mismatch(), mismatch(), mismatch()]);
+    check(Some(&id), Some(other_nonce), [mismatch(), mismatch(), mismatch(), mismatch()]);
+    check(Some(&other_id), None, [mismatch(), mismatch(), mismatch(), mismatch()]);
+    check(None, Some(other_nonce), [mismatch(), mismatch(), mismatch(), mismatch()]);
+}
+
+/// A status is passed over for a request only if all it names is other requests.
+#[test]
+fn the_outcome_of_one_request() {
+    use CMCStatus as S;
+    let number = |id| BodyPartReference::BodyPartID(BodyPartID(id));
+    let (one, nested) = ([BodyPartID(2)], [BodyPartID(2), BodyPartID(3)]);
+    let path = BodyPartReference::BodyPartPath(BodyPartPath::from_slice(&one));
+    let inner = BodyPartReference::BodyPartPath(BodyPartPath::from_slice(&nested));
+    // The requests are 1, 2 and 3, and 9 is a control.
+    let requests = [BodyPartID(1), BodyPartID(2), BodyPartID(3)];
+    let outcome = |statuses: &[(CMCStatus, &[BodyPartReference<'_>])], id: BodyPartID| {
+        let mut scratch = [0; 256];
+        let mut builder = PKIResponseBuilder::new(&mut scratch);
+        for (status, body_list) in statuses {
+            builder.add_control(&CMCStatusInfoV2::new(*status, body_list)).unwrap();
+        }
+        let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+        response.unsuccessful_status_of(id, &requests).unwrap().map(|status| status.cmc_status)
+    };
+    for (statuses, expected) in [
+        (&[][..], [None; 3]),
+        (&[(S::SUCCESS, &[number(1)][..])], [None; 3]),
+        (&[(S::FAILED, &[number(2)])], [None, Some(S::FAILED), None]),
+        (&[(S::FAILED, core::slice::from_ref(&path))], [None, Some(S::FAILED), None]),
+        (&[(S::FAILED, &[number(2), number(3)])], [None, Some(S::FAILED), Some(S::FAILED)]),
+        (&[(S::FAILED, &[number(0)])], [Some(S::FAILED); 3]),
+        (&[(S::FAILED, &[number(9)])], [Some(S::FAILED); 3]),
+        (&[(S::FAILED, &[number(2), number(9)])], [Some(S::FAILED); 3]),
+        (&[(S::FAILED, core::slice::from_ref(&inner))], [Some(S::FAILED); 3]),
+        (
+            &[(S::PENDING, &[number(1), number(2)]), (S::NO_SUPPORT, &[number(1)])],
+            [Some(S::NO_SUPPORT), Some(S::PENDING), None],
+        ),
+        (
+            &[(S::POP_REQUIRED, &[number(1)]), (S::FAILED, &[number(1)])],
+            [Some(S::POP_REQUIRED), None, None],
+        ),
+        (&[(S::SUCCESS, &[number(1)]), (S::FAILED, &[number(1)])], [Some(S::FAILED), None, None]),
+    ] {
+        assert_eq!(requests.map(|id| outcome(statuses, id)), expected, "{statuses:?}");
+    }
+    // 0 is never another request, also if the caller says so.
+    let whole = [number(0)];
+    let mut scratch = [0; 64];
+    let mut builder = PKIResponseBuilder::new(&mut scratch);
+    builder.add_control(&CMCStatusInfoV2::new(S::FAILED, &whole)).unwrap();
+    let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+    let found = response.unsuccessful_status_of(BodyPartID(1), &[BodyPartID::CURRENT]);
+    assert!(found.unwrap().is_some());
+    // A status that names nothing does not decode, and is an error for every request.
+    let mut scratch = [0; 64];
+    let mut builder = PKIResponseBuilder::new(&mut scratch);
+    let none: [&dyn Encode; 2] = [&Int::small(2), &SequenceOf::<BodyPartID>::from_slice(&[])];
+    let none = none.map(|value| encode_to_slice(value, &mut [0; 8]).unwrap().to_vec()).concat();
+    let none = [&[0x30, none.len() as u8][..], &none].concat();
+    builder.add_other_control(&CMCStatusInfoV2::ATTR_TYPE, &Any::from_der(&none).unwrap()).unwrap();
+    let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+    assert!(response.unsuccessful_status_of(BodyPartID(1), &requests).is_err());
+
+    // An error after a refusal, and one in a reference, is an error for every request.
+    let mut scratch = [0; 128];
+    let mut builder = PKIResponseBuilder::new(&mut scratch);
+    builder.add_failure(&[BodyPartID(1)], CMCFailInfo::BAD_REQUEST, None).unwrap();
+    builder.add_other_control(&CMCStatusInfoV2::ATTR_TYPE, &Int::small(5)).unwrap();
+    let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
+    for id in requests {
+        let refused = response.unsuccessful_status_of(id, &requests);
+        assert!(matches!(refused, Err(CMCError::InvalidControlValue(..))), "{refused:?}");
+    }
+}
+
+/// What a server keeps of a transaction outlives the message it came in.
+#[test]
+fn a_transaction_is_stored() {
+    use std::collections::HashMap;
+    assert_eq!(MAX_STORED_LEN, 64);
+    let octets = [0x41; MAX_STORED_LEN + 1];
+    for len in [1, 16, MAX_STORED_LEN] {
+        let id = TransactionId(Int::new(&octets[..len]).unwrap());
+        let stored = StoredTransactionId::new(&id).unwrap();
+        assert_eq!(stored.as_bytes(), &octets[..len]);
+        assert!(stored.matches(&id));
+        assert!(!stored.matches(&TransactionId(Int::new(&octets[..len + 1]).unwrap())));
+        let pending = HashMap::from([(stored, len)]);
+        assert_eq!(pending.get(&StoredTransactionId::new(&id).unwrap()), Some(&len));
+    }
+    let long = TransactionId(Int::new(&octets).unwrap());
+    assert_eq!(StoredTransactionId::new(&long), Err(CMCError::TooLongToStore));
+
+    for value in [&[][..], &[0], &[0, 0], &[7; 16], &octets[..MAX_STORED_LEN]] {
+        let stored = StoredNonce::new(&SenderNonce(OctetString::new(value))).unwrap();
+        assert_eq!(stored.as_bytes(), value);
+        let returned = stored.to_recipient_nonce();
+        assert_eq!(returned, RecipientNonce(OctetString::new(value)));
+        assert!(stored.matches(&returned));
+        assert!(!stored.matches(&RecipientNonce(OctetString::new(&[0, 0, 0]))));
+    }
+    // The zeros after the octets are not taken for some of them.
+    let [none, zero] = [&[][..], &[0]]
+        .map(|value| StoredNonce::new(&SenderNonce(OctetString::new(value))).unwrap());
+    assert_ne!(none, zero);
+    assert_eq!(format!("{zero:?}"), "StoredNonce([0])");
+    let long = SenderNonce(OctetString::new(&octets));
+    assert_eq!(StoredNonce::new(&long), Err(CMCError::TooLongToStore));
 }

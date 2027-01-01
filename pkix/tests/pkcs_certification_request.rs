@@ -13,7 +13,7 @@ use bouncycastle_pkix::asn1::{
     Config, PrintableString, SetOf, SliceReader, Tolerance, Tolerances, UTF8String,
     encode_to_slice, oid,
 };
-use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
+use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::pkcs::{
     CertificationRequest, CertificationRequestBuilder, ID_EXTENSION_REQUEST,
@@ -351,4 +351,30 @@ fn attributes_out_of_order_verify_in_order() {
     changed[at + both.len() - 1] ^= 0x80;
     let read = CertificationRequest::from_ber_with(&changed, &unsorted).unwrap();
     assert!(matches!(read.verify_signature(&provider), Err(PKIXError::Signature(_))));
+}
+
+/// The proof of possession is a signature by the key the request has in it.
+#[test]
+fn proof_of_possession() {
+    let from_spki = AnyKeyVerifierProvider::from_spki;
+    let [with_extensions, plain] = [der(OPENSSL_WITH_EXTENSIONS), der(OPENSSL_PLAIN)];
+    for request in [&with_extensions, &plain] {
+        let request = CertificationRequest::from_der(request).unwrap();
+        assert_eq!(request.verify_proof_of_possession(from_spki), Ok(()));
+        // The key given is the request's, and what it is refused for is the error.
+        let refused = request.verify_proof_of_possession(|key| {
+            assert_eq!(*key, request.info().subject_pk_info);
+            Err::<AnyKeyVerifierProvider, _>(PKIXError::NotAcceptedByPolicy)
+        });
+        assert_eq!(refused, Err(PKIXError::NotAcceptedByPolicy));
+    }
+
+    // The same name for another key: whoever made it does not have that key.
+    let (pk, _) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
+    let mut other = plain.clone();
+    let at = plain.windows(2).position(|w| w == [0x00, 0x04]).unwrap() + 1;
+    other[at..at + 65].copy_from_slice(&pk.encode());
+    let other = CertificationRequest::from_der(&other).unwrap();
+    let refused = other.verify_proof_of_possession(from_spki);
+    assert!(matches!(refused, Err(PKIXError::Signature(_))), "{refused:?}");
 }

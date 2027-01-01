@@ -1,5 +1,6 @@
 //! The object identifiers of RFC 10002, arc by arc, and the errors' text.
 
+use bouncycastle_core::errors::RNGError;
 use bouncycastle_pkix::asn1::{Error as Asn1Error, ErrorKind, ValueError};
 use bouncycastle_pkix::cmc::{BodyPartID, CMCError, oid};
 
@@ -118,6 +119,11 @@ fn errors_say_what_they_are() {
     let error = CMCError::InvalidControlValue(BodyPartID(7), asn1.clone());
     assert_eq!(error.to_string(), format!("the value of control 7: {asn1}"));
     assert!(error.source().is_some());
+    let error = CMCError::from(RNGError::ReseedRequired);
+    assert_eq!(error, CMCError::RNG(RNGError::ReseedRequired));
+    assert_eq!(error.to_string(), format!("RNG: {}", RNGError::ReseedRequired));
+    let source = error.source().and_then(|e| e.downcast_ref::<RNGError>());
+    assert_eq!(source, Some(&RNGError::ReseedRequired));
     let value = ValueError::IntegerOutOfRange;
     assert_eq!(
         CMCError::from(value.clone()),

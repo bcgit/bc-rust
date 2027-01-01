@@ -81,6 +81,29 @@ impl<'a, 'b> SignedDataBuilder<'a, 'b> {
     }
 }
 
+impl<'a> SignedDataBuilder<'a, 'static, 0> {
+    /// A message of `certificates`, in the order given, with no content and no signer, and room
+    /// for none: the "degenerate case" of RFC 5652 Section 5.2, a PKCS #7 certificate file or a
+    /// Simple PKI Response of CMC. Nothing in it is authenticated.
+    /// [`with_crls`](Self::with_crls) adds CRLs.
+    ///
+    /// ```
+    /// # #[cfg(feature = "alloc")] {
+    /// use bouncycastle_pkix::cms::{ContentInfo, SignedDataBuilder};
+    /// # let certificates = [];
+    /// let message = SignedDataBuilder::new_certificates_only(&certificates).finish()?;
+    ///
+    /// let mut scratch = Vec::new();
+    /// let data = ContentInfo::from_ber_vec_backed(&message, &mut scratch)?.signed_data()?;
+    /// assert_eq!(data.certificates().count(), certificates.len());
+    /// # }
+    /// # Ok::<(), bouncycastle_pkix::cms::CMSError>(())
+    /// ```
+    pub fn new_certificates_only(certificates: &'a [Certificate<'a>]) -> Self {
+        Self::over(&[], Scratch::Fixed(&mut [])).detached().with_certificates(certificates)
+    }
+}
+
 impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
     /// As [`new`](SignedDataBuilder::new), for up to `MAX_SIGNERS` signers:
     /// `SignedDataBuilder::<2>::new_bounded(content, scratch)`.

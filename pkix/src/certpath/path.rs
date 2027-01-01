@@ -33,6 +33,11 @@ impl<'p, 'a> CertPath<'p, 'a> {
         Self::new_with_validated(Certs::Slice(certificates), false)
     }
 
+    /// A path of `certificate` alone, for one that a trust anchor issued, not validated.
+    pub const fn from_certificate(certificate: &'p Certificate<'a>) -> Self {
+        Self::new(core::slice::from_ref(certificate))
+    }
+
     /// A path that owns its certificates, the target first, not validated.
     #[cfg(feature = "alloc")]
     pub const fn from_vec(certificates: alloc::vec::Vec<Certificate<'a>>) -> Self {

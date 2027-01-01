@@ -1,7 +1,7 @@
 //! A PKI Request or Response in a signed-data.
 
 use crate::PKIXError;
-use crate::asn1::{Config, OctetString};
+use crate::asn1::{Config, OID, OctetString};
 use crate::cmc::body_part::BodyPartID;
 use crate::cmc::error::CMCError;
 use crate::cmc::message::{CMCUnsignedData, PKIData, PKIResponse, TaggedRequest};
@@ -64,6 +64,29 @@ pub fn unvalidated_sole_signer_certificate<'a>(
         return Err(CMCError::SignerCount);
     };
     signed_data.find_certificate(&signer?.sid)?.ok_or(CMCError::NoSignerCertificate)
+}
+
+/// The `PKIData` in `encap_content_info`, the field of that name of a
+/// [`SignedData`] or an [`AuthenticatedData`](crate::cms::AuthenticatedData), **which nothing
+/// authenticates**: for a server to refuse a request that it did not verify, with its transaction
+/// identifier and nonce ([`add_readable_returned_controls`][readable]) and the numbers of what is
+/// wrong, and for nothing that the message asks. A message in which a number is repeated or 0 is
+/// read too.
+///
+/// What verified is read from the type that says so, such as
+/// [`CertificateSignedRequest::pki_data`].
+///
+/// [readable]: crate::cmc::PKIResponseBuilder::add_readable_returned_controls
+///
+/// # Errors
+/// [`CMCError::ContentType`] if the content is not a `PKIData`,
+/// [`CMSError::NoEncapsulatedContent`] in a [`CMCError::CMS`] if there is none, and those of
+/// [`PKIData::from_ber_allow_any_body_part_id`].
+pub fn unauthenticated_pki_data<'a>(
+    encap_content_info: &EncapsulatedContentInfo<'a>,
+) -> Result<PKIData<'a>, CMCError> {
+    let content = content_of(encap_content_info, &ID_CCT_PKI_DATA)?;
+    PKIData::from_ber_allow_any_body_part_id(content, &Config::BER)
 }
 
 /// A Full PKI Request every signature of which verified with the key of a certificate the
@@ -323,8 +346,8 @@ impl<'a> CertificateSignedResponse<'a> {
 ///
 /// **Nothing in it is authenticated**: anyone can make one. A client takes from it the
 /// certificate that has its own public key and that validates to a trust anchor it already had,
-/// and no certificate becomes one by being there. A [`SignedDataBuilder`] that is
-/// [`detached`](SignedDataBuilder::detached) and has no signer writes one.
+/// and no certificate becomes one by being there. [`SignedDataBuilder::new_certificates_only`]
+/// writes one.
 pub struct SimplePKIResponse<'a> {
     signed_data: SignedData<'a>,
 }
@@ -360,12 +383,115 @@ impl<'a> SimplePKIResponse<'a> {
         self.signed_data.certificates()
     }
 
+    /// The one certificate for `key`, as [`SignedData::find_unvalidated_certificate_for_key`] gives
+    /// it: for a client, the key it asked about.
+    ///
+    /// # Errors
+    /// Those of [`SignedData::find_unvalidated_certificate_for_key`].
+    pub fn find_unvalidated_certificate_for_key(
+        &self,
+        key: &SubjectPublicKeyInfo<'_>,
+    ) -> Result<Option<Certificate<'a>>, CMSError> {
+        self.signed_data.find_unvalidated_certificate_for_key(key)
+    }
+
     /// The CRLs.
     pub fn unauthenticated_crls(
         &self,
     ) -> impl Iterator<Item = Result<CertificateList<'a>, CMSError>> + '_ {
         self.signed_data.crls()
     }
+}
+
+/// A builder over `pki_data`, the encoding of a [`PKIData`], with its one signer added: `signer`,
+/// named by the issuer and serial number of `certificate`. `scratch` is as [`SignedDataBuilder`]
+/// has it.
+///
+/// Two things are left to the caller. **No certificate is in the message**, not `certificate`
+/// either: a server that does not have it needs
+/// [`with_certificates`](SignedDataBuilder::with_certificates) on what this gives. And `signer`,
+/// whose key may be in a device, is not checked to hold the key of `certificate`: with another key
+/// the message does not verify.
+///
+/// For several signers, or signed attributes beside those that are always there, there is the
+/// [`SignedDataBuilder`] itself, and for a request signed by the key it asks a certificate for
+/// [`sign_with_requested_key`].
+///
+/// # Errors
+/// Those of [`PKIData::from_ber_with`], for content that is no `PKIData` too, and of
+/// [`SignedDataBuilder::add_signer`].
+pub fn sign_pki_data<'a, 'b, S: ContentSigner>(
+    pki_data: &'a [u8],
+    certificate: &Certificate<'_>,
+    signer: S,
+    scratch: &'b mut [u8],
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    PKIData::from_ber_with(pki_data, &MADE_HERE)?;
+    sign_as(pki_data, ID_CCT_PKI_DATA, certificate, signer, Scratch::Fixed(scratch))
+}
+
+/// [`sign_pki_data`] into a `Vec` that is lengthened as the signer needs: an empty one will do.
+/// What it held is overwritten.
+///
+/// # Errors
+/// Those of [`sign_pki_data`], less the scratch's.
+#[cfg(feature = "alloc")]
+pub fn sign_pki_data_vec_backed<'a, 'b, S: ContentSigner>(
+    pki_data: &'a [u8],
+    certificate: &Certificate<'_>,
+    signer: S,
+    scratch: &'b mut alloc::vec::Vec<u8>,
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    PKIData::from_ber_with(pki_data, &MADE_HERE)?;
+    sign_as(pki_data, ID_CCT_PKI_DATA, certificate, signer, Scratch::Growing(scratch))
+}
+
+/// As [`sign_pki_data`] for `pki_response`, the encoding of a [`PKIResponse`]. The certificates
+/// that were issued, and CRLs, go beside it with
+/// [`with_certificates`](SignedDataBuilder::with_certificates) and
+/// [`with_crls`](SignedDataBuilder::with_crls), and are not under the signature.
+///
+/// # Errors
+/// Those of [`sign_pki_data`], for content that is no `PKIResponse`.
+pub fn sign_pki_response<'a, 'b, S: ContentSigner>(
+    pki_response: &'a [u8],
+    certificate: &Certificate<'_>,
+    signer: S,
+    scratch: &'b mut [u8],
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    PKIResponse::from_ber_with(pki_response, &MADE_HERE)?;
+    sign_as(pki_response, ID_CCT_PKI_RESPONSE, certificate, signer, Scratch::Fixed(scratch))
+}
+
+/// [`sign_pki_response`] into a `Vec`, as [`sign_pki_data_vec_backed`].
+///
+/// # Errors
+/// Those of [`sign_pki_response`], less the scratch's.
+#[cfg(feature = "alloc")]
+pub fn sign_pki_response_vec_backed<'a, 'b, S: ContentSigner>(
+    pki_response: &'a [u8],
+    certificate: &Certificate<'_>,
+    signer: S,
+    scratch: &'b mut alloc::vec::Vec<u8>,
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    PKIResponse::from_ber_with(pki_response, &MADE_HERE)?;
+    sign_as(pki_response, ID_CCT_PKI_RESPONSE, certificate, signer, Scratch::Growing(scratch))
+}
+
+/// What the caller's own message is read under before it is signed: its length is no concern.
+const MADE_HERE: Config = Config::BER.with_max_value_len(u64::MAX);
+
+fn sign_as<'a, 'b, S: ContentSigner>(
+    content: &'a [u8],
+    content_type: OID<'static>,
+    certificate: &Certificate<'_>,
+    signer: S,
+    scratch: Scratch<'b>,
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    let mut builder =
+        SignedDataBuilder::<1>::over(content, scratch).with_content_type(content_type);
+    builder.add_signer(&SignerIdentifier::from_certificate(certificate), signer)?;
+    Ok(builder)
 }
 
 /// A builder over `pki_data`, the encoding of a [`PKIData`], with its one signer added: the key
@@ -413,7 +539,7 @@ fn sign_over<'a, 'b, S: ContentSigner>(
     attributes: &SignerAttributes<'_>,
     scratch: Scratch<'b>,
 ) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
-    let message = PKIData::from_ber_with(pki_data, &Config::BER.with_max_value_len(u64::MAX))?;
+    let message = PKIData::from_ber_with(pki_data, &MADE_HERE)?;
     let mut key = None;
     for request in message.req_sequence.value.iter() {
         let request = request?;
@@ -506,7 +632,7 @@ fn values<'a>(
 /// The content of `info`, which is to be of type `content_type`.
 pub(in crate::cmc) fn content_of<'a>(
     info: &EncapsulatedContentInfo<'a>,
-    content_type: &crate::asn1::OID<'_>,
+    content_type: &OID<'_>,
 ) -> Result<&'a [u8], CMCError> {
     if info.e_content_type != *content_type {
         return Err(CMCError::ContentType);
