@@ -3,6 +3,7 @@
 // the command held, secrets included, on the way out. `std::process::exit` runs no destructors.
 #![deny(clippy::exit)]
 
+mod argon2id_cmd;
 mod ascon_cmd;
 mod blake2_cmd;
 mod blake3_cmd;

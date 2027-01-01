@@ -6,9 +6,16 @@
 //! The global allocator is the system's, which notes what it hands out between [`start`] and
 //! [`stop`]. A note is a store to a static: it allocates nothing, and the frame it gives the
 //! call to the allocator saves a register the system's allocator saves as well.
+//!
+//! After [`lend`], a block noted is this module's [`LENT`] and no frame of the system's allocator
+//! is run.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::cell::UnsafeCell;
+use std::sync::atomic::{
+    AtomicBool, AtomicUsize,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 /// How many blocks of one run are noted. A run that allocates more has only its first noted,
 /// and an address in a later one is not known for one.
@@ -18,6 +25,29 @@ static NOTING: AtomicBool = AtomicBool::new(false);
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 static BLOCKS: [[AtomicUsize; 2]; MAX_BLOCKS] =
     [const { [AtomicUsize::new(0), AtomicUsize::new(0)] }; MAX_BLOCKS];
+
+/// The block lent, more than `argon2`'s rows ask for.
+const LENT_LEN: usize = 48 * 1024;
+#[repr(align(16))]
+struct Lent(UnsafeCell<[u8; LENT_LEN]>);
+// SAFETY: it is reached only through the pointer `lent` hands out, to one owner at a time.
+unsafe impl Sync for Lent {}
+static LENT: Lent = Lent(UnsafeCell::new([0; LENT_LEN]));
+static LENDING: AtomicBool = AtomicBool::new(false);
+static IN_USE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the blocks noted from here on are to be [`LENT`], one at a time.
+pub(crate) fn lend(on: bool) {
+    LENDING.store(on, Relaxed);
+}
+
+/// [`LENT`], where it is to be lent, is not in use and will do for `layout`.
+#[inline(always)]
+fn lent(layout: Layout) -> Option<*mut u8> {
+    let lends = LENDING.load(Relaxed) && NOTING.load(Relaxed);
+    let free = lends && layout.size() <= LENT_LEN && layout.align() <= 16;
+    (free && !IN_USE.swap(true, Acquire)).then(|| LENT.0.get().cast())
+}
 
 struct Noting;
 
@@ -35,11 +65,15 @@ fn note(block: *mut u8, len: usize) {
     }
 }
 
-// SAFETY: every call is the system allocator's, with the arguments it was given.
+// SAFETY: every call is the system allocator's, with the arguments it was given, but for a block
+// that is `LENT`, which is long and aligned enough and has one owner at a time.
 unsafe impl GlobalAlloc for Noting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller's contract is `System::alloc`'s.
-        let block = unsafe { System.alloc(layout) };
+        let block = match lent(layout) {
+            Some(block) => block,
+            // SAFETY: the caller's contract is `System::alloc`'s.
+            None => unsafe { System.alloc(layout) },
+        };
         note(block, layout.size());
         block
     }
@@ -52,6 +86,10 @@ unsafe impl GlobalAlloc for Noting {
     }
 
     unsafe fn realloc(&self, old: *mut u8, layout: Layout, len: usize) -> *mut u8 {
+        if old == LENT.0.get().cast() {
+            // It does not grow: refused, which a null says.
+            return core::ptr::null_mut();
+        }
         // SAFETY: the caller's contract is `System::realloc`'s.
         let block = unsafe { System.realloc(old, layout, len) };
         note(block, len);
@@ -59,7 +97,10 @@ unsafe impl GlobalAlloc for Noting {
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        // SAFETY: the caller's contract is `System::dealloc`'s.
+        if block == LENT.0.get().cast() {
+            return IN_USE.store(false, Release);
+        }
+        // SAFETY: the caller's contract is `System::dealloc`'s, and the block is the system's.
         unsafe { System.dealloc(block, layout) }
     }
 }

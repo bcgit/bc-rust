@@ -3,6 +3,8 @@
 //!
 //! This file and `blake2s.rs` are deliberately structurally identical -- RFC 7693 s. 2.1 describes
 //! one algorithm with two parameter columns -- so that a reviewer can diff them. Keep them in step.
+//! What this file alone has is the digest length `nn` as an argument of the engine, for
+//! `crate::argon2`, which runs BLAKE2b at other lengths.
 
 use super::{BLAKE2B_512_MAC_NAME, BLAKE2B_512_NAME};
 use crate::padding::{field, fill};
@@ -24,7 +26,7 @@ use core::marker::PhantomData;
 /// RFC 7693 s. 2.1: "Block bytes | bb = 128".
 const BB: usize = 128;
 
-/// RFC 7693 s. 2.1: "Hash bytes | 1 <= nn <= 64". This module implements only nn = 64.
+/// RFC 7693 s. 2.1: "Hash bytes | 1 <= nn <= 64". The public types here have nn = 64.
 const NN: usize = 64;
 
 /// RFC 7693 s. 2.1: "Key bytes | 0 <= kk <= 64".
@@ -148,11 +150,11 @@ fn compress(h: &mut [u64; 8], block: &[u8; BB], t: u128, f: bool) {
     }
 }
 
-/// RFC 7693 s. 3.3: the initial state for key length `kk`.
+/// RFC 7693 s. 3.3: the initial state for key length `kk` and digest length `nn`.
 ///
 /// h[0..7] := IV[0..7]; h[0] := h[0] ^ 0x01010000 ^ (kk << 8) ^ nn (the parameter block p[0] of
 /// s. 2.5, "p[0] = 0x0101kknn").
-fn initial_h(kk: usize) -> Secret<[u64; 8]> {
+fn initial_h(kk: usize, nn: usize) -> Secret<[u64; 8]> {
     let mut h = Secret::<[u64; 8]>::new();
     // h[0..7] := IV[0..7]          // Initialization Vector.
     h.copy_from_slice(&IV);
@@ -160,7 +162,7 @@ fn initial_h(kk: usize) -> Secret<[u64; 8]> {
     // h[0] := h[0] ^ 0x01010000 ^ (kk << 8) ^ nn
     // Mutants note: 0x01010000, kk << 8 and nn occupy disjoint bytes of p[0] (s. 2.5
     // "0x0101kknn", with kk and nn below 256), so `^` -> `|` between them is an equivalent mutant.
-    h[0] ^= 0x01010000 ^ ((kk as u64) << 8) ^ (NN as u64);
+    h[0] ^= 0x01010000 ^ ((kk as u64) << 8) ^ (nn as u64);
     h
 }
 
@@ -171,7 +173,7 @@ fn initial_h(kk: usize) -> Secret<[u64; 8]> {
 /// block d[dd-1] is always still in `buf` when [`Self::finalize`] runs and can be flagged
 /// `f = TRUE`.
 #[derive(Clone)]
-struct Blake2bCore {
+pub(crate) struct Blake2bCore {
     /// The chaining state h[0..7].
     h: Secret<[u64; 8]>,
     /// s. 2.2: "Message byte offset at the end of the current block" -- the total of the bytes in
@@ -200,16 +202,18 @@ const _: () = assert!(
 );
 
 impl Blake2bCore {
-    /// The unkeyed state (kk = 0).
-    fn new_unkeyed() -> Self {
-        Self { h: initial_h(0), t: 0, buf: Secret::new(), buf_len: 0, _pad: [0; LEN_PAD] }
+    /// The unkeyed state (kk = 0) for a digest of `nn` bytes, 1 to 64, which is the length of the
+    /// output to give [`Self::finalize`].
+    pub(crate) fn new_unkeyed(nn: usize) -> Self {
+        debug_assert!((1..=NN).contains(&nn));
+        Self { h: initial_h(0, nn), t: 0, buf: Secret::new(), buf_len: 0, _pad: [0; LEN_PAD] }
     }
 
     /// The keyed state. `key` must be 1..=64 bytes; the callers validate it.
     fn new_keyed(key: &[u8]) -> Self {
         debug_assert!(!key.is_empty() && key.len() <= MAX_KK);
         let mut core = Self {
-            h: initial_h(key.len()),
+            h: initial_h(key.len(), NN),
             t: 0,
             buf: Secret::new(),
             buf_len: 0,
@@ -230,7 +234,7 @@ impl Blake2bCore {
     }
 
     /// Absorbs `data`, compressing every block that is known not to be the last one.
-    fn update(&mut self, data: &[u8]) {
+    pub(crate) fn update(&mut self, data: &[u8]) {
         let mut data = data;
         let fill = BB - self.buf_len;
 
@@ -274,7 +278,7 @@ impl Blake2bCore {
 
     /// RFC 7693 s. 3.3 final block, then "RETURN first "nn" bytes from little-endian word array
     /// h[]". Zeroizes all of `output`, writes `min(output.len(), nn)` bytes and returns that count.
-    fn finalize(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
+    pub(crate) fn finalize(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
         // Final block: IF kk = 0 THEN h := F( h, d[dd - 1], ll, TRUE )
         //              ELSE       h := F( h, d[dd - 1], ll + bb, TRUE )
         // `t` already counts every compressed block (the key block included), so adding the bytes
@@ -382,7 +386,7 @@ impl BLAKE2b_512 {
     /// reports either as an `Err` instead.
     pub fn new() -> Self {
         service_gate::require(BLAKE2B_512_NAME);
-        Self { core: Blake2bCore::new_unkeyed() }
+        Self { core: Blake2bCore::new_unkeyed(NN) }
     }
 }
 
@@ -477,7 +481,8 @@ impl Suspendable<SUSPENDED_BLAKE2B_512_STATE_LEN> for BLAKE2b_512 {
         // compared against the serialized h bytes as BLAKE3's resume compares its IV.
         if core.t == 0 {
             let mut unkeyed = [0u8; 64];
-            for (bytes, word) in unkeyed.as_chunks_mut::<8>().0.iter_mut().zip(initial_h(0).iter())
+            for (bytes, word) in
+                unkeyed.as_chunks_mut::<8>().0.iter_mut().zip(initial_h(0, NN).iter())
             {
                 *bytes = word.to_le_bytes();
             }

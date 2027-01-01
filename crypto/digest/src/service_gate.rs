@@ -1,5 +1,5 @@
 //! The FIPS 140-3 module-wide gate, as the services of this crate that have no self-test of
-//! their own call it: SM3, RIPEMD, BLAKE2, BLAKE3 and the KDFs over them. Every function here
+//! their own call it: SM3, RIPEMD, BLAKE2, BLAKE3, the KDFs over them and Argon2. Every function here
 //! does nothing, and costs nothing, without the `fips` cargo feature, so the call sites carry
 //! no `cfg`. With it they are `crate::integrity::module_gate` (where a service is made) and the
 //! error-state checks of `bouncycastle_core::fips` (at each later step); the rule for which is
@@ -62,6 +62,17 @@ pub(crate) fn admit_resumed() -> Result<(), SuspendableError> {
 pub(crate) fn admit_mac_key() -> Result<(), MACError> {
     #[cfg(feature = "fips")]
     crate::integrity::module_gate().map_err(MACError::SelfTestNotPassed)?;
+    Ok(())
+}
+
+/// The gate of a derivation that returns a [`KDFError`].
+///
+/// # Errors
+/// With the `fips` feature, `KDFError::SelfTestNotPassed` if the gate refuses.
+#[inline(always)]
+pub(crate) fn admit_derivation() -> Result<(), KDFError> {
+    #[cfg(feature = "fips")]
+    crate::integrity::module_gate().map_err(KDFError::SelfTestNotPassed)?;
     Ok(())
 }
 

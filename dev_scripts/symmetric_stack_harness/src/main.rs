@@ -58,6 +58,9 @@
 //! and are no piece of what the value holds are its padding, which the operation's own copies
 //! filled, and are reported.
 //!
+//! [`argon2`] runs Argon2id on one thread and on four, and searches the stacks of the threads it
+//! starts as well; those rows fail the check.
+//!
 //! Built with the `fips` feature, the same operations run through the crates' FIPS 140-3 gates;
 //! every self-test is run before the first measurement ([`self_tests`]).
 //! `../check_symmetric_stack.sh` runs both builds.
@@ -102,6 +105,7 @@ use std::mem::MaybeUninit;
 use std::num::{NonZeroU8, NonZeroU32};
 
 mod aead;
+mod argon2;
 mod blocks;
 mod by_value;
 mod cipher_key;
@@ -1102,6 +1106,8 @@ fn main() {
 
     blake3(&mut scan, 100, "one chunk");
     blake3(&mut scan, 3 * B3_CHUNK_LEN + 100, "four chunks");
+
+    argon2::run(&mut scan);
 
     assert!(dot_matches_rfc_8452(), "not RFC 8452's dot, POLYVAL or GHASH key");
     gcm_siv::<AES128Key<GCM_SIV>, AES128Internal, 16>(&mut scan, "AES-128");

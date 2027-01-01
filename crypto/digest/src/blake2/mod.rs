@@ -127,6 +127,7 @@
 mod blake2b;
 mod blake2s;
 
+pub(crate) use self::blake2b::Blake2bCore;
 pub use self::blake2b::{
     BLAKE2b_512, BLAKE2b_512_MAC, BLAKE2b_512_MACKey, SUSPENDED_BLAKE2B_512_STATE_LEN,
 };

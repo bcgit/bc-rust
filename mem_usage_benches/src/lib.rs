@@ -12,6 +12,7 @@ pub mod measure;
 
 mod bench_aes_mem_usage;
 mod bench_any_private_key_mem_usage;
+mod bench_argon2_mem_usage;
 mod bench_aria_mem_usage;
 mod bench_ascon_mem_usage;
 mod bench_blake2_mem_usage;

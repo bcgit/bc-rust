@@ -589,12 +589,13 @@ fn only_approved_subcommands_are_offered() {
         "sm2", "sm2-encryption", "sm3", "sm4-cbc", "sm4-kw", "hkdf-sm3", "hmac-sm3",
         "hkdf-ripemd160", "hmac-ripemd160", "ripemd160", "sha1", "aria128-cbc", "aria128-kw",
         "camellia128-cbc", "camellia128-kw", "chacha20", "chacha20-poly1305", "poly1305",
-        "blake2b-512", "blake3", "aes128-gcm-siv", "aes256-gcm-siv", "tdes-cbc", "tdes-tkw",
-        "tdes2-cbc", "eccdh-secp256k1", "ed25519", "ed448", "x25519", "x448", "mldsa-composite",
-        "frodokem976-shake", "frodokem976-aes", "frodokem1344-shake", "frodokem1344-aes",
-        "efrodokem976-shake", "efrodokem976-aes", "efrodokem1344-shake", "efrodokem1344-aes",
-        "tls-client", "tls-server", "rsa-2048", "rsa-oaep-2048", "rsasve-2048", "kbkdf-counter",
-        "kbkdf-kmac128", "tss1-011b", "hex-encode", "base64-encode",
+        "blake2b-512", "blake3", "argon2id", "aes128-gcm-siv", "aes256-gcm-siv", "tdes-cbc",
+        "tdes-tkw", "tdes2-cbc", "eccdh-secp256k1", "ed25519", "ed448", "x25519", "x448",
+        "mldsa-composite", "frodokem976-shake", "frodokem976-aes", "frodokem1344-shake",
+        "frodokem1344-aes", "efrodokem976-shake", "efrodokem976-aes", "efrodokem1344-shake",
+        "efrodokem1344-aes", "tls-client", "tls-server", "rsa-2048", "rsa-oaep-2048",
+        "rsasve-2048", "kbkdf-counter", "kbkdf-kmac128", "tss1-011b", "hex-encode",
+        "base64-encode",
     ] {
         let out = run(&[command], b"");
         assert!(!out.status.success(), "{command}");

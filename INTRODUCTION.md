@@ -242,8 +242,8 @@ This beta release includes the following cryptographic primitives:
 * Base64 (constant-time)
 * Hashes: SHA-2, SHA-3 and its derived functions (SHAKE, cSHAKE, KMAC, TupleHash, ParallelHash), BLAKE2, BLAKE3,
   RIPEMD, SM3, and SHA-1 for existing protocols
-* MACs and KDFs: HMAC, HKDF, CMAC, GMAC, Poly1305, PBKDF2, scrypt, the SP 800-56C and X9.63 KDFs, and the SP 800-108
-  KDFs
+* MACs and KDFs: HMAC, HKDF, CMAC, GMAC, Poly1305, PBKDF2, scrypt, Argon2id, the SP 800-56C and X9.63 KDFs, and the
+  SP 800-108 KDFs
 * The NIST Hash_DRBG, HMAC_DRBG and CTR_DRBG random number generators
 * Block ciphers (AES, ARIA, Camellia, SM4, Triple-DES) under the usual modes, including GCM, GCM-SIV, CCM, XTS and key
   wrap, plus ChaCha20-Poly1305 and Ascon

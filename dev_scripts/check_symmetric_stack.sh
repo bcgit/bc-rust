@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that HMAC (over SHA-256, SHA-512, SHA3-256, SM3 and RIPEMD-160), HKDF (over SHA-256,
-# SHA-512 and SHA3-256), BLAKE3 in its three modes, AES-GCM-SIV and TSS1 leave nothing of what they
+# SHA-512 and SHA3-256), BLAKE3 in its three modes, Argon2id, AES-GCM-SIV and TSS1 leave nothing of what they
 # handled on the stack they used, over dev_scripts/symmetric_stack_harness: for each operation it
 # paints the stack, runs the operation, copies the dead stack out and searches the copy for the
 # words of every secret the operation handled (the key and the message; HMAC's padded key
@@ -24,7 +24,9 @@
 # instantiated, reseeded and generating without and with additional input, and each again in a
 # ReseedingDRBG, made, reseeded and generating after a reseed, and made from the operating system
 # (the seed material, every value of Key and V or of V and C, each HMAC's pad states, each
-# derivation's chaining values and key, and the output blocks). Reported, and not failing the
+# derivation's chaining values and key, and the output blocks); and Argon2id on one thread and on
+# four, the stacks of the threads it starts read after they have ended (H_0, every V_i of H', every
+# block of the memory and R and Z of the compressions that made it, and the tag). Reported, and not failing the
 # check: an HMAC or AEAD worker finished by value, PBKDF2, the calls
 # of a ChaCha20-Poly1305 worker before its final or drop, which wipes for them, every row of
 # CMAC and Poly1305, which wipe nothing, and the second line of each AEAD row, `..., its nonce`,

@@ -89,7 +89,7 @@ source pin (the module table and module HMAC).
    so the run a gate starts cannot re-enter it.
 5. **A failure stops every service of the module, keys that already exist included, for the
    life of the process.** The self-tested services stop at their own gates, scrypt at
-   PBKDF2's. Those with no self-test (in `bouncycastle-digest`: SM3, RIPEMD, BLAKE2, BLAKE3, HMAC
+   PBKDF2's. Those with no self-test (in `bouncycastle-digest`: SM3, RIPEMD, BLAKE2, BLAKE3, Argon2id, HMAC
    and the KDFs over them or over a foreign hash; in `bouncycastle-symmetric`: SM4, ARIA, Camellia,
    two-key Triple-DES, ChaCha20, Poly1305, ChaCha20-Poly1305, TSS1, the SP 800-108 KDFs over
    an HMAC of those, and the

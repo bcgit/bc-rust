@@ -3379,6 +3379,69 @@ pub(crate) enum Subcommands {
         x: bool,
     },
 
+    /// Argon2id (RFC 9106): a tag of len bytes from a password, a salt and the cost parameters m, t
+    /// and p, to store as a password's hash or to use as a key. The password is read from
+    /// --password-file, or from stdin, as the bytes it is given: a trailing newline is part of it.
+    /// The defaults of m, t and p are RFC 9106 Section 4's second recommended option, which goes
+    /// with a salt of 16 bytes and a tag of 32.
+    #[cfg(not(bc_approved_only))]
+    #[command(name = "argon2id")]
+    Argon2id {
+        /// The memory size m, in KiB: at least 8 for each lane.
+        #[arg(short, long, default_value_t = 65536)]
+        memory: u32,
+
+        /// The number of passes t over the memory.
+        #[arg(short = 't', long, default_value_t = 3)]
+        passes: u32,
+
+        /// The degree of parallelism p, the number of lanes. The tag depends on it.
+        #[arg(short = 'p', long, default_value_t = 4)]
+        lanes: u32,
+
+        /// The most threads to compute the lanes on. The tag does not depend on it.
+        #[arg(long, default_value = "1")]
+        threads: std::num::NonZeroUsize,
+
+        /// The most working memory to use, in MiB; parameters that need more are refused.
+        #[arg(long, default_value_t = 256)]
+        max_memory: usize,
+
+        /// A file containing the password (raw bytes; hex with --hex-input). Stdin when absent.
+        #[arg(long)]
+        password_file: Option<String>,
+
+        /// The salt in hex.
+        #[arg(long)]
+        salt: Option<String>,
+
+        /// A file containing the salt in binary.
+        /// If both salt and salt_file options are provided, the file will be used.
+        #[arg(short, long)]
+        salt_file: Option<String>,
+
+        /// A file containing the optional secret value K (raw bytes; hex with --hex-input).
+        #[arg(long)]
+        secret_file: Option<String>,
+
+        /// The optional associated data X in hex.
+        #[arg(long)]
+        ad: Option<String>,
+
+        /// A file containing the associated data in binary.
+        /// If both ad and ad_file options are provided, the file will be used.
+        #[arg(long)]
+        ad_file: Option<String>,
+
+        /// Length of the tag, in bytes: from 4 to 16320.
+        #[arg(short, long)]
+        len: usize,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
     /// scrypt (RFC 7914): a derived key of len bytes from a password, a salt and the cost
     /// parameters N, r and p. The password is read from --password-file, or from stdin, as the
     /// bytes it is given: a trailing newline is part of it. The working memory is
@@ -10600,6 +10663,27 @@ pub(crate) fn dispatch(subcommands: &Option<Subcommands>) -> Result<(), CliError
         }
         Some(Subcommands::PBKDF2 { prf, password_file, salt, salt_file, iterations, len, x }) => {
             pbkdf2_cmd::pbkdf2_cmd(*prf, password_file, salt, salt_file, *iterations, *len, *x)?;
+        }
+        #[cfg(not(bc_approved_only))]
+        Some(Subcommands::Argon2id {
+            memory,
+            passes,
+            lanes,
+            threads,
+            max_memory,
+            password_file,
+            salt,
+            salt_file,
+            secret_file,
+            ad,
+            ad_file,
+            len,
+            x,
+        }) => {
+            argon2id_cmd::argon2id_cmd(
+                *memory, *passes, *lanes, *threads, *max_memory, password_file, salt, salt_file,
+                secret_file, ad, ad_file, *len, *x,
+            )?;
         }
         Some(Subcommands::Scrypt {
             log2_n,

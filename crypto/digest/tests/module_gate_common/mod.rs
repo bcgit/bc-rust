@@ -3,8 +3,8 @@
 //! it, and checks that each is made, or refused. The services are SM3, the four RIPEMD hashes,
 //! BLAKE2b and BLAKE2s (hash and MAC), BLAKE3 (hash, XOF, keyed hash, key derivation), HMAC and
 //! HKDF over SM3, RIPEMD-160 or a hash from another crate, the one-step and X9.63 KDFs over a
-//! hash from another crate, PBKDF2 over SM3, RIPEMD-160 or such a hash, and scrypt, which passes
-//! PBKDF2's gate.
+//! hash from another crate, PBKDF2 over SM3, RIPEMD-160 or such a hash, Argon2id, and scrypt, which
+//! passes PBKDF2's gate.
 
 #![allow(dead_code)]
 
@@ -19,6 +19,7 @@ use bouncycastle_core::traits::{
     Suspendable, XOF, XOFOneShot, XOFSqueezer,
 };
 use bouncycastle_core_test_framework::FailingRNG;
+use bouncycastle_digest::argon2::{Argon2Params, Argon2id};
 use bouncycastle_digest::blake2::{
     BLAKE2b_512, BLAKE2b_512_MACKey, BLAKE2s_256, BLAKE2s_256_MACKey,
     SUSPENDED_BLAKE2B_512_STATE_LEN, SUSPENDED_BLAKE2S_256_STATE_LEN,
@@ -188,6 +189,39 @@ pub fn scrypt() -> Vec<(Result<usize, KDFError>, KeyMaterial<64>)> {
     results
 }
 
+/// The least Argon2id, over caller memory, and, with `alloc`, over its own. Its password is under
+/// the 14 bytes that PBKDF2 and scrypt ask for.
+pub fn argon2id() -> Vec<(Result<usize, KDFError>, KeyMaterial<64>)> {
+    let argon2id = Argon2id::new(Argon2Params::new(8, 1, 1).unwrap());
+    let password = KeyMaterial::<13>::from_bytes_as_type(&[b'p'; 13], KeyType::Unknown).unwrap();
+    let mut work = vec![0u8; argon2id.params().work_len()];
+    let mut out = stale();
+    let with_memory =
+        argon2id.derive_key_with_memory_out(&password, b"salt", 32, &mut work, &mut out);
+    let refused = with_memory.is_err();
+    let mut results = vec![(with_memory, out)];
+    // The gate comes before the checks of the arguments.
+    if refused {
+        let mut out = stale();
+        results.push((
+            argon2id.derive_key_with_memory_out(&password, b"salt", 0, &mut [], &mut out),
+            out,
+        ));
+    }
+    #[cfg(feature = "alloc")]
+    {
+        let mut out = stale();
+        results.push((argon2id.derive_key_out(&password, b"salt", 32, &mut out), out));
+        // The gate comes before the limit on the memory.
+        if refused {
+            let mut out = stale();
+            let limited = argon2id.with_max_work_len(0);
+            results.push((limited.derive_key_out(&password, b"salt", 32, &mut out), out));
+        }
+    }
+    results
+}
+
 /// What a test makes before the module fails, to use after it.
 pub struct Made {
     pub sm3: SM3,
@@ -317,7 +351,7 @@ pub fn make_every_service() -> Made {
     assert_eq!(pbkdf2::<SM3>().0, Ok(32));
     assert_eq!(pbkdf2::<Foreign>().0, Ok(32));
     assert_eq!(pbkdf2_plain::<SM3>().0, Ok(32));
-    for (result, _) in scrypt() {
+    for (result, _) in scrypt().into_iter().chain(argon2id()) {
         assert_eq!(result, Ok(32));
     }
     let mut hkdf_sm3 = HKDF::<SM3>::new();
@@ -414,6 +448,7 @@ pub fn assert_no_service_is_made(suspended: &Suspended) {
         pbkdf2::<Foreign>(),
     ];
     derivations.extend(scrypt());
+    derivations.extend(argon2id());
     for (i, (result, out)) in derivations.iter().enumerate() {
         assert_eq!(*result, refused, "derivation {i}");
         assert_eq!(out.key_type(), KeyType::Zeroized, "derivation {i}");

@@ -213,7 +213,7 @@ A family crate holds its primitives as modules, each with the layout it had as a
 `bouncycastle-hybrid` (`crypto/hybrid`: `hpke`, and `mldsa_composite`, RFC 10073's composites,
 which reach into `bouncycastle-pqc`, `bouncycastle-ec` and `bouncycastle-modexp` for their
 components), `bouncycastle-modexp` (`crypto/modexp`: `rsa`),
-`bouncycastle-digest` (`crypto/digest`: `blake2`,
+`bouncycastle-digest` (`crypto/digest`: `argon2`, `blake2`,
 `blake3`, `concatkdf`, `hkdf`, `hmac`, `pbkdf2`, `ripemd`, `scrypt`, `sha1`, `sha2`, `sha3`, `sm3`,
 `x963kdf`), `bouncycastle-ec` (`crypto/ec`: `dhkem`, `eccdh`, `ecdsa`, `ed25519`, `ed448`, `sm2`, `x25519`, `x448`, beside the
 curve arithmetic at the crate root; the two EdDSA modules are under the private `src/ed/` and re-exported), `bouncycastle-symmetric`
@@ -261,13 +261,13 @@ and the umbrella has `default = ["std"]`, `std` implying `alloc`, and both forwa
 `rng`'s forward to nothing (see the third point). `symmetric`, `pkix`, `tls`, `bouncycastle-fips` and the umbrella also have `asm` in their defaults, the
 hardware AES engine, forwarded like `std` (`cli` and `cli-fips` turn it on); a crate that sizes anything by the engine
 reads `bouncycastle_symmetric::aes::HARDWARE_ENGINE`, not a feature of its own. `alloc` gates everything that needs a heap (the `Vec`-, `String`- and
-`SecretVec`-returning one-shots and the `_boxed` finals in `core`, scrypt's `derive_key_out` and the `Vec` one-shots in `digest` and
+`SecretVec`-returning one-shots and the `_boxed` finals in `core`, scrypt's and Argon2id's `derive_key_out` and the `Vec` one-shots in `digest` and
 `symmetric`, TSS1's `split` / `recombine` in `symmetric`, SM2's `encrypt` / `decrypt` in `ec`,
 HPKE's `seal` / `open` in `hybrid`,
 `SP800_90A_DRBG::generate` in `rng`). Nothing is gated on `std` alone except `bouncycastle-rng`'s
 constructors that seed from the operating system (`new_from_os`, `Default`), the `OsEntropy` they draw from
 and its optional `getrandom` dependency, and `bouncycastle-symmetric`'s reading of the `BC_AES_ENGINE`
-environment variable, so without `std` a DRBG is a `ReseedingDRBG` over the caller's `EntropySource`, or is
+environment variable and Argon2id's threads (`Argon2id::with_max_threads`), so without `std` a DRBG is a `ReseedingDRBG` over the caller's `EntropySource`, or is
 seeded by hand (`hazmat::NewUninitialized`, then `instantiate`), and there is no fallback seed. The umbrella,
 `cli`, `mem_usage_benches` and the two test frameworks turn `std` on. What follows from that:
 
@@ -473,7 +473,7 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
-  caller-memory tests; then
+  and Argon2id's caller-memory tests; then
   `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng`, `-ec` and `-modexp` without `fips` (the workspace runs have
   it on), and on `bouncycastle-pkix` and `cli`'s `approved_mode_refusals_cli_tests` over them (where a PKCS #12 file is written under a password of less than
   14 bytes and RFC 7914's vectors go through `pbkdf2` and `scrypt`), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, and `bouncycastle-fips`'s
@@ -619,7 +619,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `dev_scripts/symmetric_stack_harness`, which runs HMAC's key construction, one-shots and streaming
   workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160, and SHA-256 and SHA3-256 in
   `WithoutCollisionResistance`), HKDF's extract, expand and `KDF` derivation,
-  BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, TSS1's split
+  BLAKE3's three modes with its squeezer, Argon2id on one thread and on four, the stacks of the
+  threads it starts included, AES-GCM-SIV's encryption and decryption, TSS1's split
   and recombination, GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
   first three over each block cipher, every way of making a cipher key and its copy (a block
   cipher key over every cipher and key length under a mode of each kind of key state, a
@@ -645,7 +646,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   `LOAD_WIPED_STACK_WORDS` and `FINISH_WIPED_STACK_WORDS` in `crypto/digest/src/hmac/mod.rs`,
   `HKDF_WIPED_STACK_WORDS` and `HKDF_LARGE_STATE_WIPED_STACK_WORDS` in `crypto/digest/src/hkdf/mod.rs`,
   `WIPED_STACK_WORDS`, `BLOCK_WIPED_STACK_WORDS` and `KEY_WIPED_STACK_WORDS` in
-  `crypto/digest/src/blake3/blake3.rs`, the hashes' `COMPRESS_WIPED_STACK_WORDS` and Keccak's
+  `crypto/digest/src/blake3/blake3.rs`, `SEGMENT_WIPED_STACK_WORDS` and `HASH_WIPED_STACK_WORDS` in
+  `crypto/digest/src/argon2/mod.rs`, the hashes' `COMPRESS_WIPED_STACK_WORDS` and Keccak's
   `WIPED_STACK_WORDS`, `WIPED_STACK_WORDS` in `crypto/symmetric/src/framework/modes/gcm_siv.rs`
   and `crypto/symmetric/src/tss1/scheme.rs`, and `WIPED_STACK_WORDS` and
   `WORKER_WIPED_STACK_WORDS` in `modes/gcm.rs`, `modes/ccm.rs` and

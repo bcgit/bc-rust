@@ -3,7 +3,7 @@ name = "bouncycastle-digest"
 # The FIPS 140-3 module source pin: `build.rs` hands this crate's directory to bouncycastle-fips,
 # which HMACs its sources. A `links` key allows one copy of the crate per build graph.
 links = "bouncycastle_digest"
-description = "Hash functions and the MACs and key derivation functions built on them: SHA-2, SHA-3, BLAKE2, RIPEMD, SM3, HMAC, HKDF, PBKDF2, scrypt, the NIST concatenation KDF and the ANSI X9.63 KDF"
+description = "Hash functions and the MACs and key derivation functions built on them: SHA-2, SHA-3, BLAKE2, RIPEMD, SM3, HMAC, HKDF, PBKDF2, scrypt, Argon2id, the NIST concatenation KDF and the ANSI X9.63 KDF"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,10 +12,10 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-# `alloc` gates scrypt's `derive_key_out`, which allocates the working memory, and
+# `alloc` gates scrypt's and Argon2id's `derive_key_out`, which allocates the working memory, and
 # BLAKE3's and SHA-3's `Vec`-returning one-shots, and turns on `bouncycastle-core`'s; without it
-# `scrypt` is the caller-supplied-memory function alone, and the crate and what it depends on
-# link no allocator. `std` implies `alloc` and gates nothing of its own: it is a forward.
+# `scrypt` and `argon2` are the caller-supplied-memory functions alone, and the crate and what it
+# depends on link no allocator. `std` implies `alloc` and gates Argon2id's threads.
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std"]
 alloc = ["bouncycastle-core/alloc"]
@@ -26,7 +26,7 @@ alloc = ["bouncycastle-core/alloc"]
 # an HMAC over SHA-1, SHA-2 or SHA-3, every function on the SHA-3 sponge and every derivation of
 # those KDFs over SHA-2 or SHA-3, on its self-test having passed; the first use runs the
 # self-test if it has not run. scrypt passes PBKDF2's gate. Every other service of the crate (SM3,
-# RIPEMD, BLAKE2, BLAKE3, HMAC or a KDF over such a hash or a foreign one) passes the module-wide gate,
+# RIPEMD, BLAKE2, BLAKE3, Argon2id, HMAC or a KDF over such a hash or a foreign one) passes the module-wide gate,
 # `integrity::module_gate`, which refuses in the module error state and runs no self-test. Off
 # by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes with
 # it on (`cargo test --all-features`); the `*_fips_*` tests, one binary per process-global
@@ -223,6 +223,16 @@ required-features = ["fips"]
 name = "integrity_image_hmac_tests"
 required-features = ["fips"]
 
+# Argon2id's allocating-path and thread tests; `argon2_argon2_caller_memory_tests` runs with and
+# without `alloc`.
+[[test]]
+name = "argon2_argon2_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "argon2_threads_tests"
+required-features = ["std"]
+
 # scrypt's allocating-path tests; `scrypt_scrypt_caller_memory_tests` runs with and without `alloc`.
 [[test]]
 name = "scrypt_scrypt_tests"
@@ -261,6 +271,11 @@ required-features = ["alloc"]
 [[test]]
 name = "sha3_tuplehash_tests"
 required-features = ["alloc"]
+
+[[bench]]
+name = "argon2_argon2_benches"
+harness = false
+required-features = ["std"]
 
 [[bench]]
 name = "blake2_blake2_benches"

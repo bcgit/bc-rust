@@ -94,7 +94,7 @@
 //!
 //! The services that have no self-test
 //! pass a module-wide gate instead (`bouncycastle_digest::integrity::module_gate`): SM3, RIPEMD,
-//! BLAKE2 and BLAKE3, HMAC and the KDFs over them or over a hash from another crate; SM4, ARIA, Camellia, and two-key Triple-DES, offered for legacy decryption only;
+//! BLAKE2, BLAKE3 and Argon2id, HMAC and the KDFs over them or over a hash from another crate; SM4, ARIA, Camellia, and two-key Triple-DES, offered for legacy decryption only;
 //! ChaCha20, Poly1305 and ChaCha20-Poly1305; the SP 800-108 KDFs over an HMAC with SM3, RIPEMD-160
 //! or a hash from another crate;
 //! TSS1 secret sharing; the block cipher modes over a permutation from another crate, and the
