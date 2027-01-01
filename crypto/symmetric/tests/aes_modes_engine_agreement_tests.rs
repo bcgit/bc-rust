@@ -20,7 +20,7 @@
 //! So each mode's lengths run every count of blocks up to eight and a half, which crosses each
 //! hand-over between the widths with and without a partial tail, then a spread to 64 KiB. CCM's
 //! run as well the counts of [`CCM_MIXED_BLOCKS`], which mix the sixteens and eights with the
-//! narrower calls.
+//! narrower calls, so that within one call each width hands over to each narrower one.
 //!
 //! # How
 //!
@@ -136,9 +136,9 @@ const PINS: &[(&str, u32, &str)] = &[
     ("ofb", 128, "718cb3ec478f8190cf49c0f46be2d80a30a1aad6b1a5beca9e02dfae463e8e14"),
     ("ofb", 192, "06aca5d1933660921fc2e9a736f7d6641e8469ff8bf08205bc6f43ed2493dc0e"),
     ("ofb", 256, "173d8f92805796ff640e2ea57a9c4c2c4a0a0ba53dcac196ef4f038c0d43485b"),
-    ("ccm", 128, "86d71178e78184493a17540f5cf966b05011ffefa5b56d8e577dea45c685e4a4"),
-    ("ccm", 192, "8c4b05f290da9a875eb187160baf9d15d87f2cf4d67a1f23832a080f51737028"),
-    ("ccm", 256, "e076eca4eddd89743e7d09488d2c446883b21140fd6488547f0fd13c976b59a7"),
+    ("ccm", 128, "c3014817bfdba0f4cb65cbdb23318f0e81276471ad18dfe2f4b1f0c662e8b5ef"),
+    ("ccm", 192, "81414248c4a8220ea41e67b7fa810653359b63b30e47b76b27907f1ecc5bd47b"),
+    ("ccm", 256, "814cc1ab677160b4794df05faccaba5fd792ed70163de243938f557f32d0319d"),
     ("cmac", 128, "0abaa5c4a473a065f4b4e1df253eb791f06df05ed52ce6e952d5a4a306093492"),
     ("cmac", 192, "68cb69e7071d6e0a332825b9e927928f8047d45ab416dda1f1a39cf696923f27"),
     ("cmac", 256, "173f3afcb488d94fa81d491a7a6d4851311ddc1c3b62443338d1e43ef84e82b1"),
@@ -192,10 +192,11 @@ fn lengths() -> Vec<usize> {
     (0..=136).chain([255, 256, 257, 1024, 1031, 4111, 65543]).chain(SHORT).chain([LARGE]).collect()
 }
 
-/// The counts of whole blocks CCM's further lengths are made of: every count from ten to
-/// fifteen, then a sample to 63, so that one message's counter blocks take sixteens or eights
-/// and then narrower calls.
-const CCM_MIXED_BLOCKS: [usize; 11] = [10, 11, 12, 13, 14, 15, 18, 24, 31, 47, 63];
+/// The counts of whole blocks CCM's further lengths are made of: every count from nine to
+/// fifteen, then 17, 18, 20 and a sample to 63, so that one message's counter blocks take
+/// sixteens or eights and then narrower calls. Nine is eight then one, 17 sixteen then one and
+/// 20 sixteen then four, the hand-overs the others do not make.
+const CCM_MIXED_BLOCKS: [usize; 14] = [9, 10, 11, 12, 13, 14, 15, 17, 18, 20, 24, 31, 47, 63];
 
 /// CCM's message lengths: [`lengths`], then each count of [`CCM_MIXED_BLOCKS`] whole and with a
 /// tail of 1 and of 15 bytes. These come after the others, which keep their place, and are fed
