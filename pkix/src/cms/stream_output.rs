@@ -128,10 +128,16 @@ pub struct EncryptingWriter<Wr, S> {
 ///
 /// The buffer grows to the largest piece written. A writer's refusal is an [`io::Error`]
 /// whose source is the [`CMSError`].
-#[derive(Debug)]
 pub struct StreamOutput<W> {
     to: W,
     buffer: Vec<u8>,
+}
+
+impl<W> core::fmt::Debug for StreamOutput<W> {
+    /// The buffer, which may hold plaintext, is left out.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StreamOutput").finish_non_exhaustive()
+    }
 }
 
 impl<W: Write> StreamOutput<W> {

@@ -202,9 +202,16 @@ pub fn parse(text: &[u8]) -> Result<PEMBlock<'_>, PEMError> {
 /// [`PEMError::InvalidLabel`], [`PEMError::MissingEnd`] and [`PEMError::LabelMismatch`] for
 /// a block's boundaries, and [`PEMError::LegacyHeaders`] for a block within its boundaries
 /// whose first line that is not blank has a colon.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PEMParser<'a> {
     rest: &'a [u8],
+}
+
+// The text may have a private key in it.
+impl core::fmt::Debug for PEMParser<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "PEMParser(<{} octets left>)", self.rest.len())
+    }
 }
 
 impl<'a> PEMParser<'a> {

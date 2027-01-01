@@ -9,9 +9,16 @@ use crate::TLSError;
 
 /// Reads values from the front of a slice. Every read that would pass its end is a
 /// [`TLSError::Decode`], and nothing here panics on what it is given.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Reader<'a> {
     rest: &'a [u8],
+}
+
+/// The length of what has not been read, and none of its octets.
+impl core::fmt::Debug for Reader<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Reader(<{} octets left>)", self.rest.len())
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -153,10 +160,17 @@ impl Prefix {
 
 /// Writes values to the front of a caller's buffer. A write that does not fit is a
 /// [`TLSError::OutputTooShort`] and leaves the writer as it was.
-#[derive(Debug)]
 pub struct Writer<'a> {
     out: &'a mut [u8],
     len: usize,
+}
+
+/// The lengths and none of the octets: what is written may be a key, and the rest is whatever the
+/// caller's buffer held.
+impl core::fmt::Debug for Writer<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Writer(<{} of {} octets>)", self.len, self.out.len())
+    }
 }
 
 impl<'a> Writer<'a> {

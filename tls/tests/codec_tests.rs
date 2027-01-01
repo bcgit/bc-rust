@@ -2,6 +2,7 @@
 
 use bouncycastle_tls::TLSError;
 use bouncycastle_tls::codec::{Prefix, Reader, Writer};
+use bouncycastle_tls::connection::ConnectionBuffers;
 
 fn cut_short<T: core::fmt::Debug>(result: Result<T, TLSError>) {
     assert!(matches!(result, Err(TLSError::Decode("a value is cut short"))), "{result:?}");
@@ -213,4 +214,26 @@ fn every_named_codepoint_has_its_registry_name_and_value() {
         assert_eq!((scheme.name(), format!("{scheme:?}")), (Some(name), name.to_string()));
         assert_eq!((u16::from(scheme), SignatureScheme::from(value)), (value, scheme));
     }
+}
+
+/// `Debug` of what holds a caller's buffer gives its lengths, and neither what was written nor what
+/// was there before.
+#[test]
+fn debug_shows_no_octet_of_a_buffer() {
+    let mut buffer = [0xAB; 8];
+    let mut writer = Writer::new(&mut buffer);
+    writer.bytes(&[0xCD; 3]).unwrap();
+    assert_eq!(format!("{writer:?}"), "Writer(<3 of 8 octets>)");
+
+    let mut reader = Reader::new(&[0xAB; 6]);
+    reader.u8().unwrap();
+    assert_eq!(format!("{reader:?}"), "Reader(<5 octets left>)");
+
+    let (mut incoming, mut outgoing, mut handshake) = ([0xAB; 5], [0xAB; 6], [0xAB; 7]);
+    let buffers = ConnectionBuffers {
+        incoming: &mut incoming,
+        outgoing: &mut outgoing,
+        handshake: &mut handshake,
+    };
+    assert_eq!(format!("{buffers:?}"), "ConnectionBuffers(<5, 6 and 7 octets>)");
 }

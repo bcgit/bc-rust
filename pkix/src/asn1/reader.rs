@@ -32,7 +32,7 @@ pub fn decode_from_slice<'a, T: Decode<'a>>(input: &'a [u8], config: &Config) ->
 /// [`ErrorKind::Truncated`]. The reader that [`read_sequence`](SliceReader::read_sequence) and
 /// [`read_set`](SliceReader::read_set) pass to their closure works the same way over the
 /// contents. Nesting is limited to 32 levels.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SliceReader<'a> {
     rest: &'a [u8],
     offset: u64,
@@ -43,6 +43,13 @@ pub struct SliceReader<'a> {
     short: bool,
     depth: usize,
     field_tolerances: Tolerances,
+}
+
+/// Where it is and the length of what has not been read, which may be a key, and none of its octets.
+impl core::fmt::Debug for SliceReader<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "SliceReader(<{} octets left at offset {}>)", self.rest.len(), self.offset)
+    }
 }
 
 struct Tlv<'a> {

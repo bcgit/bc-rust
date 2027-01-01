@@ -8,10 +8,17 @@ use crate::asn1::{Encode, Error, FixedTag};
 ///
 /// Every write that doesn't fit fails with
 /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) and writes nothing.
-#[derive(Debug)]
 pub struct Writer<'b> {
     out: &'b mut [u8],
     position: usize,
+}
+
+/// The lengths and none of the octets: what is written may be a key, and the rest is whatever the
+/// caller's buffer held.
+impl core::fmt::Debug for Writer<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Writer(<{} of {} octets>)", self.position, self.out.len())
+    }
 }
 
 impl<'b> Writer<'b> {

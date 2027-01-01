@@ -304,3 +304,15 @@ fn start_stream_sizes_its_own_buffer() {
         AuthEnvelopedDataBuilder::new(&mut c, encryptor).start_stream(&mut unused, &mut output);
     assert!(none.err().unwrap().get_ref().is_some_and(|e| e.is::<CMSError>()));
 }
+
+#[test]
+fn debug_shows_nothing_of_what_was_written() {
+    let mut output = StreamOutput::new(Vec::new());
+    output
+        .write_with(8, |out| {
+            out[..4].copy_from_slice(b"KEY!");
+            Ok::<_, CMSError>(4)
+        })
+        .unwrap();
+    assert_eq!(format!("{output:?}"), "StreamOutput { .. }");
+}

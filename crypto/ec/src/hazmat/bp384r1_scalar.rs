@@ -42,8 +42,15 @@ const N_MINUS_2_LIMBS: [u64; 6] = [
 
 /// An element of the brainpoolP384r1 scalar field, i.e. an integer mod `n`. Stored internally in
 /// Montgomery form; see the module docs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Bp384r1ScalarField([u64; 6]);
+
+/// The value, which is a private key or `k` when signing, is left out.
+impl core::fmt::Debug for Bp384r1ScalarField {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Bp384r1ScalarField(<redacted>)")
+    }
+}
 
 impl Bp384r1ScalarField {
     /// The additive identity.

@@ -556,3 +556,9 @@ fn a_long_line_of_blocks_is_read_in_one_pass() {
         assert!(taken < std::time::Duration::from_secs(5), "{taken:?}");
     }
 }
+
+#[test]
+fn debug_of_a_parser_shows_no_text() {
+    let parser = PEMParser::new(KEY_PEM.as_bytes());
+    assert_eq!(format!("{parser:?}"), format!("PEMParser(<{} octets left>)", KEY_PEM.len()));
+}

@@ -35,8 +35,15 @@ const N_MINUS_2_LIMBS: [u64; 4] =
 
 /// An element of the secp256k1 scalar field, i.e. an integer mod `n`. Stored internally in
 /// Montgomery form; see the module docs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct P256K1ScalarField([u64; 4]);
+
+/// The value, which is a private key or `k` when signing, is left out.
+impl core::fmt::Debug for P256K1ScalarField {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("P256K1ScalarField(<redacted>)")
+    }
+}
 
 impl P256K1ScalarField {
     /// The additive identity.

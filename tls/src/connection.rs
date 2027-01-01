@@ -58,7 +58,6 @@ impl BufferLens {
 }
 
 /// The memory a connection works in, the caller's: a connection allocates nothing.
-#[derive(Debug)]
 pub struct ConnectionBuffers<'b> {
     /// Octets read from the peer, until the record they are part of is whole and has been
     /// processed: as long as the longest record that will be taken, its five-octet header
@@ -80,6 +79,20 @@ pub struct ConnectionBuffers<'b> {
     /// writes its own after them: each configuration's `min_buffer_lens` gives the length
     /// for a peer.
     pub handshake: &'b mut [u8],
+}
+
+/// The lengths and none of the octets, among which are an application's data before it is
+/// protected and after.
+impl core::fmt::Debug for ConnectionBuffers<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "ConnectionBuffers(<{}, {} and {} octets>)",
+            self.incoming.len(),
+            self.outgoing.len(),
+            self.handshake.len()
+        )
+    }
 }
 
 /// A length of [`ConnectionBuffers::handshake`] for a peer that authenticates under any

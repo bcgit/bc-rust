@@ -6,7 +6,7 @@
 use bouncycastle_core::key_id::public_key_id;
 use bouncycastle_core::traits::{Algorithm, KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_ec::curve::Curve;
+use bouncycastle_ec::curve::{Curve, ScalarFieldElement};
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_ec::ed448::Ed448PrivateKey;
@@ -15,7 +15,7 @@ use bouncycastle_ec::sm2::SM2PrivateKey;
 use bouncycastle_ec::sm2::encryption::SM2EncryptionPrivateKey;
 use bouncycastle_ec::x448::X448PrivateKey;
 use bouncycastle_ec::x25519::X25519PrivateKey;
-use bouncycastle_ec::{P256, P384};
+use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 use bouncycastle_rng::HashDRBG_SHA512;
 
 fn hex(bytes: &[u8]) -> String {
@@ -87,4 +87,21 @@ fn a_key_never_filled_shows_no_key() {
         format!("{:?}", ECCDHPrivateKey::<P256>::zeroized()),
         format!("ECCDHPrivateKey<{}>(no key)", P256::NAME)
     );
+}
+
+/// The field elements signing computes with, which hold the private key and `k`.
+#[test]
+fn a_scalar_field_element_shows_no_value() {
+    fn check<C: Curve>(name: &str, limbs: C::Limbs) {
+        let element = C::ScalarField::from_limbs(limbs);
+        assert_eq!(format!("{element:?}"), format!("{name}(<redacted>)"));
+    }
+    check::<P256>("P256ScalarField", [5; 4]);
+    check::<P384>("P384ScalarField", [5; 6]);
+    check::<P521>("P521ScalarField", [5; 9]);
+    check::<Secp256K1>("P256K1ScalarField", [5; 4]);
+    check::<Bp256r1>("Bp256r1ScalarField", [5; 4]);
+    check::<Bp384r1>("Bp384r1ScalarField", [5; 6]);
+    check::<Bp512r1>("Bp512r1ScalarField", [5; 8]);
+    check::<CurveSM2>("SM2ScalarField", [5; 4]);
 }

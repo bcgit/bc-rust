@@ -67,8 +67,15 @@ const TWO_POW_521_MOD_N_LIMBS: [u64; 9] = [
 
 /// An element of the P-521 scalar field, i.e. an integer mod `n`. Stored internally in Montgomery
 /// form; see the module docs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct P521ScalarField([u64; 9]);
+
+/// The value, which is a private key or `k` when signing, is left out.
+impl core::fmt::Debug for P521ScalarField {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("P521ScalarField(<redacted>)")
+    }
+}
 
 impl P521ScalarField {
     /// The additive identity.

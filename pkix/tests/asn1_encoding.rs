@@ -408,3 +408,20 @@ fn named_bits_from_a_mask() {
     assert_eq!(bits.as_bit_string().ones().collect::<Vec<_>>(), [0, 5, 7]);
     assert!(bits.is_set(7) && !bits.is_set(6) && !bits.is_set(8));
 }
+
+/// `Debug` of a writer gives its lengths, and neither what was written nor what the buffer held.
+#[test]
+fn debug_of_a_writer_shows_no_octet() {
+    let mut buffer = [0xAB; 8];
+    let mut writer = Writer::new(&mut buffer);
+    writer.write_bytes(&[0xCD; 3]).unwrap();
+    assert_eq!(format!("{writer:?}"), "Writer(<3 of 8 octets>)");
+}
+
+/// Nor does that of a reader, of what it has not read.
+#[test]
+fn debug_of_a_reader_shows_no_octet() {
+    let mut reader = SliceReader::new(&[0x05, 0x00, 0x04, 0x02, 0xAB, 0xCD], &Config::DER);
+    reader.read::<Null>().unwrap();
+    assert_eq!(format!("{reader:?}"), "SliceReader(<4 octets left at offset 2>)");
+}
