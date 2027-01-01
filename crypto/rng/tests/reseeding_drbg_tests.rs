@@ -622,9 +622,11 @@ fn a_request_over_the_limits_asks_for_no_entropy() {
         // The most there may be is answered.
         out.pop();
         assert_eq!(drbg.generate_out(b"", &mut out), Ok(out.len()));
+        assert_eq!(source.calls(), asked::<D>(1), "and after the reseed that was due");
         if let Some((_, rest)) = additional_input.split_first() {
             assert_eq!(drbg.reseed_now(rest), Ok(()));
             assert_eq!(drbg.generate_out(rest, &mut out), Ok(out.len()));
+            assert_eq!(source.calls(), asked::<D>(3));
         }
     }
     check::<HashDRBG_SHA512>(b"");
