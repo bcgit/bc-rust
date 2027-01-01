@@ -10,6 +10,16 @@ pub enum CMCError {
     /// The ASN.1 layer refused the encoding, a value broke one of the syntax's constraints,
     /// or an output buffer was too small.
     ASN1(Asn1Error),
+    /// The value of the control numbered so does not decode as its type. In a certification
+    /// request, here and below, the number is the request's.
+    InvalidControlValue(BodyPartID, Asn1Error),
+    /// The control numbered so has no value or several, where its syntax has one.
+    ControlValueCount(BodyPartID),
+    /// The control numbered so is one that was asked for as the only one of its type, and is
+    /// not the first.
+    RepeatedControl(BodyPartID),
+    /// The control numbered so is one that RFC 10002 does not allow where it is.
+    MisplacedControl(BodyPartID),
     /// A value RFC 10002 does not allow in a message being created; the text says which.
     InvalidForCreation(&'static str),
     /// Two body parts of one message have this number: "The body part identifier MUST be
@@ -29,6 +39,12 @@ impl core::fmt::Display for CMCError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             CMCError::ASN1(e) => write!(f, "ASN.1: {e}"),
+            CMCError::InvalidControlValue(id, e) => write!(f, "the value of control {id}: {e}"),
+            CMCError::ControlValueCount(id) => write!(f, "control {id} does not have one value"),
+            CMCError::RepeatedControl(id) => {
+                write!(f, "control {id} repeats one that is to be there once")
+            }
+            CMCError::MisplacedControl(id) => write!(f, "control {id} may not be where it is"),
             CMCError::InvalidForCreation(what) => write!(f, "cannot be created: {what}"),
             CMCError::RepeatedBodyPartID(id) => write!(f, "two body parts are numbered {id}"),
             CMCError::ReservedBodyPartID => f.write_str("a body part is numbered 0"),
@@ -42,7 +58,7 @@ impl core::fmt::Display for CMCError {
 impl core::error::Error for CMCError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            CMCError::ASN1(e) => Some(e),
+            CMCError::ASN1(e) | CMCError::InvalidControlValue(_, e) => Some(e),
             _ => None,
         }
     }

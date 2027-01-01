@@ -10,11 +10,13 @@ use crate::pkcs::CertificationRequest;
 use crate::scratch::Scratch;
 
 use crate::cmc::body_part::BodyPartID;
+use crate::cmc::controls::{Control, ControlPlace, check_for_creation};
 use crate::cmc::error::CMCError;
 use crate::cmc::message::{
     Constructed, OtherMsg, PKIData, PKIResponse, SEQUENCE, TaggedAttribute, TaggedContentInfo,
     TaggedRequest, crm_number,
 };
+use crate::cmc::oid;
 
 const SET: Identifier = Identifier { tag: Tag::SET, constructed: true };
 
@@ -116,6 +118,20 @@ impl<'s> PartsBuilder<'s> {
         self.add(sequence, id, &Constructed(tag, &[&id, r#type, value]))
     }
 
+    /// Adds the control `attr_type`, with the one value `value`, under the next number.
+    fn add_control(
+        &mut self,
+        attr_type: &OID<'_>,
+        value: &dyn Encode,
+    ) -> Result<BodyPartID, CMCError> {
+        if [oid::ID_CMC_IDENTITY_PROOF, oid::ID_CMC_POP_LINK_WITNESS].contains(attr_type) {
+            return Err(CMCError::InvalidForCreation(
+                "an IdentityProof or a PopLinkWitness, whose SHA-1 is fixed, is not written",
+            ));
+        }
+        self.add_typed(Sequence::Control, SEQUENCE, attr_type, &Constructed(SET, &[value]))
+    }
+
     /// The message of `sequences`: its parts are moved up, the last first, to make room for
     /// the headers.
     fn finish(self, sequences: &[Sequence]) -> Result<&'s [u8], CMCError> {
@@ -148,7 +164,7 @@ impl<'s> PartsBuilder<'s> {
 }
 
 /// Refuses a CRMF request that Section 3.2.1.2.2 does not allow in a message.
-fn check_crm(request: &CertReqMsg<'_>) -> Result<(), CMCError> {
+pub(in crate::cmc) fn check_crm(request: &CertReqMsg<'_>) -> Result<(), CMCError> {
     let template = request.cert_template();
     if template.subject.is_none() || template.public_key.is_none() {
         return Err(CMCError::InvalidForCreation(
@@ -189,12 +205,12 @@ fn check_crm(request: &CertReqMsg<'_>) -> Result<(), CMCError> {
 ///
 /// ```
 /// use bouncycastle_pkix::asn1::{Null, OctetString, oid};
-/// use bouncycastle_pkix::cmc::{BodyPart, BodyPartID, PKIData, PKIDataBuilder, oid};
+/// use bouncycastle_pkix::cmc::{BodyPart, BodyPartID, PKIData, PKIDataBuilder, SenderNonce};
 ///
 /// let mut scratch = [0u8; 128];
 /// let mut builder = PKIDataBuilder::new(&mut scratch);
 /// let data = builder.add_other_msg(&oid!("1.3.6.1.4.1.22554.999.1"), &Null)?;
-/// let nonce = builder.add_control(&oid::ID_CMC_SENDER_NONCE, &OctetString::new(&[0x5A; 16]))?;
+/// let nonce = builder.add_control(&SenderNonce(OctetString::new(&[0x5A; 16])))?;
 /// assert_eq!((data, nonce), (BodyPartID(1), BodyPartID(2)));
 /// let der = builder.finish()?;
 ///
@@ -227,18 +243,39 @@ impl<'s> PKIDataBuilder<'s> {
         self.0.next()
     }
 
-    /// Adds the control `attr_type` with the one value `value`.
+    /// Adds a control.
     ///
     /// # Errors
-    /// [`CMCError::ASN1`] if the scratch space is too small or the value cannot be encoded, and
-    /// those of [`next_body_part_id`](Self::next_body_part_id). On an error, here and in the
+    /// [`CMCError::InvalidForCreation`] for a control that may not be in a `PKIData`
+    /// ([`Control::PLACE`]), for a value that RFC 10002 does not let a sender make
+    /// ([`Control::check_for_creation`]) and as
+    /// [`next_body_part_id`](Self::next_body_part_id) has it, and [`CMCError::ASN1`] if the
+    /// scratch space is too small or the value cannot be encoded. On an error, here and in the
     /// other methods, nothing is added.
-    pub fn add_control<T: Encode>(
+    pub fn add_control<'c, T: Control<'c> + Encode>(
+        &mut self,
+        control: &T,
+    ) -> Result<BodyPartID, CMCError> {
+        check_for_creation(control, ControlPlace::PKIData)?;
+        self.0.add_control(&T::ATTR_TYPE, control)
+    }
+
+    /// Adds the control `attr_type`, one that has no [`Control`] type, with the one value
+    /// `value`. For one that has a type, [`add_control`](Self::add_control) is the method:
+    /// neither where the control may be nor whether `value` is one of it is checked here.
+    ///
+    /// # Errors
+    /// [`CMCError::InvalidForCreation`] for the proofs that are fixed to SHA-1,
+    /// [`IdentityProof`](crate::cmc::IdentityProof) and
+    /// [`PopLinkWitness`](crate::cmc::PopLinkWitness), which are not written;
+    /// [`CMCError::ASN1`] if the scratch space is too small or the value cannot be encoded, and
+    /// those of [`next_body_part_id`](Self::next_body_part_id).
+    pub fn add_other_control<T: Encode>(
         &mut self,
         attr_type: &OID<'_>,
         value: &T,
     ) -> Result<BodyPartID, CMCError> {
-        self.0.add_typed(Sequence::Control, SEQUENCE, attr_type, &Constructed(SET, &[value]))
+        self.0.add_control(attr_type, value)
     }
 
     /// Adds a control under the number it has.
@@ -256,7 +293,8 @@ impl<'s> PKIDataBuilder<'s> {
     /// Adds a PKCS #10 request.
     ///
     /// # Errors
-    /// As [`add_control`](Self::add_control).
+    /// [`CMCError::ASN1`] if the scratch space is too small or the request cannot be encoded,
+    /// and those of [`next_body_part_id`](Self::next_body_part_id).
     pub fn add_certification_request(
         &mut self,
         request: &CertificationRequest<'_>,
@@ -282,7 +320,7 @@ impl<'s> PKIDataBuilder<'s> {
     /// Adds a request of another kind, `request_message_type`.
     ///
     /// # Errors
-    /// As [`add_control`](Self::add_control).
+    /// As [`add_certification_request`](Self::add_certification_request).
     pub fn add_other_request<T: Encode>(
         &mut self,
         request_message_type: &OID<'_>,
@@ -311,7 +349,7 @@ impl<'s> PKIDataBuilder<'s> {
     /// BER if that is what it is.
     ///
     /// # Errors
-    /// As [`add_control`](Self::add_control).
+    /// As [`add_certification_request`](Self::add_certification_request).
     pub fn add_content_info(
         &mut self,
         content_info: &ContentInfo<'_>,
@@ -333,7 +371,7 @@ impl<'s> PKIDataBuilder<'s> {
     /// Adds data of another kind, `other_msg_type`.
     ///
     /// # Errors
-    /// As [`add_control`](Self::add_control).
+    /// As [`add_certification_request`](Self::add_certification_request).
     pub fn add_other_msg<T: Encode>(
         &mut self,
         other_msg_type: &OID<'_>,
@@ -383,16 +421,28 @@ impl<'s> PKIResponseBuilder<'s> {
         PKIResponseBuilder(PartsBuilder::new(Scratch::Growing(scratch)))
     }
 
-    /// As [`PKIDataBuilder::add_control`].
+    /// Adds a control, as [`PKIDataBuilder::add_control`] does.
     ///
     /// # Errors
-    /// Those of [`PKIDataBuilder::add_control`].
-    pub fn add_control<T: Encode>(
+    /// Those of [`PKIDataBuilder::add_control`], of what may not be in a `PKIResponse`.
+    pub fn add_control<'c, T: Control<'c> + Encode>(
+        &mut self,
+        control: &T,
+    ) -> Result<BodyPartID, CMCError> {
+        check_for_creation(control, ControlPlace::PKIResponse)?;
+        self.0.add_control(&T::ATTR_TYPE, control)
+    }
+
+    /// As [`PKIDataBuilder::add_other_control`].
+    ///
+    /// # Errors
+    /// Those of [`PKIDataBuilder::add_other_control`].
+    pub fn add_other_control<T: Encode>(
         &mut self,
         attr_type: &OID<'_>,
         value: &T,
     ) -> Result<BodyPartID, CMCError> {
-        self.0.add_typed(Sequence::Control, SEQUENCE, attr_type, &Constructed(SET, &[value]))
+        self.0.add_control(attr_type, value)
     }
 
     /// As [`PKIDataBuilder::add_tagged_attribute`].
@@ -409,7 +459,7 @@ impl<'s> PKIResponseBuilder<'s> {
     /// As [`PKIDataBuilder::add_content_info`].
     ///
     /// # Errors
-    /// Those of [`PKIDataBuilder::add_control`].
+    /// Those of [`PKIDataBuilder::add_content_info`].
     pub fn add_content_info(
         &mut self,
         content_info: &ContentInfo<'_>,
@@ -431,7 +481,7 @@ impl<'s> PKIResponseBuilder<'s> {
     /// As [`PKIDataBuilder::add_other_msg`].
     ///
     /// # Errors
-    /// Those of [`PKIDataBuilder::add_control`].
+    /// Those of [`PKIDataBuilder::add_other_msg`].
     pub fn add_other_msg<T: Encode>(
         &mut self,
         other_msg_type: &OID<'_>,

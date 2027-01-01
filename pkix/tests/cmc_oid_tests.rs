@@ -98,6 +98,12 @@ fn errors_say_what_they_are() {
         (CMCError::InvalidForCreation("why"), "cannot be created: why"),
         (CMCError::RepeatedBodyPartID(BodyPartID(201)), "two body parts are numbered 201"),
         (CMCError::ReservedBodyPartID, "a body part is numbered 0"),
+        (CMCError::ControlValueCount(BodyPartID(7)), "control 7 does not have one value"),
+        (
+            CMCError::RepeatedControl(BodyPartID(7)),
+            "control 7 repeats one that is to be there once",
+        ),
+        (CMCError::MisplacedControl(BodyPartID(7)), "control 7 may not be where it is"),
         (CMCError::TooManyBodyParts, "too many body parts whose numbers are out of order"),
     ];
     for (error, text) in cases {
@@ -108,6 +114,9 @@ fn errors_say_what_they_are() {
     let error = CMCError::from(asn1.clone());
     assert_eq!(error, CMCError::ASN1(asn1.clone()));
     assert_eq!(error.to_string(), format!("ASN.1: {asn1}"));
+    assert!(error.source().is_some());
+    let error = CMCError::InvalidControlValue(BodyPartID(7), asn1.clone());
+    assert_eq!(error.to_string(), format!("the value of control 7: {asn1}"));
     assert!(error.source().is_some());
     let value = ValueError::IntegerOutOfRange;
     assert_eq!(

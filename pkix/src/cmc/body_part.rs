@@ -55,6 +55,35 @@ impl<'a> BodyPartPath<'a> {
     }
 }
 
+/// `BodyPartList ::= SEQUENCE SIZE (1..MAX) OF BodyPartID` (RFC 10002 Section 3.2.2): parts of
+/// one message.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+#[asn1(transparent, constraint = "SIZE (1..MAX)")]
+pub struct BodyPartList<'a>(pub SequenceOf<'a, BodyPartID>);
+
+impl<'a> BodyPartList<'a> {
+    /// The numbers, in order. One that is out of range is an error here, and not when the
+    /// list is decoded.
+    pub fn iter(&self) -> SequenceOfIter<'a, BodyPartID> {
+        self.0.iter()
+    }
+
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The list of a slice, which must not be empty, borrowed from it.
+    pub const fn from_slice(ids: &'a [BodyPartID]) -> Self {
+        BodyPartList(SequenceOf::from_slice(ids))
+    }
+}
+
 /// `BodyPartReference ::= CHOICE { bodyPartID BodyPartID, bodyPartPath BodyPartPath }` (RFC
 /// 10002 Section 6.1.1).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
@@ -63,6 +92,19 @@ pub enum BodyPartReference<'a> {
     BodyPartID(BodyPartID),
     /// A part of a message nested in it.
     BodyPartPath(BodyPartPath<'a>),
+}
+
+impl BodyPartReference<'_> {
+    /// The reference as a path, which for a number is that number alone: the two are followed
+    /// in one way, with [`PKIData::resolve`](crate::cmc::PKIData::resolve).
+    pub fn path(&self) -> BodyPartPath<'_> {
+        match self {
+            BodyPartReference::BodyPartID(id) => {
+                BodyPartPath::from_slice(core::slice::from_ref(id))
+            }
+            BodyPartReference::BodyPartPath(path) => path.clone(),
+        }
+    }
 }
 
 /// What a [`BodyPartID`] names in a message, from [`PKIData::find`](crate::cmc::PKIData::find)
@@ -356,6 +398,17 @@ impl<'a> Parts<'_, 'a> {
             return Ok(Some(BodyPart::ContentInfo(content_info)));
         }
         Ok(find_in(self.other_msgs, id)?.map(BodyPart::OtherMsg))
+    }
+
+    /// The part that the next number of `path` names, if what it names can be the next step of
+    /// what is left of the path.
+    pub(in crate::cmc) fn resolve(
+        &self,
+        path: &mut SequenceOfIter<'_, BodyPartID>,
+    ) -> Result<Option<BodyPart<'a>>, CMCError> {
+        let Some(id) = path.next().transpose()? else { return Ok(None) };
+        let ends = path.clone().next().is_none();
+        Ok(self.find(id)?.filter(|part| ends || matches!(part, BodyPart::ContentInfo(_))))
     }
 
     /// Checks that every part has a number.

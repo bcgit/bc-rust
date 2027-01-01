@@ -76,13 +76,13 @@ fn every_part() -> Vec<u8> {
     let (pkcs10, crmf) = (from_hex(PKCS10), from_hex(CERT_REQ_MSG));
     let mut scratch = [0u8; 1024];
     let mut builder = PKIDataBuilder::new(&mut scratch);
-    builder.add_control(&oid::ID_CMC_SENDER_NONCE, &OctetString::new(&[0x5A; 16])).unwrap();
+    builder.add_other_control(&oid::ID_CMC_SENDER_NONCE, &OctetString::new(&[0x5A; 16])).unwrap();
     builder.add_certification_request(&CertificationRequest::from_der(&pkcs10).unwrap()).unwrap();
     builder.add_cert_req_msg(&CertReqMsg::from_der(&crmf).unwrap()).unwrap();
     builder.add_other_request(&OTHER, &Null).unwrap();
     builder.add_content_info(&data()).unwrap();
     builder.add_other_msg(&OTHER, &UTF8String::new("other")).unwrap();
-    builder.add_control(&oid::ID_CMC_DATA_RETURN, &OctetString::new(&[1])).unwrap();
+    builder.add_other_control(&oid::ID_CMC_DATA_RETURN, &OctetString::new(&[1])).unwrap();
     builder.finish().unwrap().to_vec()
 }
 
@@ -103,8 +103,8 @@ fn a_request_is_built_and_read() {
         builder.add_certification_request(&pkcs10).unwrap(),
         builder.add_cert_req_msg(&crmf).unwrap(),
         builder.add_other_request(&OTHER, &Null).unwrap(),
-        builder.add_control(&oid::ID_CMC_SENDER_NONCE, &nonce).unwrap(),
-        builder.add_control(&OTHER, &Null).unwrap(),
+        builder.add_other_control(&oid::ID_CMC_SENDER_NONCE, &nonce).unwrap(),
+        builder.add_other_control(&OTHER, &Null).unwrap(),
     ];
     assert_eq!(ids.map(|id| id.0), [1, 2, 3, 201, 202, 203, 204]);
     assert_eq!(builder.next_body_part_id(), Ok(BodyPartID(205)));
@@ -176,7 +176,7 @@ fn a_response_is_built_and_read() {
     let mut builder = PKIResponseBuilder::new(&mut scratch);
     builder.add_other_msg(&OTHER, &Null).unwrap();
     builder.add_content_info(&data()).unwrap();
-    builder.add_control(&oid::ID_CMC_QUERY_PENDING, &OctetString::new(&[1])).unwrap();
+    builder.add_other_control(&oid::ID_CMC_QUERY_PENDING, &OctetString::new(&[1])).unwrap();
     let values = [Any::from_der(&[0x02, 0x01, 0x07]).unwrap(), Any::from_der(&[0x05, 0]).unwrap()];
     let two_values = TaggedAttribute {
         body_part_id: BodyPartID(20),
@@ -344,10 +344,13 @@ fn a_builder_takes_the_callers_numbers_once() {
     assert_eq!(builder.add_tagged_attribute(&control(0)), Err(CMCError::ReservedBodyPartID));
     // A number below the largest that is free, and then the next after the largest.
     assert_eq!(builder.add_tagged_attribute(&control(15)), Ok(BodyPartID(15)));
-    assert_eq!(builder.add_control(&OTHER, &Null), Ok(BodyPartID(41)));
+    assert_eq!(builder.add_other_control(&OTHER, &Null), Ok(BodyPartID(41)));
     assert_eq!(builder.add_tagged_attribute(&control(u32::MAX)), Ok(BodyPartID(u32::MAX)));
     assert!(matches!(builder.next_body_part_id(), Err(CMCError::InvalidForCreation(_))));
-    assert!(matches!(builder.add_control(&OTHER, &Null), Err(CMCError::InvalidForCreation(_))));
+    assert!(matches!(
+        builder.add_other_control(&OTHER, &Null),
+        Err(CMCError::InvalidForCreation(_))
+    ));
     assert_eq!(builder.add_tagged_attribute(&control(16)), Ok(BodyPartID(16)));
 
     let request = PKIData::from_der(builder.finish().unwrap()).unwrap();
@@ -386,7 +389,7 @@ fn a_builders_scratch_holds_the_message_and_no_less() {
     let build = |scratch: &mut [u8]| -> Result<Vec<u8>, CMCError> {
         let mut builder = PKIDataBuilder::new(scratch);
         builder.add_other_msg(&OTHER, &Null)?;
-        builder.add_control(&OTHER, &OctetString::new(&[0x5A; 150]))?;
+        builder.add_other_control(&OTHER, &OctetString::new(&[0x5A; 150]))?;
         builder.finish().map(<[u8]>::to_vec)
     };
     let der = build(&mut [0u8; 512]).unwrap();
@@ -399,7 +402,7 @@ fn a_builders_scratch_holds_the_message_and_no_less() {
 
     let mut scratch = [0u8; 64];
     let mut builder = PKIDataBuilder::new(&mut scratch);
-    builder.add_control(&OTHER, &Null).unwrap();
+    builder.add_other_control(&OTHER, &Null).unwrap();
     assert!(builder.add_other_msg(&OTHER, &OctetString::new(&[0; 60])).is_err());
     assert_eq!(builder.add_other_msg(&OTHER, &Null), Ok(BodyPartID(2)));
     let request = PKIData::from_der(builder.finish().unwrap()).unwrap();
@@ -431,7 +434,7 @@ fn the_allocating_forms_are_the_others() {
 
     let mut scratch = Vec::new();
     let mut builder = PKIResponseBuilder::new_vec_backed(&mut scratch);
-    builder.add_control(&OTHER, &Null).unwrap();
+    builder.add_other_control(&OTHER, &Null).unwrap();
     let der = builder.finish().unwrap();
     assert_eq!(PKIResponse::from_der(der).unwrap().encode().unwrap(), der);
 
@@ -682,7 +685,7 @@ fn a_large_message_is_built_and_read() {
         let messages: Vec<BodyPartID> =
             (0..count).map(|_| builder.add_content_info(&data()).unwrap()).collect();
         let batch = SequenceOf::from_slice(&messages);
-        let control = builder.add_control(&oid::ID_CMC_BATCH_REQUESTS, &batch).unwrap();
+        let control = builder.add_other_control(&oid::ID_CMC_BATCH_REQUESTS, &batch).unwrap();
         assert_eq!(control, BodyPartID(count + 1));
         let der = builder.finish().unwrap();
         let request = PKIData::from_der(der).unwrap();
@@ -695,7 +698,7 @@ fn a_large_message_is_built_and_read() {
         for _ in 0..count {
             builder.add_other_msg(&OTHER, &Null).unwrap();
         }
-        builder.add_control(&OTHER, &Null).unwrap();
+        builder.add_other_control(&OTHER, &Null).unwrap();
         PKIResponse::from_der(builder.finish().unwrap()).unwrap();
     }
 }
@@ -854,7 +857,7 @@ fn from_der_takes_der_only() {
 
     let mut scratch = [0u8; 128];
     let mut builder = PKIResponseBuilder::new(&mut scratch);
-    builder.add_control(&OTHER, &Null).unwrap();
+    builder.add_other_control(&OTHER, &Null).unwrap();
     let der = builder.finish().unwrap();
     let ber = ber_common::replace_member(der, &[0, 0, 2], &ber_common::ber_of);
     assert!(PKIResponse::from_der(&ber).is_err());

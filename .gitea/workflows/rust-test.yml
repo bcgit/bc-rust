@@ -29,7 +29,7 @@ jobs:
       # needs a fetch only when the pin moves past what it holds.
       - name: Extract the pinned bc-test-data alongside the checkout
         env:
-          BC_TEST_DATA_COMMIT: feaa602334da41c5f819f79bb2c1aa8baca04172
+          BC_TEST_DATA_COMMIT: e588c0701d6b13b45c59598053ca351a25c7b48b
         run: |
           # A link left by an earlier job is removed, not followed.
           rm -rf ../bc-test-data

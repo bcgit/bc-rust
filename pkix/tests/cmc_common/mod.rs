@@ -2,11 +2,10 @@
 //! written again.
 #![allow(dead_code)]
 
-use bouncycastle_pkix::asn1::{Config, Decode, Encode, decode_from_slice, encode_to_slice};
-use bouncycastle_pkix::cmc::{
-    BodyPartID, BodyPartPath, BodyPartReference, CMCError, CMCUnsignedData, OtherMsg, PKIData,
-    PKIResponse, TaggedAttribute, TaggedCertificationRequest, TaggedContentInfo, TaggedRequest,
+use bouncycastle_pkix::asn1::{
+    Any, Config, Decode, Encode, SetOf, decode_from_slice, encode_to_slice,
 };
+use bouncycastle_pkix::cmc::*;
 
 /// A PKCS #10 request of `CmcInterop.java`'s, for CN=pkcs10.example.org and an Ed25519 key.
 pub const PKCS10: &str = concat!(
@@ -49,9 +48,73 @@ fn typed<'a, T: Decode<'a> + Encode>(der: &'a [u8]) -> Result<Vec<u8>, CMCError>
     Ok(encode_to_slice(&value, &mut out)?.to_vec())
 }
 
+/// What a control goes through as its type `T`: its value read and written, and the control
+/// added to each message and found in it, or refused where RFC 10002 does not allow it.
+fn control_again<'a, T: Control<'a> + Encode>(
+    control: &TaggedAttribute<'a>,
+) -> Result<Option<Vec<u8>>, CMCError> {
+    let Some(value) = control.value::<T>()? else { return Ok(None) };
+    let mut out = vec![0u8; 4096];
+    let encoded = encode_to_slice(&value, &mut out)?.to_vec();
+
+    let (in_data, in_response) = match control.attr_type.arcs().last() {
+        Some(33 | 36) => (false, false),
+        Some(35) => (true, false),
+        Some(37) => (false, true),
+        _ => (true, true),
+    };
+    let (mut data, mut response) = ([0u8; 4096], [0u8; 4096]);
+    let mut builder = PKIDataBuilder::new(&mut data);
+    assert_eq!(builder.add_control(&value).is_ok(), in_data, "{:?}", control.attr_type);
+    let message = PKIData::from_der(builder.finish()?)?;
+    let found = message.control_sequence.iter().next().transpose()?;
+    assert_eq!(found.map(|c| value_of(&c)), in_data.then(|| encoded.clone()));
+    let mut builder = PKIResponseBuilder::new(&mut response);
+    assert_eq!(builder.add_control(&value).is_ok(), in_response, "{:?}", control.attr_type);
+    let message = PKIResponse::from_der(builder.finish()?)?;
+    let found = message.control_sequence.iter().next().transpose()?;
+    assert_eq!(found.map(|c| value_of(&c)), in_response.then(|| encoded.clone()));
+    Ok(Some(encoded))
+}
+
+/// As `control_again`, for a type that is only read.
+fn control_read<'a, T: Control<'a>>(
+    control: &TaggedAttribute<'a>,
+) -> Result<Option<Vec<u8>>, CMCError> {
+    Ok(control.value::<T>()?.map(|_| value_of(control)))
+}
+
+/// The octets of a control's one value.
+fn value_of(control: &TaggedAttribute<'_>) -> Vec<u8> {
+    control.attr_values.iter().next().unwrap().unwrap().raw().to_vec()
+}
+
+/// Reads and writes a control as the type it has of all those there are.
+fn control(der: &[u8]) -> Result<Vec<u8>, CMCError> {
+    let control = decode_from_slice::<TaggedAttribute<'_>>(der, &Config::DER)?;
+    let mut found = Vec::new();
+    macro_rules! try_as {
+        ($again:ident: $($control:ident)*) => { $(found.extend($again::<$control>(&control)?);)* };
+    }
+    try_as!(control_again:
+        CMCStatusInfo Identification DataReturn TransactionId SenderNonce RecipientNonce
+        AddExtensions EncryptedPOP DecryptedPOP LraPopWitness GetCert GetCRL RevokeRequest RegInfo
+        ResponseInfo QueryPending PopLinkRandom CMCCertId CMCStatusInfoV2 PublishTrustAnchors
+        AuthPublish BatchRequests BatchResponses CMCPublicationInfo ModCertTemplate
+        ControlsProcessed PopLinkWitnessV2 IdentityProofV2 RaIdentityWitness ChangeSubjectName
+        ResponseBody);
+    try_as!(control_read: IdentityProof PopLinkWitness);
+    let [value] = &found[..] else { panic!("{} types for {:?}", found.len(), control.attr_type) };
+    let values = [Any::from_der(value)?];
+    let control = TaggedAttribute { attr_values: SetOf::from_slice(&values), ..control.clone() };
+    let mut out = vec![0u8; 4096];
+    Ok(encode_to_slice(&control, &mut out)?.to_vec())
+}
+
 /// Reads `der` as the structure RFC 10002 calls `structure`, and writes what was read.
 pub fn reencode(structure: &str, der: &[u8]) -> Result<Vec<u8>, CMCError> {
     match structure {
+        "Control" => control(der),
         "BodyPartID" => typed::<BodyPartID>(der),
         "BodyPartPath" => typed::<BodyPartPath<'_>>(der),
         "BodyPartReference" => typed::<BodyPartReference<'_>>(der),
@@ -77,10 +140,12 @@ pub fn reencode(structure: &str, der: &[u8]) -> Result<Vec<u8>, CMCError> {
 }
 
 /// The errors of the encodings `CmcInterop.java` makes that RFC 10002 does not allow, by the
-/// name it gives them: the structure, a hyphen and what is wrong.
+/// name it gives them: the structure or the control, a hyphen and what is wrong.
 pub fn refusal(name: &str) -> CMCError {
-    use bouncycastle_pkix::asn1::{Error, ErrorKind, ValueError};
+    use bouncycastle_pkix::asn1::{Error, ErrorKind, Tag, ValueError};
     let asn1 = |kind, offset| CMCError::ASN1(Error::new(kind, offset));
+    let value =
+        |kind, offset| CMCError::InvalidControlValue(BodyPartID(100), Error::new(kind, offset));
     let out_of_range = ErrorKind::InvalidValue(ValueError::IntegerOutOfRange);
     match name {
         "BodyPartPath-empty" => asn1(ErrorKind::ConstraintViolated, 0),
@@ -93,6 +158,27 @@ pub fn refusal(name: &str) -> CMCError {
         "PKIData-certReqId-out-of-range" => asn1(out_of_range, 15),
         "PKIData-certReqId-negative" => asn1(out_of_range, 15),
         "PKIResponse-repeated" => CMCError::RepeatedBodyPartID(BodyPartID(104)),
+        // A control numbered 100, whose value starts at 17: after two headers, the number and
+        // the type. At 30 is the identifier where a PendInfo has its token.
+        "statusInfo-extended" => {
+            let (expected, found) = (Some(Tag::OCTET_STRING), Tag::OBJECT_IDENTIFIER);
+            value(ErrorKind::UnexpectedTag { expected, found }, 30)
+        }
+        "statusInfoV2-no-parts" | "statusInfo-no-parts" => value(ErrorKind::ConstraintViolated, 22),
+        "controlProcessed-no-parts" | "modCertTemplate-no-path" => {
+            value(ErrorKind::ConstraintViolated, 19)
+        }
+        "batchRequests-no-parts" | "raIdentityWitness-no-path" | "changeSubjectName-neither" => {
+            value(ErrorKind::ConstraintViolated, 17)
+        }
+        "changeSubjectName-empty-subjectAlt" => value(ErrorKind::ConstraintViolated, 19),
+        "changeSubjectName-empty-untagged-subjectAlt" => value(ErrorKind::ConstraintViolated, 47),
+        "modCertTemplate-no-requests" => value(ErrorKind::ConstraintViolated, 24),
+        "modCertTemplate-replace-encoded" => value(ErrorKind::DefaultValueEncoded, 31),
+        "authData-out-of-range" => value(out_of_range, 19),
+        "senderNonce-no-values" | "senderNonce-two-values" => {
+            CMCError::ControlValueCount(BodyPartID(100))
+        }
         other => panic!("no refusal {other}"),
     }
 }

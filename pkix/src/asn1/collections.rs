@@ -293,6 +293,16 @@ impl<'a, T> SequenceOf<'a, T> {
     }
 }
 
+impl<'a, T> SetOf<'a, T> {
+    /// A reader over the encoded elements, for a collection that was decoded.
+    pub(crate) fn encoded(&self) -> Option<SliceReader<'a>> {
+        match &self.inner {
+            Inner::Encoded { reader, .. } => Some(reader.clone()),
+            Inner::Items(_) => None,
+        }
+    }
+}
+
 impl<'a, T: Decode<'a>> DecodeValue<'a> for SequenceOf<'a, T> {
     fn decode_value(header: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
         constructed(header)?;

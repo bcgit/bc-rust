@@ -3,7 +3,8 @@
 
 use core::ops::{Deref, DerefMut};
 
-#[derive(Debug)]
+/// `Debug` gives the length and none of the octets, which are what the builder was given, a key
+/// or a shared secret among it, and whatever else the caller's buffer holds.
 pub(crate) enum Scratch<'s> {
     Fixed(&'s mut [u8]),
     #[cfg(feature = "alloc")]
@@ -36,6 +37,12 @@ impl<'s> Scratch<'s> {
             #[cfg(feature = "alloc")]
             Scratch::Growing(scratch) => scratch,
         }
+    }
+}
+
+impl core::fmt::Debug for Scratch<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Scratch(<{} octets>)", self.len())
     }
 }
 

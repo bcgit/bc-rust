@@ -103,6 +103,9 @@ pub const ID_CMC_CONTROL_PROCESSED: OID<'static> = oid!("1.3.6.1.5.5.7.7.32");
 
 /// `id-cmc-popLinkWitnessV2 ::= { id-cmc 33 }` (Section 6.3.1.1). Its value is a
 /// `PopLinkWitnessV2`.
+///
+/// RFC 6402's 2008 module has this arc and that of [`ID_CMC_IDENTITY_PROOF_V2`] exchanged, which
+/// is not accepted.
 pub const ID_CMC_POP_LINK_WITNESS_V2: OID<'static> = oid!("1.3.6.1.5.5.7.7.33");
 
 /// `id-cmc-identityProofV2 ::= { id-cmc 34 }` (Section 6.2.1). Its value is an

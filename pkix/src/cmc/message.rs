@@ -3,14 +3,15 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, Config, Decode, Encode, Error, OID, Rules, SequenceOf, SetOf, SliceReader, Tag,
-    WithRaw, Writer, encode_to_slice, header_len,
+    Any, Asn1, Config, Decode, Encode, Error, OID, Rules, SequenceOf, SequenceOfIter, SetOf,
+    SliceReader, Tag, WithRaw, Writer, encode_to_slice, header_len,
 };
 use crate::cms::ContentInfo;
 use crate::crmf::CertReqMsg;
 use crate::pkcs::CertificationRequest;
 
 use crate::cmc::body_part::{BodyPart, BodyPartID, BodyPartPath, Parts};
+use crate::cmc::controls::{Control, ControlPlace, control, controls};
 use crate::cmc::error::CMCError;
 
 /// Decodes the whole of `ber` as one `T` under `config`.
@@ -170,6 +171,49 @@ impl<'a> PKIData<'a> {
         self.parts().find(id)
     }
 
+    /// The control `T`, for one that the message is to have once at most.
+    ///
+    /// # Errors
+    /// With the number of the control: [`CMCError::RepeatedControl`] if the message has it more
+    /// than once, [`CMCError::MisplacedControl`] if it may not be in a `PKIData`,
+    /// [`CMCError::ControlValueCount`] if it has no value or several, and
+    /// [`CMCError::InvalidControlValue`] if the value does not decode. [`CMCError::ASN1`] if a
+    /// control of any type does not decode as a [`TaggedAttribute`].
+    pub fn control<T: Control<'a>>(&self) -> Result<Option<T>, CMCError> {
+        control(&self.control_sequence, ControlPlace::PKIData)
+    }
+
+    /// Every control `T` with its number, in the order of the message: for one that it may
+    /// have several of. To go over all the controls, whatever they are, take
+    /// `control_sequence` and ask each for its [`value`](TaggedAttribute::value).
+    ///
+    /// # Errors
+    /// Each item is a control or the error it has, as [`control`](Self::control) gives them; a
+    /// repeated one is none.
+    pub fn controls<T: Control<'a>>(
+        &self,
+    ) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
+        controls(&self.control_sequence, ControlPlace::PKIData)
+    }
+
+    /// The part that the next number of `path` names, as [`find`](Self::find) has it, and
+    /// `None` also if the path goes on and the part is not a CMS message, which alone has
+    /// others inside it. To go on, open the message and give what is left of `path` to the one
+    /// inside.
+    ///
+    /// Each reference followed goes over all the parts of a message, and the sender chooses how
+    /// many there are of both.
+    ///
+    /// # Errors
+    /// Those of [`find`](Self::find), and [`CMCError::ASN1`] for a number of the path that is
+    /// out of range.
+    pub fn resolve(
+        &self,
+        path: &mut SequenceOfIter<'_, BodyPartID>,
+    ) -> Result<Option<BodyPart<'a>>, CMCError> {
+        self.parts().resolve(path)
+    }
+
     /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
     /// length. What is inside an open value, such as a control's, is written as
     /// it was given or read.
@@ -295,6 +339,36 @@ impl<'a> PKIResponse<'a> {
         self.parts().find(id)
     }
 
+    /// The control `T`, as [`PKIData::control`] has it. A status is read with
+    /// [`controls`](Self::controls).
+    ///
+    /// # Errors
+    /// Those of [`PKIData::control`].
+    pub fn control<T: Control<'a>>(&self) -> Result<Option<T>, CMCError> {
+        control(&self.control_sequence, ControlPlace::PKIResponse)
+    }
+
+    /// Every control `T` with its number, as [`PKIData::controls`] has them.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::controls`].
+    pub fn controls<T: Control<'a>>(
+        &self,
+    ) -> impl Iterator<Item = Result<(BodyPartID, T), CMCError>> + use<'a, T> {
+        controls(&self.control_sequence, ControlPlace::PKIResponse)
+    }
+
+    /// The part that the next number of `path` names, as [`PKIData::resolve`] has it.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::resolve`].
+    pub fn resolve(
+        &self,
+        path: &mut SequenceOfIter<'_, BodyPartID>,
+    ) -> Result<Option<BodyPart<'a>>, CMCError> {
+        self.parts().resolve(path)
+    }
+
     /// Writes the DER encoding into the front of `out`, as [`PKIData::encode_out`] does.
     ///
     /// # Errors
@@ -328,9 +402,9 @@ impl<'a> PKIResponse<'a> {
 /// `TaggedAttribute ::= SEQUENCE { bodyPartID BodyPartID, attrType OBJECT IDENTIFIER,
 /// attrValues SET OF ANY DEFINED BY attrType }` (RFC 10002 Section 3.2.1.1): a control.
 ///
-/// A control of any type decodes, its values kept as they are encoded. One that the final
-/// server does not know fails the request, unless a Control Processed control lists it; that
-/// is for the server to see to.
+/// A control of any type decodes, its values kept as they are encoded, and
+/// [`value`](Self::value) reads one as its type. One that the final server does not know fails
+/// the request, unless a Control Processed control lists it; that is for the server to see to.
 #[derive(Asn1, Clone, Debug)]
 pub struct TaggedAttribute<'a> {
     /// "a unique integer that identifies this control".
