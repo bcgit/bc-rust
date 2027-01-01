@@ -854,3 +854,33 @@ fn test_add_to_array() {
     add_to_array(&mut longer, &shorter);
     assert_eq!(longer, [0x00, 0x2E, 0xFD]);
 }
+
+/// Section 10.1.1.4 step 1: the request numbered `reseed_interval` is served, the next one is
+/// refused until a reseed, which starts the count again.
+#[test]
+fn a_reseed_is_required_after_the_reseed_interval() {
+    use bouncycastle_core::key_material::KeyMaterial;
+
+    fn check<H: HashDRBG80090AParams>() {
+        let seed = || KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::Seed).unwrap();
+        let mut drbg = HashDRBG80090A::<H>::new_uninitialized_ungated();
+        drbg.instantiate(false, seed(), &seed(), &[], SecurityStrength::_128bit).unwrap();
+        assert_eq!(*drbg.state.reseed_counter, 1);
+
+        *drbg.state.reseed_counter = H::RESEED_INTERVAL;
+        let mut out = [0u8; 16];
+        assert_eq!(drbg.generate_out(&[], &mut out), Ok(16));
+        assert_eq!(*drbg.state.reseed_counter, H::RESEED_INTERVAL + 1);
+
+        let mut out = [0xAAu8; 16];
+        assert_eq!(drbg.generate_out(&[], &mut out), Err(RNGError::ReseedRequired));
+        assert_eq!(out, [0u8; 16]);
+        assert_eq!(drbg.next_int(), Err(RNGError::ReseedRequired));
+
+        drbg.reseed(&seed(), &[]).unwrap();
+        assert_eq!(*drbg.state.reseed_counter, 1);
+        assert_eq!(drbg.generate_out(&[], &mut out), Ok(16));
+    }
+    check::<HashDRBG80090AParams_SHA256>();
+    check::<HashDRBG80090AParams_SHA512>();
+}
