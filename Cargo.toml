@@ -81,6 +81,14 @@ lto = false
 incremental = true
 codegen-units = 16
 
+# The command line programs are not optimised in it, and the library they call is: clap generates
+# one very large function for the subcommands, and optimising a program with it takes minutes.
+[profile.mutants.package.cli]
+opt-level = 0
+
+[profile.mutants.package.cli-fips]
+opt-level = 0
+
 
 # libbouncycastle
 [package]
