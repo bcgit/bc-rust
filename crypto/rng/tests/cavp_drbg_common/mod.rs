@@ -2,12 +2,15 @@
 //! `cavp_hash_drbg.rs`, `cavp_hmac_drbg.rs` and `cavp_ctr_drbg.rs`: the mechanisms' files have one
 //! format.
 
+use bouncycastle_core::errors::EntropySourceError;
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
-use bouncycastle_rng::SP800_90A_DRBG;
 use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::{
+    EntropySource, EntropySupplied, ReseedPolicy, ReseedingDRBG, SP800_90A_DRBG,
+};
 
 /// One `COUNT` block: the fields in file order, with the two `AdditionalInput` lines kept apart.
 #[derive(Default)]
@@ -19,6 +22,7 @@ pub struct Record {
     entropy_reseed: Option<Vec<u8>>,
     additional_reseed: Vec<u8>,
     additional: Vec<Vec<u8>>,
+    entropy_pr: Vec<Vec<u8>>,
     returned_bits: Vec<u8>,
 }
 
@@ -60,6 +64,7 @@ fn parse(contents: &str) -> Vec<(&str, Record)> {
             "EntropyInputReseed" => r.entropy_reseed = Some(bytes()),
             "AdditionalInputReseed" => r.additional_reseed = bytes(),
             "AdditionalInput" => r.additional.push(bytes()),
+            "EntropyInputPR" => r.entropy_pr.push(bytes()),
             "ReturnedBits" => r.returned_bits = bytes(),
             other => panic!("unexpected field {other}"),
         }
@@ -96,8 +101,51 @@ pub fn run<D: SP800_90A_DRBG + NewUninitialized>(
     out
 }
 
+/// The entropy inputs of a record, in the order the DRBG asks for them.
+struct VectorSource(std::vec::IntoIter<Vec<u8>>);
+
+impl EntropySource for VectorSource {
+    fn get_entropy_out(
+        &mut self,
+        _min_entropy_bits: usize,
+        out: &mut [u8],
+    ) -> Result<EntropySupplied, EntropySourceError> {
+        let entropy = self.0.next().expect("one entropy input for each request");
+        out[..entropy.len()].copy_from_slice(&entropy);
+        Ok(EntropySupplied { len: entropy.len(), entropy_bits: 8 * entropy.len() })
+    }
+
+    fn is_prediction_resistant(&self) -> bool {
+        true
+    }
+
+    fn is_full_entropy(&self) -> bool {
+        true
+    }
+}
+
+/// Drives one record of a prediction-resistance file through a [`ReseedingDRBG`] over `D`, whose
+/// source gives the record's entropy inputs, and returns the second generate's output. The nonce
+/// goes at the end of the first entropy input, next to which every mechanism puts it.
+pub fn run_prediction_resistance<D: SP800_90A_DRBG + NewUninitialized>(r: &Record) -> Vec<u8> {
+    assert_eq!((r.additional.len(), r.entropy_pr.len()), (2, 2), "COUNT {}", r.count);
+    let first = [r.entropy.as_slice(), &r.nonce].concat();
+    let source =
+        VectorSource(vec![first, r.entropy_pr[0].clone(), r.entropy_pr[1].clone()].into_iter());
+    let mut drbg =
+        ReseedingDRBG::<D, _>::new(source, &r.personalization, ReseedPolicy::PredictionResistance)
+            .unwrap_or_else(|e| panic!("COUNT {}: new: {e:?}", r.count));
+    let mut out = vec![0u8; r.returned_bits.len()];
+    for additional in &r.additional {
+        drbg.generate_out(additional, &mut out)
+            .unwrap_or_else(|e| panic!("COUNT {}: generate: {e:?}", r.count));
+    }
+    out
+}
+
 /// Runs each of `sections`, named as in the file, of `crypto/cavp/drbg/{dir}/{file}` through its
-/// function, a call of [`run`], and asserts that it has 240 records. Other sections are skipped.
+/// function, a call of [`run`] or [`run_prediction_resistance`], and asserts that it has 240
+/// records. Other sections are skipped.
 pub fn check_file(dir: &str, file: &str, sections: &[(&str, fn(&Record) -> Vec<u8>)]) {
     let contents = bc_test_data(&format!("crypto/cavp/drbg/{dir}"), file);
     let records = parse(&contents);

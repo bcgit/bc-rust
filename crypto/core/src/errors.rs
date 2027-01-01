@@ -223,6 +223,55 @@ pub enum MACError {
     SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
+/// Errors of a source of entropy a DRBG is seeded from (`EntropySource` in `bouncycastle-rng`).
+///
+/// The first two are the statuses SP 800-90A Rev. 1 Section 9 gives the source's answer to a
+/// request: "a status of ERROR_FLAG to indicate that entropy is currently unavailable", and
+/// "CATASTROPHIC_ERROR_FLAG to indicate that an entropy source failed". Every error is of one of
+/// those two classes, which [`Self::is_catastrophic`] tells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EntropySourceError {
+    /// The source has no entropy to give now, and may have later.
+    Unavailable,
+    /// The source has failed, a health test of its own included; the message is the source's.
+    Failed(&'static str),
+    /// The buffer cannot hold as many bytes as the source needs for the entropy asked for. The
+    /// usize is the length the buffer needs for the same request to succeed.
+    OutputBufferTooSmall(usize),
+    /// The source reported success, and what it says it supplied is less entropy than it was
+    /// asked for, or cannot be so: more bytes than the buffer holds, more than 8 bits of entropy
+    /// a byte, or bytes that are all zero. Reported by the DRBG.
+    Insufficient,
+    /// The source does not claim what this use of it needs: entropy that is fresh at every
+    /// request, or full entropy. Reported by the DRBG, which has drawn nothing.
+    Unsuitable(&'static str),
+}
+
+impl EntropySourceError {
+    /// Whether the error is of SP 800-90A Rev. 1's CATASTROPHIC_ERROR_FLAG class, after which a
+    /// DRBG "shall not perform any instantiate, generate or reseed operations" and "shall be
+    /// re-instantiated" (Section 11.4.2, which Section 11.4.1 applies to normal operation), or of
+    /// its ERROR_FLAG class, after which the request may be made again.
+    ///
+    /// * [`Self::Failed`] is the former by name.
+    /// * [`Self::Insufficient`] is too. The source reported success, which Section 9 has mean "at
+    ///   least min_entropy bits of entropy", without giving that: it has neither said that it has
+    ///   none now nor been asked for what it does not do, so what is left is that it does not
+    ///   work.
+    /// * [`Self::Unavailable`] is the latter, "the current unavailability of entropy" of Section
+    ///   11.4.1.
+    /// * [`Self::OutputBufferTooSmall`] and [`Self::Unsuitable`] are too: that section's "improper
+    ///   DRBG request", a buffer or a use that the application chose and the source does not fit.
+    ///   Section 9.1 step 2 has ERROR_FLAG for prediction resistance that is not supported.
+    pub const fn is_catastrophic(&self) -> bool {
+        match self {
+            Self::Failed(_) | Self::Insufficient => true,
+            Self::Unavailable | Self::OutputBufferTooSmall(_) | Self::Unsuitable(_) => false,
+        }
+    }
+}
+
 /// Errors of the RNG trait ([`crate::traits::RNG`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -248,6 +297,10 @@ pub enum RNGError {
 
     /// The seed, nonce or output key material was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
+
+    /// The entropy source a DRBG seeds itself from did not supply what the request needed; the
+    /// inner error says why. The DRBG gave no output for the request.
+    EntropySourceError(EntropySourceError),
     /// The FIPS 140-3 module is not operational, so nothing was drawn; the status says where the
     /// refusing self-test stands. Reported by a function that draws a key through the RNG and
     /// has this error to report with, the key generation of `bouncycastle_ec::curve::Curve`
@@ -506,6 +559,12 @@ impl From<RNGError> for MACError {
 impl From<KeyMaterialError> for RNGError {
     fn from(e: KeyMaterialError) -> RNGError {
         Self::KeyMaterialError(e)
+    }
+}
+
+impl From<EntropySourceError> for RNGError {
+    fn from(e: EntropySourceError) -> RNGError {
+        Self::EntropySourceError(e)
     }
 }
 
@@ -779,6 +838,22 @@ impl Error for MACError {
     }
 }
 
+impl fmt::Display for EntropySourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("entropy currently unavailable"),
+            Self::Failed(m) => write!(f, "entropy source failed: {m}"),
+            Self::OutputBufferTooSmall(_) => {
+                f.write_str("buffer too small for the entropy asked for")
+            }
+            Self::Insufficient => f.write_str("entropy source supplied too little entropy"),
+            Self::Unsuitable(m) => write!(f, "entropy source unsuitable: {m}"),
+        }
+    }
+}
+
+impl Error for EntropySourceError {}
+
 impl fmt::Display for RNGError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -792,6 +867,7 @@ impl fmt::Display for RNGError {
                 f.write_str("RNG security strength insufficient for the algorithm")
             }
             Self::KeyMaterialError(_) => f.write_str("key material error"),
+            Self::EntropySourceError(_) => f.write_str("entropy source error"),
             #[cfg(feature = "fips")]
             Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
@@ -802,6 +878,7 @@ impl Error for RNGError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::KeyMaterialError(e) => Some(e),
+            Self::EntropySourceError(e) => Some(e),
             Self::GenericError(_)
             | Self::Uninitialized
             | Self::InsufficientSeedEntropy

@@ -79,7 +79,7 @@ impl SecurityStrength {
     }
 
     /// Outputs the security strength in bits for easier computation.
-    pub fn as_int(&self) -> u32 {
+    pub const fn as_int(&self) -> u32 {
         match self {
             Self::None => 0,
             Self::_112bit => 112,

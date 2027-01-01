@@ -34,12 +34,14 @@
 //! * ECDSA key generation and signing with a random `k`, and ECC CDH key generation, drawing only
 //!   from an SP 800-90A Hash_DRBG ([`HashDRBG_SHA256`], [`HashDRBG_SHA512`]), HMAC_DRBG
 //!   ([`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`]) or CTR_DRBG with its derivation function
-//!   ([`CTRDRBG_AES128`], [`CTRDRBG_AES192`], [`CTRDRBG_AES256`]): [`ApprovedDRBG`] is sealed, so
-//!   the wrappers take no other RNG. [`ApprovedECDSAKey`] and [`ApprovedECCDHKey`] are
-//!   sealed too, to the key types of the curves the module offers: for ECDSA each curve with the
-//!   SHA-2 hash of its strength ([`ECDSAP256PrivateKey`] is `ECDSAPrivateKey<P256, SHA256>`, and
-//!   so on); for ECC CDH the NIST and Brainpool curves. Deterministic ECDSA, verification and
-//!   agreement draw nothing, and are used on those key types through `bouncycastle-ec` directly.
+//!   ([`CTRDRBG_AES128`], [`CTRDRBG_AES192`], [`CTRDRBG_AES256`]), or from a [`ReseedingDRBG`]
+//!   over one of them, which seeds itself from the application's own [`EntropySource`]:
+//!   [`ApprovedDRBG`] is sealed, so the wrappers take no other RNG. [`ApprovedECDSAKey`] and
+//!   [`ApprovedECCDHKey`] are sealed too, to the key types of the curves the module offers: for
+//!   ECDSA each curve with the SHA-2 hash of its strength ([`ECDSAP256PrivateKey`] is
+//!   `ECDSAPrivateKey<P256, SHA256>`, and so on); for ECC CDH the NIST and Brainpool curves.
+//!   Deterministic ECDSA, verification and agreement draw nothing, and are used on those key types
+//!   through `bouncycastle-ec` directly.
 //! * EdDSA (FIPS 186-5 Section 7): [`Ed25519`], [`Ed25519ph`], [`Ed448`] and [`Ed448ph`], with
 //!   their key types. Key generation draws only from an [`ApprovedDRBG`], through
 //!   [`ApprovedEdDSAKey`]. Signing and verifying draw nothing, and are the keys' own methods, those
@@ -185,7 +187,10 @@
 //!   implements the signing traits for `MLDSA44`, passes.
 //! * [`ApprovedDRBG`] restricts the type of the DRBG, not how it was seeded: a DRBG the
 //!   caller instantiated through `bouncycastle_rng::hazmat::NewUninitialized` from a seed of its
-//!   own choosing passes.
+//!   own choosing passes, and so does a [`ReseedingDRBG`] over any [`EntropySource`]. This
+//!   library leaves what the source gives, and the evidence for it, to the operator; which
+//!   sources a validation allows is IG 9.3.A's, and open (the crate's README, "The entropy
+//!   source").
 //!
 //! The ECDSA curves are P-256, P-384, P-521, brainpoolP256r1, brainpoolP384r1, brainpoolP512r1
 //! and secp256k1; ECC CDH's are the same without secp256k1. P-256, P-384 and P-521 are approved
@@ -258,6 +263,8 @@ use bouncycastle_modexp::rsa::{
     RSAVerifier, ValidatedRSAKEMPublicKey, ValidatedRSAPublicKey,
 };
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory, slhdsa};
+use bouncycastle_rng::SP800_90A_DRBG;
+use bouncycastle_rng::hazmat::NewUninitialized;
 
 pub use bouncycastle_digest::concatkdf::{
     ConcatKDF_SHA3_224, ConcatKDF_SHA3_256, ConcatKDF_SHA3_384, ConcatKDF_SHA3_512,
@@ -311,9 +318,12 @@ pub use bouncycastle_modexp::rsa::rsa_8192::{
     RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, RSA8192KEMPrivateKey,
 };
 pub use bouncycastle_modexp::rsa::{OAEPParams, RSAKEMPrivateKey, RSAPrivateKey};
+#[cfg(feature = "std")]
+pub use bouncycastle_rng::OsEntropy;
 pub use bouncycastle_rng::{
-    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, HMACDRBG_SHA256, HMACDRBG_SHA512,
-    HashDRBG_SHA256, HashDRBG_SHA512,
+    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, EntropySource, EntropySupplied,
+    HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512, ReseedPolicy,
+    ReseedingDRBG,
 };
 pub use bouncycastle_symmetric::kbkdf::{
     KDF_Counter_CMAC_AES128, KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256,
@@ -397,8 +407,8 @@ mod sealed {
 /// 10.1.1 and 10.1.2), over SHA-256 at 128 bits or SHA-512 at 256, or a CTR_DRBG with its
 /// derivation function (Section 10.2.1), over AES-128, AES-192 or AES-256 at the strength of the
 /// key. Sealed; implemented only for [`HashDRBG_SHA256`], [`HashDRBG_SHA512`],
-/// [`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`], [`CTRDRBG_AES128`], [`CTRDRBG_AES192`] and
-/// [`CTRDRBG_AES256`].
+/// [`HMACDRBG_SHA256`], [`HMACDRBG_SHA512`], [`CTRDRBG_AES128`], [`CTRDRBG_AES192`],
+/// [`CTRDRBG_AES256`] and a [`ReseedingDRBG`] over any of these.
 ///
 /// The CTR_DRBG types without the derivation function (`bouncycastle_rng`'s `_NoDF`) are not
 /// approved here and are not re-exported: FIPS 140-3 IG D.L Additional Requirement 2 has "An
@@ -410,16 +420,25 @@ mod sealed {
 /// are refused too.
 ///
 /// ```
-/// use bouncycastle_fips::approved::{ApprovedDRBG, CTRDRBG_AES256};
+/// use bouncycastle_fips::approved::{
+///     ApprovedDRBG, CTRDRBG_AES256, EntropySource, ReseedingDRBG,
+/// };
 ///
 /// fn approved<D: ApprovedDRBG>() {}
 /// approved::<CTRDRBG_AES256>();
+/// approved::<ReseedingDRBG<CTRDRBG_AES256, &mut dyn EntropySource>>();
 /// ```
 /// ```compile_fail,E0277
 /// use bouncycastle_fips::approved::ApprovedDRBG;
 ///
 /// fn approved<D: ApprovedDRBG>() {}
 /// approved::<bouncycastle_rng::CTRDRBG_AES256_NoDF>();
+/// ```
+/// ```compile_fail,E0277
+/// use bouncycastle_fips::approved::{ApprovedDRBG, EntropySource, ReseedingDRBG};
+///
+/// fn approved<D: ApprovedDRBG>() {}
+/// approved::<ReseedingDRBG<bouncycastle_rng::CTRDRBG_AES256_NoDF, &mut dyn EntropySource>>();
 /// ```
 pub trait ApprovedDRBG: RNG + sealed::Sealed {}
 
@@ -437,6 +456,16 @@ impl sealed::Sealed for CTRDRBG_AES192 {}
 impl ApprovedDRBG for CTRDRBG_AES192 {}
 impl sealed::Sealed for CTRDRBG_AES256 {}
 impl ApprovedDRBG for CTRDRBG_AES256 {}
+impl<D: ApprovedDRBG, E, const SEED_BUFFER_LEN: usize> sealed::Sealed
+    for ReseedingDRBG<D, E, SEED_BUFFER_LEN>
+{
+}
+impl<D, E, const SEED_BUFFER_LEN: usize> ApprovedDRBG for ReseedingDRBG<D, E, SEED_BUFFER_LEN>
+where
+    D: ApprovedDRBG + SP800_90A_DRBG + NewUninitialized,
+    E: EntropySource,
+{
+}
 
 /// An ECDSA private key on a curve the module offers for ECDSA, with the SHA-2 hash of the
 /// curve's strength.

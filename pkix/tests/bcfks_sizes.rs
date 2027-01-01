@@ -15,7 +15,7 @@ fn type_sizes() {
     assert_eq!(size_of::<ObjectStore<'_>>(), 272);
     assert_eq!(size_of::<VerifiedObjectStore<'_>>(), 216);
     assert_eq!(size_of::<ObjectStoreData<'_>>(), 216);
-    assert_eq!(size_of::<BCFKSBuilder<'_>>(), 104);
+    assert_eq!(size_of::<BCFKSBuilder<'_>>(), 112);
     assert_eq!(size_of::<ObjectData<'_>>(), 80);
     assert_eq!(size_of::<BCFKSProtection<'_>>(), 64);
     assert_eq!(size_of::<BCFKSDecryptor<'_>>(), 48);

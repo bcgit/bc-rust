@@ -111,9 +111,9 @@
 //! | Type | Bytes |
 //! | --- | --- |
 //! | `PKCS12Password` | 408 |
-//! | `PFX` | 240 |
+//! | `PFX` | 248 |
 //! | `SafeBag` | 168 |
-//! | `SafeContentsBuilder`, `PFXBuilder` | 64 |
+//! | `SafeContentsBuilder`, `PFXBuilder` | 72 |
 //!
 //! A file is decoded in place and borrows from its encoding, unless it has a string in
 //! segments, when it is first written again into the scratch [`PFX::from_ber`] is given,

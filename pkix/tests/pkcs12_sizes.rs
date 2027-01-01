@@ -12,6 +12,6 @@ fn type_sizes() {
     assert_eq!(size_of::<PKCS12Password>(), 408);
     assert_eq!(size_of::<PFX<'_>>(), 248);
     assert_eq!(size_of::<SafeBag<'_>>(), 168);
-    assert_eq!(size_of::<SafeContentsBuilder<'_>>(), 64);
-    assert_eq!(size_of::<PFXBuilder<'_>>(), 64);
+    assert_eq!(size_of::<SafeContentsBuilder<'_>>(), 72);
+    assert_eq!(size_of::<PFXBuilder<'_>>(), 72);
 }

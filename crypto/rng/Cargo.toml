@@ -136,3 +136,8 @@ required-features = ["fips", "std"]
 [[test]]
 name = "ctr_drbg_integrity_fips_gate_tests"
 required-features = ["fips", "std"]
+
+# A `ReseedingDRBG` in the module's error state.
+[[test]]
+name = "reseeding_drbg_fips_failure_tests"
+required-features = ["fips", "std"]

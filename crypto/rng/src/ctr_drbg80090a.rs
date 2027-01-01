@@ -9,7 +9,9 @@
 //! an entropy source provides full entropy output when entropy input is requested by the DRBG
 //! mechanism. Otherwise, the derivation function shall be used." The library cannot check that an
 //! input has full entropy, and does not assume it of an operating system's RNG, so the `_NoDF`
-//! types have no `new_from_os` and no `Default`: the caller seeds them.
+//! types have no `new_from_os` and no `Default`: they are seeded by hand, or by a
+//! [`ReseedingDRBG`](crate::ReseedingDRBG) whose source
+//! [claims it](crate::EntropySource::is_full_entropy).
 //!
 //! Their rules are Section 10.2.1.3.1's and Table 3's: the entropy input is exactly `seedlen`
 //! bytes, the key length and a block (32, 40 or 48, for AES-128, AES-192 and AES-256), whatever
@@ -46,8 +48,6 @@ use crate::{MIN_NONCE_LEN, SP800_90A_DRBG};
 
 use bouncycastle_core::errors::{KeyMaterialError, RNGError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, do_hazardous_operations};
-#[cfg(feature = "std")]
-use bouncycastle_core::key_material::KeyMaterial512;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, RNG};
@@ -220,8 +220,9 @@ impl Display for WorkingState {
     }
 }
 
-/// The constructors that seed from the operating system; without the `std` feature there are
-/// none, and a DRBG is made by [`NewUninitialized`] and seeded by [`SP800_90A_DRBG::instantiate`].
+/// The constructors that seed from the operating system. Without the `std` feature there are
+/// none, and a DRBG is seeded from the application's [`EntropySource`](crate::EntropySource), by a
+/// [`ReseedingDRBG`](crate::ReseedingDRBG), or by hand.
 #[cfg(feature = "std")]
 impl<H: OSSeeded> CTRDRBG80090A<H> {
     /// Creates a new instance using the local OS RNG as a source of seed entropy.
@@ -238,23 +239,7 @@ impl<H: OSSeeded> CTRDRBG80090A<H> {
     /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err`
     /// instead; see [the `fips` feature](crate#the-fips-feature).
     pub fn new_from_os() -> Self {
-        // First, so that with the `fips` feature its gate is asked before any entropy is drawn.
-        let mut rng = Self::new_uninitialized();
-        let ss = max_security_strength::<H>();
-        // Twice the strength: with an empty nonce the entropy input carries at least 3/2 of it.
-        let seed_len = 2 * ss.as_int() as usize / 8;
-        let mut seed = KeyMaterial512::new();
-        do_hazardous_operations(&mut seed, |seed| {
-            seed.set_key_type(KeyType::Seed).unwrap();
-            getrandom::fill(&mut seed.ref_to_bytes_mut().unwrap()[..seed_len]).unwrap();
-            seed.set_key_len(seed_len).unwrap();
-            seed.set_security_strength(ss).unwrap();
-            Ok(())
-        })
-        .unwrap();
-
-        rng.instantiate(false, seed, &KeyMaterial512::new(), "new_from_os".as_bytes(), ss).unwrap();
-        rng
+        crate::entropy::new_from_os()
     }
 }
 
@@ -340,6 +325,14 @@ impl<H: CTRDRBG80090AParams> CTRDRBG80090A<H> {
 }
 
 impl<H: CTRDRBG80090AParams> SP800_90A_DRBG for CTRDRBG80090A<H> {
+    const MAX_SECURITY_STRENGTH: SecurityStrength = max_security_strength::<H>();
+    const FULL_ENTROPY_SEED_LEN: Option<usize> =
+        if H::USE_DF { None } else { Some(H::Cipher::SEED_LEN) };
+    const MAX_BYTES_PER_REQUEST: u64 = MAX_BYTES_PER_REQUEST;
+    const MAX_PERSONALIZATION_STRING_LEN: u64 = Self::MAX_ADDITIONAL_INPUT_LEN;
+    const MAX_ADDITIONAL_INPUT_LEN: u64 =
+        if H::USE_DF { MAX_DF_INPUT_LEN } else { H::Cipher::SEED_LEN as u64 };
+
     /// Output:
     /// 1. initial_working_state: The initial values for V, Key, and reseed_counter (see Section 10.2.1.1).
     ///
@@ -559,7 +552,7 @@ impl<H: CTRDRBG80090AParams> RNG for CTRDRBG80090A<H> {
 /*** Internal Helper Functions ***/
 
 /// `highest_supported_security_strength`: the cipher's, its key length.
-fn max_security_strength<H: CTRDRBG80090AParams>() -> SecurityStrength {
+const fn max_security_strength<H: CTRDRBG80090AParams>() -> SecurityStrength {
     <H::Cipher as Algorithm>::MAX_SECURITY_STRENGTH
 }
 

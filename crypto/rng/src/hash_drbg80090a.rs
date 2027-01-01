@@ -9,8 +9,6 @@ use crate::{MIN_NONCE_LEN, SP800_90A_DRBG};
 
 use bouncycastle_core::errors::{KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token};
-#[cfg(feature = "std")]
-use bouncycastle_core::key_material::KeyMaterial512;
 use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Hash, HashAlgParams, HashOneShot, RNG};
@@ -129,8 +127,9 @@ fn test_working_state_display() {
     assert_eq!(format!("{}", ws), "HashDRBG80090A::WorkingState::<32>");
 }
 
-/// The constructors that seed from the operating system; without the `std` feature there are
-/// none, and a DRBG is made by [`NewUninitialized`] and seeded by [`SP800_90A_DRBG::instantiate`].
+/// The constructors that seed from the operating system. Without the `std` feature there are
+/// none, and a DRBG is seeded from the application's [`EntropySource`](crate::EntropySource), by a
+/// [`ReseedingDRBG`](crate::ReseedingDRBG), or by hand.
 #[cfg(feature = "std")]
 impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     /// Creates a new instance using the local OS RNG as a source of seed entropy.
@@ -142,30 +141,7 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     /// `bouncycastle_fips::power_on_self_tests()` at startup reports a failure as an `Err` instead;
     /// see [the `fips` feature](crate#the-fips-feature).
     pub fn new_from_os() -> Self {
-        // First, so that with the `fips` feature its gate is asked before any entropy is drawn.
-        let mut rng = Self::new_uninitialized();
-        let mut seed = KeyMaterial512::new();
-        do_hazardous_operations(&mut seed, |seed| {
-            seed.set_key_type(KeyType::Seed).unwrap();
-            match H::HASH {
-                SupportedHash::SHA256 => {
-                    getrandom::fill(&mut seed.ref_to_bytes_mut().unwrap()[..32]).unwrap();
-                    seed.set_key_len(32).unwrap();
-                    seed.set_security_strength(SecurityStrength::_128bit).unwrap();
-                }
-                SupportedHash::SHA512 => {
-                    getrandom::fill(seed.ref_to_bytes_mut().unwrap()).unwrap();
-                    seed.set_key_len(64).unwrap();
-                    seed.set_security_strength(SecurityStrength::_256bit).unwrap();
-                }
-            }
-            Ok(())
-        })
-        .unwrap();
-
-        let ss = seed.security_strength();
-        rng.instantiate(false, seed, &KeyMaterial512::new(), "new_from_os".as_bytes(), ss).unwrap();
-        rng
+        crate::entropy::new_from_os()
     }
 }
 
@@ -221,6 +197,12 @@ impl<H: HashDRBG80090AParams> Default for HashDRBG80090A<H> {
 }
 
 impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
+    const MAX_SECURITY_STRENGTH: SecurityStrength = H::MAX_SECURITY_STRENGTH;
+    const FULL_ENTROPY_SEED_LEN: Option<usize> = None;
+    const MAX_BYTES_PER_REQUEST: u64 = H::MAX_BYTES_PER_REQUEST;
+    const MAX_PERSONALIZATION_STRING_LEN: u64 = H::MAX_PERSONALIZATION_STRING_LEN;
+    const MAX_ADDITIONAL_INPUT_LEN: u64 = H::MAX_ADDITIONAL_INPUT_LEN;
+
     /// Output:
     /// 1. initial_working_state: The initial values for V, C, and reseed_counter (see Section 10.1.1.1).
     fn instantiate(

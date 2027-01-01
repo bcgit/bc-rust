@@ -22,7 +22,8 @@ What remains is:
    HKDF, PBKDF2, the one-step and X9.63 KDFs and the SP 800-108 KDFs over HMAC accept any hash that implements their parameter trait,
    and key generation and random-`k` signing accept any `&mut dyn RNG`. The module names the
    approved hashes as type aliases, and wraps ECDSA and ECC CDH key generation and ECDSA signing
-   in functions that take only a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG with its derivation function through a sealed `ApprovedDRBG`, for key types sealed
+   in functions that take only a Hash_DRBG, an HMAC_DRBG or a CTR_DRBG with its derivation function,
+   or a `ReseedingDRBG` over one, through a sealed `ApprovedDRBG`, for key types sealed
    to the curves the module offers (`ApprovedECDSAKey`, `ApprovedECCDHKey`). It names scrypt
    beside PBKDF2, as the augmentation of it that waits for its self-test. It names Ed25519,
    Ed25519ph, Ed448 and Ed448ph, whose key generation it wraps in the same way

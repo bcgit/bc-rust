@@ -12,7 +12,7 @@ use std::any::TypeId;
 use std::fmt::Debug;
 
 use bouncycastle_core::errors::{
-    KEMError, KeyAgreementError, KeyTransportError, RNGError, SignatureError,
+    EntropySourceError, KEMError, KeyAgreementError, KeyTransportError, RNGError, SignatureError,
 };
 use bouncycastle_core::kdf_params::{KDFParams, KeyLen, RawSharedSecret};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
@@ -283,6 +283,47 @@ fn the_wrappers_take_an_hmac_drbg() {
 
     Ed448PrivateKey::generate_approved(&mut facade).unwrap();
     <ECCDHPrivateKey<P521>>::generate_approved(&mut facade).unwrap();
+}
+
+/// The application's own source, as a `ReseedingDRBG` holds it: bytes that count its calls.
+struct Counted(u8);
+
+impl EntropySource for Counted {
+    fn get_entropy_out(
+        &mut self,
+        min_entropy_bits: usize,
+        out: &mut [u8],
+    ) -> Result<EntropySupplied, EntropySourceError> {
+        self.0 = self.0.checked_add(1).ok_or(EntropySourceError::Failed("used up"))?;
+        let len = min_entropy_bits.div_ceil(8);
+        out[..len].fill(self.0);
+        Ok(EntropySupplied { len, entropy_bits: 8 * len })
+    }
+}
+
+/// A `ReseedingDRBG` over an approved DRBG is one: the wrappers take it, draw what the functions
+/// they wrap draw, hold it to the strength of its mechanism, and give its source's failure.
+#[test]
+fn the_wrappers_take_a_reseeding_drbg() {
+    fn drbg<D: ApprovedDRBG + SP800_90A_DRBG + NewUninitialized>(
+        calls: u8,
+    ) -> ReseedingDRBG<D, Counted> {
+        let every = ReseedPolicy::EveryRequests(core::num::NonZeroU64::MIN);
+        ReseedingDRBG::new(Counted(calls), b"approved_tests", every).unwrap()
+    }
+    let (mut facade, mut direct) = (drbg::<CTRDRBG_AES256>(0), drbg::<CTRDRBG_AES256>(0));
+    let (pk, sk) = ECDSAP384PrivateKey::generate_approved(&mut facade).unwrap();
+    assert_eq!((pk, sk.clone()), ECDSAP384PrivateKey::generate(&mut direct).unwrap());
+    let sig = ecdsa_sign(&sk, b"m", &mut facade).unwrap();
+    assert_eq!(sig, OneShotSigningKey::sign(&sk, b"m", (), &mut direct).unwrap());
+    pk.verify(b"m", (), &sig).unwrap();
+
+    assert!(insufficient(ecdsa_sign(&sk, b"m", &mut drbg::<HashDRBG_SHA256>(0))));
+
+    let mut failing = drbg::<HMACDRBG_SHA512>(254);
+    ecdsa_sign(&sk, b"m", &mut failing).unwrap();
+    let failed = RNGError::EntropySourceError(EntropySourceError::Failed("used up"));
+    assert_eq!(ecdsa_sign(&sk, b"m", &mut failing), Err(SignatureError::RNGError(failed)));
 }
 
 /// The strength checks hold an HMAC_DRBG as they do a Hash_DRBG: the 128-bit one over SHA-256

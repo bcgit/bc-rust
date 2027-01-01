@@ -3,9 +3,9 @@
 //! CRLF; the content is otherwise identical and the parser trims): `drbgvectors_no_reseed/Hash_DRBG.rsp` (instantiate, two
 //! generates) and `drbgvectors_pr_false/Hash_DRBG.rsp` (instantiate, reseed, two generates), the
 //! SHA-256 and SHA-512 sections, with and without a personalization string and additional input.
-//! The second generate's output is `ReturnedBits`. `drbgvectors_pr_true` is not read: the DRBG
-//! does not support prediction resistance. The other hashes' sections are skipped: SHA-256 and
-//! SHA-512 are the two the crate implements.
+//! The second generate's output is `ReturnedBits`. `drbgvectors_pr_true/Hash_DRBG.rsp`
+//! (instantiate, two generates, each after a reseed) goes through a `ReseedingDRBG`. The other
+//! hashes' sections are skipped: SHA-256 and SHA-512 are the two the crate implements.
 //!
 //! A missing `bc-test-data` checkout fails these tests.
 
@@ -13,7 +13,7 @@ mod cavp_drbg_common;
 
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
-use cavp_drbg_common::{Record, check_file, run};
+use cavp_drbg_common::{Record, check_file, run, run_prediction_resistance};
 
 const SECTIONS: [(&str, fn(&Record) -> Vec<u8>); 2] = [
     ("SHA-256", |r| run::<HashDRBG_SHA256>(r, SecurityStrength::_128bit)),
@@ -28,4 +28,16 @@ fn cavp_hash_drbg_no_reseed() {
 #[test]
 fn cavp_hash_drbg_pr_false() {
     check_file("drbgvectors_pr_false", "Hash_DRBG.rsp", &SECTIONS);
+}
+
+#[test]
+fn cavp_hash_drbg_pr_true() {
+    check_file(
+        "drbgvectors_pr_true",
+        "Hash_DRBG.rsp",
+        &[
+            ("SHA-256", run_prediction_resistance::<HashDRBG_SHA256>),
+            ("SHA-512", run_prediction_resistance::<HashDRBG_SHA512>),
+        ],
+    );
 }

@@ -3,6 +3,10 @@
 //! AES-192 and AES-256 with the derivation function and over AES-256 without it, instantiated,
 //! reseeded and asked for 80 bytes of output, which cuts the last block short, without and with
 //! additional input; CTR_DRBG also for 1000 bytes, which takes its blocks sixteen at a time.
+//! Each is run again as a [`ReseedingDRBG`] holds it: made from its entropy source and returned by
+//! value, reseeded on demand, asked for output with a reseed first, and ended by a source that
+//! fails, after which its own memory is searched too. And each that can be is made from the
+//! operating system's entropy.
 //!
 //! Searched for: the entropy inputs and the nonce; for HMAC_DRBG every value of Key and of V,
 //! with the pads, pad states and inner hashes of each HMAC that makes one (`hmac_trace`), and
@@ -19,11 +23,14 @@
 //! and each generate, and wipes the stack under each of its three calls.
 
 use super::*;
+use bouncycastle_core::errors::{EntropySourceError, RNGError};
 use bouncycastle_rng::{
-    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, CTRDRBG_AES256_NoDF, HMACDRBG_SHA256,
-    HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG,
+    CTRDRBG_AES128, CTRDRBG_AES192, CTRDRBG_AES256, CTRDRBG_AES256_NoDF, EntropySource,
+    EntropySupplied, HMACDRBG_SHA256, HMACDRBG_SHA512, HashDRBG_SHA256, HashDRBG_SHA512,
+    ReseedPolicy, ReseedingDRBG, SP800_90A_DRBG,
 };
 use bouncycastle_symmetric::aes::hazmat::AES192Internal;
+use std::marker::PhantomData;
 
 pub(crate) fn run(scan: &mut Scan) {
     hmac_drbg::<SHA256, HMACDRBG_SHA256>(scan, "SHA-256", SecurityStrength::_128bit);
@@ -39,6 +46,46 @@ pub(crate) fn run(scan: &mut Scan) {
         32,
         false,
         SecurityStrength::_256bit,
+    );
+
+    from_os::<HMACDRBG_SHA256>(scan, "HMAC_DRBG-SHA-256");
+    from_os::<HMACDRBG_SHA512>(scan, "HMAC_DRBG-SHA-512");
+    from_os::<HashDRBG_SHA256>(scan, "Hash_DRBG-SHA-256");
+    from_os::<HashDRBG_SHA512>(scan, "Hash_DRBG-SHA-512");
+    from_os::<CTRDRBG_AES128>(scan, "CTR_DRBG-AES-128");
+    from_os::<CTRDRBG_AES192>(scan, "CTR_DRBG-AES-192");
+    from_os::<CTRDRBG_AES256>(scan, "CTR_DRBG-AES-256");
+
+    let hmac = |outlen: usize| HmacDrbgState {
+        k: vec![0x00; outlen],
+        v: vec![0x01; outlen],
+        seen: Values::new(),
+    };
+    reseeding::<HMACDRBG_SHA256, _, 128>(scan, "HMAC_DRBG-SHA-256", || {
+        ByHandHMAC::<SHA256>(hmac(32), PhantomData)
+    });
+    reseeding::<HMACDRBG_SHA512, _, 128>(scan, "HMAC_DRBG-SHA-512", || {
+        ByHandHMAC::<SHA512>(hmac(64), PhantomData)
+    });
+    reseeding::<HashDRBG_SHA256, _, 128>(scan, "Hash_DRBG-SHA-256", || {
+        ByHandHash::<SHA256>::new(55)
+    });
+    reseeding::<HashDRBG_SHA512, _, 128>(scan, "Hash_DRBG-SHA-512", || {
+        ByHandHash::<SHA512>::new(111)
+    });
+    reseeding::<HashDRBG_SHA512, _, 1024>(scan, "Hash_DRBG-SHA-512, by 1024 bytes,", || {
+        ByHandHash::<SHA512>::new(111)
+    });
+    let ctr = |keylen: usize, df: bool| {
+        move || CtrDrbgState { keylen, df, key: vec![0; keylen], v: 0, seen: Values::new() }
+    };
+    reseeding::<CTRDRBG_AES128, _, 128>(scan, "CTR_DRBG-AES-128", ctr(16, true));
+    reseeding::<CTRDRBG_AES192, _, 128>(scan, "CTR_DRBG-AES-192", ctr(24, true));
+    reseeding::<CTRDRBG_AES256, _, 128>(scan, "CTR_DRBG-AES-256", ctr(32, true));
+    reseeding::<CTRDRBG_AES256_NoDF, _, 128>(
+        scan,
+        "CTR_DRBG-AES-256 without the derivation function",
+        ctr(32, false),
     );
 }
 
@@ -538,4 +585,243 @@ where
             scan.pair(i, &op(what), out);
         }
     }
+}
+
+/// A DRBG kept by hand, for [`reseeding`]: each call returns what it handled.
+trait ByHand {
+    /// Instantiates it from `entropy_input`, with no nonce and no personalization string.
+    fn instantiate(&mut self, entropy_input: &[u8]) -> Values;
+    fn reseed(&mut self, entropy_input: &[u8], additional_input: &[u8]) -> Values;
+    /// [`OUT_LEN`] bytes, without additional input, the first after a reseed.
+    fn generate(&mut self) -> (Vec<u8>, Values);
+}
+
+struct ByHandHMAC<H>(HmacDrbgState, PhantomData<H>);
+
+impl<H: Chaining> ByHand for ByHandHMAC<H> {
+    fn instantiate(&mut self, entropy_input: &[u8]) -> Values {
+        self.reseed(entropy_input, &[])
+    }
+
+    fn reseed(&mut self, entropy_input: &[u8], additional_input: &[u8]) -> Values {
+        let before = (self.0.k.clone(), self.0.v.clone());
+        self.0.update::<H>(&[entropy_input, additional_input].concat());
+        self.0.take((&before.0, &before.1))
+    }
+
+    fn generate(&mut self) -> (Vec<u8>, Values) {
+        let (out, blocks) = self.0.generate::<H>(&[]);
+        let mut values = std::mem::take(&mut self.0.seen);
+        values.extend(blocks);
+        (out, values)
+    }
+}
+
+struct ByHandHash<H> {
+    seedlen: usize,
+    v: Vec<u8>,
+    c: Vec<u8>,
+    hash: PhantomData<H>,
+}
+
+impl<H: Chaining> ByHandHash<H> {
+    fn new(seedlen: usize) -> Self {
+        Self { seedlen, v: Vec::new(), c: Vec::new(), hash: PhantomData }
+    }
+
+    fn seed(&mut self, seed_material: &[&[u8]]) -> Values {
+        self.v = hash_df::<H>(seed_material, self.seedlen);
+        self.c = hash_df::<H>(&[&[0x00], &self.v], self.seedlen);
+        vec![named("V", &self.v), named("C", &self.c)]
+    }
+}
+
+impl<H: Chaining> ByHand for ByHandHash<H> {
+    fn instantiate(&mut self, entropy_input: &[u8]) -> Values {
+        self.seed(&[entropy_input])
+    }
+
+    fn reseed(&mut self, entropy_input: &[u8], additional_input: &[u8]) -> Values {
+        let before = (self.v.clone(), self.c.clone());
+        let mut values = self.seed(&[&[0x01], &before.0, entropy_input, additional_input]);
+        values.extend([named("V before", &before.0), named("C before", &before.1)]);
+        values
+    }
+
+    /// Section 10.1.1.4, as [`hash_drbg`] has it.
+    fn generate(&mut self) -> (Vec<u8>, Values) {
+        let (mut out, mut data, mut values) = (Vec::new(), self.v.clone(), Values::new());
+        while out.len() < OUT_LEN {
+            let w = hash_of::<H>(&[&data]);
+            out.extend_from_slice(&w);
+            values.push(named("output block", &w));
+            add(&mut data, &[1]);
+        }
+        out.truncate(OUT_LEN);
+        let h = hash_of::<H>(&[&[0x03], &self.v]);
+        add(&mut self.v, &h);
+        add(&mut self.v, &self.c);
+        add(&mut self.v, &[1]);
+        values.extend([named("H", &h), named("V", &self.v)]);
+        (out, values)
+    }
+}
+
+impl ByHand for CtrDrbgState {
+    fn instantiate(&mut self, entropy_input: &[u8]) -> Values {
+        self.reseed(entropy_input, &[])
+    }
+
+    fn reseed(&mut self, entropy_input: &[u8], additional_input: &[u8]) -> Values {
+        if self.v != 0 {
+            self.state("before");
+        }
+        let seed_material = self.to_seedlen(&[entropy_input, additional_input]);
+        self.update(&seed_material);
+        std::mem::take(&mut self.seen)
+    }
+
+    fn generate(&mut self) -> (Vec<u8>, Values) {
+        let (out, blocks) = CtrDrbgState::generate(self, &[], OUT_LEN);
+        let mut values = std::mem::take(&mut self.seen);
+        values.extend(blocks);
+        (out, values)
+    }
+}
+
+/// A source of full entropy that gives the bytes at `next`, on the heap, and with no bytes there
+/// fails.
+struct HeapSource<'a> {
+    next: &'a std::cell::RefCell<Vec<u8>>,
+}
+
+impl EntropySource for HeapSource<'_> {
+    fn get_entropy_out(
+        &mut self,
+        min_entropy_bits: usize,
+        out: &mut [u8],
+    ) -> Result<EntropySupplied, EntropySourceError> {
+        let len = min_entropy_bits / 8;
+        if self.next.borrow().is_empty() {
+            return Err(EntropySourceError::Failed("no bytes"));
+        }
+        out[..len].copy_from_slice(&self.next.borrow()[..len]);
+        Ok(EntropySupplied { len, entropy_bits: min_entropy_bits })
+    }
+
+    fn is_prediction_resistant(&self) -> bool {
+        true
+    }
+
+    fn is_full_entropy(&self) -> bool {
+        true
+    }
+}
+
+/// `D` in a [`ReseedingDRBG`] with a seed buffer of `N` bytes: made, and so returned by value;
+/// reseeded; and asked for [`OUT_LEN`] bytes, which it reseeds itself for first.
+fn reseeding<D, T, const N: usize>(scan: &mut Scan, name: &str, by_hand: impl Fn() -> T)
+where
+    D: SP800_90A_DRBG + NewUninitialized,
+    T: ByHand,
+{
+    let op = |what: &str| format!("{name} in a ReseedingDRBG {what}");
+    let strength = D::MAX_SECURITY_STRENGTH.as_int() as usize;
+    let first_len = D::FULL_ENTROPY_SEED_LEN.unwrap_or(strength * 3 / 16);
+    let then_len = D::FULL_ENTROPY_SEED_LEN.unwrap_or(strength / 8);
+    let next = Box::new(std::cell::RefCell::new(Vec::new()));
+    let mut slot = Slot::<Result<ReseedingDRBG<D, HeapSource, N>, RNGError>>::new();
+    let mut out = Box::new([0u8; OUT_LEN]);
+
+    for i in 0..2 {
+        let mut state = by_hand();
+        let draw = |what: &str, len: usize| {
+            let entropy = bytes_of(&format!("{name} {what} {i}"), len);
+            // At one address in both runs.
+            let mut next = next.borrow_mut();
+            next.resize(128, 0);
+            next[..len].copy_from_slice(&entropy);
+            entropy
+        };
+
+        let entropy = draw("first", first_len);
+        let mut values = state.instantiate(&entropy);
+        values.push(named("entropy input", &entropy));
+        scan.run_into(&mut slot, || {
+            ReseedingDRBG::new(HeapSource { next: &next }, &[], ReseedPolicy::PredictionResistance)
+        });
+        scan.clean(&op("new"), &values);
+        scan.pair(i, &op("new"), &[]);
+        let drbg = slot.get_mut().as_mut().ok().expect("a DRBG");
+
+        let entropy = draw("second", then_len);
+        let mut values = state.reseed(&entropy, ADDITIONAL_INPUT);
+        values.push(named("entropy input", &entropy));
+        scan.run(|| drbg.reseed_now(ADDITIONAL_INPUT)).unwrap();
+        scan.clean(&op("reseed_now"), &values);
+        scan.pair(i, &op("reseed_now"), &[]);
+
+        let entropy = draw("third", then_len);
+        let mut values = state.reseed(&entropy, ADDITIONAL_INPUT);
+        values.push(named("entropy input", &entropy));
+        let (expected, generated) = state.generate();
+        values.extend(generated);
+        assert_eq!(scan.run(|| drbg.generate_out(ADDITIONAL_INPUT, &mut out[..])), Ok(OUT_LEN));
+        assert_eq!(out[..], expected[..], "not the DRBG's output");
+        scan.clean(&op("generate_out, after a reseed"), &without(&values, &out[..]));
+        scan.pair(i, &op("generate_out, after a reseed"), &out[..]);
+
+        // The failure of its source, which ends the DRBG: its state goes, from the memory the
+        // DRBG is in and not to the stack.
+        scan.memory(&op("holding its state"), &slot.image(), &values, true);
+        let drbg = slot.get_mut().as_mut().ok().expect("a DRBG");
+        next.borrow_mut().clear();
+        let ended = scan.run(|| drbg.generate_out(ADDITIONAL_INPUT, &mut out[..]));
+        assert!(matches!(ended, Err(RNGError::EntropySourceError(_))));
+        scan.clean(&op("generate_out, its source having failed"), &values);
+        scan.pair(i, &op("generate_out, its source having failed"), &[]);
+        scan.memory(&op("that has ended"), &slot.image(), &values, false);
+
+        // The caller's form `ReseedingDRBG::new`'s docs give: used in the `Result` it came in,
+        // and dropped there. Both draws start at the same bytes.
+        let mut state = by_hand();
+        let entropy = draw("fourth", first_len);
+        let mut values = state.instantiate(&entropy);
+        values.extend(state.reseed(&entropy[..then_len], ADDITIONAL_INPUT));
+        values.push(named("entropy input", &entropy));
+        let (expected, generated) = state.generate();
+        values.extend(generated);
+        let used = scan.run(|| {
+            let mut made = ReseedingDRBG::<D, _, N>::new(
+                HeapSource { next: &next },
+                &[],
+                ReseedPolicy::PredictionResistance,
+            );
+            let drbg = match made {
+                Ok(ref mut drbg) => drbg,
+                Err(e) => return Err(e),
+            };
+            drbg.generate_out(ADDITIONAL_INPUT, &mut out[..])
+        });
+        assert_eq!(used, Ok(OUT_LEN));
+        assert_eq!(out[..], expected[..], "not the DRBG's output");
+        scan.clean(&op("made and used in its Result"), &without(&values, &out[..]));
+        scan.pair(i, &op("made and used in its Result"), &out[..]);
+    }
+}
+
+/// `D` seeded from the operating system and returned by value. Its entropy is not known here,
+/// so what is searched for is the state it was returned with, and no two runs are compared.
+fn from_os<D: Default>(scan: &mut Scan, name: &str) {
+    let mut slot = Slot::<D>::new();
+    scan.run_into(&mut slot, D::default);
+    let state: Vec<u8> = slot
+        .image()
+        .chunks_exact(8)
+        .filter(|word| word.iter().filter(|b| **b != 0 && **b != PAINT).count() >= 4)
+        .flatten()
+        .copied()
+        .collect();
+    assert!(state.len() >= 32, "{name}: a state of {} bytes", state.len());
+    scan.clean(&format!("{name} from the operating system"), &vec![named("the state", &state)]);
 }

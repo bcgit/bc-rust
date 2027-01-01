@@ -265,10 +265,11 @@ reads `bouncycastle_symmetric::aes::HARDWARE_ENGINE`, not a feature of its own. 
 `symmetric`, TSS1's `split` / `recombine` in `symmetric`, SM2's `encrypt` / `decrypt` in `ec`,
 HPKE's `seal` / `open` in `hybrid`,
 `SP800_90A_DRBG::generate` in `rng`). Nothing is gated on `std` alone except `bouncycastle-rng`'s
-constructors that seed from the operating system (`new_from_os`, `Default`) and its optional `getrandom`
-dependency, and `bouncycastle-symmetric`'s reading of the `BC_AES_ENGINE` environment variable, so without `std` a DRBG is seeded by the caller (`hazmat::NewUninitialized`, then `instantiate`) and there
-is no fallback seed. The umbrella, `cli`, `mem_usage_benches` and the two test frameworks turn `std` on. What follows
-from that:
+constructors that seed from the operating system (`new_from_os`, `Default`), the `OsEntropy` they draw from
+and its optional `getrandom` dependency, and `bouncycastle-symmetric`'s reading of the `BC_AES_ENGINE`
+environment variable, so without `std` a DRBG is a `ReseedingDRBG` over the caller's `EntropySource`, or is
+seeded by hand (`hazmat::NewUninitialized`, then `instantiate`), and there is no fallback seed. The umbrella,
+`cli`, `mem_usage_benches` and the two test frameworks turn `std` on. What follows from that:
 
 - A crate whose tests, benches or doc examples use a gated API names the feature under `[dev-dependencies]`
   (`bouncycastle-core = { workspace = true, features = ["std"] }`), never on its normal dependency; a test that needs a
@@ -494,7 +495,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   crate's test is `bouncycastle-digest`'s `integrity_fips_corrupt_kat_tests`, built with `--cfg bouncycastle_fips_integrity`
   as well; for `aes` also the unit test
   that every check of the AES self-test fails on the corrupted answers at every tier and
-  `bouncycastle-rng`'s `ctr_drbg_fips_aes_corrupt_kat_tests`, CTR_DRBG's self-test running AES's first, and for `ed25519` and
+  `bouncycastle-rng`'s `ctr_drbg_fips_aes_corrupt_kat_tests`, CTR_DRBG's self-test running AES's first, for each of the
+  three DRBGs the unit test that every record of its self-test fails on them, and for `ed25519` and
   `ed448` the unit test that each of the self-test's three checks fails on them), and with both `--cfg
   bouncycastle_fips_integrity` and `--cfg bouncycastle_fips_validated`, which needs the first, `bouncycastle-fips`'s unit tests and
   `integrity_unwritten_slot_tests` and the program that its
@@ -622,7 +624,8 @@ Eighteen workflows under `.github/workflows/`, all triggered by pull requests:
   cipher key over every cipher and key length under a mode of each kind of key state, a
   Triple-DES, an XTS, the Ascon-AEAD128, a ChaCha20 and a ChaCha20-Poly1305 key), HMAC_DRBG's
   and Hash_DRBG's instantiate, reseed and generate over SHA-256 and SHA-512, and CTR_DRBG's over
-  each AES key length with its derivation function and over AES-256 without it, and what hands
+  each AES key length with its derivation function and over AES-256 without it, each of them
+  again in a `ReseedingDRBG`, and what hands
   a secret over by value in a struct with
   padding (cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
   extract and by-value forms, `KeyMaterial`), the bytes of each value so returned compared over

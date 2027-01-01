@@ -309,10 +309,10 @@ source pin (the module table and module HMAC).
   `Default`, the one-shots and every construction over a hash) and `from_suspended`; SHA-3's in
   `KeccakInternal::new` and `deserialize_sha3_family_state`, where every SHA-3, SHAKE and SP
   800-185 object is made or resumed; the Ascon hashes' and XOFs' in `Sponge::from_state` and
-  `Sponge::admit_resumed`; Hash_DRBG's, HMAC_DRBG's and CTR_DRBG's in `new_uninitialized`, which `new_from_os` and `Default`
-  call. Those return no `Result` that can carry a self-test error, so the gate **panics** where a
-  key constructor would return an error. A later CAST whose service has an infallible
-  constructor does the same.
+  `Sponge::admit_resumed`; Hash_DRBG's, HMAC_DRBG's and CTR_DRBG's in `new_uninitialized`, which
+  `new_from_os`, `Default` and `ReseedingDRBG::new` call. Those return no `Result` that can carry a
+  self-test error, so the gate **panics** where a key constructor would return an error. A later
+  CAST whose service has an infallible constructor does the same.
 * **Existing keys and workers** panic: every block call checks the error state, and the modes
   call `BlockPermutation::assert_operational` before releasing output that takes no new block
   (buffered CTR, OFB, CFB or CCM keystream, a GCM or GMAC tag). A SHA-1 or SHA-2 hash checks it on every
@@ -617,14 +617,15 @@ Reading the results:
   enforces that it is an approved key (IG D.M) of at least 112 bits
   (`bouncycastle_symmetric::kbkdf`, "Using these KDFs in approved mode").
 * **Hash_DRBG**: one CAST, over SHA-256 (Resolution 6): instantiate, reseed and generate in one
-  sweep, from a CAVP record without prediction resistance, which is not implemented. It gates
-  every Hash_DRBG, over SHA-256 and SHA-512.
+  sweep, from a CAVP record; and a CAVP record with prediction resistance, through a
+  `ReseedingDRBG`, which provides it by a reseed before each request (SP 800-90A Rev. 1 Sections
+  11.3.2 to 11.3.4). It gates every Hash_DRBG, over SHA-256 and SHA-512.
 * **HMAC_DRBG**: one CAST of its own, since Resolution 6 asks for "separate CASTs for each
-  implemented DRBG algorithm": the same sweep over SHA-256, from a CAVP record likewise. It gates
+  implemented DRBG algorithm": the same two over SHA-256, from CAVP records likewise. It gates
   every HMAC_DRBG, over SHA-256 and SHA-512. The `approved` module's `ApprovedDRBG` takes either
   mechanism, over either hash (SP 800-90A Rev. 1 Sections 10.1.1 and 10.1.2).
 * **CTR_DRBG** (SP 800-90A Rev. 1 Section 10.2.1): one CAST of its own, for the same reason, of
-  two CAVP records over AES-128: the same sweep with the derivation function and without.
+  four CAVP records over AES-128: the same two with the derivation function and without.
   Resolution 6 does not name the two, but SP 800-90A Rev. 1 specifies them as separate processes,
   and Section 11.3.1 has testing "performed on all implemented DRBG mechanism functions". It
   gates every CTR_DRBG, over AES-128, AES-192 and AES-256. In a process whose `BC_AES_ENGINE`
@@ -1075,7 +1076,8 @@ through a gate.
 * **Tests**, each its own binary and empty without the cfg: `sha2_fips_corrupt_kat_tests`,
   `pbkdf2_fips_corrupt_kat_tests`
   and, for `sha512` with `--cfg bouncycastle_fips_integrity`, `integrity_fips_corrupt_kat_tests`
-  (digest), `aes_fips_corrupt_kat_tests` and `kbkdf_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests`, `hmac_drbg_fips_corrupt_kat_tests` and `ctr_drbg_fips_corrupt_kat_tests` (rng),
+  (digest), `aes_fips_corrupt_kat_tests` and `kbkdf_fips_corrupt_kat_tests` (symmetric), `hash_drbg_fips_corrupt_kat_tests`, `hmac_drbg_fips_corrupt_kat_tests` and `ctr_drbg_fips_corrupt_kat_tests` (rng, whose unit tests
+  `every_*_drbg_check_fails_on_the_corrupted_answers` ask the same of each record),
   `ecdsa_fips_corrupt_kat_tests`, `ed25519_fips_corrupt_kat_tests`, `ed448_fips_corrupt_kat_tests` and, for `sha256`, `dhkem_fips_corrupt_kat_tests` (ec) and
   `hpke_fips_corrupt_kat_tests` (fips-tests), `rsa_signature_fips_corrupt_kat_tests` (modexp),
   `slhdsa_fips_corrupt_kat_tests`,
@@ -1255,11 +1257,53 @@ Not in this crate yet, and needed before a validation:
   encryption private keys are range-checked and loaded without one.
 * How a module leaves the error state other than by a restart (AS10.08 to AS10.11, which no
   freely available document quotes).
-* The entropy source. Hash_DRBG, HMAC_DRBG and CTR_DRBG with its derivation function are seeded from the operating system through `getrandom`; the
-  module has no SP 800-90B entropy source and so none of the health tests IG 10.3.A Resolution 7
-  asks of one ("if the module implements an approved ENT or ESV (SP 800-90B), then the
-  health-tests are required"). Which entropy source a validation names, and its certificate, is
-  open.
+* The entropy source. The module contains none, and so none of the health tests IG 10.3.A
+  Resolution 7 asks of one ("if the module implements an approved ENT or ESV (SP 800-90B), then
+  the health-tests are required"). It calls one: `bouncycastle_rng::EntropySource` is the
+  interface, `OsEntropy` the operating system behind it, and a `ReseedingDRBG` seeds and reseeds
+  itself from whichever the application gives, in approved mode too. This library leaves the
+  source, the entropy it claims and its own health tests to the operator; no guidance quoted here
+  assigns them so. Open, for the lab:
+  * which scenario of IG 9.3.A a validation claims, and the source and certificate it names:
+    Comment 11 allows that it "may be a configurable item", with the sources listed on the
+    certificate and in the security policy, and 1(c) a source outside the TOEPP under the caveat
+    "No assurance of the minimum strength of generated SSPs (e.g., keys)";
+  * what keeps an application's source out of scenario 3(a), a source inside the TOEPP but outside
+    the module's boundary, whose data a component outside the boundary collects and hands over:
+    "This module cannot be validated." For such a source "the module shall have direct access" to
+    its GetEntropy() interface, and "The module shall not rely on a component outside of the
+    cryptographic boundary of the module, or on an operator of the module, to access" it;
+  * whether an application's implementation of the trait is the "direct path" Comment 10 asks of
+    a callback, "with no entity or code outside of the cryptographic boundary potentially
+    manipulating the entropy data";
+  * whether the prediction-resistance records are what SP 800-90A Rev. 1 Sections 11.3.2 to
+    11.3.4 ask. The mechanisms' own `instantiate` refuses the prediction_resistance_flag and their
+    `generate_out` has no such request: the flag is a `ReseedingDRBG`'s policy, and the self-tests
+    test it there, over one hash or key length a mechanism;
+  * SP 800-90C, which new submissions must meet after May 20, 2028 (IG D.U, TRNS.1). IG 9.3.A is
+    then withdrawn, the randomness source having to be "known and well-defined with a finite
+    security strength claimed" (IG D.U, Additional Comment 1): "No more allowance for unknown or
+    unvalidated entropy sources" outside the TOEPP (1(c) and 2(b)), or inside it but outside the
+    boundary (3(a), which "has been disallowed since 2026"), and no more caveat of "No assurance
+    of the minimum strength". As this library reads it, a source of the application's choosing
+    then serves only if it is a validated one that the certificate names;
+  * what of SP 800-90C is built, no construction of it being claimed. The instantiation draws 3/2
+    of the strength, as it asks; the RBG2 limit of 2^17 bits of output between reseeds (IG D.T,
+    RBG.2), and the error state for "Termination of RBG operation due to entropy source failures"
+    (IG D.U, GenRBG.5), are not built;
+  * whether a failed source may leave the module operational. SP 800-90A Rev. 1 Section 11.4.1:
+    "Catastrophic errors (i.e., errors indicated by the CATASTROPHIC_ERROR_FLAG in the pseudocode)
+    detected during normal operation shall be treated in the same manner as an error detected
+    during health testing (see Section 11.4.2)", and 11.4.2: "the DRBG shall enter an error state
+    and output an error indicator. The DRBG shall not perform any instantiate, generate or reseed
+    operations while in the error state", and "user intervention (e.g., power cycling of the DRBG)
+    shall be required to exit the error state, and the DRBG shall be re-instantiated". A
+    `ReseedingDRBG` whose source fails, or gives an answer it refuses, does that for itself: it
+    zeroizes its state, and returns the error to every later call. The module's own error state is
+    not entered, the text being of "the DRBG": what failed is outside the module, no algorithm of
+    the module has, and no other DRBG is touched. Once SP 800-90C is claimed it may have to be:
+    IG D.U, GenRBG.5 b, has the "Termination of RBG operation due to entropy source failures"
+    treated as a module self-test failure.
 * The AES-GCM IV rules of IG C.H (Key/IV Pair Uniqueness Requirements from SP 800-38D) for the
   `_nonce` forms, which take the IV from the caller.
 * Three-key TDEA encryption and CMAC generation are gated and run as module services, but SP

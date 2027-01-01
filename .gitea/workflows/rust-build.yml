@@ -208,10 +208,13 @@ jobs:
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="kbkdf"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-symmetric --features fips --test kbkdf_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="kbkdf"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hash_drbg_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --lib every_hash_drbg_check_fails_on_the_corrupted_answers
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hash_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hmac_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test hmac_drbg_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hmac_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --lib every_hmac_drbg_check_fails_on_the_corrupted_answers
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="hmac_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ctr_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --test ctr_drbg_fips_corrupt_kat_tests
+          RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ctr_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-rng --features fips --lib every_ctr_drbg_check_fails_on_the_corrupted_answers
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ctr_drbg"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-ec --features fips --test ecdsa_fips_corrupt_kat_tests
           RUSTFLAGS='--cfg bouncycastle_fips_corrupt_kat="ecdsa"' dev_scripts/test_nonempty.sh cargo test -p bouncycastle-fips --test corrupt_kat_tests

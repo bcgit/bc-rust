@@ -119,7 +119,7 @@
 //! | `ObjectStore` | 272 |
 //! | `VerifiedObjectStore` | 216 |
 //! | `ObjectStoreData` | 216 |
-//! | `BCFKSBuilder` | 104 |
+//! | `BCFKSBuilder` | 112 |
 //! | `ObjectData` | 80 |
 //! | `BCFKSProtection` | 64 |
 //! | `BCFKSDecryptor` | 48 |

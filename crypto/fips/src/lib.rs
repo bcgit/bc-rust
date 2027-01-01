@@ -289,7 +289,7 @@
 //! For testing what a failure does, a build with
 //! `--cfg 'bouncycastle_fips_corrupt_kat="<algorithm>"'` (in `RUSTFLAGS`) has that
 //! algorithm's compiled-in known answer, or answers, wrong: `sha256` or `sha512` (that hash's digest), `aes` (the
-//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` or `hmac_drbg` (the returned bits), `ctr_drbg` (the returned bits of each of its two records), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature to generate, and an
+//! AES-GCM tag, and an answer of each other check of that self-test), `pbkdf2` (the Master Key), `kbkdf` (the derived keying material), `hash_drbg` or `hmac_drbg` (the returned bits), `ctr_drbg` (the returned bits of each of its four records), `ecdsa` (the fixed-`k` signature), `ed25519` or `ed448` (the signature to generate, and an
 //! answer of each of the other two checks of that self-test: the message of the signature to verify, and the signature to reject), `rsa` (the signature), `slhdsa`
 //! (the SHA-256 of the SLH-DSA-SHA2-128f signature), `mlkem` or `mlkem_lowmemory` (the
 //! shared secret of that implementation's encapsulation), or `mldsa` or `mldsa_lowmemory` (the
@@ -440,10 +440,13 @@
 //!   optimized in one sweep ... Instantiate with known data, Reseed with other known data,
 //!   Generate and then compare the result to a pre-computed value." SP 800-90A Rev. 1 Section
 //!   11.3.2: the instantiate test "shall use a security strength that will be available during
-//!   normal operations"; prediction resistance, which 11.3.2, 11.3.3 and 11.3.4 would also have tested,
-//!   is not implemented. Section 11.3.1 has testing "performed on all implemented DRBG mechanism
+//!   normal operations", and "If prediction resistance has been implemented, the
+//!   prediction_resistance_flag shall also be used"; 11.3.3 and 11.3.4 have "the use of the
+//!   prediction_resistance_request parameter" tested. A `ReseedingDRBG` implements it, over any of
+//!   the three, so each CAST runs a second record through one whose policy is prediction
+//!   resistance. Section 11.3.1 has testing "performed on all implemented DRBG mechanism
 //!   functions": CTR_DRBG's with and without the derivation function are separate processes
-//!   (Sections 10.2.1.3 to 10.2.1.5), so its CAST runs a record of each.
+//!   (Sections 10.2.1.3 to 10.2.1.5), so its CAST runs both records of each.
 //!
 //! What, for ECDSA and ECC CDH:
 //! * IG 10.3.A Resolution 10: "for each FIPS 186-4 and FIPS 186-5 public key digital signature
@@ -806,9 +809,12 @@
 //! | PBKDF2 | PBKDF2-HMAC-SHA256, 634 iterations: an 87-byte Master Key, three blocks | 8 | ACVP demo server `PBKDF-1.0`, vector set 4241509, `tgId = 2`, `tcId = 20` (bc-test-data `PBKDF-1.0-live`) |
 //! | KBKDF | SP 800-108 Counter Mode over HMAC-SHA-256, a 32-bit counter before the fixed input data, 40 bytes out, two iterations | 8 | CAVP `KDFCTR_gen.rsp` (CAVS 14.4), `[PRF=HMAC_SHA256]`, `[CTRLOCATION=BEFORE_FIXED]`, `[RLEN=32_BITS]`, `COUNT=30` |
 //! | Hash_DRBG | Hash_DRBG over SHA-256: instantiate, reseed, generate twice | 6 | CAVP `drbgvectors_pr_false/Hash_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` |
+//! | | the same with prediction resistance, in a `ReseedingDRBG`: instantiate, then twice reseed and generate | 6 | CAVP `drbgvectors_pr_true/Hash_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group |
 //! | HMAC_DRBG | HMAC_DRBG over SHA-256: instantiate, reseed, generate twice | 6 | CAVP `drbgvectors_pr_false/HMAC_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group |
+//! | | the same with prediction resistance, in a `ReseedingDRBG`: instantiate, then twice reseed and generate | 6 | CAVP `drbgvectors_pr_true/HMAC_DRBG.rsp`, `[SHA-256]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group |
 //! | CTR_DRBG | CTR_DRBG over AES-128 with the derivation function: instantiate, reseed, generate twice | 6 | CAVP `drbgvectors_pr_false/CTR_DRBG.rsp`, `[AES-128 use df]`, `[PersonalizationStringLen = 128]`, `[AdditionalInputLen = 128]`, `COUNT = 0` of the first such group |
 //! | | the same without the derivation function | 6 | the same file, `[AES-128 no df]`, `[PersonalizationStringLen = 256]`, `[AdditionalInputLen = 256]`, `COUNT = 0` of the first such group |
+//! | | each of the two with prediction resistance, in a `ReseedingDRBG`: instantiate, then twice reseed and generate | 6 | CAVP `drbgvectors_pr_true/CTR_DRBG.rsp`, the groups with the same headers, `COUNT = 0` of the first of each |
 //! | ECDSA | ECDSA P-256 SHA-256 signature generation with a fixed `k` | 10, Note16, Note17 | ACVP-Server v1.1.0.39 `ECDSA-SigGen-FIPS186-5`, `tgId = 14`, `tcId = 131` |
 //! | | deterministic ECDSA P-256 SHA-256 signature generation | 10, Note10 | ACVP-Server v1.1.0.39 `DetECDSA-SigGen-FIPS186-5`, `tgId = 12`, `tcId = 111` |
 //! | | ECDSA P-256 SHA-256 signature verification: the signature is accepted | 10, Note9 | ACVP-Server v1.1.0.39 `ECDSA-SigVer-FIPS186-5`, `tgId = 8`, `tcId = 54` |

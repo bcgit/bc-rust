@@ -21,7 +21,8 @@
 # ChaCha20-Poly1305 key (a block cipher, Triple-DES, XTS or Ascon key returned is also made
 # over two paints, and a byte of it that nothing wrote fails); and HMAC_DRBG and Hash_DRBG over
 # SHA-256 and SHA-512, and CTR_DRBG over AES with and without its derivation function,
-# instantiated, reseeded and generating without and with additional input
+# instantiated, reseeded and generating without and with additional input, and each again in a
+# ReseedingDRBG, made, reseeded and generating after a reseed, and made from the operating system
 # (the seed material, every value of Key and V or of V and C, each HMAC's pad states, each
 # derivation's chaining values and key, and the output blocks). Reported, and not failing the
 # check: an HMAC or AEAD worker finished by value, PBKDF2, the calls

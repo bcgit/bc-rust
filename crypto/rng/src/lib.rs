@@ -18,14 +18,110 @@
 //! This is secure because `::default()` seeds the RNG from the OS, configured for general use.
 //! It needs the `std` feature.
 //!
-//! **WARNING: most people should stop reading here and should not attempt to modify the internals of RNGs.
-//! This crate contains dragons and other horrible things. 🐉🐍🐜**
+//! # Supplying the entropy
 //!
-//! Where there is no operating system to seed from, the caller supplies the seed material: the
-//! entropy input, as [`KeyMaterial`](bouncycastle_core::key_material::KeyMaterial) of type
-//! [`KeyType::Seed`]; the nonce, also a `KeyMaterial`, whose type is not checked (Section 8.6.7:
-//! it "need not be secret"); and a personalization string. This is all the crate offers without
-//! `std`, and it allocates nothing:
+//! Where the entropy is not the operating system's (a hardware noise source, an entropy daemon, a
+//! token), the application implements [`EntropySource`] over it, and a [`ReseedingDRBG`] holds the
+//! source, seeds itself from it and reseeds itself. It is an RNG like the others, goes wherever a
+//! `&mut dyn RNG` does, and needs neither `std` nor an allocator:
+//!
+//! ```
+//! use bouncycastle_core::errors::{EntropySourceError, RNGError};
+//! use bouncycastle_core::traits::RNG;
+//! use bouncycastle_rng::{
+//!     EntropySource, EntropySupplied, HashDRBG_SHA512, ReseedPolicy, ReseedingDRBG,
+//! };
+//!
+//! # fn read_noise(out: &mut [u8]) -> bool { out.fill(0x5a); true }
+//! /// The device's noise source, assessed at 4 bits of entropy a byte.
+//! struct NoiseSource;
+//!
+//! impl EntropySource for NoiseSource {
+//!     fn get_entropy_out(
+//!         &mut self,
+//!         min_entropy_bits: usize,
+//!         out: &mut [u8],
+//!     ) -> Result<EntropySupplied, EntropySourceError> {
+//!         let len = min_entropy_bits.div_ceil(4);
+//!         let out = out.get_mut(..len).ok_or(EntropySourceError::OutputBufferTooSmall(len))?;
+//!         if !read_noise(out) {
+//!             return Err(EntropySourceError::Failed("the noise source's health test"));
+//!         }
+//!         Ok(EntropySupplied { len, entropy_bits: 4 * len })
+//!     }
+//! }
+//!
+//! # fn main() -> Result<(), RNGError> {
+//! let mut made = ReseedingDRBG::<HashDRBG_SHA512, _>::new(
+//!     NoiseSource,
+//!     b"device serial 0042",
+//!     ReseedPolicy::EndOfSeedLife,
+//! );
+//! // Borrowed where it was returned: `?` would leave a copy of the seeded state behind.
+//! let rng = match made {
+//!     Ok(ref mut rng) => rng,
+//!     Err(e) => return Err(e),
+//! };
+//! let mut random_bytes = [0u8; 32];
+//! rng.next_bytes_out(&mut random_bytes)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The source is the application's responsibility: that it gives the entropy it says it gives,
+//! that it notices when it stops doing so, and that no byte is used twice. The DRBG refuses an
+//! answer that claims too little, and cannot know that a claim is false. [`ReseedPolicy`] is when
+//! the DRBG reseeds itself, prediction resistance included; [`ReseedingDRBG`]'s docs have what
+//! happens when the source fails.
+//!
+//! # The DRBGs
+//!
+//! | Type | Mechanism | Hash or cipher | Security strength |
+//! |---|---|---|---|
+//! | [`HashDRBG_SHA256`] | Hash_DRBG, SP 800-90A Rev. 1 Section 10.1.1 | SHA-256 | 128 bits |
+//! | [`HashDRBG_SHA512`] | Hash_DRBG | SHA-512 | 256 bits |
+//! | [`HMACDRBG_SHA256`] | HMAC_DRBG, Section 10.1.2 | SHA-256 | 128 bits |
+//! | [`HMACDRBG_SHA512`] | HMAC_DRBG | SHA-512 | 256 bits |
+//! | [`CTRDRBG_AES128`], [`CTRDRBG_AES128_NoDF`] | CTR_DRBG, Section 10.2.1 | AES-128 | 128 bits |
+//! | [`CTRDRBG_AES192`], [`CTRDRBG_AES192_NoDF`] | CTR_DRBG | AES-192 | 192 bits |
+//! | [`CTRDRBG_AES256`], [`CTRDRBG_AES256_NoDF`] | CTR_DRBG | AES-256 | 256 bits |
+//!
+//! All have the same constructors and methods, but that the `_NoDF` types, CTR_DRBG without its
+//! derivation function, cannot be seeded from the operating system: they need an entropy input of
+//! full entropy (see [`ctr_drbg80090a`]), which an [`EntropySource`] may claim to give.
+//! [`DefaultRNG`] is a Hash_DRBG.
+//!
+//! # 🚨 Security Considerations 🚨
+//!
+//! Misuse of the objects in this crate can lead to output which may appear random, but
+//! is in fact completely deterministic (ie multiple runs of your application will give the same outputs)
+//! and will therefore compromise any cryptographic operation built on top of those outputs.
+//! The constructors above do not ask for that care beyond the source itself. What follows is for an
+//! application that seeds a DRBG by hand.
+//!
+//! This crate contains the [`SP800_90A_DRBG`] trait, which is intentionally defined here and not in [`bouncycastle_core::traits`]
+//! since misuse of [`SP800_90A_DRBG::instantiate`] can completely undermine the security of your entire
+//! cryptographic application. A DRBG with no seed at all comes only from
+//! [`hazmat::NewUninitialized`].
+//!
+//! A caller that seeds the DRBG itself owes what the OS-seeded constructors otherwise supply,
+//! and the crate can check only lengths and the key type (SP 800-90A Rev. 1):
+//!
+//! * **The entropy input** carries at least the instantiation's security strength in entropy
+//!   (Section 8.6.3: "having less entropy than the assessed amount could be fatal to security"),
+//!   comes from an approved randomness source (Section 8.6.5) and stays secret (Section 8.6.6),
+//!   as does every seed given to [`SP800_90A_DRBG::reseed`]. A constant, a serial number or a
+//!   clock reading is not an entropy input.
+//! * **The nonce** is Section 8.6.7's, quoted on [`SP800_90A_DRBG::instantiate`]: it does not
+//!   repeat across instantiations, and need not be secret. With an empty nonce the entropy
+//!   input carries 3/2 of the security strength instead.
+//! * **For a `_NoDF` type** the entropy input is instead exactly `seedlen` bytes of full entropy,
+//!   at a reseed too, and there is no nonce.
+//! * **The personalization string** (Section 8.7.1) is "optional (but recommended)" and tells
+//!   this instantiation from every other; a DRBG "does not rely on a personalization string to
+//!   provide entropy".
+//!
+//! Two instances given the same three inputs produce the same output. Seeded by hand:
 //!
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial256, KeyType};
@@ -56,53 +152,6 @@
 //! # }
 //! ```
 //!
-//! # The DRBGs
-//!
-//! | Type | Mechanism | Hash or cipher | Security strength |
-//! |---|---|---|---|
-//! | [`HashDRBG_SHA256`] | Hash_DRBG, SP 800-90A Rev. 1 Section 10.1.1 | SHA-256 | 128 bits |
-//! | [`HashDRBG_SHA512`] | Hash_DRBG | SHA-512 | 256 bits |
-//! | [`HMACDRBG_SHA256`] | HMAC_DRBG, Section 10.1.2 | SHA-256 | 128 bits |
-//! | [`HMACDRBG_SHA512`] | HMAC_DRBG | SHA-512 | 256 bits |
-//! | [`CTRDRBG_AES128`], [`CTRDRBG_AES128_NoDF`] | CTR_DRBG, Section 10.2.1 | AES-128 | 128 bits |
-//! | [`CTRDRBG_AES192`], [`CTRDRBG_AES192_NoDF`] | CTR_DRBG | AES-192 | 192 bits |
-//! | [`CTRDRBG_AES256`], [`CTRDRBG_AES256_NoDF`] | CTR_DRBG | AES-256 | 256 bits |
-//!
-//! All have the same constructors and methods, but that the `_NoDF` types, CTR_DRBG without its
-//! derivation function, cannot be seeded from the operating system: they need an entropy input of
-//! full entropy (see [`ctr_drbg80090a`]). [`DefaultRNG`] is a Hash_DRBG.
-//!
-//! # 🚨 Security Considerations 🚨
-//!
-//! Misuse of the objects in this crate can lead to output which may appear random, but
-//! is in fact completely deterministic (ie multiple runs of your application will give the same outputs)
-//! and will therefore compromise any cryptographic operation built on top of those outputs.
-//! You should only be here if your application requires direct control over configuring the internals of the DRBG.
-//!
-//! This crate contains the [`SP800_90A_DRBG`] trait, which is intentionally defined here and not in [`bouncycastle_core::traits`]
-//! since misuse of [`SP800_90A_DRBG::instantiate`] can completely undermine the security of your entire
-//! cryptographic application. A DRBG with no seed at all comes only from
-//! [`hazmat::NewUninitialized`].
-//!
-//! A caller that seeds the DRBG itself owes what the OS-seeded constructors otherwise supply,
-//! and the crate can check only lengths and the key type (SP 800-90A Rev. 1):
-//!
-//! * **The entropy input** carries at least the instantiation's security strength in entropy
-//!   (Section 8.6.3: "having less entropy than the assessed amount could be fatal to security"),
-//!   comes from an approved randomness source (Section 8.6.5) and stays secret (Section 8.6.6),
-//!   as does every seed given to [`SP800_90A_DRBG::reseed`]. A constant, a serial number or a
-//!   clock reading is not an entropy input.
-//! * **The nonce** is Section 8.6.7's, quoted on [`SP800_90A_DRBG::instantiate`]: it does not
-//!   repeat across instantiations, and need not be secret. With an empty nonce the entropy
-//!   input carries 3/2 of the security strength instead.
-//! * **For a `_NoDF` type** the entropy input is instead exactly `seedlen` bytes of full entropy,
-//!   at a reseed too, and there is no nonce.
-//! * **The personalization string** (Section 8.7.1) is "optional (but recommended)" and tells
-//!   this instantiation from every other; a DRBG "does not rely on a personalization string to
-//!   provide entropy".
-//!
-//! Two instances given the same three inputs produce the same output.
-//!
 //! # The `fips` feature
 //!
 //! With the off-by-default `fips` cargo feature, the crate carries the FIPS 140-3 power-on
@@ -116,13 +165,14 @@
 //! * No Hash_DRBG, over SHA-256 or SHA-512, can be created until Hash_DRBG's self-test has passed,
 //!   no HMAC_DRBG until HMAC_DRBG's has, and no CTR_DRBG, over any AES key size, with the
 //!   derivation function or without, until CTR_DRBG's has. If it has not run, the first DRBG of
-//!   its kind created (by `new_from_os`, `Default` or `new_uninitialized`) runs it; others created
-//!   meanwhile wait for that run. None runs another DRBG's. The constructors return no `Result`,
-//!   so a refusal is a panic.
+//!   its kind created (by `new_from_os`, `Default`, `new_uninitialized` or a `ReseedingDRBG`) runs
+//!   it; others created meanwhile wait for that run. None runs another DRBG's. The constructors
+//!   return no `Result`, so a refusal is a panic.
 //! * A failure of any self-test, a DRBG's or another algorithm's, puts the module in the error
 //!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
 //!   DRBG panics, and a DRBG that already exists panics when it is next instantiated, reseeded or
-//!   asked for output.
+//!   asked for output. An [`EntropySource`] is asked for nothing in it. A source's own failure
+//!   is not a self-test's, and does not enter it: it ends the one [`ReseedingDRBG`] that met it.
 //! * The feature turns on `bouncycastle-digest`'s, whose SHA-2 gates, and for HMAC_DRBG
 //!   its HMAC gate, a DRBG passes through as well, and `bouncycastle-symmetric`'s, whose AES gate
 //!   CTR_DRBG does. An application normally enables it through
@@ -133,14 +183,14 @@
 //! # Features
 //!
 //! * `std`, on by default, adds the constructors that seed from the operating system
-//!   (`new_from_os` and `Default`) and with them the dependency on `getrandom`. It
-//!   implies `alloc`.
+//!   (`new_from_os` and `Default`) and `OsEntropy`, the [`EntropySource`] they draw from, with
+//!   the dependency on `getrandom`. It implies `alloc`.
 //! * `alloc` adds `SP800_90A_DRBG::generate`, which returns a `Vec`.
 //! * `fips`, off by default, adds the self-tests and their gates (above).
 //!
 //! With neither (`default-features = false`) the crate links no allocator and draws from no
-//! operating system: a DRBG is made by [`hazmat::NewUninitialized`] and seeded by
-//! [`SP800_90A_DRBG::instantiate`], and there is no fallback seed. Neither feature turns on a
+//! operating system: a DRBG is a [`ReseedingDRBG`] over the application's [`EntropySource`], or is
+//! seeded by hand, and there is no fallback seed. Neither feature turns on a
 //! feature of `bouncycastle-core`, `bouncycastle-digest` or `bouncycastle-symmetric`; `fips` turns
 //! on all three crates'. So CTR_DRBG runs on the portable AES unless something else in the build,
 //! such as the `bouncycastle` crate's defaults, turns on `bouncycastle-symmetric`'s `asm`.
@@ -178,6 +228,7 @@ extern crate std;
 pub mod ctr_drbg80090a;
 #[cfg(feature = "fips")]
 mod ctr_drbg_self_test;
+mod entropy;
 pub mod hash_drbg80090a;
 #[cfg(feature = "fips")]
 mod hash_drbg_self_test;
@@ -186,6 +237,7 @@ pub mod hmac_drbg80090a;
 #[cfg(feature = "fips")]
 mod hmac_drbg_self_test;
 pub mod prelude;
+mod reseeding_drbg;
 
 #[cfg(feature = "fips")]
 pub use ctr_drbg_self_test::{ctr_drbg_self_test, ctr_drbg_self_test_status};
@@ -193,6 +245,11 @@ pub use ctr_drbg_self_test::{ctr_drbg_self_test, ctr_drbg_self_test_status};
 pub use hash_drbg_self_test::{hash_drbg_self_test, hash_drbg_self_test_status};
 #[cfg(feature = "fips")]
 pub use hmac_drbg_self_test::{hmac_drbg_self_test, hmac_drbg_self_test_status};
+
+#[cfg(feature = "std")]
+pub use entropy::OsEntropy;
+pub use entropy::{EntropySource, EntropySupplied};
+pub use reseeding_drbg::{ReseedPolicy, ReseedingDRBG};
 
 /*** pub types ***/
 /// Public type for HashDRBG using SHA256.
@@ -245,18 +302,31 @@ pub const MIN_NONCE_LEN: usize = 8;
 /// reseed are the methods below; uninstantiate is Rust's `Drop` on the sensitive working state;
 /// the health test is the `fips` feature's self-test of each algorithm (see the crate docs), not a
 /// method.
-/// `prediction_resistance` is not supported: only `false` is accepted. A constructor that seeds from the OS (`new_from_os`, `Default`, both
-/// behind the `std` feature) panics if the OS entropy source fails, since it cannot return an
-/// error.
+/// `prediction_resistance` is not supported here: only `false` is accepted. A constructor that
+/// seeds from the OS (`new_from_os`, `Default`, both behind the `std` feature) panics if the OS
+/// entropy source fails, since it cannot return an error.
 ///
 /// Reseeding is the caller's: after `reseed_interval` (2^48) requests every generating method,
 /// the [`bouncycastle_core::traits::RNG`] ones included, returns [`RNGError::ReseedRequired`] until [`Self::reseed`]
 /// has run (Section 9.3.1 steps 7-8, with the "go back" loop left to the application). It is
 /// the full reseed of Section 10.1.1.3, 10.1.2.4 or 10.2.1.4, so the seed it takes must carry at least the
-/// instance's security strength, as at instantiation; there is no automatic reseed from the
-/// OS.
+/// instance's security strength, as at instantiation. [`ReseedingDRBG`] is the DRBG that reseeds
+/// itself, and that provides prediction resistance.
 #[allow(non_camel_case_types)]
 pub trait SP800_90A_DRBG {
+    /// The highest security strength the DRBG can be instantiated at.
+    const MAX_SECURITY_STRENGTH: SecurityStrength;
+    /// `Some`, the one length in bytes, if every seed must have that length and full entropy, as
+    /// CTR_DRBG's must without its derivation function; `None` if it may be longer than its
+    /// entropy.
+    const FULL_ENTROPY_SEED_LEN: Option<usize>;
+    /// `max_number_of_bits_per_request` (Tables 2 and 3), in bytes.
+    const MAX_BYTES_PER_REQUEST: u64;
+    /// `max_personalization_string_length` (Tables 2 and 3), in bytes.
+    const MAX_PERSONALIZATION_STRING_LEN: u64;
+    /// `max_additional_input_length` (Tables 2 and 3), in bytes.
+    const MAX_ADDITIONAL_INPUT_LEN: u64;
+
     /// The input KeyMaterial must be of type [`KeyType::Seed`].
     ///
     /// """
@@ -371,7 +441,4 @@ pub trait SP800_90A_DRBG {
         additional_input: &[u8],
         out: &mut K,
     ) -> Result<usize, RNGError>;
-
-    // TODO -- implement FIPS health tests
-    // fn health_test(&mut self) -> Result<bool, RNGError>;
 }

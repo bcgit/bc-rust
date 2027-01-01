@@ -427,6 +427,29 @@ impl Scan {
         }
     }
 
+    /// Whether a [`Slot`]'s `image` has a word of any of `values`: it must where the value in the
+    /// slot `holds` one, and where not, none. A word is looked for at every offset, and one of a
+    /// repeated byte says nothing.
+    fn memory(&mut self, what: &str, image: &[u8], values: &Values, holds: bool) {
+        let found = values
+            .iter()
+            .flat_map(|(name, value)| value.chunks_exact(8).map(move |word| (name, word)))
+            .filter(|(_, word)| word.iter().any(|b| *b != word[0]))
+            .find(|(_, word)| image.windows(8).any(|w| w == *word));
+        match (found, holds) {
+            (Some(_), true) => println!("ok   {what}: found in its memory"),
+            (None, false) => println!("ok   {what}: none of its secrets in its memory"),
+            (Some((name, _)), false) => {
+                println!("FAIL {what}: {name} is in its memory");
+                self.fail();
+            }
+            (None, true) => {
+                println!("FAIL {what}: not found in its memory, so its absence proves nothing");
+                self.fail();
+            }
+        }
+    }
+
     /// How a finding is reported: `FAIL`, or `left` for an operation run with `report_only`.
     fn fail_word(&self) -> &'static str {
         if self.report_only { "left" } else { "FAIL" }

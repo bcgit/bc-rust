@@ -13,6 +13,10 @@ the frame. What fixed it, and what did not, as mechanics:
   written straight to the return pointer, and the local is then dropped, which zeroizes it. No
   wipe to size, and fewer instructions than the move (95 against 155 for a 32-byte
   `from_bytes_as_type`, cachegrind, rustc 1.100.0).
+- **What has no `Clone` is swapped out.** `core::mem::replace(&mut local, T::empty())` in place
+  of the move does the same for a DRBG's state and for a seed handed on by value: the local is
+  left empty and is dropped, whatever its size, so a buffer whose length the caller chooses
+  needs no wipe sized for it.
 - **A pair needs two never-inlined functions.** `Ok((ct, key.clone()))` assembles the tuple in
   a temporary that keeps the key, in the caller's frame or in a helper's red zone, wherever it
   is written. A never-inlined function returning the bare pair writes it in place, and a

@@ -16,6 +16,7 @@ const _: () = {
     is_error::<PublicKeyEncryptionError>();
     is_error::<KeyAgreementError>();
     is_error::<MACError>();
+    is_error::<EntropySourceError>();
     is_error::<RNGError>();
     is_error::<SuspendableError>();
     is_error::<SignatureError>();
@@ -247,6 +248,34 @@ fn mac_error() {
 }
 
 #[test]
+fn entropy_source_error() {
+    let small = leaf(EntropySourceError::OutputBufferTooSmall(97));
+    assert!(!small.contains("97"), "{small:?} prints the length");
+    distinct(&[
+        leaf(EntropySourceError::Unavailable),
+        carrying(EntropySourceError::Failed("p-failed"), "p-failed"),
+        small,
+        leaf(EntropySourceError::Insufficient),
+        carrying(EntropySourceError::Unsuitable("p-unsuitable"), "p-unsuitable"),
+    ]);
+}
+
+/// SP 800-90A Rev. 1's two classes: what ends a DRBG, and what may be asked again.
+#[test]
+fn entropy_source_error_classes() {
+    for error in [EntropySourceError::Failed("a health test"), EntropySourceError::Insufficient] {
+        assert!(error.is_catastrophic(), "{error:?}");
+    }
+    for error in [
+        EntropySourceError::Unavailable,
+        EntropySourceError::OutputBufferTooSmall(1),
+        EntropySourceError::Unsuitable("full entropy"),
+    ] {
+        assert!(!error.is_catastrophic(), "{error:?}");
+    }
+}
+
+#[test]
 fn rng_error() {
     #[allow(unused_mut)]
     let mut messages = vec![
@@ -256,6 +285,10 @@ fn rng_error() {
         leaf(RNGError::ReseedRequired),
         leaf(RNGError::SecurityStrengthInsufficientForAlgorithm),
         wrapping(RNGError::KeyMaterialError(km()), km()),
+        wrapping(
+            RNGError::EntropySourceError(EntropySourceError::Unavailable),
+            EntropySourceError::Unavailable,
+        ),
     ];
     #[cfg(feature = "fips")]
     {
