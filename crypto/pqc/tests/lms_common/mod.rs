@@ -7,6 +7,7 @@
 
 use bouncycastle_core::hex;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
+use bouncycastle_pqc::lms::LMSPublicKey;
 
 pub const TEST_DATA_DIR: &str = "pqc/crypto/lms";
 
@@ -74,6 +75,46 @@ pub struct DepthCase {
     pub pk: Vec<u8>,
     pub msg: Vec<u8>,
     pub sigs: Vec<Vec<u8>>,
+}
+
+/// The LMS and LM-OTS typecodes of each level of a key, from the top.
+pub type Levels = Vec<(u32, u32)>;
+
+impl DepthCase {
+    pub fn levels(&self) -> Levels {
+        assert_eq!(self.lms_types.len(), self.depth as usize);
+        assert_eq!(self.lmots_types.len(), self.depth as usize);
+        self.lms_types.iter().copied().zip(self.lmots_types.iter().copied()).collect()
+    }
+
+    /// The leaf that signed the message: the q at the start of the last LMS signature of `sig`.
+    pub fn message_leaf(&self, sig: &[u8]) -> u32 {
+        let (lms, lmots) = *self.levels().last().unwrap();
+        // A key of the last level's sets, for the length of its signatures. I and T[1], which are
+        // what follows L and the typecodes, are as long at every level.
+        let mut last = lms.to_be_bytes().to_vec();
+        last.extend_from_slice(&lmots.to_be_bytes());
+        last.extend_from_slice(&self.pk[12..]);
+        let q_at = sig.len() - LMSPublicKey::from_bytes(&last).unwrap().sig_len();
+        u32::from_be_bytes(sig[q_at..q_at + 4].try_into().unwrap())
+    }
+}
+
+/// The keys bc-java signs with, in `bc_java_hss.txt` and in `lms_bc_java_tests.rs`: for each of the
+/// four hash functions, h of 5 under every w, h of 10 with w of 4, two levels and three levels with
+/// a set of its own at each. The LMS typecodes of a function are five in a row from h of 5, and
+/// the LM-OTS typecodes four in a row from w of 1.
+pub fn bc_java_levels() -> Vec<Levels> {
+    let mut keys = Vec::new();
+    for (lms, lmots) in [(5, 1), (10, 5), (15, 9), (20, 13)] {
+        for w in 0..4 {
+            keys.push(vec![(lms, lmots + w)]);
+        }
+        keys.push(vec![(lms + 1, lmots + 2)]);
+        keys.push(vec![(lms + 1, lmots + 2), (lms, lmots + 3)]);
+        keys.push(vec![(lms, lmots + 3), (lms, lmots + 2), (lms, lmots)]);
+    }
+    keys
 }
 
 pub fn depth_cases(filename: &str) -> Vec<DepthCase> {

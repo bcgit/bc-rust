@@ -56,7 +56,7 @@ Clone both beside this repository, or anywhere, and set the two variables:
 
 ```
 git clone https://github.com/bcgit/bc-test-data.git
-git -C bc-test-data checkout faceb9393f55c5a1084785bbb1e2a64bce261481
+git -C bc-test-data checkout 10b4bb097aa846665386af107708fea2834e726b
 git clone https://github.com/C2SP/wycheproof.git
 git -C wycheproof checkout 65ca494727a52944c204441c860b039e6786b99b
 export BC_TEST_DATA_DIR=$PWD/bc-test-data BC_WYCHEPROOF_DIR=$PWD/wycheproof
@@ -66,8 +66,9 @@ Wycheproof is pinned: CI checks out the commit written as `ref:` in
 `.github/workflows/rust-test.yml` and `rust-build.yml` and as `WYCHEPROOF_COMMIT` in the two
 `.gitea/workflows` copies, and that is the commit above; keep a local checkout at it, and move all
 four together, on purpose. bc-test-data is pinned the same way, as `ref:` and as
-`BC_TEST_DATA_COMMIT` in the same four files, because the suites assert exact counts: a change
-there that a suite should see moves the pin and the counts in one commit here. The gitea jobs
+`BC_TEST_DATA_COMMIT` in the same four files and in both copies of `frodokem-checks.yml`, six in
+all, because the suites assert exact counts: a change there that a suite should see moves the pin
+and the counts in one commit here. The gitea jobs
 read everything but `pqc` at that commit, and of `pqc` the `composite`, `frodo`, `lms`, `mldsa`, `mlkem` and `slhdsa` sets: a
 suite over another set adds it to the two gitea workflows.
 

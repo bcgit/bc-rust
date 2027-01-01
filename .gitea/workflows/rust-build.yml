@@ -25,7 +25,7 @@ jobs:
       # `ref` in the three .github/workflows files.
       - name: Extract the pinned bc-test-data
         env:
-          BC_TEST_DATA_COMMIT: faceb9393f55c5a1084785bbb1e2a64bce261481
+          BC_TEST_DATA_COMMIT: 10b4bb097aa846665386af107708fea2834e726b
         run: |
           dir=$(mktemp -d)
           # Named before it is filled, so that the last step removes it if this one fails.

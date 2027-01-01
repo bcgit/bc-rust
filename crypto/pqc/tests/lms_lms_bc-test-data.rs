@@ -8,7 +8,10 @@
 //! * `depth_1.txt`, ten keys of one to three levels with a signature each, and
 //!   `expansion.txt`, 205 signatures under one two-level key, both from bc-java, whose tests
 //!   regenerate the keys and signatures from the files' `Rand` lines. Nothing here does: the
-//!   signatures are verified.
+//!   signatures are verified;
+//! * `bc_java_hss.txt`, 28 keys of one to three levels with three signatures each, made by
+//!   bc-java over all four hash functions, and `bc_java_hss_mixed_hash_refused.txt`, two keys of
+//!   two hash functions each: the first key is refused, and the second's signatures.
 //!
 //! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
 //! the test framework's `test_data_loaders` describes. If it is not present the tests fail.
@@ -19,7 +22,10 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{OneShotVerifyingKey, SignatureFirstVerifyingKey};
 use bouncycastle_core::traits::SignatureFirstVerifier;
 use bouncycastle_pqc::lms::{HSSPublicKey, LMSHash, LMSPublicKey};
-use lms_common::{HSSVector, depth_cases, rfc_blocks, rfc8554_test_case_1, rfc9858_test_case};
+use lms_common::{
+    DepthCase, HSSVector, bc_java_levels, depth_cases, rfc_blocks, rfc8554_test_case_1,
+    rfc9858_test_case,
+};
 
 /// The signature verifies, whole and in pieces, and not over another message.
 fn check_hss(name: &str, pk: &HSSPublicKey, msg: &[u8], sig: &[u8]) {
@@ -162,4 +168,76 @@ fn bc_java_expansion() {
     // first's tree.
     assert_ne!(case.sigs[0], case.sigs[204]);
     check_hss("expansion.txt signature 204", &pk, &case.msg, &case.sigs[204]);
+}
+
+#[test]
+fn bc_java_hss() {
+    const FILE: &str = "bc_java_hss.txt";
+    let cases = depth_cases(FILE);
+    assert_eq!(cases.len(), 28, "{FILE}: expected 28 keys");
+    assert_eq!(cases.iter().map(DepthCase::levels).collect::<Vec<_>>(), bc_java_levels(), "{FILE}");
+    let mut verified = 0;
+    for (i, case) in cases.iter().enumerate() {
+        let name = format!("{FILE} key {i}");
+        assert_eq!(case.sigs.len(), 3, "{name}: expected three signatures");
+        let pk = HSSPublicKey::from_bytes(&case.pk).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(pk.levels(), case.depth, "{name}");
+        let top = pk.lms_public_key();
+        assert_eq!(
+            (top.lms_parameters().typecode(), top.lmots_parameters().typecode()),
+            case.levels()[0],
+            "{name}"
+        );
+        for (j, sig) in case.sigs.iter().enumerate() {
+            let name = format!("{name}, signature {j}");
+            check_hss(&name, &pk, &case.msg, sig);
+            assert_eq!(case.message_leaf(sig), j as u32, "{name}: successive leaves");
+            // The first byte of the randomizer C of the first LMS signature in it, behind Nspk, q
+            // and the LM-OTS typecode, and the last byte of the last one's path: of two levels
+            // or more, a signed public key's signature and the message's.
+            for at in [12, sig.len() - 1] {
+                let mut changed = sig.clone();
+                changed[at] ^= 1;
+                assert_eq!(
+                    pk.verify(&case.msg, (), &changed),
+                    Err(SignatureError::SignatureVerificationFailed),
+                    "{name}: byte {at} changed"
+                );
+            }
+            verified += 1;
+        }
+    }
+    assert_eq!(verified, 84, "{FILE}: expected 84 signatures");
+}
+
+/// SP 800-208, Section 4 allows one hash function in an HSS instance. The first key's LMS tree is
+/// over SHA-256 and its LM-OTS keys over SHAKE256, so the key itself is refused and
+/// there is nothing to try its three signatures under, which are only counted; the second is a key, its tree at level 0 being over SHA-256 throughout, and its signatures are refused for the
+/// SHAKE256 tree at level 1.
+#[test]
+fn bc_java_hss_mixed_hash_refused() {
+    const FILE: &str = "bc_java_hss_mixed_hash_refused.txt";
+    let cases = depth_cases(FILE);
+    assert_eq!(cases.len(), 2, "{FILE}: expected 2 keys");
+    assert_eq!(cases[0].levels(), [(5, 12)]);
+    assert_eq!(cases[1].levels(), [(5, 4), (15, 12)]);
+    let sigs: Vec<usize> = cases.iter().map(|case| case.sigs.len()).collect();
+    assert_eq!(sigs, [3, 3], "{FILE}: expected 6 signatures");
+
+    let refusal = HSSPublicKey::from_bytes(&cases[0].pk).unwrap_err();
+    assert!(refusal.0.contains("hash functions differ"), "{refusal:?}");
+    let refusal = LMSPublicKey::from_bytes(&cases[0].pk[4..]).unwrap_err();
+    assert!(refusal.0.contains("hash functions differ"), "{refusal:?}");
+
+    let pk = HSSPublicKey::from_bytes(&cases[1].pk).unwrap();
+    for (j, sig) in cases[1].sigs.iter().enumerate() {
+        for result in
+            [pk.verify(&cases[1].msg, (), sig), pk.create_verifier_for(sig, ()).map(|_| ())]
+        {
+            assert!(
+                matches!(result, Err(SignatureError::DecodingError(text)) if text.contains("level 0")),
+                "{FILE} signature {j}: {result:?}"
+            );
+        }
+    }
 }

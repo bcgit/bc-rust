@@ -2,7 +2,7 @@
 //! provider jar and `java` (11 or later, which runs a source file) is on the path
 //! (`tests/bc_java/LmsInterop.java`): every hash function of SP 800-208 with every Winternitz
 //! width, a taller tree, and two and three levels of differing parameter sets. bc-test-data's
-//! own vectors are SHA-256 but for the four of RFC 9858.
+//! `bc_java_hss.txt` holds one run's keys and signatures; the keys here are new in each run.
 //!
 //! The library has no signer to give bc-java anything to verify, so this goes one way.
 
@@ -15,7 +15,7 @@ use bouncycastle_core::hex;
 use bouncycastle_core::signature_key::{OneShotVerifyingKey, SignatureFirstVerifyingKey};
 use bouncycastle_core::traits::SignatureFirstVerifier;
 use bouncycastle_pqc::lms::{HSSPublicKey, LMSPublicKey};
-use lms_common::{DepthCase, parse_depth_cases};
+use lms_common::{DepthCase, bc_java_levels, parse_depth_cases};
 
 const MESSAGE: &[u8] = b"signed by bc-java, verified by bc-rust";
 
@@ -45,37 +45,24 @@ fn bc_java_signs(keys: &[&str]) -> Option<Vec<DepthCase>> {
     Some(cases)
 }
 
-/// `<LMS typecode>:<LM-OTS typecode>` for each level of a key.
-fn levels_of(key: &str) -> Vec<(u32, u32)> {
-    key.split(',')
-        .map(|level| {
-            let (lms, lmots) = level.split_once(':').unwrap();
-            (lms.parse().unwrap(), lmots.parse().unwrap())
-        })
-        .collect()
-}
-
 #[test]
 fn bc_java_signatures_verify() {
-    // Each of the four hash functions: h of 5 under every w, h of 10 once, two levels and
-    // three levels with a set of its own at each. The LMS typecodes of a function are five in
-    // a row from h of 5, and the LM-OTS typecodes four in a row from w of 1.
-    let mut keys = Vec::new();
-    for (lms, lmots) in [(5, 1), (10, 5), (15, 9), (20, 13)] {
-        for w in 0..4 {
-            keys.push(format!("{lms}:{}", lmots + w));
-        }
-        keys.push(format!("{}:{}", lms + 1, lmots + 2));
-        keys.push(format!("{}:{},{lms}:{}", lms + 1, lmots + 2, lmots + 3));
-        keys.push(format!("{lms}:{},{lms}:{},{lms}:{lmots}", lmots + 3, lmots + 2));
-    }
-    assert_eq!(keys.len(), 4 * 7);
+    let key_levels = bc_java_levels();
+    assert_eq!(key_levels.len(), 4 * 7);
+    // `<LMS typecode>:<LM-OTS typecode>` for each level.
+    let keys: Vec<String> = key_levels
+        .iter()
+        .map(|levels| {
+            let levels = levels.iter().map(|(lms, lmots)| format!("{lms}:{lmots}"));
+            levels.collect::<Vec<_>>().join(",")
+        })
+        .collect();
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     let Some(cases) = bc_java_signs(&keys) else { return };
 
     let mut verified = 0;
-    for (key, case) in keys.iter().zip(&cases) {
-        let levels = levels_of(key);
+    for ((key, levels), case) in keys.iter().zip(&key_levels).zip(&cases) {
+        assert_eq!(case.levels(), *levels, "{key}");
         let pk = HSSPublicKey::from_bytes(&case.pk).unwrap_or_else(|e| panic!("{key}: {e:?}"));
         assert_eq!(pk.levels() as usize, levels.len(), "{key}");
         let top = pk.lms_public_key();
@@ -93,9 +80,7 @@ fn bc_java_signatures_verify() {
                 verifier.do_update(piece);
             }
             verifier.do_verify_final().unwrap();
-            // The leaf is the q of the last LMS signature.
-            let q_at = sig.len() - top_sig_len(&case.pk, &levels);
-            assert_eq!(sig[q_at..q_at + 4], (leaf as u32).to_be_bytes(), "{key}");
+            assert_eq!(case.message_leaf(sig), leaf as u32, "{key}");
 
             let failed = Err(SignatureError::SignatureVerificationFailed);
             assert_eq!(pk.verify(b"another message", (), sig), failed, "{key}");
@@ -112,17 +97,6 @@ fn bc_java_signatures_verify() {
         }
     }
     assert_eq!(verified, 28 * SIGNATURES);
-}
-
-/// The length of the LMS signature of the last level of `levels`, whose hash function is the
-/// key's.
-fn top_sig_len(pk: &[u8], levels: &[(u32, u32)]) -> usize {
-    let (lms, lmots) = levels[levels.len() - 1];
-    let mut last = lms.to_be_bytes().to_vec();
-    last.extend_from_slice(&lmots.to_be_bytes());
-    // I and T[1] are what follows L and the typecodes of the key.
-    last.extend_from_slice(&pk[12..]);
-    LMSPublicKey::from_bytes(&last).unwrap().sig_len()
 }
 
 /// SP 800-208, Section 4 allows one hash function in an HSS instance. bc-java makes keys of
