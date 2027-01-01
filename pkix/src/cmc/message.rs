@@ -1,0 +1,485 @@
+//! The two content types and what they are made of, RFC 10002 Sections 3.2 and 4.2, and the
+//! CMC Unsigned Data attribute. The module's tags are implicit.
+
+use crate::asn1::codec::Identifier;
+use crate::asn1::{
+    Any, Asn1, Config, Decode, Encode, Error, OID, Rules, SequenceOf, SetOf, SliceReader, Tag,
+    WithRaw, Writer, encode_to_slice, header_len,
+};
+use crate::cms::ContentInfo;
+use crate::crmf::CertReqMsg;
+use crate::pkcs::CertificationRequest;
+
+use crate::cmc::body_part::{BodyPart, BodyPartID, BodyPartPath, Parts};
+use crate::cmc::error::CMCError;
+
+/// Decodes the whole of `ber` as one `T` under `config`.
+fn decode_whole<'a, T: Decode<'a>>(ber: &'a [u8], config: &Config) -> Result<T, CMCError> {
+    let mut reader = SliceReader::new(ber, config);
+    let value = reader.read::<T>()?;
+    reader.finish()?;
+    Ok(value)
+}
+
+/// Holds the whole of `ber` to the DER form where `config` is DER: a member of a sequence is
+/// otherwise read, and its rules kept, only when it is asked for.
+fn check_form(ber: &[u8], config: &Config) -> Result<(), CMCError> {
+    if config.rules() == Rules::DER {
+        decode_whole::<WithRaw<'_, Any<'_>>>(ber, config)?;
+    }
+    Ok(())
+}
+
+/// A constructed value of `members`, which are borrowed.
+pub(in crate::cmc) struct Constructed<'m>(
+    pub(in crate::cmc) Identifier,
+    pub(in crate::cmc) &'m [&'m dyn Encode],
+);
+
+impl Constructed<'_> {
+    fn value_len(&self) -> Result<usize, Error> {
+        self.1.iter().try_fold(0usize, |sum, member| Ok(sum.saturating_add(member.encoded_len()?)))
+    }
+}
+
+impl Encode for Constructed<'_> {
+    fn encoded_len(&self) -> Result<usize, Error> {
+        let len = self.value_len()?;
+        Ok(header_len(self.0.tag, true, len).saturating_add(len))
+    }
+
+    fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
+        w.write_header(self.0, u64::try_from(self.value_len()?).unwrap_or(u64::MAX))?;
+        self.1.iter().try_for_each(|member| member.encode(w))
+    }
+}
+
+pub(in crate::cmc) const SEQUENCE: Identifier =
+    Identifier { tag: Tag::SEQUENCE, constructed: true };
+
+/// Writes the DER of `value` into the front of `out`, zeroized first, and returns its length.
+fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, CMCError> {
+    out.fill(0);
+    Ok(encode_to_slice(value, out)?.len())
+}
+
+/// `PKIData ::= SEQUENCE { controlSequence SEQUENCE SIZE(0..MAX) OF TaggedAttribute,
+/// reqSequence SEQUENCE SIZE(0..MAX) OF TaggedRequest, cmsSequence SEQUENCE SIZE(0..MAX) OF
+/// TaggedContentInfo, otherMsgSequence SEQUENCE SIZE(0..MAX) OF OtherMsg }` (RFC 10002 Section
+/// 3.2.1), the content of a Full PKI Request, of type
+/// [`ID_CCT_PKI_DATA`](crate::cmc::oid::ID_CCT_PKI_DATA).
+///
+/// Made with a [`PKIDataBuilder`](crate::cmc::PKIDataBuilder). One in which two parts have
+/// the same number, or a part has the number 0, is neither read nor written.
+#[derive(Clone, Debug)]
+pub struct PKIData<'a> {
+    /// The controls. Their "order in the sequence is not significant".
+    pub control_sequence: SequenceOf<'a, TaggedAttribute<'a>>,
+    /// The certification requests. When decoded, `raw` is the field as it was read, "including
+    /// the sequence type and length", which is what an identity proof is a MAC over (Sections
+    /// 6.2.1 and 6.2.2). In a `PKIData` put together by hand it is what the caller gives: one
+    /// that is empty, or is not the encoding of `value`, is no use for a proof.
+    pub req_sequence: WithRaw<'a, SequenceOf<'a, TaggedRequest<'a>>>,
+    /// CMS messages, which are ignored unless a control refers to them.
+    pub cms_sequence: SequenceOf<'a, TaggedContentInfo<'a>>,
+    /// Other data, which is ignored unless a control refers to it.
+    pub other_msg_sequence: SequenceOf<'a, OtherMsg<'a>>,
+}
+
+impl<'a> PKIData<'a> {
+    /// Decodes a DER `PKIData`, the whole of `der`, all of it held to the DER form, the
+    /// messages in `cmsSequence` too ([`WithRaw`](crate::asn1::WithRaw) has what that leaves
+    /// out): RFC 10002 does not ask a sender for DER, so a receiver takes
+    /// [`from_ber_with`](Self::from_ber_with).
+    ///
+    /// Of each part the number is read here, and the rest when the part is read from its
+    /// sequence, so that one which does not decode can be answered for by its number.
+    ///
+    /// # Errors
+    /// [`CMCError::RepeatedBodyPartID`], [`CMCError::ReservedBodyPartID`] and
+    /// [`CMCError::TooManyBodyParts`] for the parts' numbers, and [`CMCError::ASN1`] for
+    /// anything the strict DER rules refuse, a number that is out of range and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CMCError> {
+        Self::from_ber_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration:
+    /// [`Config::BER`] for a message from elsewhere, whose CMS wrapping may be BER too. A
+    /// string in segments does not decode as the type that borrows it.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CMCError> {
+        let message = Self::from_ber_unchecked(ber, config)?;
+        message.parts().check_numbers()?;
+        Ok(message)
+    }
+
+    /// As [`from_ber_with`](Self::from_ber_with), for a message in which a part is numbered 0
+    /// or several have one number, which RFC 10002 Section 3.2.2 forbids: for a server to
+    /// answer one, which takes its Transaction Identifier and Sender Nonce (Section 6.6), or to
+    /// read a peer that numbers its parts so. It has no limit on the parts that are out of
+    /// order.
+    ///
+    /// A reference to a repeated number is ambiguous, and [`find`](Self::find) refuses it; 0
+    /// still names the message, and not the part that has it. The message does not encode.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`], as [`from_ber_with`](Self::from_ber_with) has it: a number that is
+    /// not in the range of a [`BodyPartID`] is refused here too.
+    pub fn from_ber_allow_any_body_part_id(
+        ber: &'a [u8],
+        config: &Config,
+    ) -> Result<Self, CMCError> {
+        let message = Self::from_ber_unchecked(ber, config)?;
+        message.parts().check_range()?;
+        Ok(message)
+    }
+
+    fn from_ber_unchecked(ber: &'a [u8], config: &Config) -> Result<Self, CMCError> {
+        check_form(ber, config)?;
+        let mut reader = SliceReader::new(ber, config);
+        let message = reader.read_sequence(|message| {
+            Ok(PKIData {
+                control_sequence: message.read()?,
+                req_sequence: message.read()?,
+                cms_sequence: message.read()?,
+                other_msg_sequence: message.read()?,
+            })
+        })?;
+        reader.finish()?;
+        Ok(message)
+    }
+
+    fn parts(&self) -> Parts<'_, 'a> {
+        Parts {
+            controls: &self.control_sequence,
+            requests: Some(&self.req_sequence.value),
+            content_infos: &self.cms_sequence,
+            other_msgs: &self.other_msg_sequence,
+        }
+    }
+
+    /// The part numbered `id`, [`BodyPart::Current`] for 0, or `None` if there is none: a
+    /// control may refer to a part that is not there. Every part's number is read.
+    ///
+    /// # Errors
+    /// [`CMCError::RepeatedBodyPartID`] if several parts are numbered `id`, and
+    /// [`CMCError::ASN1`] if the part does not decode.
+    pub fn find(&self, id: BodyPartID) -> Result<Option<BodyPart<'a>>, CMCError> {
+        self.parts().find(id)
+    }
+
+    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
+    /// length. What is inside an open value, such as a control's, is written as
+    /// it was given or read.
+    ///
+    /// # Errors
+    /// As [`from_der`](Self::from_der) for the parts' numbers, and [`CMCError::ASN1`] if `out`
+    /// is too small or a value cannot be encoded: one is a control read from BER whose values
+    /// were not in order ([`ErrorKind::SetOfNotSorted`](crate::asn1::ErrorKind::SetOfNotSorted)).
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CMCError> {
+        out.fill(0);
+        self.parts().check_numbers()?;
+        encode_whole(
+            &Constructed(
+                SEQUENCE,
+                &[
+                    &self.control_sequence, &self.req_sequence, &self.cms_sequence,
+                    &self.other_msg_sequence,
+                ],
+            ),
+            out,
+        )
+    }
+
+    /// As [`encode_out`](Self::encode_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`encode_out`](Self::encode_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, CMCError> {
+        self.parts().check_numbers()?;
+        Ok(crate::asn1::encode_to_vec(&Constructed(
+            SEQUENCE,
+            &[
+                &self.control_sequence, &self.req_sequence, &self.cms_sequence,
+                &self.other_msg_sequence,
+            ],
+        ))?)
+    }
+}
+
+/// `PKIResponse ::= SEQUENCE { controlSequence SEQUENCE SIZE(0..MAX) OF TaggedAttribute,
+/// cmsSequence SEQUENCE SIZE(0..MAX) OF TaggedContentInfo, otherMsgSequence SEQUENCE
+/// SIZE(0..MAX) OF OtherMsg }` (RFC 10002 Section 4.2.1), the content of a Full PKI Response,
+/// of type [`ID_CCT_PKI_RESPONSE`](crate::cmc::oid::ID_CCT_PKI_RESPONSE). The certificates it
+/// is about are in the signed-data around it.
+///
+/// Made with a [`PKIResponseBuilder`](crate::cmc::PKIResponseBuilder). One in which two parts
+/// have the same number, or a part has the number 0, is neither read nor written.
+#[derive(Clone, Debug)]
+pub struct PKIResponse<'a> {
+    /// The controls. Their order is not significant.
+    pub control_sequence: SequenceOf<'a, TaggedAttribute<'a>>,
+    /// CMS messages, which are ignored unless a control refers to them.
+    pub cms_sequence: SequenceOf<'a, TaggedContentInfo<'a>>,
+    /// Other data, which is ignored unless a control refers to it.
+    pub other_msg_sequence: SequenceOf<'a, OtherMsg<'a>>,
+}
+
+impl<'a> PKIResponse<'a> {
+    /// Decodes a DER `PKIResponse`, as [`PKIData::from_der`] does a request.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::from_der`].
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CMCError> {
+        Self::from_ber_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration, as
+    /// [`PKIData::from_ber_with`] has it.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CMCError> {
+        let message = Self::from_ber_unchecked(ber, config)?;
+        message.parts().check_numbers()?;
+        Ok(message)
+    }
+
+    /// As [`from_ber_with`](Self::from_ber_with), for a message in which a part is numbered 0
+    /// or several have one number, as [`PKIData::from_ber_allow_any_body_part_id`] reads a
+    /// request.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::from_ber_allow_any_body_part_id`].
+    pub fn from_ber_allow_any_body_part_id(
+        ber: &'a [u8],
+        config: &Config,
+    ) -> Result<Self, CMCError> {
+        let message = Self::from_ber_unchecked(ber, config)?;
+        message.parts().check_range()?;
+        Ok(message)
+    }
+
+    fn from_ber_unchecked(ber: &'a [u8], config: &Config) -> Result<Self, CMCError> {
+        check_form(ber, config)?;
+        let mut reader = SliceReader::new(ber, config);
+        let message = reader.read_sequence(|message| {
+            Ok(PKIResponse {
+                control_sequence: message.read()?,
+                cms_sequence: message.read()?,
+                other_msg_sequence: message.read()?,
+            })
+        })?;
+        reader.finish()?;
+        Ok(message)
+    }
+
+    fn parts(&self) -> Parts<'_, 'a> {
+        Parts {
+            controls: &self.control_sequence,
+            requests: None,
+            content_infos: &self.cms_sequence,
+            other_msgs: &self.other_msg_sequence,
+        }
+    }
+
+    /// The part numbered `id`, as [`PKIData::find`] has it. The numbers in a status control
+    /// are those of the request it answers, and are looked up there.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::find`].
+    pub fn find(&self, id: BodyPartID) -> Result<Option<BodyPart<'a>>, CMCError> {
+        self.parts().find(id)
+    }
+
+    /// Writes the DER encoding into the front of `out`, as [`PKIData::encode_out`] does.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::encode_out`].
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CMCError> {
+        out.fill(0);
+        self.parts().check_numbers()?;
+        encode_whole(
+            &Constructed(
+                SEQUENCE,
+                &[&self.control_sequence, &self.cms_sequence, &self.other_msg_sequence],
+            ),
+            out,
+        )
+    }
+
+    /// As [`encode_out`](Self::encode_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`encode_out`](Self::encode_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, CMCError> {
+        self.parts().check_numbers()?;
+        Ok(crate::asn1::encode_to_vec(&Constructed(
+            SEQUENCE,
+            &[&self.control_sequence, &self.cms_sequence, &self.other_msg_sequence],
+        ))?)
+    }
+}
+
+/// `TaggedAttribute ::= SEQUENCE { bodyPartID BodyPartID, attrType OBJECT IDENTIFIER,
+/// attrValues SET OF ANY DEFINED BY attrType }` (RFC 10002 Section 3.2.1.1): a control.
+///
+/// A control of any type decodes, its values kept as they are encoded. One that the final
+/// server does not know fails the request, unless a Control Processed control lists it; that
+/// is for the server to see to.
+#[derive(Asn1, Clone, Debug)]
+pub struct TaggedAttribute<'a> {
+    /// "a unique integer that identifies this control".
+    pub body_part_id: BodyPartID,
+    /// What control it is: one of [`oid`](crate::cmc::oid)'s `ID_CMC_` identifiers, or
+    /// another's.
+    pub attr_type: OID<'a>,
+    /// "the data values used in processing the control".
+    #[asn1(tolerate(unsorted_set_of))]
+    pub attr_values: SetOf<'a, Any<'a>>,
+}
+
+/// `TaggedRequest ::= CHOICE { tcr [0] TaggedCertificationRequest, crm [1] CertReqMsg, orm [2]
+/// SEQUENCE { .. } }` (RFC 10002 Section 3.2.1.2): a certification request.
+// A request is one of the three, held where it is decoded.
+#[allow(clippy::large_enum_variant)]
+#[derive(Asn1, Clone, Debug)]
+#[allow(non_camel_case_types)]
+pub enum TaggedRequest<'a> {
+    /// A PKCS #10 request.
+    #[asn1(implicit = 0)]
+    tcr(TaggedCertificationRequest<'a>),
+    /// A CRMF request, whose `certReqId` is its number in the message. What Section 3.2.1.2.2
+    /// requires of one (a subject and a public key, no `regInfo`) is not checked on decoding.
+    #[asn1(implicit = 1)]
+    crm(CertReqMsg<'a>),
+    /// A request of another kind.
+    #[asn1(implicit = 2)]
+    orm(OtherRequest<'a>),
+}
+
+impl TaggedRequest<'_> {
+    /// The request's number in the message.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] for a CRMF request whose `certReqId` is not in the range of a
+    /// [`BodyPartID`]; there is none in a message that has been decoded.
+    pub fn body_part_id(&self) -> Result<BodyPartID, CMCError> {
+        match self {
+            TaggedRequest::tcr(request) => Ok(request.body_part_id),
+            TaggedRequest::crm(request) => crm_number(request),
+            TaggedRequest::orm(request) => Ok(request.body_part_id),
+        }
+    }
+}
+
+/// The `certReqId` of a CRMF request as the number it is in a message.
+pub(in crate::cmc) fn crm_number(request: &CertReqMsg<'_>) -> Result<BodyPartID, CMCError> {
+    Ok(BodyPartID(u32::try_from(&request.cert_request().cert_req_id)?))
+}
+
+/// `TaggedCertificationRequest ::= SEQUENCE { bodyPartID BodyPartID, certificationRequest
+/// CertificationRequest }` (RFC 10002 Section 3.2.1.2.1).
+#[derive(Asn1, Clone, Debug)]
+pub struct TaggedCertificationRequest<'a> {
+    /// The request's number.
+    pub body_part_id: BodyPartID,
+    /// The PKCS #10 request.
+    pub certification_request: CertificationRequest<'a>,
+}
+
+/// The `orm` of a [`TaggedRequest`]: `SEQUENCE { bodyPartID BodyPartID, requestMessageType
+/// OBJECT IDENTIFIER, requestMessageValue ANY DEFINED BY requestMessageType }` (RFC 10002
+/// Section 3.2.1.2), "an externally defined certification request".
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct OtherRequest<'a> {
+    /// The request's number.
+    pub body_part_id: BodyPartID,
+    /// The kind of request.
+    pub request_message_type: OID<'a>,
+    /// The request, as encoded.
+    pub request_message_value: Any<'a>,
+}
+
+/// `TaggedContentInfo ::= SEQUENCE { bodyPartID BodyPartID, contentInfo ContentInfo }` (RFC
+/// 10002 Section 3.2.1.3): a CMS message. It is not opened here, whatever is nested in it.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct TaggedContentInfo<'a> {
+    /// "a unique integer that identifies this content info object".
+    pub body_part_id: BodyPartID,
+    /// The message.
+    pub content_info: ContentInfo<'a>,
+}
+
+/// `OtherMsg ::= SEQUENCE { bodyPartID BodyPartID, otherMsgType OBJECT IDENTIFIER,
+/// otherMsgValue ANY DEFINED BY otherMsgType }` (RFC 10002 Section 3.2.1.4): data a control
+/// refers to, for one that has too much to hold itself.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct OtherMsg<'a> {
+    /// "the unique id identifying this data object".
+    pub body_part_id: BodyPartID,
+    /// What the data is.
+    pub other_msg_type: OID<'a>,
+    /// The data, as encoded.
+    pub other_msg_value: Any<'a>,
+}
+
+/// `CMCUnsignedData ::= SEQUENCE { bodyPartPath BodyPartPath, identifier OBJECT IDENTIFIER,
+/// content ANY DEFINED BY identifier }` (RFC 10002 Section 3.2.3), a value of the unsigned or
+/// unauthenticated attribute
+/// [`ID_AA_CMC_UNSIGNED_DATA`](crate::cmc::oid::ID_AA_CMC_UNSIGNED_DATA): data that an RA is
+/// to remove, which no signature covers.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct CMCUnsignedData<'a> {
+    /// "the path pointing to the control associated with this data". An RA that wraps the
+    /// message in another puts the number it gives it in front.
+    pub body_part_path: BodyPartPath<'a>,
+    /// What the data is.
+    pub identifier: OID<'a>,
+    /// The data, as encoded.
+    pub content: Any<'a>,
+}
+
+impl<'a> CMCUnsignedData<'a> {
+    /// Decodes a DER `CMCUnsignedData`, the whole of `der`, all of it held to the DER form
+    /// ([`WithRaw`](crate::asn1::WithRaw)).
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] for anything the strict DER rules refuse, an empty path and trailing
+    /// bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CMCError> {
+        Self::from_ber_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CMCError> {
+        check_form(ber, config)?;
+        decode_whole(ber, config)
+    }
+
+    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
+    /// length. What is inside `content` is written as it was given or
+    /// read.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if `out` is too small or the path is empty.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CMCError> {
+        encode_whole(self, out)
+    }
+
+    /// As [`encode_out`](Self::encode_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`encode_out`](Self::encode_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, CMCError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
+    }
+}
