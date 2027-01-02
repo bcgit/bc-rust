@@ -60,3 +60,18 @@ fn shared_secret_sizes() {
     ];
     assert_eq!(sizes, [40, 16, 16]);
 }
+
+#[test]
+#[cfg(all(target_pointer_width = "64", feature = "mac"))]
+fn proof_sizes() {
+    use bouncycastle_pkix::cmc::{
+        POP_LINK_SCRATCH_LEN, PopLink, ProofVerifier, ProvedRequest, SharedSecret,
+    };
+    let sizes = [
+        size_of::<PopLink<'_>>(),
+        size_of::<ProofVerifier<'_, SharedSecret<'_>>>(),
+        size_of::<ProvedRequest<'_, '_, '_>>(),
+    ];
+    assert_eq!(sizes, [208, 32, 32]);
+    assert_eq!(POP_LINK_SCRATCH_LEN, 272);
+}

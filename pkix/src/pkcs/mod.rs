@@ -11,9 +11,11 @@
 //! [`ExportablePrivateKey`](algorithms::ExportablePrivateKey).
 
 pub mod algorithms;
+mod attributes;
 mod certification_request;
 mod private_key_info;
 
+pub use attributes::AttributesBuilder;
 pub use certification_request::{
     CertificationRequest, CertificationRequestBuilder, CertificationRequestInfo,
     ID_EXTENSION_REQUEST, extension_request_attribute,

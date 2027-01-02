@@ -18,6 +18,7 @@
 //! | [`CertificateSignedRequest`], [`CertificateSignedResponse`] | the holders of the keys of certificates the caller has validated |
 //! | [`SelfSignedRequest`] | **not known**: whoever holds the key it asks a certificate for |
 //! | `SharedSecretRequest`, `SharedSecretResponse` (feature `pbe`) | someone who has the `SharedSecret` |
+//! | `ProvedRequest` (feature `mac`), of a [`PKIData`] from any of them | someone who has the `SharedSecret` made **its certification requests** |
 //! | [`UnsignedRevocationRequest`] | **not known**: each revocation in it needs its secret compared |
 //! | [`SimplePKIResponse`] | **not known**: nothing in it is authenticated |
 //!
@@ -359,6 +360,87 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
+//! A client's first request again, now with a shared secret: the identity proof says who asks, and
+//! the POP link that the one who asks has the key. The link is made first, the identity proof last:
+//!
+//! ```
+//! # #[cfg(all(feature = "mac", feature = "ecdsa", feature = "std"))] {
+//! use bouncycastle_pkix::cmc::{
+//!     Control, Identification, IdentityProofV2, PKIDataBuilder, POP_LINK_SCRATCH_LEN, PopLink,
+//!     PopLinkAlgorithms, PopLinkRandom, PopLinkWitnessV2, ProofHash, ProofVerifier,
+//!     SelfSignedRequest, SharedSecret, sign_with_requested_key,
+//! };
+//! use bouncycastle_pkix::cms::{ContentInfo, SignerAttributes};
+//! use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
+//! use bouncycastle_pkix::pkcs::{
+//!     AttributesBuilder, CertificationRequest, CertificationRequestBuilder,
+//! };
+//! # use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
+//! # use bouncycastle_digest::sha2::SHA256;
+//! # use bouncycastle_ec::{P256, ecdsa::ECDSAPrivateKey};
+//! # use bouncycastle_pkix::x509::algorithms::ec_subject_public_key_info;
+//! # use bouncycastle_pkix::x509::{ExtensionsBuilder, NameBuilder};
+//! # let mut rng = bouncycastle_rng::DefaultRNG::default();
+//! # let (pk, key) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
+//! # let point = pk.encode();
+//! # let spki = ec_subject_public_key_info::<P256>(&point)?;
+//! # let (mut a, mut b) = ([0; 64], [0; 64]);
+//! # let name = NameBuilder::new(&mut a).with_common_name("client").finish()?;
+//! # let extensions = ExtensionsBuilder::new(&mut b)
+//! #     .with_subject_key_identifier_from_key(&spki)
+//! #     .finish()?;
+//! # let octets = b"a shared secret from a good RNG";
+//! let secret = SharedSecret::new("client-17", octets)?;
+//! let mut link = [0; POP_LINK_SCRATCH_LEN];
+//! let algorithms = PopLinkAlgorithms::new(ProofHash::SHA256);
+//! let link = PopLink::from_rng(&secret, &algorithms, &mut rng, &mut link)?;
+//!
+//! // The witness is in what the key signs, here beside the extensions that are asked for.
+//! let mut attributes = [0u8; 256];
+//! let attributes = AttributesBuilder::new(&mut attributes)
+//!     .with_extension_request(&extensions)
+//!     .with_value(PopLinkWitnessV2::ATTR_TYPE, link.witness())
+//!     .finish()?;
+//! let request = CertificationRequestBuilder::new(name, spki)
+//!     .with_attributes(attributes)
+//!     .sign(KeySigner::new(&key, &mut rng)?)?;
+//!
+//! let (mut content, mut scratch) = ([0u8; 1024], [0u8; 1024]);
+//! let mut builder = PKIDataBuilder::new(&mut content);
+//! builder.add_control(link.random())?;
+//! let id = builder.add_certification_request(&CertificationRequest::from_der(&request)?)?;
+//! // After this no certification request can be added.
+//! builder.add_identity_proof(&secret, ProofHash::SHA256)?;
+//! let signer = KeySigner::new(&key, &mut rng)?;
+//! let attributes = SignerAttributes::new();
+//! let message =
+//!     sign_with_requested_key(builder.finish()?, id, signer, &attributes, &mut scratch)?
+//!         .finish()?;
+//!
+//! // The server. `verify` has the proof of possession of the key that signs the message.
+//! let mut scratch = Vec::new();
+//! let info = ContentInfo::from_ber_vec_backed(&message, &mut scratch)?;
+//! let request =
+//!     SelfSignedRequest::verify(&info.signed_data()?, AnyKeyVerifierProvider::from_spki)?;
+//! let pki_data = request.pki_data_of_unidentified_sender()?;
+//! let acted_on =
+//!     [Identification::ATTR_TYPE, IdentityProofV2::ATTR_TYPE, PopLinkRandom::ATTR_TYPE];
+//! assert_eq!(pki_data.first_unrecognized_control(&acted_on)?, None);
+//! // The claimed identifier finds the secret.
+//! let claimed = pki_data.control::<Identification>()?.ok_or("no identification")?;
+//! assert_eq!(claimed.0.as_str(), "client-17");
+//! let proved = ProofVerifier::new(&secret).verify(&pki_data)?;
+//! for (_, asked) in proved.requests()? {
+//!     let csr = asked.certification_request().ok_or("not a PKCS #10 request")?;
+//!     csr.verify_proof_of_possession(AnyKeyVerifierProvider::from_spki)?;
+//!     // Whether `proved.identifier()` may have this subject and these extensions is the CA's to
+//!     // decide.
+//! }
+//! # assert_eq!(proved.identifier(), "client-17");
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! To encrypt a message (RFC 10002 Section 5), give the octets of its signed-data, the
 //! `content.raw()` of the `ContentInfo`, to an
 //! [`EnvelopedDataBuilder`](crate::cms::EnvelopedDataBuilder) or
@@ -394,6 +476,8 @@
 //! | `SelfSignedRequest` | 1208 |
 //! | `SimplePKIResponse` | 360 |
 //! | `SharedSecret` | 40 |
+//! | `PopLink` | 208 |
+//! | `ProofVerifier`, `ProvedRequest` | 32 |
 //! | `StoredTransactionId`, `StoredNonce` | 72 |
 //! | `UnsignedRevocationRequest` and the other verified messages | 16 |
 //!
@@ -405,11 +489,14 @@
 //!
 //! | Operation | Bytes |
 //! | --- | --- |
-//! | `CertificateSignedRequest::verify` | 28900 |
-//! | `SelfSignedRequest::verify` | 36000 |
-//! | `SharedSecretRequest::verify` | 17900 |
-//! | `sign_with_requested_key` | 17700 |
+//! | `CertificateSignedRequest::verify` | 29000 |
+//! | `SelfSignedRequest::verify` | 38300 |
+//! | `SharedSecretRequest::verify` | 19100 |
+//! | `sign_with_requested_key` | 18200 |
 //! | `SharedSecret`'s key wrappers | 5500 |
+//! | `ProofVerifier::verify` | 23000 |
+//! | the same, for PBKDF2 under HMAC-SHA-1 | 25700 |
+//! | `PopLink::from_rng`, `PKIDataBuilder::add_identity_proof` | 9800 |
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -428,7 +515,8 @@
 //! Info control MUST be returned using a CMCFailInfo with a value of badMessageCheck and a
 //! bodyPartID of 0" (RFC 10002 Section 3.2.1.3.4). [`unauthenticated_pki_data`] reads what that
 //! answer has to give back, [`PKIData::is_status_only`] is when there is none to give, and
-//! [`CMCError::fail_info`] has the reasons that the RFC fixes.
+//! [`CMCError::fail_info`] has the reason to give: the RFC's where it fixes one, and otherwise
+//! this library's choice.
 //!
 //! Read and decide on all that a message asks before doing any of it: a later part may be one that
 //! the message has to be refused for. [`PKIData::requests`] and [`PKIData::controls`] give nothing
@@ -436,8 +524,9 @@
 //! What is in a message nested in another is asked for by neither
 //! ([`PKIData::has_cms_or_other_messages`]).
 //!
-//! No control is processed here, and the types of the proofs of identity and of possession are
-//! their syntax: none is made or checked. A server must recognize every control it is given, or
+//! No control is processed here but those of the identity proof and the POP link, by
+//! `ProofVerifier`, and an [`EncryptedPOP`] or a [`DecryptedPOP`] is neither made nor checked. A
+//! server must recognize every control it is given, or
 //! do nothing that the message asks ([`PKIData::first_unrecognized_control`]), and "CAs MUST
 //! enforce POP checking before issuing any certificate" (RFC 10004 Section 10). A request under
 //! [`ID_ALG_NO_SIGNATURE`](oid::ID_ALG_NO_SIGNATURE) has shown nothing about its key.
@@ -448,9 +537,13 @@
 //! modification it is claiming. If it is not identified or authorized, then any request MUST be
 //! rejected" (RFC 10002 Section 10).
 //!
-//! Compare a proof, or the shared secret of a [`RevokeRequest`], with the method of its type, such
-//! as [`IdentityProofV2::witness_matches`], which takes the same time wherever the octets differ,
-//! and what is derived from a secret with [`secrets_match`].
+//! An identity proof and a POP link witness are MACs under a key that one hash makes of the shared
+//! secret: anyone who has the message can test guesses at the secret, millions a second. It is to
+//! be drawn from an RNG, and not a password that someone chose.
+//!
+//! Compare the shared secret of a [`RevokeRequest`], or a proof with one computed elsewhere, with
+//! the method of its type, such as [`IdentityProofV2::witness_matches`], which takes the same time
+//! wherever the octets differ, and what is derived from a secret with [`secrets_match`].
 //! `Debug` of a [`RevokeRequest`] does not show the secret, and that of the message it is in shows
 //! all its octets.
 //!
@@ -468,14 +561,20 @@ mod create;
 mod error;
 mod message;
 pub mod oid;
+#[cfg(feature = "mac")]
+mod pop_link;
+#[cfg(feature = "mac")]
+mod proof_mac;
+#[cfg(feature = "mac")]
+mod proof_verifier;
 mod proofs;
+#[cfg(feature = "mac")]
+mod shared_secret;
 mod signed;
 mod status;
 
 #[cfg(feature = "pbe")]
-pub use authenticated::{
-    SharedSecret, SharedSecretKeyWrap, SharedSecretRequest, SharedSecretResponse,
-};
+pub use authenticated::{SharedSecretKeyWrap, SharedSecretRequest, SharedSecretResponse};
 pub use body_part::{BodyPart, BodyPartID, BodyPartList, BodyPartPath, BodyPartReference};
 pub use controls::{
     AddExtensions, AuthPublish, BatchRequests, BatchResponses, CMCCertId, CMCPublicationInfo,
@@ -490,10 +589,18 @@ pub use message::{
     CMCUnsignedData, OtherMsg, OtherRequest, PKIData, PKIResponse, TaggedAttribute,
     TaggedCertificationRequest, TaggedContentInfo, TaggedRequest,
 };
+#[cfg(feature = "mac")]
+pub use pop_link::{POP_LINK_RANDOM_LEN, POP_LINK_SCRATCH_LEN, PopLink, PopLinkAlgorithms};
+#[cfg(feature = "mac")]
+pub use proof_mac::{ProofHash, ProofKeyDerivation, ProofMAC, ProofMACInput};
+#[cfg(feature = "mac")]
+pub use proof_verifier::{ProofVerifier, ProvedRequest};
 pub use proofs::{
     DecryptedPOP, EncryptedPOP, Identification, IdentityProof, IdentityProofV2, LraPopWitness,
     PopLinkRandom, PopLinkWitness, PopLinkWitnessV2, secrets_match,
 };
+#[cfg(feature = "mac")]
+pub use shared_secret::SharedSecret;
 pub use signed::{
     CertificateSignedRequest, CertificateSignedResponse, MAX_SIGNERS, SelfSignedRequest,
     SimplePKIResponse, UnsignedRevocationRequest, sign_pki_data, sign_pki_response,

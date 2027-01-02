@@ -10,13 +10,13 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Config, PrintableString, SetOf, SliceReader, Tolerance, Tolerances, UTF8String,
-    encode_to_slice, oid,
+    Config, OID, OctetString, PrintableString, SetOf, SliceReader, Tolerance, Tolerances,
+    UTF8String, encode_to_slice, oid,
 };
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::pkcs::{
-    CertificationRequest, CertificationRequestBuilder, ID_EXTENSION_REQUEST,
+    AttributesBuilder, CertificationRequest, CertificationRequestBuilder, ID_EXTENSION_REQUEST,
     extension_request_attribute,
 };
 use bouncycastle_pkix::x509::algorithms::ec_subject_public_key_info;
@@ -377,4 +377,109 @@ fn proof_of_possession() {
     let other = CertificationRequest::from_der(&other).unwrap();
     let refused = other.verify_proof_of_possession(from_spki);
     assert!(matches!(refused, Err(PKIXError::Signature(_))), "{refused:?}");
+}
+
+/// The attributes come out in DER's order whatever order they are added in, as `sort_der_set_of`
+/// has them, in a slice and in a `Vec`, and go into a request that DER's rules read.
+#[test]
+fn attributes_builder() {
+    let ids = [oid!("1.2.840.113549.1.9.7"), oid!("1.2.3"), oid!("1.2.840.113549.1.9.8")];
+    // One value of more than 127 octets and one of more than 255, for the longer headers.
+    let values = ["short".to_string(), "v".repeat(130), "w".repeat(300)];
+    let key_usage = [Extension {
+        extn_id: x509_oid::ID_CE_KEY_USAGE,
+        critical: true,
+        extn_value: OctetString::new(&[3, 2, 7, 0x80]),
+    }];
+    let extensions = Extensions(bouncycastle_pkix::asn1::SequenceOf::from_slice(&key_usage));
+    fn add<'s>(
+        builder: AttributesBuilder<'s>,
+        (id, value): (&OID<'static>, &str),
+        extensions: &Extensions<'_>,
+    ) -> AttributesBuilder<'s> {
+        match value {
+            "" => builder.with_extension_request(extensions),
+            value => builder.with_value(id.clone(), &UTF8String::new(value)),
+        }
+    }
+    // The fourth is the extension request.
+    let parts = [
+        (&ids[0], values[0].as_str()),
+        (&ids[1], values[1].as_str()),
+        (&ids[2], values[2].as_str()),
+        (&ids[0], ""),
+    ];
+    let mut first: Option<Vec<u8>> = None;
+    for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1], [1, 3, 0, 2]] {
+        let (mut slice, mut grown) = ([0u8; 640], Vec::new());
+        let (mut fixed, mut growing) =
+            (AttributesBuilder::new(&mut slice), AttributesBuilder::new_vec_backed(&mut grown));
+        for which in order {
+            (fixed, growing) =
+                (add(fixed, parts[which], &extensions), add(growing, parts[which], &extensions));
+        }
+        let (fixed, growing) = (fixed.finish().unwrap(), growing.finish().unwrap());
+        assert_eq!(fixed.len(), 4);
+        let mut out = [0u8; 640];
+        let der = encode_to_slice(&fixed, &mut out).unwrap().to_vec();
+        assert_eq!(encode_to_slice(&growing, &mut out).unwrap(), der);
+        assert_eq!(*first.get_or_insert(der.clone()), der);
+
+        // The octets are those of the values put in order by `sort_der_set_of`.
+        let mut sorted: Vec<Attribute<'_>> = fixed.iter().map(Result::unwrap).collect();
+        sorted.reverse();
+        bouncycastle_pkix::asn1::sort_der_set_of(&mut sorted, &mut [0u8; 1024]).unwrap();
+        assert_eq!(encode_to_slice(&SetOf::from_slice(&sorted), &mut out).unwrap(), der);
+
+        // A space that is one octet too short, at the last attribute or at the header, is refused.
+        for len in [0, 10, der.len() - 5, der.len() - 1] {
+            let mut short = vec![0u8; len];
+            let mut builder = AttributesBuilder::new(&mut short);
+            for which in order {
+                builder = add(builder, parts[which], &extensions);
+            }
+            assert!(matches!(builder.finish(), Err(PKIXError::ASN1(_))));
+        }
+        let mut exact = vec![0u8; der.len()];
+        let mut builder = AttributesBuilder::new(&mut exact);
+        for which in order {
+            builder = add(builder, parts[which], &extensions);
+        }
+        builder.finish().unwrap();
+    }
+
+    let (pk, sk): (ECDSAPublicKey<P256, SHA256>, _) =
+        ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
+    let point = pk.encode();
+    let mut scratch = Vec::new();
+    let attributes = AttributesBuilder::new_vec_backed(&mut scratch)
+        .with_extension_request(&extensions)
+        .with_value(ids[1].clone(), &UTF8String::new("other"))
+        .finish()
+        .unwrap();
+    let request = CertificationRequestBuilder::new(
+        Name(bouncycastle_pkix::asn1::SequenceOf::from_slice(&[])),
+        ec_subject_public_key_info::<P256>(&point).unwrap(),
+    )
+    .with_attributes(attributes)
+    .sign(KeySigner::new(&sk, &mut DefaultRNG::default()).unwrap())
+    .unwrap();
+    let request = CertificationRequest::from_der(&request).unwrap();
+    request.verify_proof_of_possession(AnyKeyVerifierProvider::from_spki).unwrap();
+    assert_eq!(request.info().extension_request().unwrap(), Some(extensions));
+    assert_eq!(request.info().attributes().count(), 2);
+
+    // A second of one type, next to the first or not, is none to be written.
+    for other in [false, true] {
+        let mut builder = AttributesBuilder::new_vec_backed(&mut scratch)
+            .with_value(ids[0].clone(), &UTF8String::new("one"));
+        if other {
+            builder = builder.with_value(ids[2].clone(), &UTF8String::new("between"));
+        }
+        let twice = builder.with_value(ids[0].clone(), &UTF8String::new("another")).finish();
+        assert!(matches!(twice, Err(PKIXError::InvalidForCreation(_))));
+    }
+
+    // None is an empty set.
+    assert_eq!(AttributesBuilder::new(&mut [0; 2]).finish().unwrap().len(), 0);
 }

@@ -8,6 +8,7 @@ use crate::asn1::{
 };
 use crate::cms::ContentInfo;
 use crate::cms::oid::{ID_CT_AUTH_ENVELOPED_DATA, ID_ENVELOPED_DATA};
+use crate::crmf::{Controls, POPOPrivKey, ProofOfPossession, SubsequentMessage};
 use crate::x509::AlgorithmIdentifier;
 
 use crate::cmc::body_part::BodyPartID;
@@ -63,7 +64,8 @@ impl<'a> Control<'a> for IdentityProof<'a> {
 
 /// `IdentityProofV2 ::= SEQUENCE { proofAlgID AlgorithmIdentifier, macAlgID
 /// AlgorithmIdentifier, witness OCTET STRING }` (RFC 10002 Section 6.2.1): the client's proof
-/// that it has the secret it shares with the server.
+/// that it has the secret it shares with the server. With the `mac` feature
+/// `PKIDataBuilder::add_identity_proof` makes one and `ProofVerifier` verifies it.
 #[derive(Asn1, Clone, Debug)]
 pub struct IdentityProofV2<'a> {
     /// The hash algorithm that makes the MAC key from the shared secret.
@@ -103,6 +105,13 @@ impl core::fmt::Debug for PopLinkRandom<'_> {
 
 impl<'a> Control<'a> for PopLinkRandom<'a> {
     const ATTR_TYPE: OID<'static> = oid::ID_CMC_POP_LINK_RANDOM;
+
+    fn check_for_creation(&self) -> Result<(), CMCError> {
+        if self.0.as_bytes().is_empty() {
+            return Err(CMCError::InvalidForCreation("a POP link random has octets"));
+        }
+        Ok(())
+    }
 }
 
 /// `PopLinkWitness ::= OCTET STRING` (RFC 10002 Section 6.3.1.2): the older form of
@@ -132,8 +141,9 @@ impl<'a> Control<'a> for PopLinkWitness<'a> {
 /// `PopLinkWitnessV2 ::= SEQUENCE { keyGenAlgorithm AlgorithmIdentifier, macAlgorithm
 /// AlgorithmIdentifier, witness OCTET STRING }` (RFC 10002 Section 6.3.1.1): shows that the
 /// certification request it is in, and whose proof of possession covers it, was made by one
-/// who has the shared secret. Read with [`TaggedRequest::control`].
-#[derive(Asn1, Clone, Debug)]
+/// who has the shared secret. Read with [`TaggedRequest::control`]. With the `mac` feature
+/// `PopLink` makes one and `ProofVerifier` verifies it.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct PopLinkWitnessV2<'a> {
     /// The algorithm that makes the MAC key from the shared secret.
     pub key_gen_algorithm: AlgorithmIdentifier<'a>,
@@ -153,6 +163,58 @@ impl PopLinkWitnessV2<'_> {
 impl<'a> Control<'a> for PopLinkWitnessV2<'a> {
     const ATTR_TYPE: OID<'static> = oid::ID_CMC_POP_LINK_WITNESS_V2;
     const PLACE: ControlPlace = ControlPlace::CertificationRequest;
+}
+
+impl TaggedRequest<'_> {
+    /// Whether the certification request has a POP link witness of either version, whatever its
+    /// value is.
+    pub(in crate::cmc) fn has_pop_link_witness(&self) -> Result<bool, CMCError> {
+        let is_witness = |id: &OID<'_>| {
+            [oid::ID_CMC_POP_LINK_WITNESS_V2, oid::ID_CMC_POP_LINK_WITNESS].contains(id)
+        };
+        match self {
+            TaggedRequest::tcr(request) => {
+                for attribute in request.certification_request.info().attributes() {
+                    if is_witness(&attribute?.r#type) {
+                        return Ok(true);
+                    }
+                }
+            }
+            TaggedRequest::crm(request) => {
+                for control in request.cert_request().controls.iter().flat_map(Controls::iter) {
+                    if is_witness(&control?.r#type) {
+                        return Ok(true);
+                    }
+                }
+            }
+            TaggedRequest::orm(_) => {}
+        }
+        Ok(false)
+    }
+
+    /// Whether the request's proof of possession is over its controls or attributes, or is still to
+    /// come and may be. A PKCS #10 request's signature is over its attributes.
+    pub(in crate::cmc) fn pop_covers_controls(&self) -> bool {
+        let TaggedRequest::crm(request) = self else { return true };
+        match &request.popo {
+            // RFC 4211 Section 4.1: "If poposkInput is present, the signature is computed over the
+            // DER-encoded value of poposkInput."
+            Some(ProofOfPossession::Signature(pop)) => pop.poposk_input.is_none(),
+            Some(
+                ProofOfPossession::KeyEncipherment(proof) | ProofOfPossession::KeyAgreement(proof),
+            ) => matches!(
+                proof,
+                // The server's challenge is answered with a MAC over the request (RFC 10002 Section
+                // 6.7). Of the MACs under an agreed key RFC 4211 Section 4.2 has "(over the
+                // DER-encoded value of the certReq parameter in CertReqMsg".
+                POPOPrivKey::SubsequentMessage(SubsequentMessage::challengeResp)
+                    | POPOPrivKey::DH_MAC(_)
+                    | POPOPrivKey::AgreeMAC(_)
+            ),
+            Some(ProofOfPossession::RAVerified(_)) => false,
+            None => true,
+        }
+    }
 }
 
 /// `EncryptedPOP ::= SEQUENCE { request TaggedRequest, cms ContentInfo, thePOPAlgID

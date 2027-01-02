@@ -496,7 +496,7 @@ fn an_error_has_the_number_of_its_part() {
         assert_eq!(error.body_part_id(), None, "{error:?}");
     }
 
-    // The reason is the RFC's, and there is none where it has none.
+    // The reason is the RFC's or, for what the client's message has wrong in it, badRequest.
     let (bad_request, bad_check) =
         (Some(CMCFailInfo::BAD_REQUEST), Some(CMCFailInfo::BAD_MESSAGE_CHECK));
     let signature = |e| CMCError::CMS(CMSError::Signature(e));
@@ -525,12 +525,15 @@ fn an_error_has_the_number_of_its_part() {
         (signature(SignatureError::ComputationFault), None),
         (cipher(SymmetricCipherError::EngineUnavailable), None),
         (transport(KeyTransportError::KeyTooLong), None),
-        (CMCError::InvalidRequestExtensions(id, asn1().into()), None),
+        (CMCError::InvalidRequestExtensions(id, asn1().into()), bad_request),
         (CMCError::ASN1(asn1()), None),
         (CMCError::CMS(CMSError::ASN1(asn1())), None),
         (CMCError::CMS(CMSError::PKIX(PKIXError::AlgorithmMismatch)), None),
-        (CMCError::RepeatedBodyPartID(id), None),
-        (CMCError::TooManySigners, None),
+        (CMCError::RepeatedBodyPartID(id), bad_request),
+        (CMCError::TooManySigners, bad_request),
+        (CMCError::ReservedBodyPartID, bad_request),
+        (CMCError::TooManyBodyParts, bad_request),
+        (CMCError::SignerCount, None),
         (CMCError::SharedSecretRefused, None),
         (FAILED, None),
     ] {

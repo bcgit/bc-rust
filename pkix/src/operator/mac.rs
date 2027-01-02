@@ -400,6 +400,59 @@ fn password_based_key<H: MACHash>(
     dk
 }
 
+/// The hash of `secret` and then `after`, as the key of an HMAC that claims no strength: what it
+/// has is the secret's.
+fn digest_key_out<H: HMACParams>(
+    secret: &[u8],
+    after: &[u8],
+    key: &mut KeyMaterial<MAX_MAC_LEN>,
+) -> Result<(), PKIXError> {
+    let mut digest = Secret::<[u8; MAX_MAC_LEN]>::new();
+    let digest = digest.get_mut(..H::OUTPUT_LEN).unwrap_or_default();
+    let mut hash = H::default();
+    hash.do_update(secret);
+    hash.do_update(after);
+    hash.do_final_out(digest);
+    key.set_bytes_as_type(digest, KeyType::MACKey)
+        .and_then(|()| key.set_security_strength(SecurityStrength::None))
+        .map_err(|e| PKIXError::MAC(bouncycastle_core::errors::MACError::KeyMaterialError(e)))
+}
+
+/// [`digest_key_out`] with SHA-1, for what is verified and never for what is made.
+pub(crate) fn sha1_key_out(
+    secret: &[u8],
+    after: &[u8],
+    key: &mut KeyMaterial<MAX_MAC_LEN>,
+) -> Result<(), PKIXError> {
+    digest_key_out::<SHA1>(secret, after, key)
+}
+
+/// PBKDF2 under HMAC with SHA-1, otherwise as [`NamedHash::pbkdf2_key_allow_weak_out`]: for what is
+/// verified and never for what is made.
+pub(crate) fn pbkdf2_sha1_key_allow_weak_out(
+    octets: &dyn KeyMaterialTrait,
+    salt: &[u8],
+    iterations: NonZeroU32,
+    len: usize,
+    dk: &mut dyn KeyMaterialTrait,
+) -> Result<(), PKIXError> {
+    derive_key_allow_weak_out::<SHA1>(octets, salt, iterations, len, dk)?;
+    Ok(())
+}
+
+/// HMAC with SHA-1 of `content` under `key`, at the front of `out`, and its length: for what is
+/// verified and never for what is made.
+pub(crate) fn hmac_sha1_out(
+    key: &KeyMaterial<MAX_MAC_LEN>,
+    content: &[u8],
+    out: &mut [u8; MAX_MAC_LEN],
+) -> Result<usize, PKIXError> {
+    let key = HMACKey::<SHA1>::from_key_material_allow_weak(key)?;
+    let mut hmac = AnyHMAC(Inner::SHA1(hmac_hazmat::inner_state(&key), key));
+    hmac.do_update(content);
+    Ok(hmac.finish_out(out))
+}
+
 /// [`pbkdf2_key`]'s rule for its password, asked of one that will key a new MAC by a
 /// derivation that is not PBKDF2: `id-PasswordBasedMac`'s, and RFC 7292 Appendix B's of a
 /// password given as UTF-8. What verifies does not ask.
@@ -723,7 +776,7 @@ impl NamedHash {
             .ok_or(PKIXError::AlgorithmMismatch)
     }
 
-    fn hash(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
+    pub(crate) fn hash(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
         Self::named_by(algorithm, [&ID_SHA224, &ID_SHA256, &ID_SHA384, &ID_SHA512, &ID_SHA3_512])
     }
 
@@ -735,6 +788,74 @@ impl NamedHash {
                 &ID_HMAC_WITH_SHA512, &ID_HMAC_WITH_SHA3_512,
             ],
         )
+    }
+
+    /// The hash's identifier.
+    pub(crate) const fn hash_id(self) -> OID<'static> {
+        match self {
+            NamedHash::SHA224 => ID_SHA224,
+            NamedHash::SHA256 => ID_SHA256,
+            NamedHash::SHA384 => ID_SHA384,
+            NamedHash::SHA512 => ID_SHA512,
+            NamedHash::SHA3_512 => ID_SHA3_512,
+        }
+    }
+
+    /// HMAC's over it.
+    pub(crate) const fn hmac_id(self) -> OID<'static> {
+        match self {
+            NamedHash::SHA224 => ID_HMAC_WITH_SHA224,
+            NamedHash::SHA256 => ID_HMAC_WITH_SHA256,
+            NamedHash::SHA384 => ID_HMAC_WITH_SHA384,
+            NamedHash::SHA512 => ID_HMAC_WITH_SHA512,
+            NamedHash::SHA3_512 => ID_HMAC_WITH_SHA3_512,
+        }
+    }
+
+    /// The hash of `secret` and then `after` into `key`, as [`digest_key_out`] has it.
+    pub(crate) fn key_out(
+        self,
+        secret: &[u8],
+        after: &[u8],
+        key: &mut KeyMaterial<MAX_MAC_LEN>,
+    ) -> Result<(), PKIXError> {
+        match self {
+            NamedHash::SHA224 => digest_key_out::<SHA224>(secret, after, key),
+            NamedHash::SHA256 => digest_key_out::<SHA256>(secret, after, key),
+            NamedHash::SHA384 => digest_key_out::<SHA384>(secret, after, key),
+            NamedHash::SHA512 => digest_key_out::<SHA512>(secret, after, key),
+            NamedHash::SHA3_512 => digest_key_out::<SHA3_512>(secret, after, key),
+        }
+    }
+
+    /// PBKDF2 under HMAC over this hash into `dk`, which must hold `len` octets, for a key that
+    /// makes something: the `fips` rule for a password is asked of `octets`.
+    pub(crate) fn pbkdf2_key_out(
+        self,
+        octets: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        iterations: NonZeroU32,
+        len: usize,
+        dk: &mut dyn KeyMaterialTrait,
+    ) -> Result<(), PKIXError> {
+        match self {
+            NamedHash::SHA224 => {
+                PBKDF2::<SHA224>::derive_key_out(octets, salt, iterations, len, dk)
+            }
+            NamedHash::SHA256 => {
+                PBKDF2::<SHA256>::derive_key_out(octets, salt, iterations, len, dk)
+            }
+            NamedHash::SHA384 => {
+                PBKDF2::<SHA384>::derive_key_out(octets, salt, iterations, len, dk)
+            }
+            NamedHash::SHA512 => {
+                PBKDF2::<SHA512>::derive_key_out(octets, salt, iterations, len, dk)
+            }
+            NamedHash::SHA3_512 => {
+                PBKDF2::<SHA3_512>::derive_key_out(octets, salt, iterations, len, dk)
+            }
+        }?;
+        Ok(())
     }
 
     pub(crate) fn output_len(self) -> usize {
@@ -772,7 +893,7 @@ impl NamedHash {
 
     /// [`pbkdf2_key_allow_weak`](Self::pbkdf2_key_allow_weak) into `dk`, which must hold
     /// `len` octets.
-    fn pbkdf2_key_allow_weak_out(
+    pub(crate) fn pbkdf2_key_allow_weak_out(
         self,
         octets: &dyn KeyMaterialTrait,
         salt: &[u8],
@@ -802,7 +923,6 @@ impl NamedHash {
 
     /// HMAC over this hash of `content` under `dk`, a derived key, at the front of `out`:
     /// returns its length.
-    #[cfg(feature = "bcfks")]
     pub(crate) fn hmac_out(
         self,
         dk: &mut KeyMaterial<MAX_MAC_LEN>,
@@ -1326,6 +1446,12 @@ mod tests {
         hmac_from::<SHA256>(&mut dk).unwrap();
         assert_eq!(dk.key_type(), KeyType::MACKey);
         assert_eq!(dk.security_strength(), SecurityStrength::None);
+
+        // A hash of a secret is as long as a strong key, and is not labelled one.
+        let mut key = KeyMaterial::new();
+        digest_key_out::<SHA256>(b"to", b"ken", &mut key).unwrap();
+        assert_eq!(key.security_strength(), SecurityStrength::None);
+        assert_eq!(key.key_type(), KeyType::MACKey);
 
         let dk = password_based_key::<SHA256>(&password, &[7; 16], 2);
         assert_eq!(dk.security_strength(), SecurityStrength::None);

@@ -78,6 +78,36 @@ pub enum CMCError {
     /// The Identification control of a request names another shared secret than the one it
     /// verified under.
     IdentificationMismatch,
+    /// A message has no identity proof.
+    NoIdentityProof,
+    /// A message has no certification request, and there is nothing that an identity proof is over
+    /// or a POP link is in.
+    NoCertificationRequest,
+    /// The identity proof was made with another secret than the one it was verified with, or for
+    /// other certification requests than the message has, or its `reqSequence` was encoded again.
+    /// Which of them is not known.
+    IdentityProofRefused,
+    /// The identity proof in the control numbered so is made by an algorithm that is not accepted:
+    /// one that is not known, one the verifier was told to leave out, or SHA-1.
+    IdentityProofAlgorithm(BodyPartID),
+    /// The POP link witness in the certification request numbered so is made by an algorithm that
+    /// is not accepted, as [`IdentityProofAlgorithm`](Self::IdentityProofAlgorithm), or by PBKDF2
+    /// for a key of fewer than 20 octets.
+    PopLinkAlgorithm(BodyPartID),
+    /// A message has no POP Link Random control, or one without octets, which the witnesses in its
+    /// certification requests are MACs of.
+    NoPopLinkRandom,
+    /// The certification request numbered so has no POP link witness: "servers MUST verify that
+    /// each certification request contains a copy" (RFC 10002 Section 6.3.1.1).
+    MissingPopLinkWitness(BodyPartID),
+    /// The CRMF request numbered so has a POP link witness that its own proof of possession is not
+    /// over: one with a `poposkInput`, with `raVerified`, or that gives away the key.
+    PopLinkWitnessNotCovered(BodyPartID),
+    /// The POP link witness in the certification request numbered so was made with another secret,
+    /// or for another random string. **A peer that puts the identifier in the key after the secret,
+    /// as Dogtag PKI does and RFC 10002 does not, gives this too, with the right secret**: for it
+    /// there is `ProofVerifier::with_identifier_in_pop_link_key`.
+    PopLinkWitnessRefused(BodyPartID),
     /// A message without a signature that is no revocation request: it has no Revocation Request
     /// control, or it has a certification request or a message nested in it.
     NotRevocationRequest,
@@ -98,8 +128,9 @@ pub enum CMCError {
     /// A transaction identifier or nonce has more octets than
     /// [`MAX_STORED_LEN`](crate::cmc::MAX_STORED_LEN).
     TooLongToStore,
-    /// A message under a shared secret asks for more iterations of PBKDF2 than the limit the reader
-    /// has set. Nothing was derived, and the secret may be the right one.
+    /// A message under a shared secret, or the POP link witnesses of one, ask for more iterations
+    /// of PBKDF2 than the limit the reader has set. Nothing was derived, and the secret may be the
+    /// right one.
     TooManyIterations,
     /// The RNG failed that a nonce, a transaction identifier, or a salt or key of a message under a
     /// shared secret was drawn from.
@@ -117,13 +148,19 @@ impl CMCError {
             | CMCError::ControlValueCount(id)
             | CMCError::RepeatedControl(id)
             | CMCError::MisplacedControl(id)
+            | CMCError::IdentityProofAlgorithm(id)
+            | CMCError::PopLinkAlgorithm(id)
+            | CMCError::MissingPopLinkWitness(id)
+            | CMCError::PopLinkWitnessNotCovered(id)
+            | CMCError::PopLinkWitnessRefused(id)
             | CMCError::InvalidRequestExtensions(id, _) => Some(*id),
             _ => None,
         }
     }
 
-    /// The reason that RFC 10002 has a server give for this error, in a refusal of the part
-    /// [`body_part_id`](Self::body_part_id) names or else of the whole message:
+    /// The reason for a server to give for this error, in a refusal of the part
+    /// [`body_part_id`](Self::body_part_id) names or else of the whole message. It is RFC 10002's
+    /// where that fixes one, and otherwise this library's choice:
     ///
     /// * [`BAD_MESSAGE_CHECK`](CMCFailInfo::BAD_MESSAGE_CHECK) for a signature that does not verify
     ///   and for encrypted content that does not decrypt (Sections 3.2.1.3.3 to 3.2.1.3.5). Signed
@@ -132,12 +169,19 @@ impl CMCError {
     ///   5.6, 11.1 and 11.2, RFC 6211 Section 3), and the same of an authenticated-data gives the
     ///   same;
     /// * [`BAD_REQUEST`](CMCFailInfo::BAD_REQUEST) for a control of the request that is not valid
-    ///   (Section 3.2.1.1).
+    ///   (Section 3.2.1.1), and for extensions that do not decode, numbers that are repeated or 0,
+    ///   no certification request, and too many parts or signers;
+    /// * [`BAD_IDENTITY`](CMCFailInfo::BAD_IDENTITY) for an identity proof that does not
+    ///   verify, for whatever reason, which "MUST have a value of badIdentity" (Section 6.2.1), is
+    ///   missing or names another secret;
+    /// * [`BAD_ALG`](CMCFailInfo::BAD_ALG) for a POP link witness by an algorithm that is not
+    ///   accepted and [`POP_FAILED`](CMCFailInfo::POP_FAILED) for one that is missing or refused,
+    ///   by what Section 6.1.4 has these two mean.
     ///
-    /// **`None` is not that there is no error**: the RFC does not say what the answer to it is, and
-    /// the server decides. So for a shared secret that is refused, parts with one number, too many
-    /// signers and a request that does not decode, and for a failure of the server's own, which the
-    /// client is not to have the detail of.
+    /// **`None` is not that there is no error**: the server decides what the answer to it is. So
+    /// for a shared secret that is refused, a request that does not decode and
+    /// [`SignerCount`](Self::SignerCount), which may be that the server gave too few certificates,
+    /// and for a failure of the server's own, which the client is not to have the detail of.
     ///
     /// A message whose signature does not verify may be one not to answer
     /// ([`PKIData::is_status_only`](crate::cmc::PKIData::is_status_only)).
@@ -146,7 +190,22 @@ impl CMCError {
             CMCError::InvalidControlValue(..)
             | CMCError::ControlValueCount(_)
             | CMCError::RepeatedControl(_)
-            | CMCError::MisplacedControl(_) => Some(CMCFailInfo::BAD_REQUEST),
+            | CMCError::MisplacedControl(_)
+            | CMCError::InvalidRequestExtensions(..)
+            | CMCError::RepeatedBodyPartID(_)
+            | CMCError::ReservedBodyPartID
+            | CMCError::TooManyBodyParts
+            | CMCError::TooManySigners
+            | CMCError::NoCertificationRequest => Some(CMCFailInfo::BAD_REQUEST),
+            CMCError::NoIdentityProof
+            | CMCError::IdentityProofRefused
+            | CMCError::IdentityProofAlgorithm(_)
+            | CMCError::IdentificationMismatch => Some(CMCFailInfo::BAD_IDENTITY),
+            CMCError::PopLinkAlgorithm(_) => Some(CMCFailInfo::BAD_ALG),
+            CMCError::NoPopLinkRandom
+            | CMCError::MissingPopLinkWitness(_)
+            | CMCError::PopLinkWitnessNotCovered(_)
+            | CMCError::PopLinkWitnessRefused(_) => Some(CMCFailInfo::POP_FAILED),
             // A signature of the wrong length or form is one that does not verify.
             CMCError::CMS(
                 CMSError::MessageDigestMismatch
@@ -223,6 +282,34 @@ impl core::fmt::Display for CMCError {
             CMCError::IdentificationMismatch => {
                 f.write_str("the request names another shared secret")
             }
+            CMCError::NoIdentityProof => f.write_str("the message has no identity proof"),
+            CMCError::NoCertificationRequest => {
+                f.write_str("the message has no certification request")
+            }
+            CMCError::IdentityProofRefused => f.write_str(
+                "the identity proof is of another shared secret, or the requests were changed",
+            ),
+            CMCError::IdentityProofAlgorithm(id) => {
+                write!(f, "the algorithm of the identity proof in control {id} is not accepted")
+            }
+            CMCError::PopLinkAlgorithm(id) => {
+                write!(f, "the algorithm of the POP link witness of request {id} is not accepted")
+            }
+            CMCError::NoPopLinkRandom => f.write_str("the message has no POP link random"),
+            CMCError::MissingPopLinkWitness(id) => {
+                write!(f, "request {id} has no POP link witness")
+            }
+            CMCError::PopLinkWitnessNotCovered(id) => {
+                write!(
+                    f,
+                    "the proof of possession of request {id} is not over its POP link witness"
+                )
+            }
+            CMCError::PopLinkWitnessRefused(id) => write!(
+                f,
+                "the POP link witness of request {id} is of another shared secret or random, or \
+                 its key was made otherwise"
+            ),
             CMCError::NotRevocationRequest => {
                 f.write_str("the message has no signature and is no revocation request")
             }

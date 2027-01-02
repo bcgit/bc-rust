@@ -251,10 +251,10 @@ impl<'a> CertificationRequestBuilder<'a> {
         }
     }
 
-    /// With `attributes`, which a caller holding a slice of them makes with
-    /// [`SetOf::from_slice`] after [`sort_der_set_of`](crate::asn1::sort_der_set_of); one
-    /// attribute is in order as it is. [`with_extension_request`](Self::with_extension_request)
-    /// sets the usual one.
+    /// With `attributes` in place of those it has, from an
+    /// [`AttributesBuilder`](crate::pkcs::AttributesBuilder), or from a slice by
+    /// [`SetOf::from_slice`] after [`sort_der_set_of`](crate::asn1::sort_der_set_of).
+    /// [`with_extension_request`](Self::with_extension_request) sets the usual one alone.
     pub fn with_attributes(mut self, attributes: SetOf<'a, Attribute<'a>>) -> Self {
         self.info.attributes = attributes;
         self

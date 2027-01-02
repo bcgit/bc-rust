@@ -7,10 +7,17 @@ use crate::asn1::{
     Config, Encode, Error, ErrorKind, Implicit, OID, OctetString, Tag, Writer, encode_to_slice,
     header_len,
 };
+#[cfg(feature = "mac")]
+use crate::asn1::{SliceReader, UTF8String};
 use crate::cms::ContentInfo;
 use crate::crmf::{CertReqMsg, POPOPrivKey, ProofOfPossession, SubsequentMessage};
 use crate::pkcs::CertificationRequest;
 use crate::scratch::Scratch;
+#[cfg(feature = "mac")]
+use crate::{
+    operator::mac::{MAX_MAC_LEN, hmac_identifier},
+    x509::AlgorithmIdentifier,
+};
 
 use crate::cmc::body_part::{BodyPartID, BodyPartList};
 use crate::cmc::controls::{
@@ -23,7 +30,17 @@ use crate::cmc::message::{
     TaggedRequest, crm_number,
 };
 use crate::cmc::oid;
+#[cfg(feature = "mac")]
+use crate::cmc::proof_mac::{
+    ProofHash, ProofKeyDerivation, ProofMAC, ProofMACInput, whole_mac_out,
+};
+#[cfg(feature = "mac")]
+use crate::cmc::proofs::{Identification, IdentityProofV2};
 use crate::cmc::status::{CMCFailInfo, CMCStatus, CMCStatusInfoV2, OtherInfoV2, PendInfo};
+
+/// The controls that are an identity proof, of which a message that is made has one.
+const IDENTITY_PROOFS: [OID<'static>; 2] =
+    [oid::ID_CMC_IDENTITY_PROOF_V2, oid::ID_CMC_IDENTITY_PROOF];
 
 const SET: Identifier = Identifier { tag: Tag::SET, constructed: true };
 
@@ -124,11 +141,22 @@ struct PartsBuilder<'s> {
     lens: [usize; 4],
     /// The largest number used, or 0.
     highest: BodyPartID,
+    /// Whether there is an identity proof, which has the identifier in its key: another, or an
+    /// identifier, is not added after it.
+    has_proof: bool,
+    /// Whether that proof was made for the certification requests there are: none is added.
+    proved: bool,
 }
 
 impl<'s> PartsBuilder<'s> {
     fn new(scratch: Scratch<'s>) -> Self {
-        PartsBuilder { scratch, lens: [0; 4], highest: BodyPartID::CURRENT }
+        PartsBuilder {
+            scratch,
+            lens: [0; 4],
+            highest: BodyPartID::CURRENT,
+            has_proof: false,
+            proved: false,
+        }
     }
 
     fn total(&self) -> usize {
@@ -155,6 +183,11 @@ impl<'s> PartsBuilder<'s> {
     ) -> Result<BodyPartID, CMCError> {
         if id == BodyPartID::CURRENT {
             return Err(CMCError::ReservedBodyPartID);
+        }
+        if self.proved && matches!(sequence, Sequence::Req) {
+            return Err(CMCError::InvalidForCreation(
+                "an identity proof is over the certification requests, and none is added after it",
+            ));
         }
         let (place, used) = (self.end_of(sequence), self.total());
         self.scratch.reserve(used, part.encoded_len()?);
@@ -206,7 +239,69 @@ impl<'s> PartsBuilder<'s> {
                 "an IdentityProof or a PopLinkWitness, whose SHA-1 is fixed, is not written",
             ));
         }
-        self.add_typed(Sequence::Control, SEQUENCE, attr_type, &Constructed(SET, &[value]))
+        self.check_no_proof(attr_type)?;
+        let id =
+            self.add_typed(Sequence::Control, SEQUENCE, attr_type, &Constructed(SET, &[value]))?;
+        self.proved |= *attr_type == oid::ID_CMC_IDENTITY_PROOF_V2;
+        self.has_proof |= self.proved;
+        Ok(id)
+    }
+
+    /// Refuses the control `attr_type` if there is an identity proof and it is another or the
+    /// identifier.
+    fn check_no_proof(&self, attr_type: &OID<'_>) -> Result<(), CMCError> {
+        if self.has_proof
+            && (IDENTITY_PROOFS.contains(attr_type) || *attr_type == oid::ID_CMC_IDENTIFICATION)
+        {
+            return Err(CMCError::InvalidForCreation(
+                "an identity proof is the only one, and the identifier it is made with is added \
+                 before it",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Calls `f` with the `reqSequence` as [`finish`](Self::finish) will have it, its tag and
+    /// length included. The scratch space has room for it: the header is part of the message.
+    #[cfg(feature = "mac")]
+    fn with_req_sequence<T>(
+        &mut self,
+        f: impl FnOnce(&[u8]) -> Result<T, CMCError>,
+    ) -> Result<T, CMCError> {
+        let (start, end) = (self.end_of(Sequence::Control), self.end_of(Sequence::Req));
+        let (used, len) = (self.total(), end - start);
+        let header = header_len(Tag::SEQUENCE, true, len);
+        self.scratch.reserve(used, header);
+        let required = used.saturating_add(header);
+        if self.scratch.len() < required {
+            return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
+        }
+        // What comes after the controls is moved up for the header, and back again.
+        self.scratch.copy_within(start..used, start + header);
+        let sequence = self.scratch.get_mut(start..end + header).unwrap_or_default();
+        let written = Writer::new(&mut *sequence)
+            .write_header(SEQUENCE, u64::try_from(len).unwrap_or(u64::MAX));
+        let result = written.map_err(CMCError::from).and_then(|()| f(sequence));
+        self.scratch.copy_within(start + header..required, start);
+        result
+    }
+
+    /// The identifier in the Identification control there is, if there is one.
+    #[cfg(feature = "mac")]
+    fn identification(&self) -> Result<Option<&str>, CMCError> {
+        let controls = self.scratch.get(..self.end_of(Sequence::Control)).unwrap_or_default();
+        let mut reader = SliceReader::new(controls, &READ_BACK);
+        let mut found = None;
+        while !reader.is_empty() {
+            let control = reader.read::<TaggedAttribute<'_>>()?;
+            if let Some(Identification(identifier)) = control.value()? {
+                if found.is_some() {
+                    return Err(CMCError::RepeatedControl(control.body_part_id));
+                }
+                found = Some(identifier.as_str());
+            }
+        }
+        Ok(found)
     }
 
     /// The message of `sequences`: its parts are moved up, the last first, to make room for
@@ -265,6 +360,31 @@ pub(in crate::cmc) fn check_crm(request: &CertReqMsg<'_>) -> Result<(), CMCError
         ) => Err(CMCError::InvalidForCreation(
             "a CRMF request in a PKIData does not ask for its proof by encrCert",
         )),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses a message with certification requests in which a part of a POP link is there and another
+/// is not, the random string or the witness in any request, or in which a witness could be put in
+/// without its key.
+fn check_pop_links(message: &PKIData<'_>) -> Result<(), CMCError> {
+    let (mut with, mut without) = (false, None);
+    for request in message.req_sequence.value.iter() {
+        let request = request?;
+        if request.has_pop_link_witness()? {
+            if !request.pop_covers_controls() {
+                return Err(CMCError::PopLinkWitnessNotCovered(request.body_part_id()?));
+            }
+            with = true;
+        } else if without.is_none() {
+            without = Some(request.body_part_id()?);
+        }
+    }
+    let mut controls = message.control_sequence.iter().flatten();
+    let random = controls.any(|control| control.attr_type == oid::ID_CMC_POP_LINK_RANDOM);
+    match without {
+        Some(id) if with || random => Err(CMCError::MissingPopLinkWitness(id)),
+        _ if with && !random => Err(CMCError::NoPopLinkRandom),
         _ => Ok(()),
     }
 }
@@ -355,16 +475,115 @@ impl<'s> PKIDataBuilder<'s> {
         self.0.add_control(attr_type, value)
     }
 
-    /// Adds a control under the number it has.
+    /// Adds the [`Identification`] of `secret`, unless the message has it already, and the
+    /// [`IdentityProofV2`](crate::cmc::IdentityProofV2) made with `secret` and `hash` for the
+    /// certification requests that have been added (RFC 10002 Section 6.2.1): **add them all
+    /// first**, since after it the builder takes no more. Gives the number of the proof. A `secret`
+    /// whose identifier is empty gets no `Identification`.
     ///
     /// # Errors
-    /// [`CMCError::ReservedBodyPartID`] for the number 0, and [`CMCError::ASN1`] if the
-    /// scratch space is too small or the control cannot be encoded.
+    /// [`CMCError::InvalidForCreation`] if there is no certification request or there is an
+    /// identity proof, [`CMCError::IdentificationMismatch`] if the message has the `Identification`
+    /// of another secret, those of [`ProofMAC::mac_out`], the `fips` feature's refusal of a
+    /// [`SharedSecret`](crate::cmc::SharedSecret) under 14 octets among them,
+    /// [`PKIXError::MAC`](crate::PKIXError::MAC) for a MAC that is not of the HMAC's length, and
+    /// those of [`add_control`](Self::add_control).
+    #[cfg(feature = "mac")]
+    pub fn add_identity_proof<M: ProofMAC + ?Sized>(
+        &mut self,
+        secret: &M,
+        hash: ProofHash,
+    ) -> Result<BodyPartID, CMCError> {
+        self.0.check_no_proof(&oid::ID_CMC_IDENTITY_PROOF_V2)?;
+        if self.0.end_of(Sequence::Control) == self.0.end_of(Sequence::Req) {
+            return Err(CMCError::InvalidForCreation(
+                "an identity proof is over the certification requests, and there is none",
+            ));
+        }
+        let identifier = secret.identifier();
+        let named = match self.0.identification()? {
+            Some(named) if named != identifier => return Err(CMCError::IdentificationMismatch),
+            named => named.is_some(),
+        };
+        let hash = hash.named();
+        let mut mac = [0; MAX_MAC_LEN];
+        let len = self.0.with_req_sequence(|message| {
+            let input = ProofMACInput {
+                key_derivation: ProofKeyDerivation::Hash(hash.hash_id()),
+                after_secret: identifier.as_bytes(),
+                mac: hash.hmac_id(),
+                message,
+            };
+            whole_mac_out(secret, &input, &mut mac)
+        })?;
+        let (lens, highest) = (self.0.lens, self.0.highest);
+        if !named && !identifier.is_empty() {
+            self.add_control(&Identification(UTF8String::new(identifier)))?;
+        }
+        let added = self.add_control(&IdentityProofV2 {
+            proof_alg_id: AlgorithmIdentifier::new(hash.hash_id()),
+            mac_alg_id: hmac_identifier(hash.hmac_id()),
+            witness: OctetString::new(mac.get(..len).unwrap_or_default()),
+        });
+        if added.is_err() {
+            self.0.take_controls_back(lens, highest);
+        }
+        added
+    }
+
+    /// Writes the `reqSequence` of the certification requests that have been added to the front of
+    /// `out`, which is zeroized first, as the message will have it, its tag and length included,
+    /// and gives its length: what an identity proof is the MAC of, for one that is made elsewhere
+    /// and added with [`add_control`](Self::add_control).
+    /// `add_identity_proof` (feature `mac`) does both, also over a secret in a device.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if `out` is too small.
+    pub fn req_sequence_out(&self, out: &mut [u8]) -> Result<usize, CMCError> {
+        out.fill(0);
+        let parts = self.0.end_of(Sequence::Control)..self.0.end_of(Sequence::Req);
+        let parts = self.0.scratch.get(parts).unwrap_or_default();
+        let header = header_len(Tag::SEQUENCE, true, parts.len());
+        let required = header + parts.len();
+        let Some(out) = out.get_mut(..required) else {
+            return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
+        };
+        Writer::new(&mut *out)
+            .write_header(SEQUENCE, u64::try_from(parts.len()).unwrap_or(u64::MAX))?;
+        out.get_mut(header..).unwrap_or_default().copy_from_slice(parts);
+        Ok(required)
+    }
+
+    /// [`req_sequence_out`](Self::req_sequence_out) into a `Vec`.
+    ///
+    /// # Errors
+    /// None that a buffer of the right length does not rule out.
+    #[cfg(feature = "alloc")]
+    pub fn req_sequence(&self) -> Result<alloc::vec::Vec<u8>, CMCError> {
+        let parts = self.0.end_of(Sequence::Req) - self.0.end_of(Sequence::Control);
+        let mut out = alloc::vec![0; header_len(Tag::SEQUENCE, true, parts) + parts];
+        self.req_sequence_out(&mut out)?;
+        Ok(out)
+    }
+
+    /// Adds a control under the number it has. An [`IdentityProofV2`](crate::cmc::IdentityProofV2)
+    /// added so is a copy of one, and certification requests may still be added after it, to be
+    /// those it was made for. What may not be added after any identity proof is refused after a
+    /// copy too: a second one, and an [`Identification`](crate::cmc::Identification), which is
+    /// copied first.
+    ///
+    /// # Errors
+    /// [`CMCError::InvalidForCreation`] for an identity proof or an `Identification` after an
+    /// identity proof, [`CMCError::ReservedBodyPartID`] for the number 0, and [`CMCError::ASN1`] if
+    /// the scratch space is too small or the control cannot be encoded.
     pub fn add_tagged_attribute(
         &mut self,
         control: &TaggedAttribute<'_>,
     ) -> Result<BodyPartID, CMCError> {
-        self.0.add(Sequence::Control, control.body_part_id, control)
+        self.0.check_no_proof(&control.attr_type)?;
+        let id = self.0.add(Sequence::Control, control.body_part_id, control)?;
+        self.0.has_proof |= IDENTITY_PROOFS.contains(&control.attr_type);
+        Ok(id)
     }
 
     /// Adds a PKCS #10 request.
@@ -468,14 +687,22 @@ impl<'s> PKIDataBuilder<'s> {
     /// The encoding of the `PKIData`, borrowed from the scratch space: DER, if the open values
     /// and the CMS messages in it are.
     ///
+    /// An RA passes on a request that has a POP link witness with the client's whole message,
+    /// nested by [`add_content_info`](Self::add_content_info): the witness is the MAC of the random
+    /// string in that message.
+    ///
     /// # Errors
     /// [`CMCError::RepeatedBodyPartID`] if two parts have one number,
-    /// [`CMCError::TooManyBodyParts`] for more than 4096 whose numbers are out of order, and
+    /// [`CMCError::TooManyBodyParts`] for more than 4096 whose numbers are out of order,
+    /// [`CMCError::NoPopLinkRandom`] and [`CMCError::MissingPopLinkWitness`] if a message that has
+    /// one part of a [POP link](crate::cmc::PopLinkWitnessV2) lacks another,
+    /// [`CMCError::PopLinkWitnessNotCovered`] for a CRMF request whose proof of possession is not
+    /// over its witness, and
     /// [`CMCError::ASN1`] with [`ErrorKind::InsufficientSize`] if the scratch space is too
     /// small: it holds the whole message.
     pub fn finish(self) -> Result<&'s [u8], CMCError> {
         let message = self.0.finish(PKI_DATA)?;
-        PKIData::from_ber_with(message, &READ_BACK)?;
+        check_pop_links(&PKIData::from_ber_with(message, &READ_BACK)?)?;
         Ok(message)
     }
 }
