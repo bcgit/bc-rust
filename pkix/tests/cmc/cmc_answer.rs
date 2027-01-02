@@ -499,6 +499,7 @@ fn an_error_has_the_number_of_its_part() {
     // The reason is the RFC's or, for what the client's message has wrong in it, badRequest.
     let (bad_request, bad_check) =
         (Some(CMCFailInfo::BAD_REQUEST), Some(CMCFailInfo::BAD_MESSAGE_CHECK));
+    let pop_failed = Some(CMCFailInfo::POP_FAILED);
     let signature = |e| CMCError::CMS(CMSError::Signature(e));
     let cipher = |e| CMCError::CMS(CMSError::PKIX(PKIXError::Cipher(e)));
     let transport = |e| CMCError::CMS(CMSError::PKIX(PKIXError::KeyTransport(e)));
@@ -533,6 +534,12 @@ fn an_error_has_the_number_of_its_part() {
         (CMCError::TooManySigners, bad_request),
         (CMCError::ReservedBodyPartID, bad_request),
         (CMCError::TooManyBodyParts, bad_request),
+        (CMCError::ChallengedRequestChanged(id), pop_failed),
+        (CMCError::NoDecryptedPOP(id), Some(CMCFailInfo::POP_REQUIRED)),
+        (CMCError::DecryptedPOPRefused(id), pop_failed),
+        (CMCError::ChallengeNotForOwnRequest(id), pop_failed),
+        (CMCError::ChallengeAlgorithm(id), pop_failed),
+        (CMCError::ChallengeRefused(id), pop_failed),
         (CMCError::SignerCount, None),
         (CMCError::SharedSecretRefused, None),
         (FAILED, None),
@@ -869,6 +876,8 @@ fn the_requests_are_read_before_one_is_given() {
         bad[at + 1] = 2;
         let request = PKIData::from_ber_with(&bad, &Config::BER).unwrap();
         let refused = request.requests().map(|requests| requests.count());
+        assert!(matches!(refused, Err(CMCError::ASN1(_))), "{value}: {refused:?}");
+        let refused = request.requests_as_received().map(|requests| requests.count());
         assert!(matches!(refused, Err(CMCError::ASN1(_))), "{value}: {refused:?}");
     }
 }

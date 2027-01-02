@@ -4,6 +4,7 @@
 use super::ber_common;
 use super::cmc_common;
 
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
     Any, Config, Encode, Error, ErrorKind, Int, Null, OID, OctetString, SequenceOf, SetOf,
     Tolerance, Tolerances, UTF8String, ValueError, WithRaw, decode_from_slice, encode_to_slice,
@@ -14,7 +15,7 @@ use bouncycastle_pkix::cmc::{
     OtherRequest, PKIData, PKIDataBuilder, PKIResponse, PKIResponseBuilder, TaggedAttribute,
     TaggedContentInfo, TaggedRequest, oid,
 };
-use bouncycastle_pkix::cms::ContentInfo;
+use bouncycastle_pkix::cms::{CMSError, ContentInfo};
 use bouncycastle_pkix::crmf::{
     CertReqMsg, CertReqMsgBuilder, POPOPrivKey, POPOSigningKey, POPOSigningKeyInput,
     ProofOfPossession, RegInfoBuilder, SubsequentMessage,
@@ -169,6 +170,45 @@ fn the_req_sequence_is_kept_as_it_was_read() {
     assert_eq!(request.req_sequence.raw, ber_common::ber_of(raw));
     let empty = PKIData::from_der(&[0x30, 8, 0x30, 0, 0x30, 0, 0x30, 0, 0x30, 0]).unwrap();
     assert_eq!(empty.req_sequence.raw, [0x30, 0]);
+}
+
+/// Each request by its number, in the octets it came in, and none where it was not read.
+#[test]
+fn a_request_is_kept_as_it_was_read() {
+    let der = every_part();
+    for (message, config) in [(der.clone(), Config::DER), (ber_common::ber_of(&der), Config::BER)] {
+        let request = PKIData::from_ber_with(&message, &config).unwrap();
+        let raws = [2, 201, 202].map(|id| {
+            let found = request.request_as_received(BodyPartID(id)).unwrap().unwrap();
+            assert_eq!(found.value.body_part_id(), Ok(BodyPartID(id)));
+            found.raw
+        });
+        assert!(request.req_sequence.raw.windows(raws.concat().len()).any(|w| w == raws.concat()));
+        let all = request.requests_as_received().unwrap();
+        assert!(all.map(|(id, found)| (id.0, found.raw)).eq([2, 201, 202].into_iter().zip(raws)));
+        // A number that no part has, and those of parts that are no requests.
+        for id in [0, 1, 7, 203] {
+            assert!(request.request_as_received(BodyPartID(id)).unwrap().is_none());
+        }
+    }
+    let request = PKIData::from_der(&der).unwrap();
+    let requests: Vec<_> = request.req_sequence.value.iter().map(Result::unwrap).collect();
+    let made = PKIData {
+        req_sequence: WithRaw { value: SequenceOf::from_slice(&requests), raw: &[] },
+        ..request.clone()
+    };
+    assert!(made.request_as_received(BodyPartID(2)).unwrap().is_none());
+    let refused = made.requests_as_received().map(|requests| requests.count());
+    assert!(matches!(refused, Err(CMCError::CMS(CMSError::PKIX(PKIXError::NoSignedBytes)))));
+    let none = WithRaw { value: SequenceOf::from_slice(&[]), raw: &[][..] };
+    let none = PKIData { req_sequence: none, ..request.clone() };
+    assert_eq!(none.requests_as_received().unwrap().count(), 0);
+
+    let raw = request.request_as_received(BodyPartID(2)).unwrap().unwrap().raw;
+    let twice = pki_data([&[], &[raw, raw].concat(), &[], &[]]);
+    let twice = PKIData::from_ber_allow_any_body_part_id(&twice, &Config::DER).unwrap();
+    let repeated = CMCError::RepeatedBodyPartID(BodyPartID(2));
+    assert_eq!(twice.request_as_received(BodyPartID(2)).err(), Some(repeated));
 }
 
 #[test]

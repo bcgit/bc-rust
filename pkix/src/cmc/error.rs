@@ -36,7 +36,8 @@ pub enum CMCError {
     /// The sequences of the message in which the parts' numbers do not ascend have more than
     /// 4096 parts together: checking that none is repeated would be more work than this
     /// library does for a message. A sequence whose numbers ascend may have any number of
-    /// parts, whatever the numbers in the other sequences.
+    /// parts, whatever the numbers in the other sequences. The same of answers to challenges
+    /// (`PopAnswers`, feature `mac`) that are not in the order of their requests.
     TooManyBodyParts,
     /// The CMS layer refused the message, or its signature or MAC did not verify.
     CMS(CMSError),
@@ -108,6 +109,24 @@ pub enum CMCError {
     /// as Dogtag PKI does and RFC 10002 does not, gives this too, with the right secret**: for it
     /// there is `ProofVerifier::with_identifier_in_pop_link_key`.
     PopLinkWitnessRefused(BodyPartID),
+    /// The message has no certification request of this number, or not as it was when its key was
+    /// challenged: what was proved for that one says nothing of this.
+    ChallengedRequestChanged(BodyPartID),
+    /// A message has no `DecryptedPOP` for the certification request numbered so.
+    NoDecryptedPOP(BodyPartID),
+    /// The `DecryptedPOP` for the certification request numbered so was not made with the value that
+    /// was encrypted to its key, or by another algorithm than the challenge named. Which of them is
+    /// not known.
+    DecryptedPOPRefused(BodyPartID),
+    /// The challenge is about a certification request, numbered so, that the client did not send:
+    /// another asks for a certificate for a key, and passes the challenge on to who has it.
+    ChallengeNotForOwnRequest(BodyPartID),
+    /// The challenge about the certification request numbered so names a hash or a MAC that is not
+    /// one of `ProofHash`'s.
+    ChallengeAlgorithm(BodyPartID),
+    /// The value in the challenge about the certification request numbered so did not decrypt, or
+    /// its witness is another's. Which of them is not said, here or to the server.
+    ChallengeRefused(BodyPartID),
     /// A message without a signature that is no revocation request: it has no Revocation Request
     /// control, or it has a certification request or a message nested in it.
     NotRevocationRequest,
@@ -153,6 +172,12 @@ impl CMCError {
             | CMCError::MissingPopLinkWitness(id)
             | CMCError::PopLinkWitnessNotCovered(id)
             | CMCError::PopLinkWitnessRefused(id)
+            | CMCError::ChallengedRequestChanged(id)
+            | CMCError::NoDecryptedPOP(id)
+            | CMCError::DecryptedPOPRefused(id)
+            | CMCError::ChallengeNotForOwnRequest(id)
+            | CMCError::ChallengeAlgorithm(id)
+            | CMCError::ChallengeRefused(id)
             | CMCError::InvalidRequestExtensions(id, _) => Some(*id),
             _ => None,
         }
@@ -176,7 +201,10 @@ impl CMCError {
     ///   missing or names another secret;
     /// * [`BAD_ALG`](CMCFailInfo::BAD_ALG) for a POP link witness by an algorithm that is not
     ///   accepted and [`POP_FAILED`](CMCFailInfo::POP_FAILED) for one that is missing or refused,
-    ///   by what Section 6.1.4 has these two mean.
+    ///   by what Section 6.1.4 has these two mean;
+    /// * [`POP_FAILED`](CMCFailInfo::POP_FAILED) for an answer to a challenge that is refused, and
+    ///   [`POP_REQUIRED`](CMCFailInfo::POP_REQUIRED) for none. It is also what a **client** gives
+    ///   the server for every challenge that it does not answer (Section 6.7).
     ///
     /// **`None` is not that there is no error**: the server decides what the answer to it is. So
     /// for a shared secret that is refused, a request that does not decode and
@@ -205,7 +233,13 @@ impl CMCError {
             CMCError::NoPopLinkRandom
             | CMCError::MissingPopLinkWitness(_)
             | CMCError::PopLinkWitnessNotCovered(_)
-            | CMCError::PopLinkWitnessRefused(_) => Some(CMCFailInfo::POP_FAILED),
+            | CMCError::PopLinkWitnessRefused(_)
+            | CMCError::ChallengedRequestChanged(_)
+            | CMCError::DecryptedPOPRefused(_)
+            | CMCError::ChallengeNotForOwnRequest(_)
+            | CMCError::ChallengeAlgorithm(_)
+            | CMCError::ChallengeRefused(_) => Some(CMCFailInfo::POP_FAILED),
+            CMCError::NoDecryptedPOP(_) => Some(CMCFailInfo::POP_REQUIRED),
             // A signature of the wrong length or form is one that does not verify.
             CMCError::CMS(
                 CMSError::MessageDigestMismatch
@@ -310,6 +344,24 @@ impl core::fmt::Display for CMCError {
                 "the POP link witness of request {id} is of another shared secret or random, or \
                  its key was made otherwise"
             ),
+            CMCError::ChallengedRequestChanged(id) => {
+                write!(f, "request {id} is not there as it was when its key was challenged")
+            }
+            CMCError::NoDecryptedPOP(id) => {
+                write!(f, "the message has no answer to the challenge about request {id}")
+            }
+            CMCError::DecryptedPOPRefused(id) => {
+                write!(f, "the proof of possession for request {id} does not verify")
+            }
+            CMCError::ChallengeNotForOwnRequest(id) => {
+                write!(f, "the challenge about request {id} is not for a request that was sent")
+            }
+            CMCError::ChallengeAlgorithm(id) => {
+                write!(f, "an algorithm of the challenge about request {id} is not supported")
+            }
+            CMCError::ChallengeRefused(id) => {
+                write!(f, "the challenge about request {id} did not decrypt to what it is to")
+            }
             CMCError::NotRevocationRequest => {
                 f.write_str("the message has no signature and is no revocation request")
             }

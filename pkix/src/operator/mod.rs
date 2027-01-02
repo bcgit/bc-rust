@@ -51,6 +51,7 @@ pub mod lms;
 #[cfg(feature = "mac")]
 pub mod mac;
 mod named_signature;
+mod no_signature;
 pub mod oid;
 #[cfg(all(
     feature = "alloc",
@@ -97,6 +98,9 @@ pub use encryption::{
     KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAEADEncryptor, OutputEncryptor,
     PasswordDecryptor, PasswordEncryptor,
 };
+#[cfg(feature = "digest")]
+pub(crate) use no_signature::NoSignatureSigner;
+pub(crate) use no_signature::is_no_signature;
 #[cfg(all(
     feature = "alloc",
     any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")

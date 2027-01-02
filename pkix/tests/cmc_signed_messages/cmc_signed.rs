@@ -1337,7 +1337,10 @@ fn the_lists_in_the_requests_are_read_first() {
     };
     let refusal = |bad: &[u8]| {
         let read = PKIData::from_ber_with(bad, &Config::BER).unwrap();
-        read.requests().map(|requests| requests.count()).unwrap_err()
+        let refused = read.requests().map(|requests| requests.count()).unwrap_err();
+        let also = read.requests_as_received().map(|requests| requests.count());
+        assert_eq!(also.as_ref(), Err(&refused));
+        refused
     };
     let subject_key_identifier = [0x06, 3, 0x55, 0x1D, 0x0E];
     for (n, id) in [(0, 1), (1, 2), (2, 100)] {

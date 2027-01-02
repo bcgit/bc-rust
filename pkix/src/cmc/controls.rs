@@ -199,7 +199,10 @@ fn of_type<'a, T: Control<'a>>(
     controls: &SequenceOf<'a, TaggedAttribute<'a>>,
     place: ControlPlace,
 ) -> impl Iterator<Item = Result<TaggedAttribute<'a>, CMCError>> + use<'a, T> {
-    controls.iter().filter_map(move |control| match control {
+    let controls = controls.iter();
+    #[cfg(test)]
+    let controls = controls.inspect(|_| crate::cmc::body_part::tests::count_a_read());
+    controls.filter_map(move |control| match control {
         Ok(control) if control.attr_type != T::ATTR_TYPE => None,
         Ok(control) if !may_be_in::<T>(place) => {
             Some(Err(CMCError::MisplacedControl(control.body_part_id)))

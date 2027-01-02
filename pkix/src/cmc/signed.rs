@@ -11,9 +11,11 @@ use crate::cmc::oid::{
 use crate::cms::oid::ID_DATA;
 use crate::cms::{
     Attribute, AuthenticatedData, CMSError, EncapsulatedContentInfo, SignedData, SignedDataBuilder,
-    SignerAttributes, SignerIdentifier,
+    SignerAttributes, SignerIdentifier, SignerInfo,
 };
-use crate::operator::{ContentSigner, ContentVerifierProvider};
+#[cfg(feature = "digest")]
+use crate::operator::NoSignatureSigner;
+use crate::operator::{ContentSigner, ContentVerifierProvider, is_no_signature};
 use crate::scratch::Scratch;
 use crate::x509::{Certificate, CertificateList, SubjectPublicKeyInfo};
 
@@ -172,45 +174,7 @@ impl<'a> SelfSignedRequest<'a> {
         P: ContentVerifierProvider,
         F: Fn(&SubjectPublicKeyInfo<'_>) -> Result<P, PKIXError>,
     {
-        let content = content_of(&signed_data.encap_content_info, &ID_CCT_PKI_DATA)?;
-        // "If the request key is used for signing, there MUST be only one SignerInfo in the
-        // SignedData."
-        let mut signers = signed_data.signers();
-        let (Some(signer), None) = (signers.next(), signers.next()) else {
-            return Err(CMCError::SignerCount);
-        };
-        let signer = signer?;
-        // "2. The subjectKeyIdentifier form of the signerIdentifier in SignerInfo MUST be used."
-        let SignerIdentifier::SubjectKeyIdentifier(named) = &signer.sid else {
-            return Err(CMCError::SignerNotByKeyIdentifier);
-        };
-        let pki_data = PKIData::from_ber_allow_any_body_part_id(content, &Config::BER)?;
-        let (mut any_key, mut any_identifier) = (false, false);
-        let mut found: Option<(TaggedRequest<'a>, SubjectPublicKeyInfo<'a>)> = None;
-        for request in pki_data.req_sequence.value.iter() {
-            let request = request?;
-            let Some(RequestedKey { key, identifier }) = requested_key(&request)? else { continue };
-            any_key = true;
-            let Some(identifier) = identifier else { continue };
-            any_identifier = true;
-            // "3. The value of the subjectKeyIdentifier form of SignerInfo MUST be the Subject
-            // Key Identifier specified in the corresponding certification request."
-            if identifier != *named {
-                continue;
-            }
-            match &found {
-                None => found = Some((request, key)),
-                Some((_, first)) if *first == key => {}
-                Some(_) => return Err(CMCError::AmbiguousSigner),
-            }
-        }
-        let Some((signing_request, key)) = found else {
-            return Err(if any_key && !any_identifier {
-                CMCError::NoSubjectKeyIdentifier
-            } else {
-                CMCError::NoRequestForSigner
-            });
-        };
+        let (content, signer, signing_request, key) = signer_by_request(signed_data)?;
         signed_data.verify_signer(&signer, &provider_for(&key)?)?;
         Ok(SelfSignedRequest { content, signing_request })
     }
@@ -218,6 +182,61 @@ impl<'a> SelfSignedRequest<'a> {
     /// The request whose private key the sender holds, the first if several ask for that key.
     pub fn signing_request(&self) -> &TaggedRequest<'a> {
         &self.signing_request
+    }
+
+    /// The encoding of the `PKIData`, as [`CertificateSignedRequest::content`] gives it, from a
+    /// sender nobody has identified.
+    pub fn content_of_unidentified_sender(&self) -> &'a [u8] {
+        self.content
+    }
+
+    /// The request, from a sender nobody has identified.
+    ///
+    /// # Errors
+    /// Those of [`PKIData::from_ber_with`].
+    pub fn pki_data_of_unidentified_sender(&self) -> Result<PKIData<'a>, CMCError> {
+        PKIData::from_ber_with(self.content, &Config::BER)
+    }
+}
+
+/// A Full PKI Request that says it has no signature (RFC 10002 Appendix C.1, and Appendix B.4 for
+/// its use): its one `SignerInfo` is under `id-alg-noSignature`, for a client whose only key cannot
+/// sign.
+///
+/// **Nothing about it has been verified, and nothing can be**: anyone can make one, for anyone's
+/// public key, and change one on its way. Not even the digest in it is looked at. "If this signature
+/// type is on a certification request and the CA policy requires proof-of-possession of the private
+/// key, the POP mechanism defined in Section 6.7 MUST be used": the server answers with a challenge
+/// for each key (`PopChallenge`, feature `mac`), and who the client is, is for an identity proof to
+/// show. `CertificateSignedRequest::verify` and `SelfSignedRequest::verify` refuse such a message.
+///
+/// `pki_data_without_signature` (feature `digest`) writes one.
+pub struct NoSignatureRequest<'a> {
+    content: &'a [u8],
+    named_request: TaggedRequest<'a>,
+}
+
+impl<'a> NoSignatureRequest<'a> {
+    /// Takes `signed_data` as a request without a signature.
+    ///
+    /// # Errors
+    /// Those of [`SelfSignedRequest::verify`] but for a signature, and in a [`CMCError::CMS`]
+    /// [`CMSError::SignatureAlgorithmMismatch`] if the signer is under another algorithm than
+    /// `id-alg-noSignature` with NULL parameters.
+    pub fn from_signed_data(signed_data: &SignedData<'a>) -> Result<Self, CMCError> {
+        // "it cannot fill in the issuerAndSerialNumber and MUST use the subjectKeyIdentifier
+        // choice", which is that of a request, no certificate being there.
+        let (content, signer, named_request, _) = signer_by_request(signed_data)?;
+        if !is_no_signature(&signer.signature_algorithm) {
+            return Err(CMSError::SignatureAlgorithmMismatch.into());
+        }
+        Ok(NoSignatureRequest { content, named_request })
+    }
+
+    /// The request whose subject key identifier the message names, the first if several ask for
+    /// that key. That the sender has the key is not shown.
+    pub fn named_request(&self) -> &TaggedRequest<'a> {
+        &self.named_request
     }
 
     /// The encoding of the `PKIData`, as [`CertificateSignedRequest::content`] gives it, from a
@@ -561,6 +580,41 @@ fn sign_over<'a, 'b, S: ContentSigner>(
     Ok(builder)
 }
 
+/// A builder over `pki_data`, the encoding of a [`PKIData`], that says in place of a signature that
+/// there is none (RFC 10002 Appendix C.1), for the request numbered `request`, whose key cannot
+/// sign and whose subject key identifier names it. `scratch` is as [`SignedDataBuilder`] has it.
+///
+/// A client that has any key that can sign signs with that, even for a request about one that
+/// cannot: what a server learns from this message is what [`NoSignatureRequest`] says, nothing.
+///
+/// # Errors
+/// Those of [`sign_with_requested_key`].
+#[cfg(feature = "digest")]
+pub fn pki_data_without_signature<'a, 'b>(
+    pki_data: &'a [u8],
+    request: BodyPartID,
+    attributes: &SignerAttributes<'_>,
+    scratch: &'b mut [u8],
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    let signer = NoSignatureSigner::default();
+    sign_over(pki_data, request, signer, attributes, Scratch::Fixed(scratch))
+}
+
+/// [`pki_data_without_signature`] into a `Vec`, as [`sign_with_requested_key_vec_backed`].
+///
+/// # Errors
+/// Those of [`pki_data_without_signature`], less the scratch's.
+#[cfg(all(feature = "alloc", feature = "digest"))]
+pub fn pki_data_without_signature_vec_backed<'a, 'b>(
+    pki_data: &'a [u8],
+    request: BodyPartID,
+    attributes: &SignerAttributes<'_>,
+    scratch: &'b mut alloc::vec::Vec<u8>,
+) -> Result<SignedDataBuilder<'a, 'b, 1>, CMCError> {
+    let signer = NoSignatureSigner::default();
+    sign_over(pki_data, request, signer, attributes, Scratch::Growing(scratch))
+}
+
 impl<'a> CMCUnsignedData<'a> {
     /// The values of the CMC Unsigned Data attribute of `signed_data`'s signers, none if they do
     /// not have it. No signature covers them, verified or not.
@@ -704,15 +758,68 @@ fn names(sid: &SignerIdentifier<'_>, certificate: &Certificate<'_>) -> Result<bo
     })
 }
 
+/// The content of `signed_data`, its one signer, and the request in it that asks for the signer's
+/// subject key identifier, with the key that is for: RFC 10002 Section 3.2 for a message under a
+/// requested key. Nothing is verified.
+// Inlined, since what it gives is over a kilobyte and moved by each caller that is not.
+#[inline]
+#[allow(clippy::type_complexity)]
+fn signer_by_request<'a>(
+    signed_data: &SignedData<'a>,
+) -> Result<(&'a [u8], SignerInfo<'a>, TaggedRequest<'a>, SubjectPublicKeyInfo<'a>), CMCError> {
+    let content = content_of(&signed_data.encap_content_info, &ID_CCT_PKI_DATA)?;
+    // "If the request key is used for signing, there MUST be only one SignerInfo in the
+    // SignedData."
+    let mut signers = signed_data.signers();
+    let (Some(signer), None) = (signers.next(), signers.next()) else {
+        return Err(CMCError::SignerCount);
+    };
+    let signer = signer?;
+    // "2. The subjectKeyIdentifier form of the signerIdentifier in SignerInfo MUST be used."
+    let SignerIdentifier::SubjectKeyIdentifier(named) = &signer.sid else {
+        return Err(CMCError::SignerNotByKeyIdentifier);
+    };
+    let pki_data = PKIData::from_ber_allow_any_body_part_id(content, &Config::BER)?;
+    let (mut any_key, mut any_identifier) = (false, false);
+    let mut found: Option<(TaggedRequest<'a>, SubjectPublicKeyInfo<'a>)> = None;
+    for request in pki_data.req_sequence.value.iter() {
+        let request = request?;
+        let Some(RequestedKey { key, identifier }) = requested_key(&request)? else { continue };
+        any_key = true;
+        let Some(identifier) = identifier else { continue };
+        any_identifier = true;
+        // "3. The value of the subjectKeyIdentifier form of SignerInfo MUST be the Subject
+        // Key Identifier specified in the corresponding certification request."
+        if identifier != *named {
+            continue;
+        }
+        match &found {
+            None => found = Some((request, key)),
+            Some((_, first)) if *first == key => {}
+            Some(_) => return Err(CMCError::AmbiguousSigner),
+        }
+    }
+    let Some((signing_request, key)) = found else {
+        return Err(if any_key && !any_identifier {
+            CMCError::NoSubjectKeyIdentifier
+        } else {
+            CMCError::NoRequestForSigner
+        });
+    };
+    Ok((content, signer, signing_request, key))
+}
+
 /// What a certification request asks a certificate for.
-struct RequestedKey<'a> {
-    key: SubjectPublicKeyInfo<'a>,
+pub(in crate::cmc) struct RequestedKey<'a> {
+    pub(in crate::cmc) key: SubjectPublicKeyInfo<'a>,
     /// The subject key identifier, if it asks for one.
-    identifier: Option<OctetString<'a>>,
+    pub(in crate::cmc) identifier: Option<OctetString<'a>>,
 }
 
 /// The key `request` asks a certificate for, if it is a PKCS #10 or CRMF request that has one.
-fn requested_key<'a>(request: &TaggedRequest<'a>) -> Result<Option<RequestedKey<'a>>, CMCError> {
+pub(in crate::cmc) fn requested_key<'a>(
+    request: &TaggedRequest<'a>,
+) -> Result<Option<RequestedKey<'a>>, CMCError> {
     let (key, extensions) = match request {
         TaggedRequest::tcr(request) => {
             let info = request.certification_request.info();
@@ -744,6 +851,12 @@ impl core::fmt::Debug for CertificateSignedRequest<'_> {
 impl core::fmt::Debug for SelfSignedRequest<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "SelfSignedRequest(<{} octets>)", self.content.len())
+    }
+}
+
+impl core::fmt::Debug for NoSignatureRequest<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "NoSignatureRequest(<{} octets>)", self.content.len())
     }
 }
 

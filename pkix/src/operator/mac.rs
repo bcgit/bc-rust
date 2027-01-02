@@ -41,7 +41,7 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
-use bouncycastle_core::traits::{Hash, RNG};
+use bouncycastle_core::traits::{Hash, HashOneShot, RNG};
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_digest::pbkdf2::hazmat::derive_key_allow_weak_out;
 use bouncycastle_digest::pbkdf2::{PBKDF2, admit_password};
@@ -809,6 +809,17 @@ impl NamedHash {
             NamedHash::SHA384 => ID_HMAC_WITH_SHA384,
             NamedHash::SHA512 => ID_HMAC_WITH_SHA512,
             NamedHash::SHA3_512 => ID_HMAC_WITH_SHA3_512,
+        }
+    }
+
+    /// The hash of `data` at the front of `out`: returns its length.
+    pub(crate) fn digest_out(self, data: &[u8], out: &mut [u8; MAX_MAC_LEN]) -> usize {
+        match self {
+            NamedHash::SHA224 => SHA224::hash_out(data, out),
+            NamedHash::SHA256 => SHA256::hash_out(data, out),
+            NamedHash::SHA384 => SHA384::hash_out(data, out),
+            NamedHash::SHA512 => SHA512::hash_out(data, out),
+            NamedHash::SHA3_512 => SHA3_512::hash_out(data, out),
         }
     }
 

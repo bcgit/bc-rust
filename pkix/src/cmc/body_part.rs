@@ -155,7 +155,7 @@ pub(in crate::cmc) trait Numbered<'a>: Decode<'a> + Clone {
 }
 
 /// Reads the number that is the first member of `contents`, and passes over the rest.
-fn first_member(contents: &mut SliceReader<'_>) -> Result<BodyPartID, Error> {
+pub(in crate::cmc) fn first_member(contents: &mut SliceReader<'_>) -> Result<BodyPartID, Error> {
     let id = contents.read()?;
     contents.read_contents()?;
     Ok(id)
@@ -221,7 +221,7 @@ fn numbers<'a, T: Numbered<'a>>(
 }
 
 /// One of a message's sequences, whatever its members are.
-trait Members {
+pub(in crate::cmc) trait Members {
     fn count(&self) -> usize;
 
     fn for_each_number(
@@ -360,6 +360,91 @@ fn find_in<'a, T: Numbered<'a>>(
     Ok(None)
 }
 
+/// Checks that no two `members` have one number and that none is 0, in two passes, or three where
+/// the numbers do not ascend.
+#[cfg(feature = "mac")]
+pub(in crate::cmc) fn check_distinct(members: &dyn Members) -> Result<(), CMCError> {
+    if !members.ascends()? {
+        return check_distinct_unordered(members);
+    }
+    let mut last = BodyPartID::CURRENT;
+    members.for_each_number(&mut |id| match core::mem::replace(&mut last, id) == id {
+        true => Err(CMCError::RepeatedBodyPartID(id)),
+        false => Ok(()),
+    })
+}
+
+/// Apart, for the window on its stack.
+#[cfg(feature = "mac")]
+#[inline(never)]
+fn check_distinct_unordered(members: &dyn Members) -> Result<(), CMCError> {
+    let left = members.count();
+    if left > MAX_UNORDERED {
+        return Err(CMCError::TooManyBodyParts);
+    }
+    let (sequences, window) = ([Some(members), None, None, None], [BodyPartID::CURRENT; WINDOW]);
+    let mut sorted = Sorted { sequences, left, window, len: 0, given: 0 };
+    while sorted.next()?.is_some() {}
+    Ok(())
+}
+
+/// A place in the members of a decoded sequence, for one search after another: each starts where
+/// the one before it found its member, so that those in the order of the sequence are one pass.
+#[cfg(feature = "mac")]
+pub(in crate::cmc) struct Search<'a> {
+    all: SliceReader<'a>,
+    at: SliceReader<'a>,
+}
+
+#[cfg(feature = "mac")]
+impl<'a> Search<'a> {
+    /// `None` for a sequence that was not decoded.
+    pub(in crate::cmc) fn new<T>(members: &SequenceOf<'a, T>) -> Option<Self> {
+        let all = members.encoded()?;
+        Some(Search { at: all.clone(), all })
+    }
+
+    /// The length of the members together.
+    pub(in crate::cmc) fn octets(&self) -> u64 {
+        u64::try_from(self.all.remaining().len()).unwrap_or(u64::MAX)
+    }
+
+    /// The first member that `take`, which reads one, gives something for, from the place on and
+    /// then from the start up to it. The octets of each member read are taken from `left`, and
+    /// too few left is [`CMCError::TooManyBodyParts`]: one member may be as long as the message.
+    pub(in crate::cmc) fn find<R>(
+        &mut self,
+        left: &mut u64,
+        take: &mut dyn FnMut(&mut SliceReader<'a>) -> Result<Option<R>, CMCError>,
+    ) -> Result<Option<R>, CMCError> {
+        // Once there are none left, nothing more is read.
+        if *left == 0 {
+            return Err(CMCError::TooManyBodyParts);
+        }
+        let (mut reader, mut round) = (self.at.clone(), false);
+        loop {
+            if reader.is_empty() && !round {
+                (reader, round) = (self.all.clone(), true);
+            }
+            if reader.is_empty() || (round && reader.offset() >= self.at.offset()) {
+                return Ok(None);
+            }
+            #[cfg(test)]
+            tests::count_a_read();
+            let (start, found) = (reader.offset(), take(&mut reader)?);
+            let len = reader.offset().saturating_sub(start);
+            *left = left.saturating_sub(len);
+            if *left == 0 {
+                return Err(CMCError::TooManyBodyParts);
+            }
+            if let Some(found) = found {
+                self.at = reader;
+                return Ok(Some(found));
+            }
+        }
+    }
+}
+
 /// A message's sequences, for what is done over all its parts.
 pub(in crate::cmc) struct Parts<'p, 'a> {
     pub(in crate::cmc) controls: &'p SequenceOf<'a, TaggedAttribute<'a>>,
@@ -482,7 +567,7 @@ impl<'a> Parts<'_, 'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::cmc) mod tests {
     //! How much of a message is read: a check that took too many passes would be right, and
     //! slow on a message made to be.
 
@@ -499,7 +584,8 @@ mod tests {
         static READS: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub(super) fn count_a_read() {
+    /// For each member that something going over a sequence reads.
+    pub(in crate::cmc) fn count_a_read() {
         READS.with(|reads| reads.set(reads.get() + 1));
     }
 
@@ -556,6 +642,123 @@ mod tests {
             assert!(written.is_err());
             assert!(reads <= passes * parts + ENDS, "{count} {descending}: {reads}");
         }
+    }
+
+    fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+        let contents = parts.concat();
+        let len = u32::try_from(contents.len()).unwrap();
+        [&[tag, 0x84][..], &len.to_be_bytes(), &contents].concat()
+    }
+
+    /// Whoever sends a message chooses how many requests and answers it has, and in what order: to
+    /// challenge and to verify them all takes a few passes, whatever their number, and a fixed
+    /// number of reads beyond that for what is out of order.
+    #[cfg(feature = "mac")]
+    #[test]
+    fn many_answers_are_verified_in_a_few_passes() {
+        use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+        use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
+        use bouncycastle_digest::hmac::HMACKey;
+        use bouncycastle_digest::sha2::SHA256;
+
+        use crate::cmc::{PopAnswers, PopChallenge, ProofHash};
+
+        /// An X25519 request for the empty name, without a signature.
+        const P10: &str = concat!(
+            "304630330201003000302a300506032b656e032100",
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "a000300c06082b060105050706020500030100",
+        );
+        /// The type of a DecryptedPOP control, and HMAC with SHA-256.
+        const DECRYPTED_POP: &[u8] = &[6, 8, 0x2B, 6, 1, 5, 5, 7, 7, 10];
+        const HMAC: &[u8] = &[0x30, 12, 6, 8, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 2, 9, 5, 0];
+
+        let p10 = bouncycastle_core::hex::decode(P10).unwrap();
+        let number = |id: u32| [&[2, 5, 0][..], &id.to_be_bytes()].concat();
+        let key = |octets: &[u8]| {
+            let key = KeyMaterial::<32>::from_bytes_as_type(octets, KeyType::MACKey).unwrap();
+            HMACKey::<SHA256>::from_key_material(&key).unwrap()
+        };
+        let server = key(&[7; 32]);
+        for (count, reversed, verified) in [
+            (1000u32, false, true),
+            (12_000, false, true),
+            (350, true, true),
+            (1000, true, false),
+            (4097, true, false),
+        ] {
+            let requests = (0..count).flat_map(|i| der(0xA0, &[&number(TOP + i), &p10]));
+            let requests = der(0x30, &[&requests.collect::<Vec<_>>()]);
+            let message = |controls: &[u8]| {
+                der(0x30, &[&der(0x30, &[controls]), &requests, &[0x30, 0, 0x30, 0]])
+            };
+            let first = message(&[]);
+            let first = read(&first).unwrap();
+            let (reads, asked) = reads_of(|| {
+                let asked = first.requests_as_received().unwrap();
+                asked.inspect(|_| count_a_read()).map(|(_, request)| request).collect::<Vec<_>>()
+            });
+            assert_eq!((reads, asked.len()), (count as usize, count as usize));
+            let challenges: Vec<_> = asked
+                .iter()
+                .map(|request| PopChallenge::derived(request, ProofHash::SHA256, &server).unwrap())
+                .collect();
+            let mut answers: Vec<_> = (TOP..)
+                .zip(&challenges)
+                .map(|(id, challenge)| {
+                    let mut proof = [0; 32];
+                    key(challenge.value()).mac_out(challenge.request().raw, &mut proof);
+                    der(0x30, &[&number(id), HMAC, &[4, 32], &proof])
+                })
+                .collect();
+            if reversed {
+                answers.reverse();
+            }
+            let controls = (TOP + count..).zip(&answers).flat_map(|(id, answer)| {
+                der(0x30, &[&number(id), DECRYPTED_POP, &der(0x31, &[answer])])
+            });
+            let second = message(&controls.collect::<Vec<_>>());
+            let second = read(&second).unwrap();
+            let (reads, result) = reads_of(|| {
+                let mut answers = PopAnswers::read(&second)?;
+                challenges.iter().try_for_each(|one| answers.verify(one).map(drop))
+            });
+            let expected = if verified { Ok(()) } else { Err(CMCError::TooManyBodyParts) };
+            assert_eq!(result, expected, "{count} {reversed}");
+            // More than 4096 out of order are refused before any is looked for.
+            assert_eq!(PopAnswers::read(&second).is_ok(), !reversed || count <= 4096);
+            // Each read is of 64 octets or more.
+            let searched = if reversed { 1 << 18 } else { 0 };
+            assert!(reads <= 10 * count as usize + searched + 10, "{count} {reversed}: {reads}");
+        }
+    }
+
+    /// What is read in vain is counted by its length: a few answers out of order would otherwise
+    /// have one long control gone over again for each.
+    #[cfg(feature = "mac")]
+    #[test]
+    fn a_long_member_is_searched_a_limited_number_of_times() {
+        const LONG: usize = 1 << 20;
+        let long = der(0x30, &[&[2, 1, 1, 6, 1, 0x2A], &der(0x31, &[&der(4, &[&[0; LONG]])])]);
+        let short = [0x30, 8, 2, 1, 2, 6, 1, 0x2A, 0x31, 0];
+        let message = der(0x30, &[&der(0x30, &[&long, &short]), &[0x30, 0, 0x30, 0, 0x30, 0]]);
+        let message = read(&message).unwrap();
+        let mut search = super::Search::new(&message.control_sequence).unwrap();
+        let mut left = 10 * LONG as u64;
+        let mut find = |id| {
+            search.find(&mut left, &mut |reader| {
+                let control = reader.read::<crate::cmc::TaggedAttribute<'_>>()?;
+                Ok((control.body_part_id == BodyPartID(id)).then_some(()))
+            })
+        };
+        // To the second of the two and round to itself, past the long one each time but the first.
+        for _ in 0..9 {
+            assert_eq!(find(2), Ok(Some(())));
+        }
+        assert_eq!(find(2), Err(CMCError::TooManyBodyParts));
+        // And no more is read for what is asked after that.
+        let (reads, result) = reads_of(|| find(2));
+        assert_eq!((reads, result), (0, Err(CMCError::TooManyBodyParts)));
     }
 
     /// A repeated number is named by the pass that finds it.

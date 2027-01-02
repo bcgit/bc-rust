@@ -193,7 +193,8 @@ impl TaggedRequest<'_> {
     }
 
     /// Whether the request's proof of possession is over its controls or attributes, or is still to
-    /// come and may be. A PKCS #10 request's signature is over its attributes.
+    /// come and may be. A PKCS #10 request's signature is over its attributes, and where there is
+    /// none the answer to the server's challenge is over the whole request.
     pub(in crate::cmc) fn pop_covers_controls(&self) -> bool {
         let TaggedRequest::crm(request) = self else { return true };
         match &request.popo {
@@ -219,11 +220,13 @@ impl TaggedRequest<'_> {
 
 /// `EncryptedPOP ::= SEQUENCE { request TaggedRequest, cms ContentInfo, thePOPAlgID
 /// AlgorithmIdentifier, witnessAlgID AlgorithmIdentifier, witness OCTET STRING }` (RFC 10002
-/// Section 6.7): a server's challenge to a client whose key does not sign.
+/// Section 6.7): a server's challenge to a client whose key does not sign. `PopChallenge` (feature
+/// `mac`) is how a server makes one, and `EncryptedPOP::open` how a client answers it.
 #[derive(Asn1, Clone, Debug)]
 pub struct EncryptedPOP<'a> {
     /// The certification request the challenge is about, with its octets as they were received:
-    /// the proof in a [`DecryptedPOP`] is a MAC over them. It is the value that is written.
+    /// the proof in a [`DecryptedPOP`] is a MAC over them. As a control of its own this is written
+    /// from the value; `PKIResponseBuilder::add_pop_challenge` writes the octets.
     pub request: WithRaw<'a, TaggedRequest<'a>>,
     /// The POP Proof Value, encrypted to the request's key: an enveloped-data or an
     /// authenticated-enveloped-data. One that is neither is read, and not added to a message.
@@ -261,7 +264,8 @@ impl<'a> Control<'a> for EncryptedPOP<'a> {
 }
 
 /// `DecryptedPOP ::= SEQUENCE { bodyPartID BodyPartID, thePOPAlgID AlgorithmIdentifier, thePOP
-/// OCTET STRING }` (RFC 10002 Section 6.7): the client's answer to an [`EncryptedPOP`].
+/// OCTET STRING }` (RFC 10002 Section 6.7): the client's answer to an [`EncryptedPOP`], which
+/// `PKIDataBuilder::add_pop_answers` writes and `PopAnswers::verify` checks (feature `mac`).
 /// `Debug` does not show the proof.
 #[derive(Asn1, Clone)]
 pub struct DecryptedPOP<'a> {
@@ -297,7 +301,8 @@ impl<'a> Control<'a> for DecryptedPOP<'a> {
 
 /// `LraPopWitness ::= SEQUENCE { pkiDataBodyid BodyPartID, bodyIds SEQUENCE OF BodyPartID }`
 /// (RFC 10002 Section 6.8), the value of the RA POP Witness control: certification requests
-/// whose proof of possession an RA has checked.
+/// whose proof of possession an RA has checked, for one by decryption as a `ProvedPossession`
+/// says.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct LraPopWitness<'a> {
     /// The `cmsSequence` member with the message the certification requests are in, or 0 for

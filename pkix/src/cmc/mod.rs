@@ -19,6 +19,7 @@
 //! | [`SelfSignedRequest`] | **not known**: whoever holds the key it asks a certificate for |
 //! | `SharedSecretRequest`, `SharedSecretResponse` (feature `pbe`) | someone who has the `SharedSecret` |
 //! | `ProvedRequest` (feature `mac`), of a [`PKIData`] from any of them | someone who has the `SharedSecret` made **its certification requests** |
+//! | [`NoSignatureRequest`] | **not known**, and it may have been changed since |
 //! | [`UnsignedRevocationRequest`] | **not known**: each revocation in it needs its secret compared |
 //! | [`SimplePKIResponse`] | **not known**: nothing in it is authenticated |
 //!
@@ -441,6 +442,82 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
+//! A certificate for a key that cannot sign: the client asks without a signature, the server
+//! encrypts a value to the key, and the client shows that it could read it:
+//!
+//! ```
+//! # #[cfg(all(feature = "mac", feature = "ecdh", feature = "std"))] {
+//! use bouncycastle_pkix::cmc::{
+//!     EncryptedPOP, OwnRequest, PKIData, PKIDataBuilder, PKIResponse,
+//!     PKIResponseBuilder, PopAnswers, PopChallenge, ProofHash,
+//! };
+//! use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder};
+//! use bouncycastle_pkix::operator::aes::{AES256OutputEncryptor, AESMode};
+//! use bouncycastle_pkix::operator::key_agree::KeyAgreeRecipientKeyUnwrapper;
+//! use bouncycastle_pkix::operator::xdh::{XDH_HKDF, XDHKeyWrapper};
+//! use bouncycastle_pkix::pkcs::{CertificationRequest, CertificationRequestBuilder};
+//! use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+//! # use bouncycastle_core::traits::KeyPairGenerator;
+//! # use bouncycastle_digest::sha2::SHA256;
+//! # use bouncycastle_ec::x25519::{X25519, X25519PrivateKey, X25519PublicKey};
+//! # use bouncycastle_pkix::x509::NameBuilder;
+//! # let mut rng = bouncycastle_rng::DefaultRNG::default();
+//! # let (pk, key) = X25519PrivateKey::generate(&mut rng)?;
+//! # let (mut a, mut b) = ([0; 64], [0; 64]);
+//! # let name = NameBuilder::new(&mut a).with_common_name("client").finish()?;
+//! # let spki = pk.to_spki(&mut b)?;
+//! // The client, which keeps `first`.
+//! let request = CertificationRequestBuilder::new(name, spki).finish_without_signature()?;
+//! let mut scratch = [0u8; 512];
+//! let mut builder = PKIDataBuilder::new(&mut scratch);
+//! let id = builder.add_certification_request(&CertificationRequest::from_der(&request)?)?;
+//! let first = builder.finish()?;
+//!
+//! // The server, which keeps the octets of the request and the value, or derives the value from
+//! // a key of its own (`PopChallenge::derived`).
+//! let received = PKIData::from_der(first)?;
+//! let asked: Vec<_> = received.requests_as_received()?.map(|(_, request)| request).collect();
+//! let mut challenges = Vec::new();
+//! let mut response = [0u8; 1024];
+//! let mut builder = PKIResponseBuilder::new(&mut response);
+//! for request in &asked {
+//!     let challenge = PopChallenge::from_rng(request, ProofHash::SHA256, &mut rng)?;
+//!     let to = X25519PublicKey::from_spki(challenge.subject_public_key_info())?;
+//!     let encryptor = AES256OutputEncryptor::new(AESMode::CBC, &mut rng)?;
+//!     let mut scratch = Vec::new();
+//!     let mut value = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+//!     let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 32>::new(&to);
+//!     value.add_key_agree_recipient(&challenge.recipient_identifier()?, &wrapper, &mut rng)?;
+//!     let value = value.finish(challenge.value())?;
+//!     builder.add_pop_challenge(&challenge, &ContentInfo::from_ber(&value, &mut [])?)?;
+//!     challenges.push(challenge);
+//! }
+//! let response = builder.finish()?;
+//!
+//! // The client, whose key may be in a device. An error's `fail_info` is what it answers then.
+//! let response = PKIResponse::from_der(response)?;
+//! let encrypted = response.control::<EncryptedPOP>()?.ok_or("no challenge")?;
+//! let sent = PKIData::from_der(first)?;
+//! let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&key);
+//! let opened = encrypted.open(OwnRequest::SentIn(&sent), &unwrapper, &mut [])?;
+//! let mut scratch = [0u8; 1024];
+//! let mut builder = PKIDataBuilder::new(&mut scratch);
+//! builder.add_pop_answers(&[opened])?;
+//! let second = builder.finish()?;
+//!
+//! // The server, with the challenges again. Only a request that was challenged is proved.
+//! let mut answers = PopAnswers::read(&PKIData::from_der(second)?)?;
+//! for challenge in &challenges {
+//!     let proved = answers.verify(challenge)?;
+//!     assert_eq!(proved.body_part_id(), id);
+//! }
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! Each of the four messages goes in a signed-data. That of a client with no key that signs is
+//! made with `pki_data_without_signature`, and read as a [`NoSignatureRequest`].
+//!
 //! To encrypt a message (RFC 10002 Section 5), give the octets of its signed-data, the
 //! `content.raw()` of the `ContentInfo`, to an
 //! [`EnvelopedDataBuilder`](crate::cms::EnvelopedDataBuilder) or
@@ -473,11 +550,15 @@
 //! | `RevokeRequest` | 152 |
 //! | `AddExtensions` | 168 |
 //! | `CMCPublicationInfo` | 256 |
-//! | `SelfSignedRequest` | 1208 |
+//! | `SelfSignedRequest`, `NoSignatureRequest` | 1208 |
 //! | `SimplePKIResponse` | 360 |
 //! | `SharedSecret` | 40 |
 //! | `PopLink` | 208 |
 //! | `ProofVerifier`, `ProvedRequest` | 32 |
+//! | `PopChallenge` | 224 |
+//! | `PopAnswers` | 296 |
+//! | `OpenedPopChallenge` | 88 |
+//! | `ProvedPossession` | 16 |
 //! | `StoredTransactionId`, `StoredNonce` | 72 |
 //! | `UnsignedRevocationRequest` and the other verified messages | 16 |
 //!
@@ -490,13 +571,21 @@
 //! | Operation | Bytes |
 //! | --- | --- |
 //! | `CertificateSignedRequest::verify` | 29000 |
-//! | `SelfSignedRequest::verify` | 38300 |
+//! | `SelfSignedRequest::verify` | 39700 |
+//! | `NoSignatureRequest::from_signed_data` | 25400 |
 //! | `SharedSecretRequest::verify` | 19100 |
 //! | `sign_with_requested_key` | 18200 |
 //! | `SharedSecret`'s key wrappers | 5500 |
 //! | `ProofVerifier::verify` | 23000 |
 //! | the same, for PBKDF2 under HMAC-SHA-1 | 25700 |
 //! | `PopLink::from_rng`, `PKIDataBuilder::add_identity_proof` | 9800 |
+//! | `PopChallenge::from_rng`, `derived` | 6600 |
+//! | `PKIResponseBuilder::add_pop_challenge` | 18500 |
+//! | `EncryptedPOP::open`, for an X25519 key | 23100 |
+//! | the same, for an ML-KEM-768 key | 30300 |
+//! | `PKIData::requests_as_received` | 19100 |
+//! | `PopAnswers::read`, for answers in the order of their requests; `verify` | 9700 |
+//! | `PopAnswers::read`, for another order | 16000 |
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -525,11 +614,16 @@
 //! ([`PKIData::has_cms_or_other_messages`]).
 //!
 //! No control is processed here but those of the identity proof and the POP link, by
-//! `ProofVerifier`, and an [`EncryptedPOP`] or a [`DecryptedPOP`] is neither made nor checked. A
-//! server must recognize every control it is given, or
-//! do nothing that the message asks ([`PKIData::first_unrecognized_control`]), and "CAs MUST
-//! enforce POP checking before issuing any certificate" (RFC 10004 Section 10). A request under
-//! [`ID_ALG_NO_SIGNATURE`](oid::ID_ALG_NO_SIGNATURE) has shown nothing about its key.
+//! `ProofVerifier`, and those of the proof by decryption, by `PopAnswers` and
+//! `EncryptedPOP::open`. A server must recognize every control it is given, or do nothing that the
+//! message asks ([`PKIData::first_unrecognized_control`]), and "CAs MUST enforce POP checking
+//! before issuing any certificate" (RFC 10004 Section 10). A request under
+//! [`ID_ALG_NO_SIGNATURE`](oid::ID_ALG_NO_SIGNATURE) has shown nothing about its key, and is proved
+//! by the answer to a challenge alone.
+//!
+//! An answer to a challenge says that the holder of the key agreed to **one request**. A client
+//! answers for a request that it sent and for no other (`OwnRequest`), or somebody gets a
+//! certificate for its key; and a server learns from it nothing about who sent the message.
 //!
 //! A [`RaIdentityWitness`], [`LraPopWitness`], [`ControlsProcessed`], [`ModCertTemplate`] or
 //! [`AddExtensions`] is acted on only if the signer of the layer it is in is an authorized RA: a
@@ -562,6 +656,8 @@ mod error;
 mod message;
 pub mod oid;
 #[cfg(feature = "mac")]
+mod pop_challenge;
+#[cfg(feature = "mac")]
 mod pop_link;
 #[cfg(feature = "mac")]
 mod proof_mac;
@@ -590,6 +686,10 @@ pub use message::{
     TaggedCertificationRequest, TaggedContentInfo, TaggedRequest,
 };
 #[cfg(feature = "mac")]
+pub use pop_challenge::{
+    OpenedPopChallenge, OwnRequest, POP_VALUE_LEN, PopAnswers, PopChallenge, ProvedPossession,
+};
+#[cfg(feature = "mac")]
 pub use pop_link::{POP_LINK_RANDOM_LEN, POP_LINK_SCRATCH_LEN, PopLink, PopLinkAlgorithms};
 #[cfg(feature = "mac")]
 pub use proof_mac::{ProofHash, ProofKeyDerivation, ProofMAC, ProofMACInput};
@@ -601,11 +701,15 @@ pub use proofs::{
 };
 #[cfg(feature = "mac")]
 pub use shared_secret::SharedSecret;
+#[cfg(feature = "digest")]
+pub use signed::pki_data_without_signature;
+#[cfg(all(feature = "alloc", feature = "digest"))]
+pub use signed::pki_data_without_signature_vec_backed;
 pub use signed::{
-    CertificateSignedRequest, CertificateSignedResponse, MAX_SIGNERS, SelfSignedRequest,
-    SimplePKIResponse, UnsignedRevocationRequest, sign_pki_data, sign_pki_response,
-    sign_with_requested_key, unauthenticated_pki_data, unvalidated_signer_certificates,
-    unvalidated_sole_signer_certificate,
+    CertificateSignedRequest, CertificateSignedResponse, MAX_SIGNERS, NoSignatureRequest,
+    SelfSignedRequest, SimplePKIResponse, UnsignedRevocationRequest, sign_pki_data,
+    sign_pki_response, sign_with_requested_key, unauthenticated_pki_data,
+    unvalidated_signer_certificates, unvalidated_sole_signer_certificate,
 };
 #[cfg(feature = "alloc")]
 pub use signed::{

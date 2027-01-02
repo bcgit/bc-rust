@@ -6,7 +6,8 @@ use crate::asn1::{
     encode_to_slice, oid,
 };
 use crate::operator::{
-    ContentSigner, ContentVerifierProvider, sign_encoded, verify_signed, zeroized_on_error,
+    ContentSigner, ContentVerifierProvider, is_no_signature, sign_encoded, verify_signed,
+    zeroized_on_error,
 };
 use crate::x509::{AlgorithmIdentifier, Attribute, Extensions, Name, SubjectPublicKeyInfo};
 
@@ -197,7 +198,8 @@ impl<'a> CertificationRequest<'a> {
     /// and the extensions may be had, and a copy of the request passes as well as the first.
     ///
     /// A key that cannot sign, one for key agreement or a KEM, has no such signature, and shows
-    /// possession in another way: for it this is an error.
+    /// possession in another way: for it this is an error, for a request that
+    /// [`is_without_signature`](Self::is_without_signature) too.
     ///
     /// # Errors
     /// What `provider_for` refuses, and those of [`verify_signature`](Self::verify_signature).
@@ -207,6 +209,17 @@ impl<'a> CertificationRequest<'a> {
         F: FnOnce(&SubjectPublicKeyInfo<'_>) -> Result<P, PKIXError>,
     {
         self.verify_signature(&provider_for(&self.info().subject_pk_info)?)
+    }
+
+    /// Whether the request has no signature, and says so: its algorithm is `id-alg-noSignature`
+    /// with NULL parameters (RFC 10002 Appendix C.1), for a key that cannot sign. **Such a request
+    /// proves nothing**: whoever made it need not have the private key, and it may have been
+    /// changed since. What it has for a signature, a hash, is not looked at.
+    ///
+    /// Possession of the key is then to be shown otherwise, in CMC by the answer to a challenge
+    /// (`cmc::PopChallenge`, feature `mac`).
+    pub fn is_without_signature(&self) -> bool {
+        is_no_signature(&self.signature_algorithm)
     }
 }
 
@@ -367,5 +380,28 @@ impl<'a> CertificationRequestBuilder<'a> {
         use crate::asn1::Encode;
         let capacity = crate::operator::signed_capacity(self.info.encoded_len()?, &signer, 0)?;
         crate::operator::written(capacity, |out| self.sign_out(signer, out))
+    }
+
+    /// Writes the request without a signature, for a key that cannot sign, as
+    /// [`sign_out`](Self::sign_out) writes a signed one with 22 octets of working space. What
+    /// that says to a CA is in
+    /// [`is_without_signature`](CertificationRequest::is_without_signature): nothing of the key.
+    ///
+    /// # Errors
+    /// Those of [`sign_out`](Self::sign_out), less the signer's.
+    #[cfg(feature = "digest")]
+    pub fn finish_without_signature_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        self.sign_out(crate::operator::NoSignatureSigner::default(), out)
+    }
+
+    /// [`finish_without_signature_out`](Self::finish_without_signature_out) into a buffer sized
+    /// here.
+    ///
+    /// # Errors
+    /// As [`finish_without_signature_out`](Self::finish_without_signature_out), less the
+    /// buffer's.
+    #[cfg(all(feature = "alloc", feature = "digest"))]
+    pub fn finish_without_signature(self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        self.sign(crate::operator::NoSignatureSigner::default())
     }
 }

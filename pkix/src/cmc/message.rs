@@ -11,7 +11,8 @@ use crate::crmf::CertReqMsg;
 use crate::pkcs::CertificationRequest;
 use crate::x509::{Extensions, Name};
 
-use crate::cmc::body_part::{BodyPart, BodyPartID, BodyPartPath, Parts};
+use crate::PKIXError;
+use crate::cmc::body_part::{BodyPart, BodyPartID, BodyPartPath, Numbered, Parts};
 use crate::cmc::controls::{
     Control, ControlPlace, RecipientNonce, SenderNonce, TransactionId, control, controls,
 };
@@ -250,6 +251,62 @@ impl<'a> PKIData<'a> {
             let request = request.ok()?;
             Some((request.body_part_id().ok()?, request))
         }))
+    }
+
+    /// The [`requests`](Self::requests), each with its octets as they were received: for the
+    /// challenges of a server, whose proofs are MACs over them
+    /// ([`EncryptedPOP`](crate::cmc::EncryptedPOP)). As there, all are read before the first is
+    /// given, and it takes two passes however many there are.
+    ///
+    /// # Errors
+    /// Those of [`requests`](Self::requests), and [`PKIXError::NoSignedBytes`] in a
+    /// [`CMCError::CMS`] for requests that were not decoded, which have no octets.
+    pub fn requests_as_received(
+        &self,
+    ) -> Result<
+        impl Iterator<Item = (BodyPartID, WithRaw<'a, TaggedRequest<'a>>)> + use<'a>,
+        CMCError,
+    > {
+        let requests = &self.req_sequence.value;
+        let mut reader = requests.encoded();
+        if reader.is_none() && !requests.is_empty() {
+            return Err(PKIXError::NoSignedBytes.into());
+        }
+        for request in requests.iter() {
+            request?.check_lists()?;
+        }
+        // Each was read above.
+        Ok(core::iter::from_fn(move || {
+            let reader = reader.as_mut().filter(|reader| !reader.is_empty())?;
+            let request = reader.read::<WithRaw<'a, TaggedRequest<'a>>>().ok()?;
+            Some((request.value.body_part_id().ok()?, request))
+        }))
+    }
+
+    /// The one certification request numbered `id` with its octets as they were received. `None` if
+    /// there is none, and for a `PKIData` that was not decoded. Of the other requests the numbers
+    /// are read, **each time**: for more than one request it is
+    /// [`requests_as_received`](Self::requests_as_received) that a server goes over, the sender
+    /// choosing how many there are.
+    ///
+    /// # Errors
+    /// [`CMCError::RepeatedBodyPartID`] if two requests have the number, and [`CMCError::ASN1`] if
+    /// the request does not decode.
+    pub fn request_as_received(
+        &self,
+        id: BodyPartID,
+    ) -> Result<Option<WithRaw<'a, TaggedRequest<'a>>>, CMCError> {
+        let Some(mut reader) = self.req_sequence.value.encoded() else { return Ok(None) };
+        let mut found = None;
+        while !reader.is_empty() {
+            #[cfg(test)]
+            crate::cmc::body_part::tests::count_a_read();
+            let request = reader.clone();
+            if TaggedRequest::read_number(&mut reader)? == id && found.replace(request).is_some() {
+                return Err(CMCError::RepeatedBodyPartID(id));
+            }
+        }
+        Ok(found.map(|mut request| request.read()).transpose()?)
     }
 
     /// Whether the message has anything in its `cmsSequence` or `otherMsgSequence`, which a server
@@ -775,6 +832,21 @@ impl TaggedRequest<'_> {
         }
         let extensions = extensions.iter().flat_map(Extensions::iter);
         read_all(extensions).map_err(|e| CMCError::InvalidRequestExtensions(id, e.into()))
+    }
+}
+
+/// A value by its encoding, which is written as it is.
+#[cfg(feature = "mac")]
+pub(in crate::cmc) struct Encoded<'m>(pub(in crate::cmc) &'m [u8]);
+
+#[cfg(feature = "mac")]
+impl Encode for Encoded<'_> {
+    fn encoded_len(&self) -> Result<usize, Error> {
+        Ok(self.0.len())
+    }
+
+    fn encode(&self, w: &mut Writer<'_>) -> Result<(), Error> {
+        w.write_bytes(self.0)
     }
 }
 

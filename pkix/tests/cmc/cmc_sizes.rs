@@ -8,8 +8,8 @@ use bouncycastle_pkix::cmc::{
     StoredNonce, StoredTransactionId, TaggedAttribute, TaggedContentInfo, TaggedRequest,
 };
 use bouncycastle_pkix::cmc::{
-    CertificateSignedRequest, CertificateSignedResponse, SelfSignedRequest, SimplePKIResponse,
-    UnsignedRevocationRequest,
+    CertificateSignedRequest, CertificateSignedResponse, NoSignatureRequest, SelfSignedRequest,
+    SimplePKIResponse, UnsignedRevocationRequest,
 };
 
 #[test]
@@ -45,8 +45,9 @@ fn type_sizes() {
         size_of::<SelfSignedRequest<'_>>(),
         size_of::<SimplePKIResponse<'_>>(),
         size_of::<UnsignedRevocationRequest<'_>>(),
+        size_of::<NoSignatureRequest<'_>>(),
     ];
-    assert_eq!(verified, [16, 16, 1208, 360, 16]);
+    assert_eq!(verified, [16, 16, 1208, 360, 16, 1208]);
 }
 
 #[test]
@@ -74,4 +75,12 @@ fn proof_sizes() {
     ];
     assert_eq!(sizes, [208, 32, 32]);
     assert_eq!(POP_LINK_SCRATCH_LEN, 272);
+    use bouncycastle_pkix::cmc::{OpenedPopChallenge, PopAnswers, PopChallenge, ProvedPossession};
+    let sizes = [
+        size_of::<PopChallenge<'_, '_>>(),
+        size_of::<PopAnswers<'_>>(),
+        size_of::<OpenedPopChallenge<'_, '_>>(),
+        size_of::<ProvedPossession<'_, '_>>(),
+    ];
+    assert_eq!(sizes, [224, 296, 88, 16]);
 }

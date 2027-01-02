@@ -25,11 +25,15 @@ use crate::cmc::controls::{
     check_for_creation,
 };
 use crate::cmc::error::CMCError;
+#[cfg(feature = "mac")]
+use crate::cmc::message::Encoded;
 use crate::cmc::message::{
     Constructed, OtherMsg, PKIData, PKIResponse, SEQUENCE, TaggedAttribute, TaggedContentInfo,
     TaggedRequest, crm_number,
 };
 use crate::cmc::oid;
+#[cfg(feature = "mac")]
+use crate::cmc::pop_challenge::{OpenedPopChallenge, PopChallenge};
 #[cfg(feature = "mac")]
 use crate::cmc::proof_mac::{
     ProofHash, ProofKeyDerivation, ProofMAC, ProofMACInput, whole_mac_out,
@@ -204,16 +208,23 @@ impl<'s> PartsBuilder<'s> {
         Ok(id)
     }
 
-    /// Takes back the controls added since `lens` and `highest` were as given, nothing else having
-    /// been added.
-    fn take_controls_back(&mut self, lens: [usize; 4], highest: BodyPartID) {
-        let added = self.total() - lens.iter().sum::<usize>();
-        let (end, used) = (self.end_of(Sequence::Control), self.total());
-        // What comes after the controls moves to where the first of these was.
-        if let Some(moved) = self.scratch.get_mut(end - added..used) {
-            moved.rotate_left(added);
+    /// Takes back the parts added since `lens` and `highest` were as given.
+    fn take_back(&mut self, lens: [usize; 4], highest: BodyPartID) {
+        for sequence in PKI_DATA {
+            // What comes after the parts moves to where the first of them was.
+            let (end, used) = (self.end_of(*sequence), self.total());
+            let (Some(len), Some(before)) =
+                (self.lens.get_mut(*sequence as usize), lens.get(*sequence as usize))
+            else {
+                continue;
+            };
+            let added = *len - before;
+            if let Some(moved) = self.scratch.get_mut(end - added..used) {
+                moved.rotate_left(added);
+            }
+            *len = *before;
         }
-        (self.lens, self.highest) = (lens, highest);
+        self.highest = highest;
     }
 
     /// Adds `SEQUENCE { id, type, value }`, tagged `tag`, under the next number.
@@ -526,7 +537,7 @@ impl<'s> PKIDataBuilder<'s> {
             witness: OctetString::new(mac.get(..len).unwrap_or_default()),
         });
         if added.is_err() {
-            self.0.take_controls_back(lens, highest);
+            self.0.take_back(lens, highest);
         }
         added
     }
@@ -639,6 +650,45 @@ impl<'s> PKIDataBuilder<'s> {
             return self.add_cert_req_msg(request);
         }
         self.0.add(Sequence::Req, request.body_part_id()?, request)
+    }
+
+    /// Adds the answers to `challenges` (RFC 10002 Section 6.7): for each the certification request
+    /// that it is about, to the octet as the challenge has it, and the
+    /// [`DecryptedPOP`](crate::cmc::DecryptedPOP) for it.
+    ///
+    /// The requests keep their numbers, which are the client's own of the message before. So these
+    /// are the first thing that is added, **and all in one call**: another part may have been given
+    /// the number of one, which [`finish`](Self::finish) then refuses. What else that message had is
+    /// for the caller to add, such as the [`PopLinkRandom`](crate::cmc::PopLinkRandom) of a request
+    /// with a witness, and after the requests an identity proof.
+    ///
+    /// # Errors
+    /// [`CMCError::ASN1`] if the scratch space is too small, and [`CMCError::InvalidForCreation`]
+    /// for a request after an identity proof. Nothing is added then.
+    #[cfg(feature = "mac")]
+    pub fn add_pop_answers(
+        &mut self,
+        challenges: &[OpenedPopChallenge<'_, '_>],
+    ) -> Result<(), CMCError> {
+        let (lens, highest) = (self.0.lens, self.0.highest);
+        // The answers are numbered after the requests and written before them: a control added
+        // behind the requests would move them all each time.
+        self.0.highest =
+            challenges.iter().map(OpenedPopChallenge::body_part_id).fold(highest, BodyPartID::max);
+        let mut add = || {
+            for challenge in challenges {
+                challenge.with_answer(|answer| self.add_control(answer))?;
+            }
+            challenges.iter().try_for_each(|challenge| {
+                let request = Encoded(challenge.request().raw);
+                self.0.add(Sequence::Req, challenge.body_part_id(), &request).map(|_| ())
+            })
+        };
+        let added = add();
+        if added.is_err() {
+            self.0.take_back(lens, highest);
+        }
+        added
     }
 
     /// Adds a CMS message. What is inside its content is written as it was given or read, in
@@ -786,6 +836,43 @@ impl<'s> PKIResponseBuilder<'s> {
         self.add_status(&numbers(body_list)?, status)
     }
 
+    /// Adds `challenge`, whose value is encrypted in `cms`: the status
+    /// [`FAILED`](CMCStatus::FAILED) for its request with
+    /// [`POP_REQUIRED`](CMCFailInfo::POP_REQUIRED), and the
+    /// [`EncryptedPOP`](crate::cmc::EncryptedPOP), whose number is given back. It has the request
+    /// to the octet as it was received. The other parts of the request get a status of their own.
+    ///
+    /// # Errors
+    /// [`CMCError::InvalidForCreation`] if `cms` is not an enveloped-data or an
+    /// authenticated-enveloped-data of `id-data` for one recipient, named by
+    /// [`PopChallenge::recipient_identifier`]. **Whether it has the challenge's value, encrypted to
+    /// the request's key, does not show.** Otherwise those of [`add_control`](Self::add_control).
+    #[cfg(feature = "mac")]
+    pub fn add_pop_challenge(
+        &mut self,
+        challenge: &PopChallenge<'_, '_>,
+        cms: &ContentInfo<'_>,
+    ) -> Result<BodyPartID, CMCError> {
+        challenge.check_encrypted(cms)?;
+        let hash = challenge.hash();
+        let mut witness = [0; MAX_MAC_LEN];
+        let len = challenge.witness_out(&mut witness);
+        let request = Encoded(challenge.request().raw);
+        let (mac, hash) =
+            (hmac_identifier(hash.hmac_id()), AlgorithmIdentifier::new(hash.hash_id()));
+        let witness = OctetString::new(witness.get(..len).unwrap_or_default());
+        let parts: [&dyn Encode; 5] = [&request, cms, &mac, &hash, &witness];
+        let value = Constructed(SEQUENCE, &parts);
+        let (lens, highest) = (self.0.lens, self.0.highest);
+        let added = self
+            .add_failure(&[challenge.body_part_id()], CMCFailInfo::POP_REQUIRED, None)
+            .and_then(|_| self.0.add_control(&oid::ID_CMC_ENCRYPTED_POP, &value));
+        if added.is_err() {
+            self.0.take_back(lens, highest);
+        }
+        added
+    }
+
     /// Adds `status` with `body_list` for its own, which is empty.
     fn add_status(
         &mut self,
@@ -832,7 +919,7 @@ impl<'s> PKIResponseBuilder<'s> {
         let (lens, highest) = (self.0.lens, self.0.highest);
         let added = self.add_returned(request, rng);
         if added.is_err() {
-            self.0.take_controls_back(lens, highest);
+            self.0.take_back(lens, highest);
         }
         added
     }
@@ -856,7 +943,7 @@ impl<'s> PKIResponseBuilder<'s> {
         let (lens, highest) = (self.0.lens, self.0.highest);
         let added = self.add_readable(request, rng);
         if added.is_err() {
-            self.0.take_controls_back(lens, highest);
+            self.0.take_back(lens, highest);
         }
         added
     }

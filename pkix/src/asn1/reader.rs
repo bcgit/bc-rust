@@ -251,7 +251,7 @@ impl<'a> SliceReader<'a> {
     }
 
     /// The unread input.
-    pub(in crate::asn1) fn remaining(&self) -> &'a [u8] {
+    pub(crate) fn remaining(&self) -> &'a [u8] {
         self.rest
     }
 

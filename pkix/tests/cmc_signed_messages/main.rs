@@ -9,7 +9,9 @@ mod scratch_common;
 
 mod cmc_cms_bc_java;
 mod cmc_encryption;
+mod cmc_no_signature;
 mod cmc_openssl;
+mod cmc_pop_challenge;
 mod cmc_proofs;
 mod cmc_shared_secret;
 mod cmc_signed;
