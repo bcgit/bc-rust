@@ -67,6 +67,14 @@ pub const ID_AES256_WRAP: OID<'static> = oid!("2.16.840.1.101.3.4.1.45");
 /// 7 }` (RFC 8018 Appendix B.2.2), three-key triple-DES in CBC with its IV as the
 /// parameters.
 pub const DES_EDE3_CBC: OID<'static> = oid!("1.2.840.113549.3.7");
+/// `id-alg-ecdhPop-static-sha224-hmac-sha224 ::= { id-pkix id-alg(6) 25 }` (RFC 6955 Section 6.1).
+pub const ID_ALG_ECDH_POP_STATIC_SHA224_HMAC_SHA224: OID<'static> = oid!("1.3.6.1.5.5.7.6.25");
+/// `id-alg-ecdhPop-static-sha256-hmac-sha256 ::= { id-pkix id-alg(6) 26 }` (RFC 6955 Section 6.1).
+pub const ID_ALG_ECDH_POP_STATIC_SHA256_HMAC_SHA256: OID<'static> = oid!("1.3.6.1.5.5.7.6.26");
+/// `id-alg-ecdhPop-static-sha384-hmac-sha384 ::= { id-pkix id-alg(6) 27 }` (RFC 6955 Section 6.1).
+pub const ID_ALG_ECDH_POP_STATIC_SHA384_HMAC_SHA384: OID<'static> = oid!("1.3.6.1.5.5.7.6.27");
+/// `id-alg-ecdhPop-static-sha512-hmac-sha512 ::= { id-pkix id-alg(6) 28 }` (RFC 6955 Section 6.1).
+pub const ID_ALG_ECDH_POP_STATIC_SHA512_HMAC_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.28");
 /// `id-alg-PWRI-KEK ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9)
 /// smime(16) alg(3) 9 }` (RFC 3211 Section 2.2), a password recipient's key wrap with the
 /// key-encryption key's cipher as its parameters.

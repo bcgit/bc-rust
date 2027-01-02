@@ -187,6 +187,33 @@ impl<'a> CertReqMsg<'a> {
         }
     }
 
+    /// The proof of possession by a static key agreement (RFC 6955 Section 6), **which is still to
+    /// be checked**, or `None` if the request has another kind or none:
+    /// [`ecdh_pop`](crate::operator::ecdh_pop) has who can check it. It is that of a
+    /// [`POPOPrivKey::AgreeMAC`] for a key agreement key; a [`POPOPrivKey::DH_MAC`], which is
+    /// deprecated and does not say its algorithm, is not read.
+    ///
+    /// # Errors
+    /// [`CRMFError::IncompleteTemplate`] without the subject and the public key in the template,
+    /// and those of `CertificationRequest::ecdh_pop`.
+    #[cfg(all(feature = "ecdh", feature = "mac"))]
+    pub fn ecdh_pop(&self) -> Result<Option<crate::operator::ecdh_pop::ECDHPop<'a>>, CRMFError> {
+        let Some(ProofOfPossession::KeyAgreement(POPOPrivKey::AgreeMAC(mac))) = &self.popo else {
+            return Ok(None);
+        };
+        let template = self.cert_template();
+        let (Some(_), Some(key)) = (&template.subject, &template.public_key) else {
+            return Err(CRMFError::IncompleteTemplate);
+        };
+        Ok(crate::operator::ecdh_pop::ECDHPop::read(
+            &mac.alg_id,
+            &mac.value,
+            self.cert_req.raw,
+            |_, _| false,
+            key,
+        )?)
+    }
+
     /// Checks the rules of RFC 4211 Section 4.1 that tie `poposkInput` to the template, and
     /// returns the input if there is one.
     fn checked_poposk_input(

@@ -21,6 +21,8 @@
 //! - With a key in a store or on a token: [`HandleSigner`] over its [`PrivateKeyHandle`].
 //!   With a key in a `PrivateKeyInfo` and nowhere to keep it: `OwnedKeySigner` (feature
 //!   `alloc`), which holds the key it signs with.
+//! - For an ECDH key, which cannot sign, in a certification request to a CA or an RA with an ECDH
+//!   certificate: `ecdh_pop` (features `ecdh` and `mac`), whose proof is no signature.
 
 #[cfg(feature = "aes")]
 pub mod aes;
@@ -39,6 +41,8 @@ mod any_private_key;
 mod credential;
 #[cfg(feature = "ecdh")]
 pub mod ecdh;
+#[cfg(all(feature = "ecdh", feature = "mac"))]
+pub mod ecdh_pop;
 #[cfg(feature = "eddsa")]
 pub mod eddsa;
 mod encryption;

@@ -25,6 +25,9 @@ pub enum CRMFError {
     /// The public key in `poposkInput` is not the template's ("This MUST be exactly the same
     /// value as is contained in the certificate template").
     PublicKeyMismatch,
+    /// The template lacks the subject or the public key, and the proof is a MAC over a `certReq`
+    /// "which must include both" (RFC 4211 Section 4.2).
+    IncompleteTemplate,
     /// `poposkInput` is authenticated by a `publicKeyMAC`, which the method asked does not
     /// verify.
     PublicKeyMAC,
@@ -55,6 +58,9 @@ impl core::fmt::Display for CRMFError {
             }
             CRMFError::PublicKeyMismatch => {
                 f.write_str("the public key in poposkInput is not the template's")
+            }
+            CRMFError::IncompleteTemplate => {
+                f.write_str("the template does not have both the subject and the public key")
             }
             CRMFError::PublicKeyMAC => f.write_str("a publicKeyMAC is not verified here"),
             CRMFError::NoPublicKeyMAC => f.write_str("the request has no publicKeyMAC"),

@@ -1498,6 +1498,55 @@ impl ProofMAC for OfLength {
     }
 }
 
+/// Says that it has written a MAC, and has not: what it has written, if `past` the MAC, is after it.
+struct WritesNothing {
+    past: bool,
+}
+
+impl ProofMAC for WritesNothing {
+    fn identifier(&self) -> &str {
+        IDENTIFIER
+    }
+
+    fn mac_out(
+        &self,
+        _input: &ProofMACInput<'_>,
+        out: &mut [u8; MAX_MAC_LEN],
+    ) -> Result<usize, CMCError> {
+        if self.past {
+            out[32..].fill(0xA5);
+        }
+        Ok(32)
+    }
+}
+
+/// Nothing is made with the zeros that such a device leaves, and a witness of zeros, which needs no
+/// secret, is not verified with them.
+#[test]
+fn a_device_that_gives_no_mac() {
+    let no_mac = |error: CMCError| {
+        matches!(error, CMCError::CMS(CMSError::PKIX(PKIXError::MAC(MACError::GenericError(_)))))
+    };
+    for past in [false, true] {
+        let device = WritesNothing { past };
+        let mut scratch = [0; POP_LINK_SCRATCH_LEN];
+        let link = PopLink::from_rng(&device, &HASH, &mut rng(), &mut scratch);
+        assert!(no_mac(link.map(drop).unwrap_err()));
+        let mut scratch = Vec::new();
+        let mut builder = PKIDataBuilder::new_vec_backed(&mut scratch);
+        builder.add_other_request(&OTHER, &Null).unwrap();
+        let made = builder.add_identity_proof(&device, ProofHash::SHA256);
+        assert!(no_mac(made.unwrap_err()));
+
+        let zeros = identity(ID_SHA256, ID_HMAC_WITH_SHA256, &[0; 32]);
+        let request = [tlv(0xA2, &[&[2, 1, 1], &der(&OTHER), &[5, 0]])];
+        let message = raw_message(&[typed(2, &zeros)], &request);
+        let verifier = ProofVerifier::new(&device);
+        let result = verifier.verify_allow_no_pop_links(&read(&message)).map(drop);
+        assert!(no_mac(result.unwrap_err()));
+    }
+}
+
 /// A MAC that is not whole is an error where it is made and where it is compared, and not a witness
 /// that anyone could find.
 #[test]

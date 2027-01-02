@@ -27,6 +27,9 @@ pub enum PKIXError {
     UnsupportedKeyAlgorithm,
     /// A key or a signature algorithm that a verifier's policy does not accept.
     NotAcceptedByPolicy,
+    /// The recipient of an ECDH proof of possession (`operator::ecdh_pop`) cannot make or check it;
+    /// the text says why.
+    PopRecipient(&'static str),
     /// A name that cannot be looked for in a server's certificate; the text says what one
     /// is.
     InvalidServerName(&'static str),
@@ -70,6 +73,7 @@ impl core::fmt::Display for PKIXError {
             PKIXError::AlgorithmMismatch => f.write_str("the signature algorithm is another"),
             PKIXError::UnsupportedKeyAlgorithm => f.write_str("unsupported key algorithm"),
             PKIXError::NotAcceptedByPolicy => f.write_str("not accepted by the verifier's policy"),
+            PKIXError::PopRecipient(why) => write!(f, "the recipient of the proof: {why}"),
             PKIXError::UnusedBitsInSignature => f.write_str("the signature has unused bits"),
             PKIXError::NoSignedBytes => f.write_str("built, not decoded: no signed bytes"),
             PKIXError::Signature(e) => write!(f, "signature: {e}"),

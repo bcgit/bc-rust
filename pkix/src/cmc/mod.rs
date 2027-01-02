@@ -619,7 +619,8 @@
 //! message asks ([`PKIData::first_unrecognized_control`]), and "CAs MUST enforce POP checking
 //! before issuing any certificate" (RFC 10004 Section 10). A request under
 //! [`ID_ALG_NO_SIGNATURE`](oid::ID_ALG_NO_SIGNATURE) has shown nothing about its key, and is proved
-//! by the answer to a challenge alone.
+//! by the answer to a challenge alone. An ECDH key's request may have the proof of
+//! `operator::ecdh_pop` instead, for the one server that it names.
 //!
 //! An answer to a challenge says that the holder of the key agreed to **one request**. A client
 //! answers for a request that it sent and for no other (`OwnRequest`), or somebody gets a

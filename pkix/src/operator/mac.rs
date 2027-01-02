@@ -324,7 +324,7 @@ impl AnyHMAC {
         }
     }
 
-    fn do_update(&mut self, data: &[u8]) {
+    pub(in crate::operator) fn do_update(&mut self, data: &[u8]) {
         match &mut self.0 {
             Inner::SHA224(inner, _) => inner.do_update(data),
             Inner::SHA256(inner, _) => inner.do_update(data),
@@ -336,7 +336,7 @@ impl AnyHMAC {
     }
 
     /// The MAC, at the front of `out`, and its length.
-    fn finish_out(&mut self, out: &mut [u8; MAX_MAC_LEN]) -> usize {
+    pub(in crate::operator) fn finish_out(&mut self, out: &mut [u8; MAX_MAC_LEN]) -> usize {
         let len = self.mac_len();
         let out = out.get_mut(..len).unwrap_or_default();
         match &mut self.0 {

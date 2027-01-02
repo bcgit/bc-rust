@@ -1,5 +1,5 @@
 //! The DER contents of every identifier constant against the arcs RFC 5754, RFC 8702, RFC
-//! 3565, RFC 3211, RFC 5084, RFC 5649, RFC 8018 and
+//! 3565, RFC 3211, RFC 5084, RFC 5649, RFC 6955, RFC 8018 and
 //! NIST's AES module and Computer Security Objects Register give, encoded here from first
 //! principles (X.690 Section 8.19).
 
@@ -25,7 +25,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(OID<'static>, &[u32]); 42] = [
+    let expected: [(OID<'static>, &[u32]); 46] = [
         (oid::ID_SHA1, &[1, 3, 14, 3, 2, 26]),
         (oid::ID_SHA224, &[2, 16, 840, 1, 101, 3, 4, 2, 4]),
         (oid::ID_SHA256, &[2, 16, 840, 1, 101, 3, 4, 2, 1]),
@@ -71,6 +71,11 @@ fn constants_match_the_rfc_arcs() {
         (oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA256_SCHEME, &[1, 2, 840, 113549, 1, 9, 16, 3, 19]),
         (oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA384_SCHEME, &[1, 2, 840, 113549, 1, 9, 16, 3, 20]),
         (oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA512_SCHEME, &[1, 2, 840, 113549, 1, 9, 16, 3, 21]),
+        // RFC 6955 Section 6.1
+        (oid::ID_ALG_ECDH_POP_STATIC_SHA224_HMAC_SHA224, &[1, 3, 6, 1, 5, 5, 7, 6, 25]),
+        (oid::ID_ALG_ECDH_POP_STATIC_SHA256_HMAC_SHA256, &[1, 3, 6, 1, 5, 5, 7, 6, 26]),
+        (oid::ID_ALG_ECDH_POP_STATIC_SHA384_HMAC_SHA384, &[1, 3, 6, 1, 5, 5, 7, 6, 27]),
+        (oid::ID_ALG_ECDH_POP_STATIC_SHA512_HMAC_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 28]),
     ];
     for (oid, arcs) in expected {
         assert_eq!(oid.as_bytes(), encode(arcs), "{oid}");

@@ -123,6 +123,12 @@ struct AttributeOut<'a> {
     values: SetOf<'a, Extensions<'a>>,
 }
 
+/// `attributes [0] IMPLICIT SET OF Attribute` is the one SET of the request info that is not
+/// under its own tag.
+fn is_attributes(depth: usize, tag: Tag) -> bool {
+    depth == 1 && tag == Tag::context(0)
+}
+
 impl<'a> CertificationRequest<'a> {
     /// Decodes a DER certification request, the whole of `der`, its signed part held to
     /// the DER form ([`WithRaw`](crate::asn1::WithRaw)).
@@ -180,14 +186,11 @@ impl<'a> CertificationRequest<'a> {
         if signed.is_empty() {
             return Err(PKIXError::NoSignedBytes);
         }
-        // `attributes [0] IMPLICIT SET OF Attribute` is the one SET of the request info
-        // that is not under its own tag.
-        let attributes = |depth: usize, tag: Tag| depth == 1 && tag == Tag::context(0);
         verify_signed(
             provider,
             &self.signature_algorithm,
             signed,
-            &attributes,
+            &is_attributes,
             self.signature.data(),
         )
     }
@@ -199,7 +202,8 @@ impl<'a> CertificationRequest<'a> {
     ///
     /// A key that cannot sign, one for key agreement or a KEM, has no such signature, and shows
     /// possession in another way: for it this is an error, for a request that
-    /// [`is_without_signature`](Self::is_without_signature) too.
+    /// [`is_without_signature`](Self::is_without_signature) and for one with the proof of
+    /// `operator::ecdh_pop` too.
     ///
     /// # Errors
     /// What `provider_for` refuses, and those of [`verify_signature`](Self::verify_signature).
@@ -220,6 +224,26 @@ impl<'a> CertificationRequest<'a> {
     /// (`cmc::PopChallenge`, feature `mac`).
     pub fn is_without_signature(&self) -> bool {
         is_no_signature(&self.signature_algorithm)
+    }
+
+    /// The proof of possession by a static key agreement that the request has in place of a
+    /// signature (RFC 6955 Section 6), **which is still to be checked**, or `None` if its algorithm
+    /// is another: [`ecdh_pop`](crate::operator::ecdh_pop) has who can check it.
+    ///
+    /// # Errors
+    /// [`PKIXError::AlgorithmMismatch`] for an algorithm with parameters, [`PKIXError::ASN1`] if
+    /// the value is not a `DhSigStatic`, [`PKIXError::PopRecipient`] if it does not name its
+    /// recipient, [`PKIXError::UnusedBitsInSignature`], and [`PKIXError::NoSignedBytes`] on a value
+    /// built rather than decoded.
+    #[cfg(all(feature = "ecdh", feature = "mac"))]
+    pub fn ecdh_pop(&self) -> Result<Option<crate::operator::ecdh_pop::ECDHPop<'a>>, PKIXError> {
+        crate::operator::ecdh_pop::ECDHPop::read(
+            &self.signature_algorithm,
+            &self.signature,
+            self.info_raw(),
+            is_attributes,
+            &self.info().subject_pk_info,
+        )
     }
 }
 
@@ -380,6 +404,60 @@ impl<'a> CertificationRequestBuilder<'a> {
         use crate::asn1::Encode;
         let capacity = crate::operator::signed_capacity(self.info.encoded_len()?, &signer, 0)?;
         crate::operator::written(capacity, |out| self.sign_out(signer, out))
+    }
+
+    /// Writes the request with a proof, for `recipient` alone, that the requester has `key`, the
+    /// ECDH private key of its public key (RFC 6955 Section 6), as [`sign_out`](Self::sign_out)
+    /// writes a signed one; [`ecdh_pop`](crate::operator::ecdh_pop) says what it proves and to
+    /// whom. The working space is that of the proof: the recipient's issuer and serial number and
+    /// about 80 octets.
+    ///
+    /// # Errors
+    /// [`PKIXError::UnsupportedKeyAlgorithm`] if the request's key is not an `id-ecPublicKey`,
+    /// [`PKIXError::PopRecipient`] if it, `key` and the recipient's are not on one curve, those of
+    /// `key`, and [`PKIXError::ASN1`] as for [`sign_out`](Self::sign_out). That `key` is not the
+    /// one of the request does not show: the recipient refuses the proof.
+    #[cfg(all(feature = "ecdh", feature = "mac"))]
+    pub fn finish_with_ecdh_pop_out<K>(
+        self,
+        key: &K,
+        recipient: &crate::operator::ecdh_pop::ECDHPopRecipient<'_>,
+        hash: crate::operator::key_agree::KeyAgreeHash,
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        K: crate::operator::ecdh_pop::ECDHPopPrivateKey + ?Sized,
+    {
+        let signer = crate::operator::ecdh_pop::PopSigner::new(
+            &self.info.subject_pk_info,
+            key,
+            recipient,
+            hash,
+        );
+        zeroized_on_error(out, |out| self.sign_out(signer?, out))
+    }
+
+    /// [`finish_with_ecdh_pop_out`](Self::finish_with_ecdh_pop_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`finish_with_ecdh_pop_out`](Self::finish_with_ecdh_pop_out), less the buffer's.
+    #[cfg(all(feature = "ecdh", feature = "mac", feature = "alloc"))]
+    pub fn finish_with_ecdh_pop<K>(
+        self,
+        key: &K,
+        recipient: &crate::operator::ecdh_pop::ECDHPopRecipient<'_>,
+        hash: crate::operator::key_agree::KeyAgreeHash,
+    ) -> Result<alloc::vec::Vec<u8>, PKIXError>
+    where
+        K: crate::operator::ecdh_pop::ECDHPopPrivateKey + ?Sized,
+    {
+        let signer = crate::operator::ecdh_pop::PopSigner::new(
+            &self.info.subject_pk_info,
+            key,
+            recipient,
+            hash,
+        )?;
+        self.sign(signer)
     }
 
     /// Writes the request without a signature, for a key that cannot sign, as

@@ -12,6 +12,7 @@ mod scratch_common;
 
 mod operator_any_key_verifier;
 mod operator_any_private_key;
+mod operator_ecdh_pop;
 mod operator_handle_signer;
 mod operator_key_length_aliases;
 mod operator_mac;

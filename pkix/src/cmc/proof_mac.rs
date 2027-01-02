@@ -6,6 +6,7 @@ use bouncycastle_core::errors::MACError;
 use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_core::traits::HashAlgParams;
 use bouncycastle_digest::sha1::SHA1;
+use bouncycastle_utils::ct::ct_eq_zero_bytes;
 use bouncycastle_utils::secret::Secret;
 
 use crate::PKIXError;
@@ -159,21 +160,27 @@ pub trait ProofMAC {
     }
 }
 
-/// [`ProofMAC::mac_out`], held to the length that the HMAC of `input` has. `out` is zeroized on any
-/// error.
+/// [`ProofMAC::mac_out`], held to the length that the HMAC of `input` has, and to having written
+/// something: a MAC of zeros, which a device that failed unnoticed leaves, is one that anybody can
+/// send. What it wrote after the MAC does not count. `out` is zeroized on any error.
 pub(in crate::cmc) fn whole_mac_out<M: ProofMAC + ?Sized>(
     secret: &M,
     input: &ProofMACInput<'_>,
     out: &mut [u8; MAX_MAC_LEN],
 ) -> Result<usize, CMCError> {
+    out.fill(0);
     let result = match secret.mac_out(input, out) {
-        Ok(len) if mac_len(&input.mac) == Some(len) => return Ok(len),
-        Ok(_) => Err(WRONG_LENGTH),
+        Ok(len) if mac_len(&input.mac) != Some(len) => Err(WRONG_LENGTH),
+        Ok(len) if ct_eq_zero_bytes(out.get(..len).unwrap_or_default()) => Err(NO_MAC),
+        Ok(len) => return Ok(len),
         Err(e) => Err(e),
     };
     out.fill(0);
     result
 }
+
+const NO_MAC: CMCError =
+    CMCError::CMS(CMSError::PKIX(PKIXError::MAC(MACError::GenericError("a ProofMAC gave no MAC"))));
 
 const WRONG_LENGTH: CMCError = CMCError::CMS(CMSError::PKIX(PKIXError::MAC(
     MACError::InvalidLength("a ProofMAC gave a MAC of another length than its HMAC's output"),

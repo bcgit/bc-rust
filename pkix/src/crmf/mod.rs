@@ -3,12 +3,13 @@
 //! carries, on [`crate::asn1`], with its proof of possession.
 //!
 //! A requester fills in a [`CertTemplate`], adds controls from a [`ControlsBuilder`] and
-//! registration information from a [`RegInfoBuilder`], and has a [`CertReqMsgBuilder`]
-//! write the [`CertReqMsg`] with the proof that fits the key: a signature for a signing
-//! key, in one of the three forms of RFC 4211 Section 4.1, or one of the [`POPOPrivKey`]
-//! forms given whole. A CA or RA reads the message with [`CertReqMsg::from_der`] and checks
-//! a signature proof with [`CertReqMsg::verify_pop_signature`]. The protocol around the
-//! request is what authenticates the requester.
+//! registration information from a [`RegInfoBuilder`], and has a [`CertReqMsgBuilder`] write the
+//! [`CertReqMsg`] with the proof that fits the key: a signature for a signing key, in one of the
+//! three forms of RFC 4211 Section 4.1, or one of the [`POPOPrivKey`] forms given whole. A CA or RA
+//! reads the message with [`CertReqMsg::from_der`] and checks a signature proof with
+//! [`CertReqMsg::verify_pop_signature`]. An ECDH key's possession is shown to a CA or an RA with an
+//! ECDH certificate by `CertReqMsgBuilder::ecdh_pop` (features `ecdh` and `mac`). The protocol
+//! around the request is what authenticates the requester.
 //!
 //! # Usage Examples
 //!

@@ -8,6 +8,8 @@ use crate::crmf::controls::Controls;
 use crate::crmf::error::CRMFError;
 use crate::crmf::messages::{CertReqMsg, CertRequest, CertTemplate};
 use crate::crmf::pop::{AuthInfo, POPOSigningKey, POPOSigningKeyInput, ProofOfPossession};
+#[cfg(all(feature = "ecdh", feature = "mac"))]
+use crate::crmf::pop::{PKMACValue, POPOPrivKey};
 use crate::crmf::reg_info::RegInfo;
 
 /// A certificate request message to be made: the request, and how possession of the private
@@ -177,6 +179,79 @@ impl<'a> CertReqMsgBuilder<'a> {
         let capacity =
             crate::operator::signed_capacity(self.cert_req.encoded_len()?, &signer, rest)?;
         crate::operator::written(capacity, |out| self.sign_out(signer, out))
+    }
+
+    /// Writes the request with a proof, for `recipient` alone, that the requester has `key`, the
+    /// ECDH private key of the template's public key, as [`sign_out`](Self::sign_out) writes a
+    /// signed one: a [`POPOPrivKey::AgreeMAC`] over `certReq` (RFC 4211 Section 4.3) under an
+    /// algorithm of RFC 6955 Section 6.1, whose value is the DER of a
+    /// [`DhSigStatic`](crate::operator::ecdh_pop::DhSigStatic).
+    /// [`ecdh_pop`](crate::operator::ecdh_pop) says what it proves and to whom.
+    ///
+    /// # Errors
+    /// [`CRMFError::InvalidForCreation`] if the template lacks the subject or the public key, and
+    /// those of `CertificationRequestBuilder::finish_with_ecdh_pop_out`.
+    #[cfg(all(feature = "ecdh", feature = "mac"))]
+    pub fn ecdh_pop_out<K>(
+        &self,
+        key: &K,
+        recipient: &crate::operator::ecdh_pop::ECDHPopRecipient<'_>,
+        hash: crate::operator::key_agree::KeyAgreeHash,
+        out: &mut [u8],
+    ) -> Result<usize, CRMFError>
+    where
+        K: crate::operator::ecdh_pop::ECDHPopPrivateKey + ?Sized,
+    {
+        zeroized_on_error(out, |out| {
+            let signer = self.pop_signer(key, recipient, hash)?;
+            let alg_id = signer.algorithm_identifier();
+            let (front, value) = sign_encoded(&self.cert_req, signer, out)?;
+            let mac = PKMACValue { alg_id, value: BitString::new(0, value)? };
+            let popo = ProofOfPossession::KeyAgreement(POPOPrivKey::AgreeMAC(mac));
+            Ok(encode_to_slice(&self.message(Some(popo)), front)?.len())
+        })
+    }
+
+    /// As [`ecdh_pop_out`](Self::ecdh_pop_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`ecdh_pop_out`](Self::ecdh_pop_out), less the buffer's.
+    #[cfg(all(feature = "ecdh", feature = "mac", feature = "alloc"))]
+    pub fn ecdh_pop<K>(
+        &self,
+        key: &K,
+        recipient: &crate::operator::ecdh_pop::ECDHPopRecipient<'_>,
+        hash: crate::operator::key_agree::KeyAgreeHash,
+    ) -> Result<alloc::vec::Vec<u8>, CRMFError>
+    where
+        K: crate::operator::ecdh_pop::ECDHPopPrivateKey + ?Sized,
+    {
+        use crate::asn1::Encode;
+        let rest = self.message(None).encoded_len()?;
+        let signer = self.pop_signer(key, recipient, hash)?;
+        let capacity =
+            crate::operator::signed_capacity(self.cert_req.encoded_len()?, &signer, rest)?;
+        crate::operator::written(capacity, |out| self.ecdh_pop_out(key, recipient, hash, out))
+    }
+
+    /// "certReq [..] must include both subject and publicKey" (RFC 4211 Section 4.2).
+    #[cfg(all(feature = "ecdh", feature = "mac"))]
+    fn pop_signer<'p, K>(
+        &self,
+        key: &'p K,
+        recipient: &'p crate::operator::ecdh_pop::ECDHPopRecipient<'p>,
+        hash: crate::operator::key_agree::KeyAgreeHash,
+    ) -> Result<crate::operator::ecdh_pop::PopSigner<'p, K>, CRMFError>
+    where
+        K: crate::operator::ecdh_pop::ECDHPopPrivateKey + ?Sized,
+    {
+        let template = &self.cert_req.cert_template;
+        let (Some(_), Some(requester)) = (&template.subject, &template.public_key) else {
+            return Err(CRMFError::InvalidForCreation(
+                "a MAC over certReq needs the subject and the public key in the template",
+            ));
+        };
+        Ok(crate::operator::ecdh_pop::PopSigner::new(requester, key, recipient, hash)?)
     }
 
     /// Signs a `poposkInput` holding `auth_info` and the template's public key, for a
