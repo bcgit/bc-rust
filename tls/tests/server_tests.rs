@@ -106,6 +106,35 @@ fn same(error: TLSError, kind: TLSError) -> bool {
 
 /*** A client and a server of this crate ***/
 
+/// One configuration serves connections on several threads at once, and each connection goes on
+/// in another thread than the one its handshake was in, as in a server whose tasks move.
+#[test]
+fn one_configuration_serves_connections_that_move_between_threads() {
+    let held = Held::new(&pki().p256);
+    let credentials = [held.credential()];
+    let server_config = ServerConfig::new(&credentials).unwrap();
+    trusting(|verifier| {
+        let client_config = ClientConfig::new(HOST, verifier).unwrap();
+        let serve = || {
+            with_pair(&client_config, &server_config, |client, server| {
+                assert_established(&run(client, server, usize::MAX));
+                std::thread::scope(|threads| {
+                    threads.spawn(|| {
+                        assert_eq!(client.send(b"ping"), Ok(4));
+                        assert_eq!(run(client, server, usize::MAX)[1].data, b"ping");
+                    });
+                });
+            });
+        };
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                threads.spawn(serve);
+            }
+        });
+    });
+    assert_eq!(held.key.signed.get(), 4);
+}
+
 #[test]
 fn every_suite_with_every_group_under_every_kind_of_credential() {
     trusting(|verifier| {

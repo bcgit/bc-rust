@@ -9,7 +9,7 @@
     feature = "std"
 ))]
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::SHA256;
@@ -301,7 +301,7 @@ struct Token {
 
 struct TokenKey {
     inside: AnyPrivateKey,
-    asked: RefCell<Vec<Vec<u8>>>,
+    asked: Mutex<Vec<Vec<u8>>>,
 }
 
 impl PrivateKeyHandle for TokenKey {
@@ -320,7 +320,7 @@ impl PrivateKeyHandle for TokenKey {
         rng: &mut dyn RNG,
         signature: &mut [u8],
     ) -> Result<usize, PKIXError> {
-        self.asked.borrow_mut().push(algorithm.algorithm.as_bytes().to_vec());
+        self.asked.lock().unwrap().push(algorithm.algorithm.as_bytes().to_vec());
         self.inside.sign_out(message, algorithm, rng, signature)
     }
 }
@@ -349,7 +349,7 @@ fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
     // Two certificates, then octets that are not one: the chain ends there.
     let chain = [&certificate[..], &certificate, &[0xFF, 0x00]].concat();
     let token = Token {
-        slots: vec![("slot 1".into(), TokenKey { inside, asked: RefCell::default() }, chain)],
+        slots: vec![("slot 1".into(), TokenKey { inside, asked: Mutex::default() }, chain)],
     };
     assert_eq!(aliases(&token), ["slot 1"]);
     // Which kind of store it is can be decided at run time.
@@ -371,7 +371,7 @@ fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
     let copy = credential;
     verifies(&copy, &ed25519(), &sign(&token, "slot 1", &ed25519()).unwrap());
     assert_eq!(sign(&token, "slot 1", &ecdsa()), Err(PKIXError::AlgorithmMismatch));
-    let asked = token.slots[0].1.asked.borrow();
+    let asked = token.slots[0].1.asked.lock().unwrap();
     let (ed, ec) = (ed25519(), ecdsa());
     assert_eq!(*asked, [ed.algorithm.as_bytes(), ed.algorithm.as_bytes(), ec.algorithm.as_bytes()]);
 }

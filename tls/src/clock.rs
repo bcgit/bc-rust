@@ -9,11 +9,10 @@ use bouncycastle_pkix::x509::Time;
 ///
 /// Implemented for every `Fn() -> Time` that is `Sync`, to the second.
 ///
-/// A clock and a verifier are `Sync`, so one of each serves connections on any thread.
-/// A configuration that holds a credential is not: its key is a
-/// [`PrivateKeyHandle`](bouncycastle_pkix::operator::PrivateKeyHandle), which is not
-/// required to be `Sync`, so such a configuration, a server's always, and its connections
-/// stay on the thread they were made on.
+/// A clock is `Sync`, as is all else that a configuration holds, the
+/// [`PrivateKeyHandle`](bouncycastle_pkix::operator::PrivateKeyHandle) of its credential
+/// among it: one configuration serves connections on any thread, and a connection may move
+/// from one thread to another.
 ///
 /// # 🚨 Security Considerations 🚨
 /// Certificates and tickets are judged by this clock: whoever can set it can have an

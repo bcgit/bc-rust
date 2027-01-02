@@ -1667,6 +1667,16 @@ impl<D: Driver> Drop for Connection<'_, D> {
     }
 }
 
+// What `Clock` says of threads.
+const _: fn() = || {
+    fn shared<T: Send + Sync>() {}
+    fn moved<T: Send>() {}
+    shared::<crate::client::ClientConfig<'_>>();
+    shared::<crate::server::ServerConfig<'_>>();
+    moved::<crate::client::ClientConnection<'_, '_>>();
+    moved::<crate::server::ServerConnection<'_, '_>>();
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

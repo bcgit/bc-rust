@@ -12,8 +12,8 @@
 
 use super::scratch_common;
 
-use std::cell::Cell;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey, RNG};
@@ -367,12 +367,19 @@ struct TokenKey {
     refuses: bool,
     over: usize,
     longer: usize,
-    asked: Cell<usize>,
+    asked: AtomicUsize,
 }
 
 impl TokenKey {
     fn new(inside: AnyPrivateKey) -> Self {
-        TokenKey { inside, chosen: None, refuses: false, over: 0, longer: 0, asked: Cell::new(0) }
+        TokenKey {
+            inside,
+            chosen: None,
+            refuses: false,
+            over: 0,
+            longer: 0,
+            asked: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -392,7 +399,7 @@ impl PrivateKeyHandle for TokenKey {
         rng: &mut dyn RNG,
         signature: &mut [u8],
     ) -> Result<usize, PKIXError> {
-        self.asked.set(self.asked.get() + 1);
+        self.asked.fetch_add(1, Ordering::Relaxed);
         if self.refuses {
             // What a key that fails may leave behind it.
             signature.fill(0x5A);
@@ -407,6 +414,25 @@ impl PrivateKeyHandle for TokenKey {
             None => default_signature_algorithm(&self.algorithm()),
         }
     }
+}
+
+/// Several threads sign with one key, which each has as a `dyn PrivateKeyHandle`.
+#[test]
+fn one_handle_signs_in_several_threads() {
+    let spki_der = data("pkcs8_data", "ec-p256-pub");
+    let spki = decode_from_slice::<SubjectPublicKeyInfo<'_>>(&spki_der, &Config::DER).unwrap();
+    let provider = AnyKeyVerifierProvider::from_spki(&spki).unwrap();
+    let token = TokenKey::new(any_key(&data("pkcs8_data", "ec-p256")));
+    let key: &dyn PrivateKeyHandle = &token;
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| {
+                let der = self_signed(key, &key.signature_algorithm().unwrap(), &spki);
+                Certificate::from_der(&der).unwrap().verify_signature(&provider).unwrap();
+            });
+        }
+    });
+    assert_eq!(token.asked.load(Ordering::Relaxed), 4);
 }
 
 #[test]
@@ -426,7 +452,7 @@ fn a_handle_that_names_its_own_algorithm_signs_under_it() {
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.signature_algorithm.algorithm, x509_oid::ECDSA_WITH_SHA384);
     certificate.verify_signature(&provider).unwrap();
-    assert_eq!(token.asked.get(), 1);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 1);
 
     // The CMS digest follows the algorithm the signer was given, not the key's default.
     let (mut rng, mut scratch) = (DefaultRNG::default(), [0u8; 8]);
@@ -454,7 +480,7 @@ fn a_handle_that_names_its_own_algorithm_signs_under_it() {
         bouncycastle_pkix::operator::oid::ID_SHAKE256_LEN
     );
     // None of that asked the key anything.
-    assert_eq!(token.asked.get(), 1);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 1);
 }
 
 /// An algorithm the caller chooses that is not the key's default: the certificate names it
@@ -532,16 +558,16 @@ fn what_the_signer_refuses_and_what_the_key_refuses() {
             HandleSigner::new_vec_backed(key, &unknown, &mut rng, &mut Vec::new()).map(|_| ());
         assert_eq!(refused, Err(PKIXError::AlgorithmMismatch), "{unknown:?}");
     }
-    assert_eq!(token.asked.get(), 0);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 0);
 
     // An algorithm that is known and is not the key's is the key's to refuse, at the end.
     let mut signer = HandleSigner::new(key, &id::<Ed25519, 64>(), &mut rng, &mut scratch).unwrap();
     signer.do_update(CONTENT);
-    assert_eq!(token.asked.get(), 0);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 0);
     let mut value = [0xA5u8; 128];
     assert_eq!(signer.do_final_out(&mut value), Err(PKIXError::AlgorithmMismatch));
     assert_eq!(value, [0u8; 128]);
-    assert_eq!(token.asked.get(), 1);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 1);
 
     // And so is any other refusal of the key's.
     let mut refusing = TokenKey::new(any_key(&data("pkcs8_data", "ec-p256")));
@@ -631,7 +657,7 @@ fn a_length_the_key_reports_past_its_buffer_or_its_longest_is_refused() {
         let PKIXError::Signature(inside) = refused() else { unreachable!() };
         assert_eq!(message, Err(CMSError::Signature(inside)), "{over}");
     }
-    assert_eq!(token.asked.get(), 15);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 15);
 
     // A length within the key's longest and past the buffer it was given.
     (token.over, token.longer) = (1, 8);
@@ -673,7 +699,7 @@ fn a_scratch_too_small_is_reported_with_the_length_that_was_needed() {
         );
     }
     // The key was not asked to sign part of a message.
-    assert_eq!(token.asked.get(), 0);
+    assert_eq!(token.asked.load(Ordering::Relaxed), 0);
 
     // With the length reported it signs, and what it signed is all of what it was given.
     let verifies = |value: &[u8]| {

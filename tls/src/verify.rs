@@ -466,7 +466,7 @@ pub trait ClientCertificateVerifier: Sync {
 /// is passed over, and is one of them. It is also the longest path that is built.
 pub const MAX_CERTIFICATES: usize = 8;
 
-// The verifiers are shared between threads; see `Clock` for what is not.
+// The verifiers are shared between threads.
 const _: fn() = || {
     fn shared<T: Send + Sync>() {}
     shared::<PKIXServerVerifier<'_>>();

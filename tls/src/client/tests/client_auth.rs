@@ -13,7 +13,7 @@ use super::*;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::operator::PrivateKeyHandle;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Time, oid};
-use core::cell::Cell;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// The handshake messages of a flight.
 pub(crate) fn messages(flight: &[u8]) -> Vec<RawMessage<'_>> {
@@ -58,7 +58,7 @@ pub(crate) fn verify_pss(
 struct TraceKey {
     certificate: Vec<u8>,
     signature: Vec<u8>,
-    signed: Cell<usize>,
+    signed: AtomicUsize,
 }
 
 impl PrivateKeyHandle for TraceKey {
@@ -80,7 +80,7 @@ impl PrivateKeyHandle for TraceKey {
         verify_pss(&self.certificate, message, &self.signature)
             .expect("the trace's signature is not over what the client signs");
         signature[..self.signature.len()].copy_from_slice(&self.signature);
-        self.signed.set(self.signed.get() + 1);
+        self.signed.fetch_add(1, Ordering::Relaxed);
         Ok(self.signature.len())
     }
 }
@@ -128,7 +128,7 @@ fn the_client_authentication_handshake_of_rfc_8448() {
     let key = TraceKey {
         certificate: only_certificate(&own[0]),
         signature: CertificateVerify::decode(own[1].body).unwrap().signature.to_vec(),
-        signed: Cell::new(0),
+        signed: AtomicUsize::new(0),
     };
     let config = ClientConfig::new("server", &verifier)
         .unwrap()
@@ -156,7 +156,7 @@ fn the_client_authentication_handshake_of_rfc_8448() {
     // an RSA key signs a CertificateVerify under.
     give(&mut client, SERVER_FLIGHT_RECORD);
     assert_eq!(client.process(&mut rng), Ok(Status::Established));
-    assert_eq!(key.signed.get(), 1);
+    assert_eq!(key.signed.load(Ordering::Relaxed), 1);
     assert_eq!(written(&mut client), h(CLIENT_FLIGHT_RECORD));
     let mut exported = KeyMaterial::<40>::default();
     let len = client.export_keying_material_out(b"EXPORTER-test", b"a context", 40, &mut exported);

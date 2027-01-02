@@ -23,7 +23,11 @@ use crate::x509::AlgorithmIdentifier;
 /// [`StreamingPrivateKeyHandle`], and one that decrypts implements the recipient key trait
 /// of what it does (`KeyTransportPrivateKey`, `KeyAgreePrivateKey`, `KEMPrivateKey`); those
 /// are reached through the key's own type, as a store hands it out.
-pub trait PrivateKeyHandle {
+///
+/// A handle is `Sync`: several threads may sign with one key at once, and a TLS connection,
+/// which holds its [`Credential`], may move from thread to thread. Where the device does not
+/// allow that, as a PKCS #11 session does not, the handle has a lock or a pool of sessions.
+pub trait PrivateKeyHandle: Sync {
     /// The key's algorithm, as its certificate's `SubjectPublicKeyInfo` carries it:
     /// `id-ecPublicKey` with the `namedCurve`, `rsaEncryption`, `id-Ed25519` and so on.
     fn algorithm(&self) -> AlgorithmIdentifier<'static>;

@@ -5,7 +5,7 @@
 //! `HandleSigner` over its `PrivateKeyHandle`.
 #![cfg(all(feature = "mldsa", feature = "std"))]
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{
@@ -38,15 +38,15 @@ const DEVICE_LIMIT: usize = MLDSA_MU_LEN;
 struct DeviceKey {
     inside: MLDSA65PrivateKey,
     public: MLDSA65PublicKey,
-    calls: Cell<usize>,
+    calls: AtomicUsize,
     /// The device fails, having written part of a signature.
-    broken: Cell<bool>,
+    broken: AtomicBool,
 }
 
 impl DeviceKey {
     fn generate() -> Self {
         let (public, inside) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
-        DeviceKey { inside, public, calls: Cell::new(0), broken: Cell::new(false) }
+        DeviceKey { inside, public, calls: AtomicUsize::new(0), broken: AtomicBool::new(false) }
     }
 
     /// The device's call.
@@ -56,9 +56,9 @@ impl DeviceKey {
         signature: &mut [u8; MLDSA65_SIG_LEN],
     ) -> Result<usize, SignatureError> {
         assert!(input.len() <= DEVICE_LIMIT);
-        self.calls.set(self.calls.get() + 1);
+        self.calls.fetch_add(1, Ordering::Relaxed);
         let mu = input.try_into().unwrap();
-        if self.broken.get() {
+        if self.broken.load(Ordering::Relaxed) {
             signature[..100].fill(0xEE);
             return Err(SignatureError::GenericError("the device failed"));
         }
@@ -173,7 +173,7 @@ fn signs_a_certificate_and_signed_data<'k, S: ContentSigner>(
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.signature_algorithm, ml_dsa_65());
     certificate.verify_signature(&provider).unwrap();
-    assert_eq!(device.calls.get(), 1);
+    assert_eq!(device.calls.load(Ordering::Relaxed), 1);
 
     let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0xAB; 20]));
     let message = sign_data(CONTENT, &sid, None, signer(device)).unwrap();
@@ -182,7 +182,7 @@ fn signs_a_certificate_and_signed_data<'k, S: ContentSigner>(
     let signer_info = signed.signers().next().unwrap().unwrap();
     assert_eq!(signer_info.signature_algorithm, ml_dsa_65());
     signed.verify_signer(&signer_info, &provider).unwrap();
-    assert_eq!(device.calls.get(), 2);
+    assert_eq!(device.calls.load(Ordering::Relaxed), 2);
 }
 
 /// An RNG for a signer to borrow for as long as it likes.
@@ -234,7 +234,7 @@ fn a_key_signer_signs_a_long_message_in_pieces() {
     }
     let mut signature = [0u8; MLDSA65_SIG_LEN];
     assert_eq!(signer.do_final_out(&mut signature).unwrap(), MLDSA65_SIG_LEN);
-    assert_eq!(device.calls.get(), 1);
+    assert_eq!(device.calls.load(Ordering::Relaxed), 1);
 
     device.public.verify(&message, &[], &signature).unwrap();
     let mu = device.public.compute_mu(&message, &[]).unwrap();
@@ -258,11 +258,11 @@ fn a_key_signer_signs_a_long_message_in_pieces() {
 #[test]
 fn a_device_that_fails_leaves_nothing_of_what_it_wrote() {
     let device = DeviceKey::generate();
-    device.broken.set(true);
+    device.broken.store(true, Ordering::Relaxed);
     let mut signer = device.signer(&ml_dsa_65(), rng(), &mut []).unwrap();
     signer.do_update(CONTENT);
     let mut value = [0x11u8; MLDSA65_SIG_LEN];
     assert!(matches!(signer.do_final_out(&mut value), Err(PKIXError::Signature(_))));
     assert_eq!(value, [0u8; MLDSA65_SIG_LEN]);
-    assert_eq!(device.calls.get(), 1);
+    assert_eq!(device.calls.load(Ordering::Relaxed), 1);
 }

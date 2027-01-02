@@ -40,8 +40,25 @@ use bouncycastle_tls::record::{self, ContentType};
 use bouncycastle_tls::resumption::{AESGCMTicketProtector, TicketProtector};
 use bouncycastle_tls::server::ServerConnection;
 use bouncycastle_tls::verify::{PKIXClientVerifier, PKIXServerVerifier, ServerCertificateVerifier};
-use std::cell::Cell;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+/// A value that a key handle, which is `Sync`, may change.
+pub struct Shared<T>(Mutex<T>);
+
+impl<T: Copy> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Shared(Mutex::new(value))
+    }
+
+    pub fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
+}
 
 /// A private key as a token would hand it out: it signs what it is asked to under the
 /// algorithm it is asked for, and nothing of the key is reached any other way.
@@ -49,11 +66,11 @@ pub struct TokenKey {
     key: &'static LeafKey,
     algorithm: AlgorithmIdentifier<'static>,
     /// The signatures made.
-    pub signed: Cell<usize>,
+    pub signed: Shared<usize>,
     /// The key refuses to sign.
-    pub broken: Cell<bool>,
+    pub broken: Shared<bool>,
     /// What the key says its longest signature is.
-    pub max_signature_len: Cell<usize>,
+    pub max_signature_len: Shared<usize>,
 }
 
 impl PrivateKeyHandle for TokenKey {
@@ -111,7 +128,7 @@ impl PrivateKeyHandle for TokenKey {
         };
         let value = self.key.sign(scheme, message);
         signature[..value.len()].copy_from_slice(&value);
-        self.signed.set(self.signed.get() + 1);
+        *self.signed.0.lock().unwrap() += 1;
         Ok(value.len())
     }
 }
@@ -132,9 +149,9 @@ impl Held {
             key: TokenKey {
                 key: &credential.key,
                 algorithm,
-                signed: Cell::new(0),
-                broken: Cell::new(false),
-                max_signature_len: Cell::new(256),
+                signed: Shared::new(0),
+                broken: Shared::new(false),
+                max_signature_len: Shared::new(256),
             },
             chain: credential.chain.concat(),
         }
