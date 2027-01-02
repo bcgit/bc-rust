@@ -2,6 +2,7 @@
 //! for its algorithm struct and calls [`DHKEM::encap_rng_out`] and [`DHKEM::decap_out`] from the
 //! workers its keys hand out.
 
+use crate::curve::FILLED_STACK_WORDS;
 use crate::dhkem::hazmat::{self as labeled, MAX_NH};
 use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyMaterialError, RNGError};
 use bouncycastle_core::kem_key::KEMAlgorithm;
@@ -9,8 +10,9 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, HashAlgParams, RNG};
 use bouncycastle_digest::hkdf::HKDFParams;
+use bouncycastle_utils::ct::ct_eq_zero_bytes;
 use bouncycastle_utils::secret::Secret;
-use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
+use bouncycastle_utils::stack_wipe::{in_wiped_frame, in_wiped_frame_scaled};
 use core::marker::PhantomData;
 
 /// What the stack wipe overwrites after `DeriveKeyPair`, in words: 2 KiB. The private key and
@@ -208,7 +210,8 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
 
     /// `DH(skX, pkY)` (RFC 9180 Section 4.1) into `out`, including the validation of its output
     /// that RFC 9180 Section 7.1.4 requires for the group. A validation failure is an `Err`, with
-    /// `out` left zeroized.
+    /// `out` left zeroized. An `Ok` says that `out` was written: [`DHKEM`] refuses an output that
+    /// is all zero.
     fn dh_into(
         sk: &Self::PrivateKey,
         pk: &Self::PublicKey,
@@ -296,6 +299,31 @@ impl<
         );
     };
 
+    /// `DH(skX, pkY)` by [`DHKEMParams::dh_into`], refusing an all-zero output: a group whose
+    /// private key is in a device that reports success and writes nothing would otherwise give a
+    /// shared secret that anybody can compute. X25519 and X448 refuse it themselves (RFC 9180
+    /// Section 7.1.4); on a NIST curve it is the x-coordinate of two points at most.
+    fn dh_into(
+        sk: &G::PrivateKey,
+        pk: &G::PublicKey,
+        out: &mut Secret<[u8; N_DH]>,
+    ) -> Result<(), KeyAgreementError> {
+        G::dh_into(sk, pk, out)?;
+        // In a wiped frame: what the comparison spills is the output's.
+        if in_wiped_frame::<FILLED_STACK_WORDS, _>(|| ct_eq_zero_bytes(&**out)) {
+            return Err(KeyAgreementError::AgreementFailed);
+        }
+        Ok(())
+    }
+
+    /// `SerializePublicKey(pk)` into `enc`. Out of line, so that what is left of the array it goes
+    /// through lies below the frame that holds the key pair: `dev_scripts/check_ecdsa_stack.sh`
+    /// compares what that frame leaves.
+    #[inline(never)]
+    fn serialize_into(pk: &G::PublicKey, enc: &mut [u8; N_PK]) {
+        *enc = G::serialize_public_key(pk);
+    }
+
     /// `Encap(pkR)` (RFC 9180 Section 4.1), with the ephemeral key pair generated from `rng`:
     /// the shared secret, a [`KeyType::CryptographicRandom`] key at the group's security
     /// strength, into `shared_secret`, and the ephemeral public key into `enc`, each zeroized
@@ -328,9 +356,9 @@ impl<
         let mut dh = Secret::<[u8; N_DH]>::new();
         G::with_generated_key_pair(rng, |pk_e, sk_e| {
             // dh = DH(skE, pkR)
-            G::dh_into(sk_e, pk_r, &mut dh)?;
+            Self::dh_into(sk_e, pk_r, &mut dh)?;
             // enc = SerializePublicKey(pkE)
-            *enc = G::serialize_public_key(pk_e);
+            Self::serialize_into(pk_e, enc);
             Ok(())
         })?
         .map_err(|e: KeyAgreementError| {
@@ -402,7 +430,7 @@ impl<
         let pk_e = G::deserialize_public_key(enc).map_err(|_| KEMError::DecapsulationFailed)?;
         // dh = DH(skR, pkE)
         let mut dh = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_r, &pk_e, &mut dh)
+        Self::dh_into(sk_r, &pk_e, &mut dh)
             .map_err(|e| dh_refusal(e, KEMError::DecapsulationFailed))?;
         // pkRm = SerializePublicKey(pk(skR)); kem_context = concat(enc, pkRm)
         let pk_rm = G::serialize_public_key(pk_r);
@@ -454,7 +482,7 @@ impl<
         // The static DH is computed first, so that a refused pkR or skS is reported before an
         // ephemeral key is drawn and before `enc` is written.
         let mut dh_s = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_s, pk_r, &mut dh_s).map_err(|e| {
+        Self::dh_into(sk_s, pk_r, &mut dh_s).map_err(|e| {
             dh_refusal(
                 e,
                 KEMError::InvalidPublicKey(
@@ -465,9 +493,9 @@ impl<
         // skE, pkE = GenerateKeyPair(); skE stays in the group's frame and is dropped there.
         let mut dh_e = Secret::<[u8; N_DH]>::new();
         G::with_generated_key_pair(rng, |pk_e, sk_e| {
-            G::dh_into(sk_e, pk_r, &mut dh_e)?;
+            Self::dh_into(sk_e, pk_r, &mut dh_e)?;
             // enc = SerializePublicKey(pkE)
-            *enc = G::serialize_public_key(pk_e);
+            Self::serialize_into(pk_e, enc);
             Ok(())
         })?
         .map_err(|e: KeyAgreementError| {
@@ -534,10 +562,10 @@ impl<
         let pk_e = G::deserialize_public_key(enc).map_err(|_| KEMError::DecapsulationFailed)?;
         // dh = concat(DH(skR, pkE), DH(skR, pkS))
         let mut dh_e = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_r, &pk_e, &mut dh_e)
+        Self::dh_into(sk_r, &pk_e, &mut dh_e)
             .map_err(|e| dh_refusal(e, KEMError::DecapsulationFailed))?;
         let mut dh_s = Secret::<[u8; N_DH]>::new();
-        G::dh_into(sk_r, pk_s, &mut dh_s).map_err(|e| {
+        Self::dh_into(sk_r, pk_s, &mut dh_s).map_err(|e| {
             dh_refusal(e, KEMError::InvalidPublicKey("The sender's public key failed validation"))
         })?;
         // pkRm = SerializePublicKey(pk(skR)); pkSm = SerializePublicKey(pkS)

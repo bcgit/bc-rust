@@ -118,9 +118,10 @@ impl KeyAgreeKDF<'_> {
     /// # Errors
     /// [`PKIXError::KDF`] with
     /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
-    /// if `k` is empty or all zero, which is no shared secret: the key-encryption key would be
-    /// one that anybody can compute. [`PKIXError::KDF`] too if the derivation refuses its
-    /// input, and [`PKIXError::AlgorithmMismatch`] for HKDF over SHA-224, which has no scheme.
+    /// if `k` is empty, all zero or typed `Zeroized`, which is no shared secret: the
+    /// key-encryption key would be one that anybody can compute. [`PKIXError::KDF`] too if the
+    /// derivation refuses its input, and [`PKIXError::AlgorithmMismatch`] for HKDF over
+    /// SHA-224, which has no scheme.
     pub fn derive_out(
         &self,
         k: &dyn KeyMaterialTrait,

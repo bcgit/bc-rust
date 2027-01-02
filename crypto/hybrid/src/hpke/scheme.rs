@@ -28,7 +28,9 @@ use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, HPKE_KE
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
 use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 use bouncycastle_symmetric::modes::GCM;
+use bouncycastle_utils::ct::ct_eq_zero_bytes;
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use core::marker::PhantomData;
 
 /// The name of the service in a panic of the FIPS 140-3 module's.
@@ -42,6 +44,11 @@ pub const NT: usize = 16;
 
 /// The largest Nk among the AEADs of RFC 9180 Section 7.3, Table 5.
 const MAX_NK: usize = 32;
+
+/// What the stack wipe overwrites after the comparison of a shared secret with zero, in 64-bit
+/// words: the size `bouncycastle-ec` has for the same comparison, whose own frame is 16 bytes at most
+/// on x86-64 and aarch64 (rustc 1.100.0).
+const ZERO_CHECK_STACK_WORDS: usize = 64;
 
 // The modes of RFC 9180 Section 5, Table 1.
 const MODE_BASE: u8 = 0x00;
@@ -753,7 +760,9 @@ pub trait HPKESender<const N_ENC: usize, const N_SECRET: usize> {
     /// PSK: `enc`, to send to the recipient, and the sender's context.
     ///
     /// # Errors
-    /// [`HPKEError::KEMError`] as the key's encapsulation; [`HPKEError::AEADError`] if the AEAD
+    /// [`HPKEError::KEMError`] as the key's encapsulation, and if what it gave is no shared secret
+    /// (empty, all zero, typed `Zeroized` or not Nsecret bytes) or an all-zero `enc`, as from a key
+    /// in a device that reports success and writes nothing; [`HPKEError::AEADError`] if the AEAD
     /// refuses the derived key. With the `fips` feature, the first with `SelfTestNotPassed` if the
     /// FIPS 140-3 module refuses, as every setup's.
     fn setup_sender<H: HPKE_KDF, A: HPKE_AEAD>(
@@ -817,6 +826,37 @@ pub trait HPKESender<const N_ENC: usize, const N_SECRET: usize> {
     }
 }
 
+/// Refuses a KEM shared secret that is none: empty, typed `Zeroized` or all zero, as what a key held
+/// in a device leaves when it reports success and writes nothing, or not Nsecret bytes long (RFC
+/// 9180 Section 4). The key schedule over it would be one that anybody can compute.
+fn check_shared_secret<const N_SECRET: usize>(
+    shared_secret: &KeyMaterial<N_SECRET>,
+) -> Result<(), HPKEError> {
+    // The comparison spills words of the secret, so its stack is overwritten afterwards.
+    let all_zero = in_wiped_frame::<ZERO_CHECK_STACK_WORDS, _>(|| {
+        ct_eq_zero_bytes(shared_secret.ref_to_bytes())
+    });
+    if shared_secret.key_type() == KeyType::Zeroized || all_zero {
+        return Err(KEMError::from(KeyMaterialError::ActingOnZeroizedKey).into());
+    }
+    if shared_secret.key_len() != N_SECRET {
+        return Err(KEMError::from(KeyMaterialError::InvalidLength).into());
+    }
+    Ok(())
+}
+
+/// [`check_shared_secret`] for a sender, and the same of `enc`, which no KEM here gives as zeros.
+fn check_encapsulation<const N_ENC: usize, const N_SECRET: usize>(
+    enc: &[u8; N_ENC],
+    shared_secret: &KeyMaterial<N_SECRET>,
+) -> Result<(), HPKEError> {
+    check_shared_secret(shared_secret)?;
+    if ct_eq_zero_bytes(enc) {
+        return Err(KEMError::GenericError("the encapsulated key is all zero").into());
+    }
+    Ok(())
+}
+
 impl<K, const N_ENC: usize, const N_SECRET: usize> HPKESender<N_ENC, N_SECRET> for K
 where
     K: EncapsulatingKey<(), N_ENC, N_SECRET>,
@@ -834,6 +874,7 @@ where
         let mut enc = [0u8; N_ENC];
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.encaps_out(rng, (), &mut enc, &mut shared_secret)?;
+        check_encapsulation(&enc, &shared_secret)?;
         // return enc, KeyScheduleS(mode, shared_secret, info, psk, psk_id)
         let context = HPKEContext::key_schedule::<K::Algorithm>(
             false,
@@ -854,8 +895,10 @@ pub trait HPKERecipient<const N_ENC: usize, const N_SECRET: usize> {
     /// setup succeeds and the first [`HPKEContext::open_out`] fails.
     ///
     /// # Errors
-    /// [`HPKEError::KEMError`] as the key's decapsulation; [`HPKEError::AEADError`] if the AEAD
-    /// refuses the derived key.
+    /// [`HPKEError::KEMError`] as the key's decapsulation, and if what it gave is no shared secret
+    /// (empty, all zero, typed `Zeroized` or not Nsecret bytes), as from a key in a device that
+    /// reports success and writes nothing; [`HPKEError::AEADError`] if the AEAD refuses the derived
+    /// key.
     fn setup_recipient<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         enc: &[u8; N_ENC],
@@ -929,6 +972,7 @@ where
         // shared_secret = Decap(enc, skR)
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.decaps_out(enc, (), &mut shared_secret)?;
+        check_shared_secret(&shared_secret)?;
         // return KeyScheduleR(mode, shared_secret, info, psk, psk_id)
         HPKEContext::key_schedule::<K::Algorithm>(false, shared_secret.ref_to_bytes(), &params)
     }
@@ -945,7 +989,8 @@ pub trait HPKEAuthSender<const N_ENC: usize, const N_SECRET: usize>:
     /// `params` carry a PSK: `enc`, to send to the recipient, and the sender's context.
     ///
     /// # Errors
-    /// [`HPKEError::KEMError`] as the key's authenticated encapsulation;
+    /// [`HPKEError::KEMError`] as the key's authenticated encapsulation, and for what
+    /// [`HPKESender::setup_sender`] refuses of its result;
     /// [`HPKEError::AEADError`] if the AEAD refuses the derived key.
     fn setup_auth_sender<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
@@ -1029,6 +1074,7 @@ where
         let mut enc = [0u8; N_ENC];
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.auth_encaps_out(rng, sk_s, &mut enc, &mut shared_secret)?;
+        check_encapsulation(&enc, &shared_secret)?;
         // return enc, KeyScheduleS(mode, shared_secret, info, psk, psk_id)
         let context =
             HPKEContext::key_schedule::<K::Algorithm>(true, shared_secret.ref_to_bytes(), &params)?;
@@ -1051,7 +1097,8 @@ pub trait HPKEAuthRecipient<const N_ENC: usize, const N_SECRET: usize>:
     /// when `params` carry a PSK: the recipient's context.
     ///
     /// # Errors
-    /// [`HPKEError::KEMError`] as the key's authenticated decapsulation;
+    /// [`HPKEError::KEMError`] as the key's authenticated decapsulation, and for what
+    /// [`HPKERecipient::setup_recipient`] refuses of its result;
     /// [`HPKEError::AEADError`] if the AEAD refuses the derived key.
     fn setup_auth_recipient<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
@@ -1131,6 +1178,7 @@ where
         // shared_secret = AuthDecap(enc, skR, pkS)
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.auth_decaps_out(enc, pk_s, &mut shared_secret)?;
+        check_shared_secret(&shared_secret)?;
         // return KeyScheduleR(mode, shared_secret, info, psk, psk_id)
         HPKEContext::key_schedule::<K::Algorithm>(true, shared_secret.ref_to_bytes(), &params)
     }

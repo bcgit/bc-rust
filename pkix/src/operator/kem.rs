@@ -102,9 +102,9 @@ impl KEMKDF<'_> {
     /// # Errors
     /// [`PKIXError::KDF`] with
     /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
-    /// if `shared_secret` is empty or all zero, which is no shared secret: the key-encryption
-    /// key would be one that anybody can compute. [`PKIXError::KDF`] too if the derivation
-    /// refuses its input or the length.
+    /// if `shared_secret` is empty, all zero or typed `Zeroized`, which is no shared
+    /// secret: the key-encryption key would be one that anybody can compute.
+    /// [`PKIXError::KDF`] too if the derivation refuses its input or the length.
     pub fn derive_out(
         &self,
         shared_secret: &dyn KeyMaterialTrait,

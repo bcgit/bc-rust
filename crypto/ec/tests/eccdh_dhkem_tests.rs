@@ -281,6 +281,34 @@ fn a_ciphertext_that_is_not_an_uncompressed_point_is_refused() {
     assert!(matches!(sk.decaps(&[0u8; 65], ()), Err(KEMError::DecapsulationFailed)));
 }
 
+/// The point whose product with the private key 0x1234567 has x = 0, made for that key (P-256 has
+/// two points with x = 0, its b being a square): the output is all zero, and no secret is made.
+#[test]
+fn an_all_zero_diffie_hellman_on_p256_is_refused() {
+    let enc: [u8; 65] = hex::decode(
+        "04c8dfb57537419cf10aa00c50ebf1b1e3f32e8aa6cafc7e19eed8ab02783dc0ee\
+         b6f402a3f9575c31a8445e109e84ad40d743165ae4a02253d9475a5ad19ed550",
+    )
+    .unwrap()
+    .try_into()
+    .unwrap();
+    let mut d = [0u8; 32];
+    d[28..].copy_from_slice(&0x0123_4567u32.to_be_bytes());
+    let sk = ECCDHPrivateKey::<P256>::from_bytes(&d).unwrap();
+    let pk = sk.pub_key().unwrap();
+    let mut secret = KeyMaterial::<32>::new();
+
+    assert_eq!(sk.decaps_out(&enc, (), &mut secret), Err(KEMError::DecapsulationFailed));
+    assert_eq!(secret.key_len(), 0);
+    assert_eq!(sk.auth_decaps_out(&enc, &pk, &mut secret), Err(KEMError::DecapsulationFailed));
+    // As the sender's key it is the second of the two.
+    let (good, _) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+    let sender = ECCDHPublicKey::<P256>::from_bytes(&enc).unwrap();
+    let refused = sk.auth_decaps_out(&good, &sender, &mut secret);
+    assert!(matches!(refused, Err(KEMError::InvalidPublicKey(_))), "{refused:?}");
+    assert_eq!(secret.key_len(), 0);
+}
+
 /// Section 7.1.3's requirements on the keying material are "SHOULD"s; what is enforced is its
 /// type and its strength: keying material of the wrong type or weaker than the curve is refused.
 #[test]

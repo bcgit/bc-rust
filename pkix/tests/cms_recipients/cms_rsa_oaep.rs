@@ -11,12 +11,12 @@ use super::scratch_common;
 
 use std::process::Command;
 
-use bouncycastle_core::errors::KeyTransportError;
+use bouncycastle_core::errors::{KeyMaterialError, KeyTransportError, SymmetricCipherError};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA384};
 use bouncycastle_modexp::rsa::{RSA2048, RSA3072, RSAKEMPrivateKey, RSAKEMPublicKey};
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{Asn1, Config, Int, decode_from_slice};
+use bouncycastle_pkix::asn1::{Asn1, Config, Error, ErrorKind, Int, decode_from_slice};
 use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, CMSError, ContentInfo, EnvelopedDataBuilder, RecipientInfo,
     SignerIdentifier,
@@ -699,4 +699,44 @@ fn a_key_held_elsewhere_is_handed_the_functions_the_message_names() {
     assert_eq!(OAEPHashAlgorithm::SHA512.oid(), operator_oid::ID_SHA512);
     assert_eq!(OAEPHashAlgorithm::SHA224.oid(), operator_oid::ID_SHA224);
     assert_eq!(OAEPHashAlgorithm::SHA1.oid(), operator_oid::ID_SHA1);
+}
+
+/// A device that says it wrote a key of this many octets, and writes only after them.
+struct SilentKey(usize);
+
+impl KeyTransportPrivateKey for SilentKey {
+    fn algorithm(&self) -> AlgorithmIdentifier<'static> {
+        private_key().algorithm()
+    }
+
+    fn recover_key_out(
+        &self,
+        _: &RSA_OAEPParameters,
+        _: &[u8],
+        key: &mut [u8],
+    ) -> Result<usize, PKIXError> {
+        key.iter_mut().skip(self.0).for_each(|octet| *octet = 0xA5);
+        Ok(self.0)
+    }
+}
+
+/// The unwrapper called on its own, with no message's reader behind it to look at the key.
+#[test]
+fn a_device_that_recovers_no_key_unwraps_nothing() {
+    let pk = private_key().pub_key().unwrap();
+    let algorithm = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk).algorithm_identifier();
+    for len in [0, 32, 64, 65, usize::MAX] {
+        let refusal = match len {
+            0..=64 => PKIXError::Cipher(SymmetricCipherError::KeyMaterialError(
+                KeyMaterialError::ActingOnZeroizedKey,
+            )),
+            required => Error::new(ErrorKind::InsufficientSize { required }, 0).into(),
+        };
+        let mut out = [0x11; 64];
+        let device = SilentKey(len);
+        let unwrapped =
+            RSA_OAEPKeyUnwrapper::new(&device).unwrap_out(&algorithm, &[1; 256], &mut out);
+        assert_eq!(unwrapped, Err(refusal), "{len}");
+        assert_eq!(out, [0; 64], "{len}");
+    }
 }

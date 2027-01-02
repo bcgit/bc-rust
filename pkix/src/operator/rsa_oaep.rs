@@ -31,7 +31,7 @@ use crate::PKIXError;
 use crate::asn1::{Error, ErrorKind, Null, OID};
 use crate::operator::algorithms::{OAEPFunctions, RSA_PSSHash, oaep_identifier};
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
-use crate::operator::{KeyUnwrapper, KeyWrapper};
+use crate::operator::{KeyUnwrapper, KeyWrapper, check_key, zeroized_on_error};
 use crate::x509::AlgorithmIdentifier;
 use crate::x509::{AlgorithmParameters, oid};
 
@@ -322,7 +322,8 @@ fn accepted(list: Option<&[OID<'_>]>, hash: OAEPHashAlgorithm) -> bool {
 ///
 /// Any other identifier, and a key that is not an `rsaEncryption` key, is
 /// [`PKIXError::AlgorithmMismatch`], and a hash the policy does not accept is
-/// [`PKIXError::NotAcceptedByPolicy`].
+/// [`PKIXError::NotAcceptedByPolicy`]. A recovered key that is empty or all zero, as a device that
+/// reports success and writes nothing leaves, is [`PKIXError::Cipher`].
 #[allow(non_camel_case_types)]
 pub struct RSA_OAEPKeyUnwrapper<'k, 'p, S: KeyTransportPrivateKey + ?Sized> {
     sk: &'k S,
@@ -364,6 +365,14 @@ impl<S: KeyTransportPrivateKey + ?Sized> KeyUnwrapper for RSA_OAEPKeyUnwrapper<'
         if !accepted(self.policy.hashes, hash) || !accepted(self.policy.mgf1_hashes, mgf1_hash) {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
-        self.sk.recover_key_out(&RSA_OAEPParameters { hash, mgf1_hash }, wrapped, out)
+        let parameters = RSA_OAEPParameters { hash, mgf1_hash };
+        zeroized_on_error(out, |out| {
+            let required = self.sk.recover_key_out(&parameters, wrapped, out)?;
+            let key = out
+                .get(..required)
+                .ok_or(Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+            check_key(key)?;
+            Ok(required)
+        })
     }
 }
