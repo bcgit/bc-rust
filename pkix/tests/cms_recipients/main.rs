@@ -8,6 +8,7 @@ mod cms_common;
 mod scratch_common;
 
 mod cms_ecdh;
+mod cms_faulty_device_key;
 mod cms_kem_token_key;
 mod cms_key_agree_token_key;
 mod cms_ml_kem;

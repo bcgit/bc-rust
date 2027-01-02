@@ -4,10 +4,38 @@
 //! [`InputDecryptorProvider`] hands out the [`InputDecryptor`] for the algorithm the message
 //! names.
 
+#[cfg(any(feature = "ecdh", feature = "kem"))]
+use bouncycastle_core::errors::KDFError;
+use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
+#[cfg(any(feature = "ecdh", feature = "kem"))]
+use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::RNG;
+use bouncycastle_utils::ct::ct_eq_zero_bytes;
 
 use crate::PKIXError;
 use crate::x509::AlgorithmIdentifier;
+
+/// Refuses a shared secret that is none: empty, or all zero, as what a device returned without
+/// writing it is. No agreement or encapsulation gives one but by a chance of one in the number
+/// of secrets, and X25519 and X448 refuse it themselves (RFC 8418 Section 2).
+#[cfg(any(feature = "ecdh", feature = "kem"))]
+pub(in crate::operator) fn check_shared_secret(
+    secret: &dyn KeyMaterialTrait,
+) -> Result<(), PKIXError> {
+    if secret.key_type() == KeyType::Zeroized || ct_eq_zero_bytes(secret.ref_to_bytes()) {
+        return Err(KDFError::from(KeyMaterialError::ActingOnZeroizedKey).into());
+    }
+    Ok(())
+}
+
+/// Refuses a symmetric key that is none: empty, or all zero, as what a device returned without
+/// writing it is, and no generated key is but by a chance of one in the number of keys.
+pub(crate) fn check_key(key: &[u8]) -> Result<(), PKIXError> {
+    if ct_eq_zero_bytes(key) {
+        return Err(SymmetricCipherError::from(KeyMaterialError::ActingOnZeroizedKey).into());
+    }
+    Ok(())
+}
 
 /// A content encryptor for one message: it holds the content-encryption key it generated
 /// and whatever the algorithm's parameters carry (an IV), and reports both before it
@@ -17,7 +45,8 @@ pub trait OutputEncryptor {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'_>;
 
     /// The content-encryption key, for a [`KeyWrapper`] to encrypt for each recipient (RFC
-    /// 5652 Section 6.4: the input "is just the 'value' of the content-encryption key").
+    /// 5652 Section 6.4: the input "is just the 'value' of the content-encryption key"). A
+    /// builder adds no recipient of one that is empty or all zero.
     fn key(&self) -> &[u8];
 
     /// The length of the encryption of `plaintext_len` octets, padding included.
@@ -256,7 +285,9 @@ pub trait KeyWrapper {
 /// Recovers a content-encryption key encrypted for this recipient.
 pub trait KeyUnwrapper {
     /// Decrypts `wrapped`, encrypted under `algorithm`, into the front of `out`, which must
-    /// be at least as long as `wrapped`, and returns the key's length.
+    /// be at least as long as `wrapped`, and returns the key's length. An `Ok` says that the key
+    /// was written: a message's reader refuses one that is empty or all zero, and does not notice
+    /// one that is written in part. The other unwrappers' keys are held to the same.
     ///
     /// # Errors
     /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not this unwrapper's, and
@@ -278,7 +309,7 @@ pub trait OutputAEADEncryptor {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'_>;
 
     /// The content-authenticated-encryption key, for a [`KeyWrapper`] to encrypt for each
-    /// recipient.
+    /// recipient. A builder adds no recipient of one that is empty or all zero.
     fn key(&self) -> &[u8];
 
     /// The length of the encryption of `plaintext_len` octets.

@@ -25,7 +25,10 @@ use crate::PKIXError;
 use crate::asn1::{Asn1, Error, ErrorKind, OID, OctetString, encode_to_slice};
 use crate::operator::aes::{AESAlgorithm, AESKeyLen, AESKeyWrap};
 use crate::operator::oid;
-use crate::operator::{KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper, KeyUnwrapper, KeyWrapper};
+use crate::operator::{
+    KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper, KeyUnwrapper, KeyWrapper, check_key,
+    check_shared_secret,
+};
 use crate::x509::AlgorithmIdentifier;
 
 /// The longest user keying material taken into a derivation here.
@@ -96,12 +99,17 @@ impl KEMKDF<'_> {
     /// credits it, at most the shared secret's.
     ///
     /// # Errors
-    /// [`PKIXError::KDF`] if the derivation refuses its input or the length.
+    /// [`PKIXError::KDF`] with
+    /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
+    /// if `shared_secret` is empty or all zero, which is no shared secret: the key-encryption
+    /// key would be one that anybody can compute. [`PKIXError::KDF`] too if the derivation
+    /// refuses its input or the length.
     pub fn derive_out(
         &self,
         shared_secret: &dyn KeyMaterialTrait,
         kek: &mut dyn KeyMaterialTrait,
     ) -> Result<(), PKIXError> {
+        check_shared_secret(shared_secret)?;
         match *self {
             KEMKDF::HKDF { hash, info } => match hash {
                 KEMKDFHash::SHA256 => hkdf_out::<SHA256>(shared_secret, info, kek),
@@ -132,7 +140,9 @@ pub trait KEMPrivateKey {
     ///
     /// # Errors
     /// [`PKIXError::KEM`] if `ct` is not a ciphertext's length, and the KEM's and the
-    /// derivation's own; `kek` is then not to be used.
+    /// derivation's own; `kek` is then not to be used. An `Ok` says that `kek` was filled: one
+    /// left empty or all zero is refused, and one that holds any other value that is not derived
+    /// from the shared secret is not noticed.
     fn derive_kek_out(
         &self,
         ct: &[u8],
@@ -216,7 +226,10 @@ where
     // is not otherwise retyped.
     do_hazardous_operations(kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
         .map_err(KDFError::from)?;
-    AESKeyWrap::from_key_material_allow_weak(kek)
+    let key_wrap = AESKeyWrap::from_key_material_allow_weak(kek)?;
+    // The device that derived the key may have left it unwritten.
+    check_key(kek.ref_to_bytes())?;
+    Ok(key_wrap)
 }
 
 /// The AES key wrap under the key-encryption key of a shared secret: HKDF over `H` with

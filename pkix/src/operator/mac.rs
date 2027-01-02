@@ -1167,7 +1167,8 @@ impl ContentVerifier for HMACVerifier<'_> {
 /// before it authenticates, since the recipients' wrapped keys are written first.
 pub trait OutputMACCalculator<'s>: MACCalculator<'s> {
     /// The message-authentication key, for a
-    /// [`KeyWrapper`](crate::operator::KeyWrapper) to encrypt for each recipient.
+    /// [`KeyWrapper`](crate::operator::KeyWrapper) to encrypt for each recipient. A
+    /// builder adds no recipient of one that is empty or all zero.
     fn key(&self) -> &[u8];
 
     /// The hash the content is digested with when the message has authenticated

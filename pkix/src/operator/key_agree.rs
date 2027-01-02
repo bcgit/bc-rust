@@ -23,7 +23,10 @@ use crate::PKIXError;
 use crate::asn1::{Asn1, Config, Error, ErrorKind, OID, OctetString, encode_to_slice};
 use crate::operator::aes::{AESAlgorithm, AESKeyLen, AESKeyWrap};
 use crate::operator::oid;
-use crate::operator::{KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyUnwrapper, KeyWrapper};
+use crate::operator::{
+    KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyUnwrapper, KeyWrapper, check_key,
+    check_shared_secret,
+};
 use crate::x509::oid::{ID_EC_PUBLIC_KEY, ID_X448, ID_X25519};
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
@@ -113,13 +116,17 @@ impl KeyAgreeKDF<'_> {
     /// [`KeyAgreePrivateKey`] in software does once it has agreed.
     ///
     /// # Errors
-    /// [`PKIXError::KDF`] if the derivation refuses its input, and
-    /// [`PKIXError::AlgorithmMismatch`] for HKDF over SHA-224, which has no scheme.
+    /// [`PKIXError::KDF`] with
+    /// [`KeyMaterialError::ActingOnZeroizedKey`](bouncycastle_core::errors::KeyMaterialError::ActingOnZeroizedKey)
+    /// if `k` is empty or all zero, which is no shared secret: the key-encryption key would be
+    /// one that anybody can compute. [`PKIXError::KDF`] too if the derivation refuses its
+    /// input, and [`PKIXError::AlgorithmMismatch`] for HKDF over SHA-224, which has no scheme.
     pub fn derive_out(
         &self,
         k: &dyn KeyMaterialTrait,
         kek: &mut dyn KeyMaterialTrait,
     ) -> Result<(), PKIXError> {
+        check_shared_secret(k)?;
         match *self {
             KeyAgreeKDF::X963 { hash, shared_info } => match hash {
                 KeyAgreeHash::SHA224 => x963_out::<SHA224>(k, shared_info, kek),
@@ -151,7 +158,9 @@ pub trait KeyAgreePrivateKey {
     ///
     /// # Errors
     /// An `originator` that is not a public key of the algorithm or gives no shared
-    /// secret, and the derivation's own; `kek` is then not to be used.
+    /// secret, and the derivation's own; `kek` is then not to be used. An `Ok` says that `kek`
+    /// was filled: one left empty or all zero is refused, and one that holds any other value that
+    /// is not derived from the shared secret is not noticed.
     fn derive_kek_out(
         &self,
         originator: &[u8],
@@ -220,7 +229,10 @@ where
     // typed `Unknown` is not otherwise retyped.
     do_hazardous_operations(&mut kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
         .map_err(KDFError::from)?;
-    AESKeyWrap::from_key_material_allow_weak(&kek)
+    let key_wrap = AESKeyWrap::from_key_material_allow_weak(&kek)?;
+    // The device that derived the key may have left it unwritten.
+    check_key(kek.ref_to_bytes())?;
+    Ok(key_wrap)
 }
 
 /// The encoding of the AES key wrap's identifier, the scheme's parameters, and its length.

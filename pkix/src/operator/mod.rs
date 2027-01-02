@@ -94,6 +94,9 @@ pub use credential::{
 };
 #[cfg(feature = "eddsa")]
 pub use eddsa::{OneShotKeyVerifier, OneShotKeyVerifierProvider};
+pub(crate) use encryption::check_key;
+#[cfg(any(feature = "ecdh", feature = "kem"))]
+use encryption::check_shared_secret;
 pub use encryption::{
     AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStream, AEADEncryptStreamKey,
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAEADDecryptor,

@@ -22,7 +22,7 @@ use crate::operator::pbe::{KEY_ENCRYPTION_PARAMETERS_LEN, PBKDF2KeyUnwrapper, Pa
 use crate::operator::{
     InputDecryptor, InputDecryptorProvider, KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper,
     KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper, KeyUnwrapper, KeyWrapper,
-    OutputEncryptor, zeroized_on_error,
+    OutputEncryptor, check_key, zeroized_on_error,
 };
 use crate::scratch::Scratch;
 use crate::x509::{AlgorithmIdentifier, Certificate, CertificateList};
@@ -614,7 +614,7 @@ pub(in crate::cms) fn recipient_key<U: KeyUnwrapper, T>(
 ) -> Result<T, CMSError> {
     let (algorithm, wrapped) = recipient.encrypted_key().ok_or(CMSError::UnsupportedRecipient)?;
     let unwrap = |staging: &mut [u8]| Ok(unwrapper.unwrap_out(algorithm, wrapped, staging)?);
-    with_key(wrapped.len(), unwrap, use_key)
+    with_unwrapped_key(wrapped.len(), unwrap, use_key)
 }
 
 /// As [`recipient_key`], for a KEM recipient.
@@ -634,7 +634,7 @@ pub(in crate::cms) fn kem_recipient_key<U: KEMKeyUnwrapper, T>(
         encrypted_key: info.encrypted_key.as_bytes(),
     };
     let unwrap = |staging: &mut [u8]| Ok(unwrapper.unwrap_out(&encrypted, staging)?);
-    with_key(encrypted.encrypted_key.len(), unwrap, use_key)
+    with_unwrapped_key(encrypted.encrypted_key.len(), unwrap, use_key)
 }
 
 /// As [`recipient_key`], for one recipient's key of a key agreement recipient.
@@ -664,7 +664,7 @@ pub(in crate::cms) fn key_agree_recipient_key<U: KeyAgreeKeyUnwrapper, T>(
         encrypted_key: encrypted_key.encrypted_key.as_bytes(),
     };
     let unwrap = |staging: &mut [u8]| Ok(unwrapper.unwrap_out(&encrypted, staging)?);
-    with_key(encrypted.encrypted_key.len(), unwrap, use_key)
+    with_unwrapped_key(encrypted.encrypted_key.len(), unwrap, use_key)
 }
 
 /// As [`recipient_key`], for a password recipient.
@@ -702,11 +702,24 @@ pub(in crate::cms) fn password_recipient_key<T>(
         Err(PKIXError::Cipher(_)) => failed(),
         taken => {
             taken?;
-            if too_long.get() {
+            if too_long.get() || check_key(key).is_err() {
                 return failed();
             }
             use_key(key)
         }
+    })
+}
+
+/// [`with_key`] for an unwrapper that may be the caller's. A key that is empty or all zero, which
+/// is what one that wrote nothing leaves, is refused: anybody can protect a message under it.
+fn with_unwrapped_key<T>(
+    wrapped_len: usize,
+    unwrap: impl FnOnce(&mut [u8]) -> Result<usize, CMSError>,
+    use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+) -> Result<T, CMSError> {
+    with_key(wrapped_len, unwrap, |key| {
+        check_key(key)?;
+        use_key(key)
     })
 }
 
@@ -722,7 +735,7 @@ fn with_key<T>(
     let copied =
         staged.get_mut(..wrapped_len).ok_or(CMSError::UnsupportedRecipient).and_then(|staging| {
             let key_len = unwrap(staging)?;
-            let unwrapped = staging.get(..key_len).unwrap_or(&[]);
+            let unwrapped = staging.get(..key_len).ok_or(CMSError::UnsupportedRecipient)?;
             let slot = key.get_mut(..key_len).ok_or(CMSError::UnsupportedRecipient)?;
             slot.copy_from_slice(unwrapped);
             Ok(key_len)
@@ -813,6 +826,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         key: &[u8],
         rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
+        check_key(key)?;
         let mut kemct = [0u8; MAX_KEM_CT_LEN];
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
@@ -849,6 +863,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         key: &[u8],
         rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
+        check_key(key)?;
         let mut originator = [0u8; MAX_ORIGINATOR_KEY_LEN];
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
@@ -898,6 +913,8 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         let mut parameters = [0u8; KEY_ENCRYPTION_PARAMETERS_LEN];
         let (key_encryption_algorithm, len) =
             wrapper.wrap_out(rng, key, &mut parameters, &mut staged)?;
+        // The length is the wrapper's to refuse first.
+        check_key(key)?;
         let recipient = RecipientInfo::Password(PasswordRecipientInfo {
             // "It MUST always be 0."
             version: 0,
@@ -1200,6 +1217,7 @@ fn wrap<W: KeyWrapper>(
     key: &[u8],
     rng: &mut dyn RNG,
 ) -> Result<([u8; MAX_WRAPPED_LEN], usize), CMSError> {
+    check_key(key)?;
     let mut staged = [0u8; MAX_WRAPPED_LEN];
     let required = wrapper.wrapped_len(key.len());
     let staging = staged

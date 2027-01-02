@@ -19,7 +19,7 @@ use super::cms_common as common;
 use std::io::{self, Write};
 use std::process::{Command, Output, Stdio};
 
-use bouncycastle_core::errors::{MACError, RNGError, SymmetricCipherError};
+use bouncycastle_core::errors::{KeyMaterialError, MACError, RNGError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockIVEncryptionKey, FixedSeedRNG};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -944,6 +944,10 @@ fn a_key_the_mac_does_not_take_is_a_wrong_password() {
         let message = with_recipients(&message, &[&pwri(Some(&kdf), &wrap, &wrapped)]);
         assert_eq!(mac_verifiers(&message, b"secret", &provider), failed());
     }
+    // A key of zeros, which HMAC takes, is not given to it.
+    let wrapped = pwri_wrap(&[0; 16], &formatted(64, &[0; 64], 80));
+    let zeros = with_recipients(&message, &[&pwri(Some(&kdf), &wrap, &wrapped)]);
+    assert_eq!(mac_verifiers(&zeros, b"secret", &provider), failed());
     // A key of a length the MAC takes is given to it.
     let wrapped = pwri_wrap(&[0; 16], &formatted(64, &[7; 64], 80));
     let taken = with_recipients(&message, &[&pwri(Some(&kdf), &wrap, &wrapped)]);
@@ -1122,6 +1126,13 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
         assert_eq!(stream_key_error(&with(count), &unwrapper), Some(CMSError::PKIX(FAILED)));
     }
 
+    // A key of zeros, which the unwrapper of a device that wrote nothing would leave.
+    let zeros =
+        |length| pwri(Some(&kdf), &wrap, &pwri_wrap(&[0; 16], &formatted(length, &[0; 32], 32)));
+    let zero_key = with_recipients(&message, &[&zeros(16)]);
+    assert_eq!(open_with(&zero_key, &unwrapper), Err(CMSError::PKIX(FAILED)));
+    assert_eq!(stream_key_error(&zero_key, &unwrapper), Some(CMSError::PKIX(FAILED)));
+
     // A key longer than any content cipher's, in a wrapped key long enough to hold it.
     let long_entry = |count: usize| {
         let longer = [&hex(CEK)[..], &[0x33; 80]].concat();
@@ -1140,6 +1151,8 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     let ofb = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x03, 0x04, 0x10];
     let unserved = patched(&message, &cbc, &ofb);
     let mismatch = || CMSError::PKIX(PKIXError::AlgorithmMismatch);
+    let zero_key = with_recipients(&unserved, &[&zeros(16)]);
+    assert_eq!(open_with(&zero_key, &unwrapper), Err(mismatch()));
     for count in [16, 24, 64, 65, 92] {
         let message = with_recipients(&unserved, &[&long_entry(count)]);
         assert_eq!(open_with(&message, &unwrapper), Err(mismatch()), "{count}");
@@ -1677,6 +1690,9 @@ fn a_pwri_kek_key_is_held_to_its_lengths() {
             SymmetricCipherError::InvalidInputLength("a PWRI-KEK key is of 16 to 255 octets");
         assert_eq!(refused, CMSError::PKIX(PKIXError::Cipher(length)), "{key_len}");
     }
+    let zeros = SymmetricCipherError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
+    let refused = entry_for(&wrapper, &[0; 16], &mut rng);
+    assert_eq!(refused, Err(CMSError::PKIX(PKIXError::Cipher(zeros))));
     for key_len in [16, 255] {
         let key = vec![0x42; key_len];
         let (kdf, wrap, wrapped) = entry_for(&wrapper, &key, &mut rng).unwrap();
