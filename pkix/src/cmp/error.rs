@@ -29,6 +29,9 @@ pub enum CMPError {
     Rejected,
     /// The response is delayed (RFC 9483 Section 4.4): the status is `waiting`.
     Waiting,
+    /// The KEM ciphertext the other side sent did not decapsulate to a key. "The PKI management
+    /// operation SHALL be terminated" (RFC 9810 Section 5.1.3.4).
+    Decapsulation(PKIXError),
     /// The random number generator failed.
     RNG(bouncycastle_core::errors::RNGError),
     /// The signature did not verify, or could not be made.
@@ -49,6 +52,7 @@ impl core::fmt::Display for CMPError {
             CMPError::Validation { what, .. } => write!(f, "not valid: {what}"),
             CMPError::Rejected => f.write_str("the request was rejected"),
             CMPError::Waiting => f.write_str("the response is delayed"),
+            CMPError::Decapsulation(e) => write!(f, "decapsulation: {e}"),
             CMPError::RNG(e) => write!(f, "RNG: {e}"),
         }
     }
@@ -58,7 +62,7 @@ impl core::error::Error for CMPError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             CMPError::ASN1(e) => Some(e),
-            CMPError::PKIX(e) => Some(e),
+            CMPError::PKIX(e) | CMPError::Decapsulation(e) => Some(e),
             CMPError::Signature(e) => Some(e),
             CMPError::MAC(e) => Some(e),
             CMPError::RNG(e) => Some(e),

@@ -14,12 +14,12 @@
 
 use bouncycastle_core::traits::{RNG, RNGExt};
 
-use crate::asn1::{Any, Int, OctetString};
+use crate::asn1::{Any, Int, OctetString, SequenceOf};
 use crate::cmp::body::{CertOrEncCert, CertStatus, ErrorMsgContent, PKIBody};
 use crate::cmp::error::CMPError;
 use crate::cmp::header::{InfoTypeAndValue, PKIHeader, Pvno};
 use crate::cmp::message::PKIMessage;
-use crate::cmp::oid::ID_IT_IMPLICIT_CONFIRM;
+use crate::cmp::oid::{ID_IT_IMPLICIT_CONFIRM, ID_IT_KEM_CIPHERTEXT_INFO};
 use crate::cmp::status::{PKIFailureInfo, PKIStatus, PKIStatusInfo};
 use crate::crmf::{CertReqMsg, EncryptedKey};
 use crate::x509::{Certificate, GeneralName};
@@ -33,19 +33,19 @@ pub const MAX_PEER_VALUE_LEN: usize = 64;
 
 /// An identifier or nonce the other side chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PeerValue {
+pub(in crate::cmp) struct PeerValue {
     bytes: [u8; MAX_PEER_VALUE_LEN],
     len: usize,
 }
 
 impl PeerValue {
-    fn new(value: &[u8]) -> Option<Self> {
+    pub(in crate::cmp) fn new(value: &[u8]) -> Option<Self> {
         let mut bytes = [0u8; MAX_PEER_VALUE_LEN];
         bytes.get_mut(..value.len())?.copy_from_slice(value);
         Some(PeerValue { bytes, len: value.len() })
     }
 
-    fn as_bytes(&self) -> &[u8] {
+    pub(in crate::cmp) fn as_bytes(&self) -> &[u8] {
         self.bytes.get(..self.len).unwrap_or_default()
     }
 }
@@ -54,9 +54,22 @@ const fn refused(fail_info: u32, what: &'static str) -> CMPError {
     CMPError::Validation { fail_info, what }
 }
 
-/// The header checks of RFC 9483 Section 3.5 that every received message gets, and the
-/// sender's nonce if they pass.
+/// The checks of RFC 9483 Section 3.5 that every received message gets, and the sender's nonce if
+/// they pass.
 fn check_header(message: &PKIMessage<'_>) -> Result<PeerValue, CMPError> {
+    let nonce = check_header_fields(message)?;
+    // "Messages without protection MUST be rejected except for error messages as described
+    // in Section 3.6.4.", whose status "MUST have the value "rejection"". A response with
+    // status "waiting" is Section 4.4's, which has "protection REQUIRED".
+    let negative = matches!(message.body(), PKIBody::error(_)) && !delays(message.body());
+    if !message.is_protected() && !negative {
+        return Err(refused(PKIFailureInfo::badMessageCheck, "no protection"));
+    }
+    Ok(nonce)
+}
+
+/// [`check_header`], less whether the message is protected.
+fn check_header_fields(message: &PKIMessage<'_>) -> Result<PeerValue, CMPError> {
     let header = message.header();
     // "The pvno MUST be cmp2000(2) or cmp2021(3). (failInfo bit: unsupportedVersion)"
     if header.pvno < Pvno::cmp2000 {
@@ -72,16 +85,26 @@ fn check_header(message: &PKIMessage<'_>) -> Result<PeerValue, CMPError> {
     if nonce.len() < NONCE_LEN {
         return Err(refused(PKIFailureInfo::badSenderNonce, "no senderNonce of 128 bits"));
     }
-    let nonce = PeerValue::new(nonce)
-        .ok_or(refused(PKIFailureInfo::badSenderNonce, "the senderNonce is too long"))?;
-    // "Messages without protection MUST be rejected except for error messages as described
-    // in Section 3.6.4.", whose status "MUST have the value "rejection"". A response with
-    // status "waiting" is Section 4.4's, which has "protection REQUIRED".
-    let negative = matches!(message.body(), PKIBody::error(_)) && !delays(message.body());
-    if !message.is_protected() && !negative {
-        return Err(refused(PKIFailureInfo::badMessageCheck, "no protection"));
+    PeerValue::new(nonce)
+        .ok_or(refused(PKIFailureInfo::badSenderNonce, "the senderNonce is too long"))
+}
+
+/// The one entry of the unprotected `genm` or `genp` of a KEM ciphertext exchange: anything else
+/// in one would be taken from whoever sent it.
+fn unprotected_entry<'a>(
+    message: &PKIMessage<'a>,
+    body: &SequenceOf<'a, InfoTypeAndValue<'a>>,
+) -> Result<InfoTypeAndValue<'a>, CMPError> {
+    if message.is_protected() {
+        return Err(refused(PKIFailureInfo::badRequest, "protected, and to be verified"));
     }
-    Ok(nonce)
+    let mut entries = body.iter();
+    if let (Some(entry), None) = (entries.next().transpose()?, entries.next())
+        && entry.info_type == ID_IT_KEM_CIPHERTEXT_INFO
+    {
+        return Ok(entry);
+    }
+    Err(refused(PKIFailureInfo::badMessageCheck, "no protection, and not for a KEM ciphertext"))
 }
 
 /// Whether `body` says the response is not there yet (Section 4.4): a status of `waiting`
@@ -156,6 +179,44 @@ impl Transaction {
         if !request.is_protected() {
             return Err(refused(PKIFailureInfo::badMessageCheck, "no protection"));
         }
+        Self::answering(request, peer_nonce, rng)
+    }
+
+    /// The operation that `request`, an unprotected `genm`, starts by asking for a KEM ciphertext
+    /// and for nothing else: the first message of RFC 9810 Appendix E, Figure 3, which the sender
+    /// cannot protect before it has the ciphertext. It is otherwise checked as
+    /// [`accept_request`](Self::accept_request) checks one.
+    ///
+    /// **Nobody is authenticated by it.** The answer is a ciphertext for the key of a certificate
+    /// that the recipient has validated, and whatever comes next in the operation goes to
+    /// [`accept`](Self::accept), which takes no unprotected request. This profile has no such
+    /// message (RFC 9483 Section 3.5 rejects one): a server that serves no KEM keys does not call
+    /// this. The general information of the header is not looked at, and is as unauthenticated as
+    /// the rest.
+    ///
+    /// # Errors
+    /// Those of [`accept_request`](Self::accept_request), with `badMessageCheck` for an
+    /// unprotected message of any other kind, and `badRequest` for a protected one, which is to be
+    /// verified and given to that method.
+    pub fn accept_kem_request(
+        request: &PKIMessage<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Self, CMPError> {
+        let peer_nonce = check_header_fields(request)?;
+        let PKIBody::genm(body) = request.body() else {
+            return Err(refused(PKIFailureInfo::badMessageCheck, "not a genm"));
+        };
+        if unprotected_entry(request, body)?.info_value.is_some() {
+            return Err(refused(PKIFailureInfo::badRequest, "a ciphertext and not a request"));
+        }
+        Self::answering(request, peer_nonce, rng)
+    }
+
+    fn answering(
+        request: &PKIMessage<'_>,
+        peer_nonce: PeerValue,
+        rng: &mut dyn RNG,
+    ) -> Result<Self, CMPError> {
         let id = request.header().transaction_id.as_ref().map(OctetString::as_bytes);
         let transaction_id = PeerValue::new(id.unwrap_or_default())
             .ok_or(refused(PKIFailureInfo::badDataFormat, "the transactionID is too long"))?;
@@ -208,10 +269,7 @@ impl Transaction {
     pub fn accept(&mut self, message: &PKIMessage<'_>) -> Result<(), CMPError> {
         let peer_nonce = check_header(message)?;
         let header = message.header();
-        let id = header.transaction_id.as_ref().map(OctetString::as_bytes);
-        if id != Some(self.transaction_id.as_bytes()) {
-            return Err(refused(PKIFailureInfo::badRequest, "another transactionID"));
-        }
+        self.check_transaction_id(message)?;
         // "The recipNonce MUST be present and MUST equal the senderNonce of the previous
         // message ... (failInfo bit: badRecipientNonce)"
         // "... or equal the senderNonce of the most recent request message for which the
@@ -234,6 +292,49 @@ impl Transaction {
             self.delayed_nonce = None;
         }
         self.peer_nonce = Some(peer_nonce);
+        Ok(())
+    }
+
+    /// Checks the unprotected `genp` that answers this side's first message with a KEM ciphertext
+    /// and nothing else (RFC 9810 Appendix E, Figure 3, step 5), and keeps its `senderNonce` for
+    /// the next header, which wants a [fresh nonce](Self::renew_nonce) of this side's. The key for
+    /// the messages that follow is then made from the same `genp`.
+    ///
+    /// **Nobody is authenticated by it**: anyone can have made the ciphertext. If it was not the
+    /// recipient, the messages protected after it do not verify there. Where this side can verify
+    /// the other, having given it a ciphertext itself, that `genp` is protected, and is to be
+    /// verified and given to [`accept`](Self::accept). The general information of the header is not
+    /// looked at, and is as unauthenticated as the rest.
+    ///
+    /// # Errors
+    /// [`CMPError::Validation`] with the failure bit, as [`accept`](Self::accept) has them;
+    /// `badMessageCheck` for an unprotected message of any other kind, and `badRequest` for a
+    /// protected one and for one that comes after a message has been accepted.
+    pub fn accept_kem_ciphertext(&mut self, message: &PKIMessage<'_>) -> Result<(), CMPError> {
+        let peer_nonce = check_header_fields(message)?;
+        if self.peer_nonce.is_some() {
+            return Err(refused(PKIFailureInfo::badRequest, "not the first answer"));
+        }
+        let PKIBody::genp(body) = message.body() else {
+            return Err(refused(PKIFailureInfo::badMessageCheck, "not a genp"));
+        };
+        if unprotected_entry(message, body)?.info_value.is_none() {
+            return Err(refused(PKIFailureInfo::badDataFormat, "no KEM ciphertext"));
+        }
+        self.check_transaction_id(message)?;
+        let recip_nonce = message.header().recip_nonce.as_ref().map(OctetString::as_bytes);
+        if recip_nonce != Some(&self.sender_nonce[..]) {
+            return Err(refused(PKIFailureInfo::badRecipientNonce, "the recipNonce is another"));
+        }
+        self.peer_nonce = Some(peer_nonce);
+        Ok(())
+    }
+
+    fn check_transaction_id(&self, message: &PKIMessage<'_>) -> Result<(), CMPError> {
+        let id = message.header().transaction_id.as_ref().map(OctetString::as_bytes);
+        if id != Some(self.transaction_id.as_bytes()) {
+            return Err(refused(PKIFailureInfo::badRequest, "another transactionID"));
+        }
         Ok(())
     }
 
@@ -428,7 +529,8 @@ pub fn cert_status<'a>(cert_hash: &'a [u8], cert_req_id: Int<'a>) -> CertStatus<
 /// The body of an error message for `error`, a failure on this side (RFC 9483 Section
 /// 3.6.4): the status `rejection` with the failure bit a [`CMPError::Validation`] carries,
 /// `badDataFormat` for a message that did not decode, `badAlg` for an algorithm the
-/// operator does not serve, `badMessageCheck` for protection that did not verify, and
+/// operator does not serve, `badMessageCheck` for protection that did not verify and for a KEM
+/// ciphertext that did not decapsulate, and
 /// `systemFailure` for anything else. The bits are encoded into `scratch`.
 ///
 /// # Errors
@@ -439,9 +541,13 @@ pub fn error_body<'a>(error: &CMPError, scratch: &'a mut [u8; 8]) -> Result<PKIB
         CMPError::Validation { fail_info, .. } => *fail_info,
         CMPError::ASN1(_) => PKIFailureInfo::badDataFormat,
         CMPError::PKIX(crate::PKIXError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
-        CMPError::PKIX(_) | CMPError::Signature(_) | CMPError::MAC(_) | CMPError::NotProtected => {
-            PKIFailureInfo::badMessageCheck
-        }
+        // RFC 9810 Section 5.1.3.4: "If the decapsulation operation outputs an error, any failInfo
+        // field in an error response message SHALL contain the value badMessageCheck".
+        CMPError::PKIX(_)
+        | CMPError::Signature(_)
+        | CMPError::MAC(_)
+        | CMPError::NotProtected
+        | CMPError::Decapsulation(_) => PKIFailureInfo::badMessageCheck,
         _ => PKIFailureInfo::systemFailure,
     };
     let fail_info = PKIFailureInfo::from_bits(bits, scratch)?;

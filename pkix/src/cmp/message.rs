@@ -243,6 +243,12 @@ impl<'a> PKIMessageBuilder<'a> {
         self
     }
 
+    /// The header as it was given.
+    #[cfg(all(feature = "kem", feature = "mac"))]
+    pub(in crate::cmp) fn header(&self) -> &PKIHeader<'a> {
+        &self.header
+    }
+
     fn message<'m>(
         &self,
         header: PKIHeader<'m>,
@@ -326,7 +332,8 @@ impl<'a> PKIMessageBuilder<'a> {
     /// # Errors
     /// [`CMPError::InvalidForCreation`] if the MAC is longer than
     /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CMPError::PKIX`] or
-    /// [`CMPError::MAC`] from the calculator, and [`CMPError::ASN1`] if `out` is too small
+    /// [`CMPError::MAC`] from the calculator, [`CMPError::MAC`] too for a MAC that is empty or all
+    /// zero, which a device that wrote none leaves, and [`CMPError::ASN1`] if `out` is too small
     /// or a value cannot be encoded.
     #[cfg(feature = "mac")]
     pub fn protect_mac_out<'s, M>(&self, mut mac: M, out: &mut [u8]) -> Result<usize, CMPError>
@@ -334,6 +341,8 @@ impl<'a> PKIMessageBuilder<'a> {
         M: crate::operator::mac::MACCalculator<'s>,
     {
         use crate::operator::mac::MAX_MAC_LEN;
+        use bouncycastle_core::errors::MACError;
+        use bouncycastle_utils::ct::ct_eq_zero_bytes;
         zeroized_on_error(out, |out| {
             if mac.max_mac_len() > MAX_MAC_LEN {
                 return Err(CMPError::InvalidForCreation("the MAC is longer than MAX_MAC_LEN"));
@@ -345,7 +354,12 @@ impl<'a> PKIMessageBuilder<'a> {
             mac.do_update(encode_to_slice(&part, &mut *out)?);
             let mut value = [0u8; MAX_MAC_LEN];
             let len = mac.do_final_out(&mut value)?;
-            let value = BitString::new(0, value.get(..len).unwrap_or_default())?;
+            let value = value.get(..len).unwrap_or_default();
+            // What a calculator over a device that failed unnoticed leaves. Empty is zero too.
+            if ct_eq_zero_bytes(value) {
+                return Err(CMPError::MAC(MACError::GenericError("the calculator gave no MAC")));
+            }
+            let value = BitString::new(0, value)?;
             out.fill(0);
             Ok(encode_to_slice(&self.message(header, Some(value)), out)?.len())
         })

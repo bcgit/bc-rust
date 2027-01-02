@@ -19,9 +19,7 @@ use crate::x509::AlgorithmIdentifier;
 /// writing it is. No agreement or encapsulation gives one but by a chance of one in the number
 /// of secrets, and X25519 and X448 refuse it themselves (RFC 8418 Section 2).
 #[cfg(any(feature = "ecdh", feature = "kem"))]
-pub(in crate::operator) fn check_shared_secret(
-    secret: &dyn KeyMaterialTrait,
-) -> Result<(), PKIXError> {
+pub(crate) fn check_shared_secret(secret: &dyn KeyMaterialTrait) -> Result<(), PKIXError> {
     if secret.key_type() == KeyType::Zeroized || ct_eq_zero_bytes(secret.ref_to_bytes()) {
         return Err(KDFError::from(KeyMaterialError::ActingOnZeroizedKey).into());
     }

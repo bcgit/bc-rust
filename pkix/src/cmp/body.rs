@@ -487,8 +487,8 @@ pub struct DHBMParameter<'a> {
     pub mac: AlgorithmIdentifier<'a>,
 }
 
-/// `KemBMParameter` (RFC 9810 Section 5.1.3.4), the parameters of `id-KemBasedMac`. Carried,
-/// and not computed here.
+/// `KemBMParameter` (RFC 9810 Section 5.1.3.4), the parameters of `id-KemBasedMac`, which
+/// `KemBasedMacKey` writes and `KemBasedMacVerifier` reads (features `kem` and `mac`).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct KemBMParameter<'a> {
     /// "AlgId of the Key Derivation Function algorithm."
@@ -496,7 +496,8 @@ pub struct KemBMParameter<'a> {
     /// "MAY contain additional algorithm-specific context information."
     #[asn1(explicit = 0)]
     pub kem_context: Option<OctetString<'a>>,
-    /// "Defines the length of the keying material output of the KDF."
+    /// "Defines the length of the keying material output of the KDF", which "SHOULD be the maximum
+    /// key length of the MAC function".
     #[asn1(constraint = "1..MAX")]
     pub len: u32,
     /// "AlgId of the MAC algorithm."

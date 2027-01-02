@@ -946,13 +946,50 @@ impl NamedHash {
     }
 
     /// A verifier of `value` as HMAC over this hash under `dk`, a derived key.
-    #[cfg(feature = "bcfks")]
+    #[cfg(any(feature = "bcfks", feature = "kem"))]
     pub(crate) fn hmac_verifier<'v>(
         self,
-        dk: &mut KeyMaterial<MAX_MAC_LEN>,
+        dk: &mut dyn KeyMaterialTrait,
         value: &'v [u8],
     ) -> Result<HMACVerifier<'v>, PKIXError> {
         Ok(HMACVerifier { hmac: self.hmac_from(dk)?, value })
+    }
+
+    /// A calculator of HMAC over this hash under `dk`, a derived key, for a MAC that `algorithm`
+    /// names.
+    #[cfg(feature = "kem")]
+    pub(crate) fn hmac_calculator<'s>(
+        self,
+        dk: &mut dyn KeyMaterialTrait,
+        algorithm: AlgorithmIdentifier<'s>,
+    ) -> Result<DerivedKeyCalculator<'s>, PKIXError> {
+        Ok(DerivedKeyCalculator { algorithm, hmac: self.hmac_from(dk)? })
+    }
+}
+
+/// A [`MACCalculator`] for HMAC under a key that was derived elsewhere.
+#[cfg(feature = "kem")]
+pub(crate) struct DerivedKeyCalculator<'s> {
+    algorithm: AlgorithmIdentifier<'s>,
+    hmac: AnyHMAC,
+}
+
+#[cfg(feature = "kem")]
+impl<'s> MACCalculator<'s> for DerivedKeyCalculator<'s> {
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'s> {
+        self.algorithm.clone()
+    }
+
+    fn max_mac_len(&self) -> usize {
+        self.hmac.mac_len()
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.hmac.do_update(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        self.hmac.do_final_out(out)
     }
 }
 

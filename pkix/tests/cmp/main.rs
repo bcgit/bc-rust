@@ -14,6 +14,7 @@ mod scratch_common;
 mod tsp_common;
 
 mod cmp_bc_java;
+mod cmp_kem_mac;
 mod cmp_lightweight;
 mod cmp_messages;
 mod cmp_oid_tests;

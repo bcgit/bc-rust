@@ -78,7 +78,8 @@ pub enum KEMKDF<'a> {
     HKDF {
         /// The hash.
         hash: KEMKDFHash,
-        /// The info: the DER of `CMSORIforKEMOtherInfo`.
+        /// The info: the DER of `CMSORIforKEMOtherInfo`, or for the protection of a CMP message
+        /// of `KemOtherInfo` (RFC 9810 Section 5.1.3.4).
         info: &'a [u8],
     },
 }
@@ -86,9 +87,9 @@ pub enum KEMKDF<'a> {
 fn hkdf_out<H: HKDFParams>(
     shared_secret: &dyn KeyMaterialTrait,
     info: &[u8],
+    len: usize,
     kek: &mut dyn KeyMaterialTrait,
 ) -> Result<(), PKIXError> {
-    let len = kek.capacity();
     HKDF::<H>::extract_and_expand_out(&KeyMaterial0::new(), shared_secret, info, len, kek)?;
     Ok(())
 }
@@ -109,12 +110,22 @@ impl KEMKDF<'_> {
         shared_secret: &dyn KeyMaterialTrait,
         kek: &mut dyn KeyMaterialTrait,
     ) -> Result<(), PKIXError> {
+        self.derive_len_out(shared_secret, kek.capacity(), kek)
+    }
+
+    /// [`derive_out`](Self::derive_out) for a key of `len` octets, in a `kek` that may hold more.
+    pub(crate) fn derive_len_out(
+        &self,
+        shared_secret: &dyn KeyMaterialTrait,
+        len: usize,
+        kek: &mut dyn KeyMaterialTrait,
+    ) -> Result<(), PKIXError> {
         check_shared_secret(shared_secret)?;
         match *self {
             KEMKDF::HKDF { hash, info } => match hash {
-                KEMKDFHash::SHA256 => hkdf_out::<SHA256>(shared_secret, info, kek),
-                KEMKDFHash::SHA384 => hkdf_out::<SHA384>(shared_secret, info, kek),
-                KEMKDFHash::SHA512 => hkdf_out::<SHA512>(shared_secret, info, kek),
+                KEMKDFHash::SHA256 => hkdf_out::<SHA256>(shared_secret, info, len, kek),
+                KEMKDFHash::SHA384 => hkdf_out::<SHA384>(shared_secret, info, len, kek),
+                KEMKDFHash::SHA512 => hkdf_out::<SHA512>(shared_secret, info, len, kek),
             },
         }
     }
@@ -123,7 +134,8 @@ impl KEMKDF<'_> {
 /// A recipient's private key of a KEM that CMS names by an algorithm identifier, in
 /// software or in a device: it decapsulates and derives the key-encryption key, the
 /// derivation being the caller's to name and the key's to run. The shared secret does not
-/// leave the key.
+/// leave the key. The key derived is a MAC key where the protection of a CMP message
+/// (`crate::cmp::KemBasedMacKey`) asks for it.
 pub trait KEMPrivateKey {
     /// The KEM's identifier, as `KEMRecipientInfo.kem` carries it.
     fn kem_algorithm(&self) -> AlgorithmIdentifier<'static>;
@@ -153,6 +165,24 @@ pub trait KEMPrivateKey {
 
 mod sealed {
     pub trait Sealed {}
+}
+
+#[cfg(feature = "mac")]
+impl KEMKDFHash {
+    /// The hash of the HKDF that `algorithm` names, which has no parameters: "the parameters
+    /// component of that type SHALL be absent" (RFC 8619 Section 2).
+    pub(crate) fn of_hkdf(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
+        let hashes = [
+            (KEMKDFHash::SHA256, oid::ID_ALG_HKDF_WITH_SHA256),
+            (KEMKDFHash::SHA384, oid::ID_ALG_HKDF_WITH_SHA384),
+            (KEMKDFHash::SHA512, oid::ID_ALG_HKDF_WITH_SHA512),
+        ];
+        let named = hashes.into_iter().find(|(_, hkdf)| *hkdf == algorithm.algorithm);
+        match named {
+            Some((hash, _)) if algorithm.parameters.is_none() => Ok(hash),
+            _ => Err(PKIXError::AlgorithmMismatch),
+        }
+    }
 }
 
 /// A hash HKDF has a CMS identifier with (RFC 8619): SHA-256, SHA-384 or SHA-512.

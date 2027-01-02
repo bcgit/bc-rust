@@ -23,11 +23,12 @@ use bouncycastle_pkix::cmp::{
 };
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
 use bouncycastle_pkix::operator::mac::{
-    PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
+    ID_HMAC_WITH_SHA256, MACCalculator, PBMAC1Calculator, PasswordBasedMACCalculator,
+    PasswordMACVerifierProvider,
 };
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
-use bouncycastle_pkix::x509::{Certificate, GeneralName, NameBuilder};
+use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate, GeneralName, NameBuilder};
 use bouncycastle_rng::DefaultRNG;
 use common::{TSA_EC_CERTIFICATE, pem_der};
 
@@ -754,4 +755,38 @@ fn the_constructors_leave_the_optional_fields_absent() {
     let made = RevRepContent::new(SequenceOf::from_slice(&statuses));
     assert_eq!(encode_to_vec(&made).unwrap(), encode_to_vec(&by_hand).unwrap());
     assert_eq!(made.status.len(), 2);
+}
+
+/// A MAC calculator that wrote nothing protects nothing.
+#[test]
+fn a_mac_of_nothing_is_not_written() {
+    struct Silent(usize, u8);
+    impl MACCalculator<'static> for Silent {
+        fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+            AlgorithmIdentifier::new(ID_HMAC_WITH_SHA256)
+        }
+        fn max_mac_len(&self) -> usize {
+            32
+        }
+        fn do_update(&mut self, _: &[u8]) {}
+        fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+            out[32] = self.1;
+            Ok(self.0)
+        }
+    }
+    let (mut a, mut b) = ([0; 64], [0; 64]);
+    let header = PKIHeader::new(
+        Pvno::cmp2021,
+        general_name(&mut a, "sender"),
+        general_name(&mut b, "recipient"),
+    );
+    let message = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null));
+    // The second has an octet beyond the length it gives; the third gives more than there is.
+    for calculator in [Silent(0, 0), Silent(32, 1), Silent(65, 1)] {
+        let mut out = [0xA5; 256];
+        let refused = message.protect_mac_out(calculator, &mut out);
+        assert!(matches!(refused, Err(CMPError::MAC(MACError::GenericError(_)))), "{refused:?}");
+        assert_eq!(out, [0; 256]);
+    }
+    message.protect_mac(Silent(33, 1)).unwrap();
 }
