@@ -7,6 +7,8 @@ use crate::asn1::{
 
 use crate::PKIXError;
 use crate::asn1::codec::Identifier;
+#[cfg(feature = "digest")]
+use crate::asn1::{DerFormWork, codec::Length, der_form_len_within, write_der_form};
 use crate::asn1::{
     NO_IMPLICIT_STRINGS, Tolerance, Tolerances, definite_out, has_constructed_strings,
 };
@@ -224,6 +226,43 @@ impl<'a> Certificate<'a> {
         self.tbs_certificate.raw
     }
 
+    /// Hands `sink` the DER form of the certificate as it was read, in pieces: the octets that were
+    /// read, if they were DER.
+    ///
+    /// # Errors
+    /// [`PKIXError::NoSignedBytes`] for a certificate that was not decoded, and
+    /// [`PKIXError::ASN1`] as [`write_der_form`](crate::asn1::write_der_form), or for a signature
+    /// algorithm identifier of more than 512 octets.
+    #[cfg(feature = "digest")]
+    pub(crate) fn write_der_form(&self, sink: &mut dyn FnMut(&[u8])) -> Result<(), PKIXError> {
+        let tbs = self.tbs_raw();
+        if tbs.is_empty() {
+            return Err(PKIXError::NoSignedBytes);
+        }
+        let mut algorithm = [0; 512];
+        let algorithm = encode_to_slice(&self.signature_algorithm, &mut algorithm)?;
+        let signature = self.signature_value.data();
+        let octets = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+        let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+        let bit_string = Identifier { tag: Tag::BIT_STRING, constructed: false };
+        let signature_len = octets(signature.len()).saturating_add(1);
+        let (mut outer, mut inner) = ([0; 15], [0; 15]);
+        let inner = header(bit_string, signature_len, &mut inner)?;
+
+        let work = DerFormWork::for_len(tbs.len().saturating_add(algorithm.len()));
+        let len = der_form_len_within(tbs, &BER, &work)?
+            .saturating_add(der_form_len_within(algorithm, &BER, &work)?)
+            .saturating_add(octets(inner.len()))
+            .saturating_add(signature_len);
+        sink(header(sequence, len, &mut outer)?);
+        write_der_form(tbs, &BER, sink)?;
+        write_der_form(algorithm, &BER, sink)?;
+        sink(inner);
+        sink(&[self.signature_value.unused_bits()]);
+        sink(signature);
+        Ok(())
+    }
+
     /// The length of the DER encoding, for sizing [`encode_out`](Self::encode_out)'s buffer.
     ///
     /// # Errors
@@ -250,6 +289,14 @@ impl<'a> Certificate<'a> {
     pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
         Ok(crate::asn1::encode_to_vec(self)?)
     }
+}
+
+/// The header of a value of `len` octets, in the front of `out`.
+#[cfg(feature = "digest")]
+fn header(id: Identifier, len: u64, out: &mut [u8; 15]) -> Result<&[u8], Error> {
+    let mut n = id.encode(out)?;
+    n += Length::Definite(len).encode(out.get_mut(n..).unwrap_or_default())?;
+    Ok(out.get(..n).unwrap_or_default())
 }
 
 /// `TBSCertificate` (RFC 5280 Section 4.1), the part the CA signs.

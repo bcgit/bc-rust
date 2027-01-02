@@ -234,6 +234,7 @@ pub use error::CMSError;
 pub use pkcs1::RSAEncryptionSigner;
 #[cfg(feature = "pbe")]
 pub use recipient::ByPasswordKeyUnwrapper;
+pub(crate) use recipient::sole_recipient;
 pub use recipient::{
     ByKEMKeyUnwrapper, ByKeyAgreeKeyUnwrapper, ByKeyUnwrapper, Recipient, RecipientKeyUnwrapper,
 };

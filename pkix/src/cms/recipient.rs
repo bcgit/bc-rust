@@ -74,6 +74,26 @@ pub(in crate::cms) fn recipient_for<'a>(
     Err(CMSError::NoRecipient)
 }
 
+/// The one recipient of `infos`, and for key agreement the one key in it: what is encrypted
+/// to show possession of a key is for that key alone.
+pub(crate) fn sole_recipient<'a>(
+    mut infos: SetOfIter<'a, RecipientInfo<'a>>,
+) -> Result<Recipient<'a>, CMSError> {
+    let (Some(info), None) = (infos.next(), infos.next()) else {
+        return Err(CMSError::UnsupportedRecipient);
+    };
+    let info = match info? {
+        RecipientInfo::KeyAgree(info) => info,
+        info => return Ok(info.into()),
+    };
+    let mut keys = info.recipient_encrypted_keys.iter();
+    let (Some(key), None) = (keys.next(), keys.next()) else {
+        return Err(CMSError::UnsupportedRecipient);
+    };
+    let key = key?;
+    Ok(Recipient::key_agree(info, key))
+}
+
 /// The first of `infos` that is for the key-encryption key `key_identifier` names.
 pub(in crate::cms) fn recipient_for_kek<'a>(
     infos: SetOfIter<'a, RecipientInfo<'a>>,

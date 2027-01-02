@@ -17,6 +17,15 @@ fn split(der: &[u8]) -> (usize, &[u8], &[u8]) {
 /// that is true as `01`.
 #[allow(dead_code)]
 pub fn ber_of(der: &[u8]) -> Vec<u8> {
+    ber_around(der, &|_| false)
+}
+
+/// [`ber_of`] with the values that `keep` picks as they are.
+#[allow(dead_code)]
+pub fn ber_around(der: &[u8], keep: &dyn Fn(&[u8]) -> bool) -> Vec<u8> {
+    if keep(der) {
+        return der.to_vec();
+    }
     let (header, tlv, rest) = split(der);
     assert!(rest.is_empty());
     let contents = &tlv[header..];
@@ -26,7 +35,7 @@ pub fn ber_of(der: &[u8]) -> Vec<u8> {
         let mut members = contents;
         while !members.is_empty() {
             let (_, member, after) = split(members);
-            out.extend(ber_of(member));
+            out.extend(ber_around(member, keep));
             members = after;
         }
         out.extend([0, 0]);

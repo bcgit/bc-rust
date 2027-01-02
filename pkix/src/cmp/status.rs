@@ -185,6 +185,12 @@ impl<'a> PKIStatusInfo<'a> {
         }
     }
 
+    /// The first string of `status_string`, as the other side wrote it; `None` if there is none.
+    /// It is for a person to read and nothing to decide by, and may have control characters.
+    pub fn text(&self) -> Option<&'a str> {
+        Some(self.status_string.as_ref()?.iter().next()?.ok()?.as_str())
+    }
+
     /// With text for a person to read.
     pub fn with_status_string(mut self, status_string: PKIFreeText<'a>) -> Self {
         self.status_string = Some(status_string);

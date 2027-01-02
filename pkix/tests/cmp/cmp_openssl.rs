@@ -35,59 +35,101 @@ const REQUESTS: usize = 3;
 /// An OpenSSL CMP mock server on a port of this machine, sharing `PASSWORD` with its
 /// clients, and the scratch directory of the certificate it answers with; stopped and
 /// removed on drop.
-struct MockServer {
+pub(super) struct MockServer {
     server: Child,
     port: u16,
     dir: scratch_common::ScratchDir,
 }
 
+/// The `openssl` program: the one `BC_OPENSSL` names, or the one on the path. `None`, with a note,
+/// if it has no `cmp` command.
+pub(super) fn openssl(test: &str) -> Option<String> {
+    let program = std::env::var("BC_OPENSSL").unwrap_or_else(|_| "openssl".into());
+    let output = Command::new(&program).args(["cmp", "-help"]).output();
+    if output.is_ok_and(|output| output.status.success()) {
+        return Some(program);
+    }
+    eprintln!("warning: no openssl program with the cmp command; skipping {test}");
+    None
+}
+
 impl MockServer {
-    /// `None`, with a note, when there is no `openssl` with a `cmp` command to run.
-    fn start(test: &str) -> Option<Self> {
-        let run = |arguments: &[&str]| {
-            let output = Command::new("openssl").args(arguments).output();
-            output.is_ok_and(|output| output.status.success())
-        };
-        if !run(&["cmp", "-help"]) {
-            eprintln!("warning: no openssl program with the cmp command; skipping {test}");
-            return None;
-        }
+    /// A server with `arguments`, in which `@name` is the path of the file `name` in `files`. It
+    /// stops by itself after `messages`.
+    pub(super) fn start_with(
+        test: &str,
+        files: &[(&str, &[u8])],
+        arguments: &[&str],
+        messages: usize,
+    ) -> Option<Self> {
+        let program = openssl(test)?;
         let dir = scratch_common::ScratchDir::new(&format!("bc-pkix-{test}"));
-        let (key, certificate) = (dir.join("ca.key"), dir.join("ca.pem"));
-        let (key, certificate) = (key.to_str().unwrap(), certificate.to_str().unwrap());
-        #[rustfmt::skip]
-        let made = run(&[
-            "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-            "-keyout", key, "-out", certificate, "-subj", "/CN=openssl", "-days", "2",
-        ]);
-        if !made {
-            panic!("openssl req made no certificate for the mock server");
+        for (name, contents) in files {
+            std::fs::write(dir.join(name), contents).unwrap();
         }
+        let arguments: Vec<_> = arguments
+            .iter()
+            .map(|argument| match argument.strip_prefix('@') {
+                Some(name) => dir.join(name).to_str().unwrap().to_string(),
+                None => argument.to_string(),
+            })
+            .collect();
+        Some(Self::spawn(&program, dir, &arguments, messages))
+    }
+
+    fn spawn(
+        program: &str,
+        dir: scratch_common::ScratchDir,
+        arguments: &[impl AsRef<std::ffi::OsStr>],
+        messages: usize,
+    ) -> Self {
         // A port nothing is listening on, found by listening on it.
         let port = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-        let secret = format!("pass:{PASSWORD}");
-        // It stops by itself after `REQUESTS` messages, and what it reports is kept for a
-        // failure to show.
+        // What it reports is kept for a failure to show.
         let log = std::fs::File::create(dir.join("server.log")).unwrap();
-        let server = Command::new("openssl")
-            .args(["cmp", "-port", &port.to_string(), "-srv_secret", &secret, "-srv_ref", "mock"])
-            .args(["-rsp_cert", certificate, "-max_msgs", &REQUESTS.to_string()])
+        let server = Command::new(program)
+            .args(["cmp", "-port", &port.to_string(), "-max_msgs", &messages.to_string()])
+            .args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
             .unwrap();
-        Some(MockServer { server, port, dir })
+        MockServer { server, port, dir }
+    }
+
+    /// `None`, with a note, when there is no `openssl` with a `cmp` command to run.
+    fn start(test: &str) -> Option<Self> {
+        let program = openssl(test)?;
+        let dir = scratch_common::ScratchDir::new(&format!("bc-pkix-{test}"));
+        let (key, certificate) = (dir.join("ca.key"), dir.join("ca.pem"));
+        let (key, certificate) = (key.to_str().unwrap(), certificate.to_str().unwrap());
+        #[rustfmt::skip]
+        let made = Command::new(&program).args([
+            "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+            "-keyout", key, "-out", certificate, "-subj", "/CN=openssl", "-days", "2",
+        ]).output();
+        if !made.is_ok_and(|output| output.status.success()) {
+            panic!("openssl req made no certificate for the mock server");
+        }
+        let certificate = certificate.to_string();
+        let secret = format!("pass:{PASSWORD}");
+        let arguments = ["-srv_secret", &secret, "-srv_ref", "mock", "-rsp_cert", &certificate];
+        Some(Self::spawn(&program, dir, &arguments, REQUESTS))
+    }
+
+    /// What the server has reported.
+    pub(super) fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("server.log")).unwrap_or_default()
     }
 
     /// The server's answer to `request`, sent as RFC 9811 Section 3 has a PKIMessage sent.
-    fn answer(&mut self, request: &[u8]) -> Vec<u8> {
+    pub(super) fn answer(&mut self, request: &[u8]) -> Vec<u8> {
         let started = Instant::now();
         let mut stream = loop {
             // A server that has stopped, the port taken or an option refused, says why.
             if let Some(status) = self.server.try_wait().unwrap() {
-                let log = std::fs::read_to_string(self.dir.join("server.log")).unwrap_or_default();
-                panic!("the mock server stopped ({status}): {log}");
+                panic!("the mock server stopped ({status}): {}", self.log());
             }
             match TcpStream::connect(("127.0.0.1", self.port)) {
                 Ok(stream) => break stream,

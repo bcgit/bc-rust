@@ -8,7 +8,8 @@ use crate::asn1::{
 };
 use crate::cmp::body::PKIBody;
 use crate::cmp::error::CMPError;
-use crate::cmp::header::PKIHeader;
+use crate::cmp::header::{PKIHeader, Pvno};
+use crate::cmp::oid::ID_IT_IMPLICIT_CONFIRM;
 use crate::operator::{
     ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, verify_pieces,
     zeroized_on_error,
@@ -80,6 +81,12 @@ impl<'a> PKIMessage<'a> {
         let value = reader.read::<Self>()?;
         reader.finish()?;
         Ok(value)
+    }
+
+    /// The header's and the body's octets as they were read, empty for a message that was not.
+    #[cfg(feature = "mac")]
+    pub(in crate::cmp) fn raw_parts(&self) -> (&'a [u8], &'a [u8]) {
+        (self.header.raw, self.body.raw)
     }
 
     /// The header.
@@ -221,7 +228,9 @@ impl<'a> PKIMessages<'a> {
 }
 
 /// A PKI message to be made: the header and the body, and the certificates to send with
-/// them. The method that writes it chooses the protection and sets `protectionAlg`.
+/// them. The method that writes it chooses the protection and sets `protectionAlg`. None writes an
+/// `implicitConfirm` with a certificate that is encrypted
+/// ([`CMPError::InvalidForCreation`]), whose confirmation is the proof of possession.
 #[derive(Clone, Debug)]
 #[allow(clippy::upper_case_acronyms)]
 pub struct PKIMessageBuilder<'a> {
@@ -249,6 +258,27 @@ impl<'a> PKIMessageBuilder<'a> {
         &self.header
     }
 
+    /// Refuses what no message has, however it is protected: an `implicitConfirm` granted for a
+    /// certificate that is encrypted, and whose confirmation is the proof of possession (RFC 9810
+    /// Section 5.2.8.3.2), and a `hashAlg` in a `certConf` of another version than `cmp2021`
+    /// (Section 5.3.18).
+    fn check(&self) -> Result<(), CMPError> {
+        if self.header.general_info(&ID_IT_IMPLICIT_CONFIRM)?.is_some()
+            && self.body.has_encrypted_certificate()
+        {
+            return Err(CMPError::InvalidForCreation(
+                "implicitConfirm with an encrypted certificate, which has to be confirmed",
+            ));
+        }
+        if let PKIBody::certConf(statuses) = &self.body
+            && self.header.pvno != Pvno::cmp2021
+            && statuses.iter().any(|status| status.is_ok_and(|status| status.hash_alg.is_some()))
+        {
+            return Err(CMPError::InvalidForCreation("hashAlg in a certConf is for cmp2021"));
+        }
+        Ok(())
+    }
+
     fn message<'m>(
         &self,
         header: PKIHeader<'m>,
@@ -273,6 +303,7 @@ impl<'a> PKIMessageBuilder<'a> {
     /// [`CMPError::ASN1`] if `out` is too small or a value cannot be encoded.
     pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CMPError> {
         out.fill(0);
+        self.check()?;
         let mut header = self.header.clone();
         header.protection_alg = None;
         Ok(encode_to_slice(&self.message(header, None), out)?.len())
@@ -304,6 +335,7 @@ impl<'a> PKIMessageBuilder<'a> {
     /// or a value cannot be encoded.
     pub fn sign_out<S: ContentSigner>(&self, signer: S, out: &mut [u8]) -> Result<usize, CMPError> {
         zeroized_on_error(out, |out| {
+            self.check()?;
             let mut header = self.header.clone();
             header.protection_alg = Some(signer.algorithm_identifier());
             let part = ProtectedPart { header: header.clone(), body: self.body.clone() };
@@ -344,6 +376,7 @@ impl<'a> PKIMessageBuilder<'a> {
         use bouncycastle_core::errors::MACError;
         use bouncycastle_utils::ct::ct_eq_zero_bytes;
         zeroized_on_error(out, |out| {
+            self.check()?;
             if mac.max_mac_len() > MAX_MAC_LEN {
                 return Err(CMPError::InvalidForCreation("the MAC is longer than MAX_MAC_LEN"));
             }

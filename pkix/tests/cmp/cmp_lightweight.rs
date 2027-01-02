@@ -7,14 +7,14 @@ use super::tsp_common as common;
 use bouncycastle_core::errors::RNGError;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{HashOneShot, KeyPairGenerator, RNG};
+use bouncycastle_core::traits::{KeyPairGenerator, RNG};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::asn1::{Int, Null, SequenceOf};
 use bouncycastle_pkix::cmp::lightweight::{
-    self, EnrolmentRequest, IssuedCertificate, NONCE_LEN, Transaction, cert_status, error_body,
-    implicit_confirm, issued_certificate, single_request,
+    self, EnrolmentRequest, IssuedCertificate, NONCE_LEN, Transaction, cert_hash, cert_status,
+    error_body, implicit_confirm, issued_certificate, single_request,
 };
 use bouncycastle_pkix::cmp::{
     CMPError, CertOrEncCert, CertRepMessage, CertResponse, CertifiedKeyPair, ErrorMsgContent,
@@ -136,9 +136,9 @@ fn an_enrolment_runs_from_request_to_confirmation() {
     assert_eq!(got.tbs_raw(), issued.tbs_raw());
     assert!(private_key.is_none() && !with_mods && !implicit_confirm);
     ee.renew_nonce(&mut rng).unwrap();
-    let hash = SHA256::hash(&certificate);
+    let hash = cert_hash(&got).unwrap();
     let confirmations = [cert_status(&hash, cert_req_id)];
-    let header = ee.header(Pvno::cmp2000, ee_name.clone(), ca_name.clone());
+    let header = ee.header(hash.pvno(), ee_name.clone(), ca_name.clone());
     let cert_conf =
         PKIMessageBuilder::new(header, PKIBody::certConf(SequenceOf::from_slice(&confirmations)))
             .sign(DeterministicKeySigner::new(&ee_sk).unwrap())
@@ -150,8 +150,7 @@ fn an_enrolment_runs_from_request_to_confirmation() {
     ca.accept(&received).unwrap();
     let PKIBody::certConf(confirmed) = received.body() else { panic!("{:?}", received.body()) };
     let confirmed = confirmed.iter().next().unwrap().unwrap();
-    assert_eq!(confirmed.cert_hash.as_bytes(), hash);
-    assert_eq!(confirmed.status_info.unwrap().status, PKIStatus::accepted);
+    assert_eq!(confirmed.confirms(received.header().pvno, &issued), Ok(true));
     ca.renew_nonce(&mut rng).unwrap();
     let header = ca.header(Pvno::cmp2000, ca_name, ee_name);
     let pkiconf = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null))
@@ -493,7 +492,8 @@ fn requests_and_responses_the_profile_does_not_allow() {
 
     // The confirmation repeats the response's certReqId.
     let minus_one = Int::new(&[0xFF]).unwrap();
-    assert_eq!(cert_status(&[0; 32], minus_one.clone()).cert_req_id, minus_one);
+    let hash = cert_hash(&issued).unwrap();
+    assert_eq!(cert_status(&hash, minus_one.clone()).cert_req_id, minus_one);
 }
 
 /// A response is delayed and polled for (RFC 9483 Section 4.4): the final response answers
@@ -642,6 +642,26 @@ fn implicit_confirm_is_null() {
     let not_null =
         InfoTypeAndValue::with_value(oid::ID_IT_IMPLICIT_CONFIRM, &true, &mut scratch).unwrap();
     assert_eq!(fail_info2(has(&[not_null])), PKIFailureInfo::badDataFormat);
+    // The tag of a NULL, with an octet in it.
+    let full = bouncycastle_pkix::asn1::Any::from_der(&[5, 1, 0]).unwrap();
+    let not_null =
+        InfoTypeAndValue { info_type: oid::ID_IT_IMPLICIT_CONFIRM, info_value: Some(full) };
+    assert_eq!(fail_info2(has(&[not_null])), PKIFailureInfo::badDataFormat);
+}
+
+/// In BER it is a NULL with its length in the long form.
+#[test]
+fn implicit_confirm_in_ber() {
+    let (mut a, mut b) = ([0u8; 64], [0u8; 64]);
+    let info = [implicit_confirm()];
+    let header =
+        PKIHeader::new(Pvno::cmp2000, general_name(&mut a, "a"), general_name(&mut b, "b"));
+    let der = PKIMessageBuilder::new(header.with_general_info(&info), PKIBody::pkiconf(Null))
+        .encode()
+        .unwrap();
+    super::cmp_common::in_der_and_ber(&der, |message| {
+        assert_eq!(lightweight::has_implicit_confirm(message), Ok(true));
+    });
 }
 
 #[test]

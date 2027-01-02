@@ -354,6 +354,10 @@ impl<S: KeyMaterialTrait, W> KemBasedMacVerifier<S, W> {
     /// own: "Bob MUST NOT reuse the ss and ct for other PKI management operations" (RFC 9810
     /// Section 5.1.3.4).
     ///
+    /// For the key of a certificate it is `for_certificate`, which wants a validated path. A server
+    /// that has to keep the verifier until the client's next message gives it a
+    /// [holder of its own](Self::with_holder).
+    ///
     /// # Errors
     /// [`CMPError::Validation`] with `badDataFormat` for a `transaction_id` that is not of 1 to 64
     /// octets, [`CMPError::ASN1`] if `scratch` is too short, and [`CMPError::PKIX`] for what
@@ -404,6 +408,19 @@ impl<S: KeyMaterialTrait, W> KemBasedMacVerifier<S, W> {
         &self.holder
     }
 
+    /// The same verifier with `holder` in place of the one it has, such as a copy of the
+    /// certificate that it was made for, to keep it longer than the message that brought that:
+    /// `let copy = verifier.holder().encode()?; verifier.with_holder(copy)`.
+    ///
+    /// **That the new holder is who the old one was cannot be checked here**, and it is who every
+    /// message that verifies is then said to be from. The shared secret moves into the verifier
+    /// returned, which wipes it, and this one's place in the caller's memory is not wiped, as it is
+    /// not where a verifier is moved otherwise.
+    pub fn with_holder<V>(self, holder: V) -> KemBasedMacVerifier<S, V> {
+        let KemBasedMacVerifier { shared_secret, transaction_id, holder: _ } = self;
+        KemBasedMacVerifier { shared_secret, transaction_id, holder }
+    }
+
     /// Checks the protection of `message`, over its header and body as
     /// [`PKIMessage::verify_signature`] has them, and returns it with who protected it.
     ///
@@ -412,7 +429,8 @@ impl<S: KeyMaterialTrait, W> KemBasedMacVerifier<S, W> {
     /// checked: the nonces are
     /// [`Transaction::accept`](crate::cmp::lightweight::Transaction::accept)'s, and its `sender`,
     /// `senderKID` and certificates are claims, which the MAC does not connect with the
-    /// [`holder`](Self::holder).
+    /// [`holder`](Self::holder). Where that is a certificate,
+    /// [`PKIMessage::check_header_names`] compares the first two with it.
     ///
     /// # Errors
     /// - [`CMPError::NotProtected`] for a message without protection;
@@ -470,6 +488,10 @@ impl<'c, 'a, S: KeyMaterialTrait> KemBasedMacVerifier<S, &'c Certificate<'a>> {
     /// [`new`](Self::new) for the key of the certificate that `path`, a validated path, is for,
     /// which is then the [`holder`](Self::holder). Whether its subject is who this side means to
     /// deal with is the caller's to check.
+    ///
+    /// The verifier borrows `path`, and with it the message that the certificate came in. A server
+    /// keeps it for the client's next message with [`with_holder`](Self::with_holder) and a copy of
+    /// the certificate.
     ///
     /// # Errors
     /// As [`new`](Self::new), and [`CMPError::PKIX`] with [`PKIXError::NotAcceptedByPolicy`] if

@@ -52,6 +52,12 @@ impl<'a> Int<'a> {
         Ok(Int { bytes })
     }
 
+    /// Wraps the contents of another `Int`, which are minimal.
+    #[cfg(feature = "mac")]
+    pub(crate) const fn from_contents(bytes: &'a [u8]) -> Self {
+        Int { bytes }
+    }
+
     /// The two's complement contents.
     pub const fn as_bytes(&self) -> &'a [u8] {
         self.bytes

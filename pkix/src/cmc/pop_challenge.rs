@@ -7,7 +7,7 @@ use bouncycastle_core::traits::{RNG, RNGExt};
 use bouncycastle_utils::secret::Secret;
 
 use crate::PKIXError;
-use crate::asn1::{Error, Int, OID, SequenceOf, SetOfIter, SliceReader, WithRaw};
+use crate::asn1::{Error, Int, OID, SequenceOf, SliceReader, WithRaw};
 use crate::cmc::body_part::{BodyPartID, Members, Numbered, Search, check_distinct, first_member};
 use crate::cmc::controls::Control;
 use crate::cmc::create::check_crm;
@@ -18,8 +18,8 @@ use crate::cmc::proofs::{DecryptedPOP, EncryptedPOP};
 use crate::cmc::signed::requested_key;
 use crate::cms::oid::{ID_CT_AUTH_ENVELOPED_DATA, ID_DATA, ID_ENVELOPED_DATA};
 use crate::cms::{
-    AuthEnvelopedData, CMSError, ContentInfo, EnvelopedData, IssuerAndSerialNumber, Recipient,
-    RecipientIdentifier, RecipientInfo, RecipientKeyUnwrapper, SignerIdentifier,
+    AuthEnvelopedData, ContentInfo, EnvelopedData, IssuerAndSerialNumber, RecipientIdentifier,
+    RecipientKeyUnwrapper, SignerIdentifier, sole_recipient,
 };
 #[cfg(feature = "aes")]
 use crate::operator::aes::AESInputDecryptorProvider;
@@ -646,24 +646,4 @@ fn strong(strength: SecurityStrength) -> Result<(), CMCError> {
 fn mac_key(value: &[u8]) -> Result<KeyMaterial<MAC_KEY_LEN>, CMCError> {
     let key = KeyMaterial::from_bytes_as_type(value, KeyType::MACKey);
     key.map_err(|e| PKIXError::MAC(e.into()).into())
-}
-
-/// The one recipient of `infos`, and for key agreement the one key in it: to give the value to
-/// anyone else is to let them answer.
-fn sole_recipient<'a>(
-    mut infos: SetOfIter<'a, RecipientInfo<'a>>,
-) -> Result<Recipient<'a>, CMSError> {
-    let (Some(info), None) = (infos.next(), infos.next()) else {
-        return Err(CMSError::UnsupportedRecipient);
-    };
-    let info = match info? {
-        RecipientInfo::KeyAgree(info) => info,
-        info => return Ok(info.into()),
-    };
-    let mut keys = info.recipient_encrypted_keys.iter();
-    let (Some(key), None) = (keys.next(), keys.next()) else {
-        return Err(CMSError::UnsupportedRecipient);
-    };
-    let key = key?;
-    Ok(Recipient::key_agree(info, key))
 }

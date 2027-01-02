@@ -1099,6 +1099,76 @@ fn a_ciphertext_an_attacker_chose() {
     }
 }
 
+/// A server keeps the verifier it made for a validated path until the client's next message, when
+/// the message that the certificate came in, and the path, are gone.
+#[test]
+fn a_verifier_is_kept_with_a_copy_of_the_certificate() {
+    let mut rng = rng();
+    let (_, ca_sk, ca_der) = ca();
+    let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
+    let mut scratch = Vec::new();
+    let mut ciphertext = None;
+    let verifier: KemBasedMacVerifier<_, Vec<u8>> = {
+        let usage = Some(KeyUsage::keyEncipherment);
+        let der = certificate(("client", &pk), ("CA", &ca_sk), usage);
+        let end = Certificate::from_der(&der).unwrap();
+        let mut kept = None;
+        with_validated(&end, &ca_der, |path| {
+            let (verifier, info) = KemBasedMacVerifier::for_certificate_vec_backed::<
+                MLKEM768PublicKey,
+            >(&mut rng, path, &TXID, &mut scratch)
+            .unwrap();
+            let info = [info];
+            ciphertext = Some(message_with(&info, &TXID));
+            let copy = verifier.holder().encode().unwrap();
+            kept = Some(verifier.with_holder(copy));
+        });
+        kept.unwrap()
+    };
+    let genp = ciphertext.unwrap();
+    let genp = PKIMessage::from_der(&genp).unwrap();
+    let key = KemBasedMacKey::from_message(&sk, &genp, &algorithms()).unwrap();
+
+    let holder = Certificate::from_der(verifier.holder()).unwrap();
+    let header = |id| {
+        PKIHeader::new(
+            Pvno::cmp2021,
+            GeneralName::DirectoryName(holder.subject().clone()),
+            null_dn(),
+        )
+        .with_transaction_id(id)
+    };
+    let next = key.protect(&PKIMessageBuilder::new(header(&TXID), PKIBody::pkiconf(Null))).unwrap();
+    let next = PKIMessage::from_der(&next).unwrap();
+    let verified = verifier.verify(&next).unwrap();
+    assert_eq!(verified.holder(), verifier.holder());
+    verified.message().check_header_names(&holder).unwrap();
+    // One who is not the holder, in the same operation and with the key.
+    let unnamed = key.protect(&pkiconf(&TXID)).unwrap();
+    let unnamed = PKIMessage::from_der(&unnamed).unwrap();
+    assert!(verifier.verify(&unnamed).unwrap().message().check_header_names(&holder).is_err());
+
+    // Another operation's message, whose sender has a key for that one.
+    let id = [0x77; 16];
+    let (other, info) =
+        KemBasedMacVerifier::new_vec_backed(&mut rng, &pk, "other", &id, &mut scratch).unwrap();
+    let info = [info];
+    let genp = message_with(&info, &id);
+    let key =
+        KemBasedMacKey::from_message(&sk, &PKIMessage::from_der(&genp).unwrap(), &algorithms())
+            .unwrap();
+    let theirs = key.protect(&pkiconf(&id)).unwrap();
+    let theirs = PKIMessage::from_der(&theirs).unwrap();
+    assert_eq!(fail_info(verifier.verify(&theirs)), PKIFailureInfo::badRequest);
+
+    // The operation and the secret stay, and only the holder is another.
+    let renamed = other.with_holder("renamed");
+    assert_eq!(*renamed.verify(&theirs).unwrap().holder(), "renamed");
+    let shown = format!("{renamed:?}");
+    assert!(shown.contains("renamed") && !shown.contains("other"), "{shown}");
+    assert!(!shown.contains("secret") && shown.ends_with(".. }"), "{shown}");
+}
+
 /// What makes a verifier, and what does not.
 #[test]
 fn a_verifier_is_for_an_authentic_key() {
@@ -1118,9 +1188,12 @@ fn a_verifier_is_for_an_authentic_key() {
             let made = KemBasedMacVerifier::for_certificate_vec_backed::<MLKEM768PublicKey>(
                 &mut rng, path, &TXID, &mut scratch,
             )
-            .map(|_| ());
+            .and_then(|(verifier, _)| {
+                let copy = verifier.holder().encode()?;
+                Ok(verifier.with_holder(copy))
+            });
             match made {
-                Ok(()) => assert!(accepted),
+                Ok(kept) => assert!(accepted && *kept.holder() == der),
                 Err(e) => {
                     assert!(!accepted);
                     assert!(matches!(e, CMPError::PKIX(PKIXError::NotAcceptedByPolicy)));

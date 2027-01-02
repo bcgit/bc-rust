@@ -27,16 +27,16 @@ const BC_JAVA_PASSWORD: &str = "shared secret";
 /// `bouncycastle-digest` is built with its `fips` feature.
 const PASSWORD: &str = "a shared secret";
 
-fn to_hex(bytes: &[u8]) -> String {
+pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn from_hex(s: &str) -> Vec<u8> {
+pub fn from_hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
 
 /// `CmpInterop.java` with `args`, or `None` without a class path.
-fn bc_java(args: &[&str]) -> Option<Output> {
+pub fn bc_java(args: &[&str]) -> Option<Output> {
     let Ok(classpath) = std::env::var("BC_JAVA_CLASSPATH") else {
         eprintln!("BC_JAVA_CLASSPATH not set; skipping the bc-java cross-check");
         return None;

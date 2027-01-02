@@ -109,6 +109,21 @@ pub enum PKIBody<'a> {
 }
 
 impl PKIBody<'_> {
+    /// Whether a certificate in a response is encrypted.
+    pub(in crate::cmp) fn has_encrypted_certificate(&self) -> bool {
+        let (PKIBody::ip(reply) | PKIBody::cp(reply) | PKIBody::kup(reply) | PKIBody::ccp(reply)) =
+            self
+        else {
+            return false;
+        };
+        reply.response.iter().flatten().any(|response| {
+            let pair = response.certified_key_pair.as_ref();
+            pair.is_some_and(|pair| {
+                matches!(pair.cert_or_enc_cert, CertOrEncCert::EncryptedCert(_))
+            })
+        })
+    }
+
     /// The body's tag number, 0 for `ir` to 26 for `pollRep`.
     pub const fn kind(&self) -> u8 {
         match self {

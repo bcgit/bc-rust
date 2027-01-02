@@ -5,7 +5,8 @@
 //!
 //! A sender fills in a [`PKIHeader`] and a [`PKIBody`] and has a [`PKIMessageBuilder`]
 //! protect and write the [`PKIMessage`]. A receiver reads it with [`PKIMessage::from_der`]
-//! and checks the protection with [`PKIMessage::verify_signature`] or
+//! and checks the protection with `PKIMessage::verify_signed_by_sender` (a signature feature and
+//! `alloc`), [`PKIMessage::verify_signature`] or
 //! `PKIMessage::verify_mac` (feature `mac`) before using anything in it. Moving the messages is the
 //! caller's.
 //!
@@ -141,6 +142,9 @@
 //! | `lightweight::Transaction` | 192 |
 //! | `KemBasedMacKey` | 488 |
 //! | `KemBasedMacVerifier`, over ML-KEM for a certificate | 128 |
+//! | `PopChallenge` | 80 |
+//! | `PopChallenges` | 88 |
+//! | `PopAnswer` | 136 |
 //!
 //! A message is decoded in place and borrows from its encoding; a builder holds the header
 //! and body and encodes into the caller's buffer, which for a signed message also needs the
@@ -154,12 +158,13 @@
 //! protection covers the header and body only: "The CMP message extraCerts field is not
 //! covered by this protection" (RFC 9483 Section 3.2). A certificate found there is a hint
 //! for building a path, and verifying a message with a key taken from it proves nothing
-//! until that certificate is validated to a trust anchor and authorized for its role, which
-//! this module does not do. Nor does it check that `sender` names the protection
-//! certificate, or `messageTime`.
+//! until that certificate is validated to a trust anchor, is the `sender`'s, and is authorized for
+//! its role. `PKIMessage::verify_signed_by_sender` does the first two with the signature;
+//! [`PKIMessage::verify_signature`] does neither. The role is the caller's to check, and
+//! `messageTime`.
 //!
-//! An unprotected message decodes like any other, and [`PKIMessage::verify_signature`] and
-//! `PKIMessage::verify_mac` refuse it with [`CMPError::NotProtected`]. The verifying
+//! An unprotected message decodes like any other, and the methods that verify
+//! refuse it with [`CMPError::NotProtected`]. The verifying
 //! method is the caller's statement of the kind of protection it expects; a receiver that
 //! accepts both kinds decides from `protectionAlg` which secret or key applies, and a MAC
 //! must not be accepted where a signature is required.
@@ -182,11 +187,17 @@
 //! is the CA's answer, and "the requester is responsible for ascertaining the differences"
 //! under `grantedWithMods` (RFC 9810 Appendix F, `PKIStatus`), so check it before confirming it.
 //!
-//! Encrypted values ([`CertOrEncCert::EncryptedCert`], a centrally generated private key,
-//! a [`Challenge`]) are carried and not opened here; [`crate::cms`] decrypts an
-//! enveloped-data.
+//! A certificate that is encrypted for the key in it ([`CertResponse::accepted_encrypted`]) is a
+//! proof of possession only once its hash has come back: the CA does not publish it before, and the
+//! client, which opens it with [`lightweight::EncryptedCertificate`], owes the confirmation. The
+//! other way for a key that cannot sign is a challenge before anything is issued: `PopChallenge` for
+//! the server and `PopChallenges` for the client (feature `mac`). **A client decrypts neither but
+//! from a message that verified**: it tells the sender what it found, and `PopChallenges` is told who
+//! that is. A centrally generated private
+//! key is carried and not opened here; [`crate::cms`] decrypts an enveloped-data.
 
 mod body;
+mod encrypted;
 mod error;
 mod header;
 mod kem_ciphertext;
@@ -195,6 +206,9 @@ mod kem_mac;
 pub mod lightweight;
 mod message;
 pub mod oid;
+#[cfg(feature = "mac")]
+mod pop_challenge;
+mod signer;
 mod status;
 
 pub use body::{
@@ -213,6 +227,8 @@ pub use kem_mac::{
     MAX_KEM_CONTEXT_LEN, MAX_KEM_MAC_KEY_LEN, kem_ciphertext_scratch_len,
 };
 pub use message::{PKIMessage, PKIMessageBuilder, PKIMessages, ProtectedPart};
+#[cfg(feature = "mac")]
+pub use pop_challenge::{POP_NUMBER_LEN, PopAnswer, PopChallenge, PopChallenges};
 pub use status::{PKIFailureInfo, PKIStatus, PKIStatusInfo};
 
 pub use crate::tsp::PKIFreeText;

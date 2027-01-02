@@ -325,6 +325,23 @@ impl<'s, 'a> PKIXParameters<'s, 'a> {
         &self.date
     }
 
+    /// The target constraints.
+    #[cfg(feature = "alloc")]
+    pub(crate) const fn target_constraints(&self) -> Option<&X509CertSelector<'s, 'a>> {
+        self.target_constraints.as_ref()
+    }
+
+    /// The certificates to build from.
+    #[cfg(feature = "alloc")]
+    pub(crate) const fn certificates(&self) -> &'s [Certificate<'a>] {
+        self.certificates
+    }
+
+    /// What the signatures are verified under.
+    pub(crate) const fn verifier_policy(&self) -> &VerifierPolicy<'s> {
+        &self.verifier_policy
+    }
+
     /// Whether revocation is checked.
     pub const fn is_revocation_enabled(&self) -> bool {
         self.revocation_enabled

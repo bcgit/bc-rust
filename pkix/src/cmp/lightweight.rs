@@ -7,22 +7,35 @@
 //! the final response answers ([`Transaction::renew_nonce_for_poll`]).
 //!
 //! A received message is checked in two steps, both the caller's to make: its protection,
-//! with [`PKIMessage::verify_signature`] or `PKIMessage::verify_mac`, and then the
-//! profile's rules, with [`Transaction::accept`]. What the profile leaves to local policy
-//! is not checked here: path validation and authorization of the protection certificate,
-//! that `sender` names it, and `messageTime`.
+//! with `PKIMessage::verify_signed_by_sender`, which has the sender's certificate and its path
+//! in it, or with `PKIMessage::verify_mac`, and then the profile's rules, with
+//! [`Transaction::accept`]. What the profile leaves to local policy is not checked here: that the
+//! sender is authorized for the operation, and `messageTime`.
 
 use bouncycastle_core::traits::{RNG, RNGExt};
 
-use crate::asn1::{Any, Int, OctetString, SequenceOf};
-use crate::cmp::body::{CertOrEncCert, CertStatus, ErrorMsgContent, PKIBody};
+use crate::asn1::{Any, Config, Int, Null, OctetString, SequenceOf};
+use crate::cmp::body::{CertOrEncCert, CertRepMessage, CertResponse, CertifiedKeyPair, PKIBody};
 use crate::cmp::error::CMPError;
 use crate::cmp::header::{InfoTypeAndValue, PKIHeader, Pvno};
 use crate::cmp::message::PKIMessage;
 use crate::cmp::oid::{ID_IT_IMPLICIT_CONFIRM, ID_IT_KEM_CIPHERTEXT_INFO};
-use crate::cmp::status::{PKIFailureInfo, PKIStatus, PKIStatusInfo};
+use crate::cmp::signer::subject_key_identifier;
+use crate::cmp::status::{PKIFailureInfo, PKIStatus};
 use crate::crmf::{CertReqMsg, EncryptedKey};
 use crate::x509::{Certificate, GeneralName};
+
+#[cfg(feature = "digest")]
+mod confirmation;
+mod encrypted_certificate;
+mod rejection;
+mod stored;
+
+#[cfg(feature = "digest")]
+pub use confirmation::{CertHash, cert_hash, cert_status};
+pub use encrypted_certificate::{EncryptedCertificate, encrypted_certificate};
+use rejection::{Outcome, outcome};
+pub use rejection::{RequestRejection, error_body, rejection, rejection_status};
 
 /// The length of a transaction identifier and of a nonce made here: "128 bits of random
 /// data" (RFC 9483 Section 3.1).
@@ -128,7 +141,8 @@ fn delays(body: &PKIBody<'_>) -> bool {
 /// answers makes one from the first request with [`accept_request`](Self::accept_request).
 /// Each then takes the header of its next message from [`header`](Self::header) and gives
 /// each message it receives, once its protection has verified, to
-/// [`accept`](Self::accept).
+/// [`accept`](Self::accept). One that has to outlast the program has a
+/// [stored form](Self#storing-an-operation).
 #[derive(Clone, Debug)]
 pub struct Transaction {
     transaction_id: PeerValue,
@@ -252,6 +266,30 @@ impl Transaction {
             Some(nonce) => header.with_recip_nonce(nonce.as_bytes()),
             None => header,
         }
+    }
+
+    /// The [`header`](Self::header) of this side's next message, for one that the key of
+    /// `certificate` is to sign: the sender is the certificate's subject, and `senderKID` its
+    /// subject key identifier, if it has one (RFC 9483 Section 3.1). The certificate also goes
+    /// first in `extraCerts`, which is the
+    /// [`PKIMessageBuilder`](crate::cmp::PKIMessageBuilder)'s.
+    ///
+    /// # Errors
+    /// [`CMPError::InvalidForCreation`] if the certificate has no subject, or one of spaces, and
+    /// [`CMPError::ASN1`] if its extension does not decode.
+    pub fn header_for_certificate<'a>(
+        &'a self,
+        pvno: Pvno,
+        certificate: &Certificate<'a>,
+        recipient: GeneralName<'a>,
+    ) -> Result<PKIHeader<'a>, CMPError> {
+        let subject = certificate.subject();
+        if !subject.matches_non_empty(subject) {
+            return Err(CMPError::InvalidForCreation("the sender's certificate has no subject"));
+        }
+        let mut header = self.header(pvno, GeneralName::DirectoryName(subject.clone()), recipient);
+        header.sender_kid = subject_key_identifier(certificate)?;
+        Ok(header)
     }
 
     /// Checks a message received in this operation against RFC 9483 Section 3.5, after its
@@ -383,7 +421,7 @@ pub fn implicit_confirm() -> InfoTypeAndValue<'static> {
 pub fn has_implicit_confirm(message: &PKIMessage<'_>) -> Result<bool, CMPError> {
     match message.header().general_info(&ID_IT_IMPLICIT_CONFIRM)? {
         None => Ok(false),
-        Some(Some(value)) if value.raw() == NULL => Ok(true),
+        Some(Some(value)) if value.decode_as::<Null>(&Config::BER).is_ok() => Ok(true),
         Some(_) => Err(refused(PKIFailureInfo::badDataFormat, "implicitConfirm is not NULL")),
     }
 }
@@ -449,24 +487,27 @@ pub struct IssuedCertificate<'a> {
     pub implicit_confirm: bool,
 }
 
-/// The certificate of the response to `request` (RFC 9483 Sections 4.1.1 to 4.1.4), after
-/// the message has been verified and accepted: the body is the one that answers the
-/// request, with one `CertResponse`, whose `certReqId` is 0, or -1 for a `p10cr`, and
-/// whose status is `accepted` or `grantedWithMods` with no `failInfo` and the certificate
-/// present.
-///
-/// The certificate is the CA's answer, not yet checked: that it holds the key and the
-/// names asked for, and chains to a trust anchor, is the caller's to establish before
-/// confirming it.
-///
-/// # Errors
-/// [`CMPError::Rejected`] for an error message or a `rejection`, [`CMPError::Waiting`]
-/// for a `waiting` status, [`CMPError::Validation`] for anything else the profile does not
-/// allow, and [`CMPError::ASN1`] if the response does not decode.
-pub fn issued_certificate<'a>(
+/// The one `CertResponse` of a response to a request for a certificate.
+fn sole_response<'a>(reply: &CertRepMessage<'a>) -> Result<CertResponse<'a>, CMPError> {
+    let mut responses = reply.response.iter();
+    let (Some(response), None) = (responses.next(), responses.next()) else {
+        return Err(refused(PKIFailureInfo::badDataFormat, "not one CertResponse"));
+    };
+    Ok(response?)
+}
+
+/// What a positive response to a request for a certificate has.
+struct Granted<'a> {
+    pair: CertifiedKeyPair<'a>,
+    cert_req_id: Int<'a>,
+    with_mods: bool,
+}
+
+/// The checks of [`issued_certificate`], less those of the certificate and the header.
+fn granted_key_pair<'a>(
     message: &PKIMessage<'a>,
     request: EnrolmentRequest,
-) -> Result<IssuedCertificate<'a>, CMPError> {
+) -> Result<Granted<'a>, CMPError> {
     let reply = match (message.body(), request) {
         (PKIBody::ip(reply), EnrolmentRequest::ir)
         | (PKIBody::cp(reply), EnrolmentRequest::cr | EnrolmentRequest::p10cr)
@@ -477,79 +518,50 @@ pub fn issued_certificate<'a>(
         (PKIBody::error(_), _) => return Err(CMPError::Rejected),
         _ => return Err(refused(PKIFailureInfo::badRequest, "not the response to the request")),
     };
-    let mut responses = reply.response.iter();
-    let (Some(response), None) = (responses.next(), responses.next()) else {
-        return Err(refused(PKIFailureInfo::badDataFormat, "not one CertResponse"));
-    };
-    let response = response?;
+    let response = sole_response(reply)?;
     let expected: &[u8] = if request == EnrolmentRequest::p10cr { &[0xFF] } else { &[0] };
     if response.cert_req_id.as_bytes() != expected {
         return Err(refused(PKIFailureInfo::badDataFormat, "the certReqId is another"));
     }
-    let with_mods = match response.status.status {
-        PKIStatus::accepted => false,
-        PKIStatus::grantedWithMods => true,
-        PKIStatus::rejection => return Err(CMPError::Rejected),
-        PKIStatus::waiting => return Err(CMPError::Waiting),
-        _ => return Err(refused(PKIFailureInfo::badDataFormat, "a status the profile lacks")),
+    let with_mods = match outcome(&response.status)? {
+        Outcome::Granted { with_mods } => with_mods,
+        Outcome::Rejected => return Err(CMPError::Rejected),
+        Outcome::Waiting => return Err(CMPError::Waiting),
     };
-    // "MUST be absent if status is "accepted" or "grantedWithMods""
-    if response.status.fail_info.is_some() {
-        return Err(refused(PKIFailureInfo::badDataFormat, "failInfo with a positive status"));
-    }
     let Some(pair) = response.certified_key_pair else {
         return Err(refused(PKIFailureInfo::badDataFormat, "no certifiedKeyPair"));
     };
-    let CertOrEncCert::Certificate(certificate) = pair.cert_or_enc_cert else {
+    Ok(Granted { pair, cert_req_id: response.cert_req_id, with_mods })
+}
+
+/// The certificate of the response to `request` (RFC 9483 Sections 4.1.1 to 4.1.4), after
+/// the message has been verified and accepted: the body is the one that answers the
+/// request, with one `CertResponse`, whose `certReqId` is 0, or -1 for a `p10cr`, and
+/// whose status is `accepted` or `grantedWithMods` with no `failInfo` and the certificate
+/// present.
+///
+/// The certificate is the CA's answer, not yet checked: that it holds the key and the
+/// names asked for, and chains to a trust anchor, is the caller's to establish before
+/// confirming it. One that comes encrypted is refused here: it is [`encrypted_certificate`]'s.
+///
+/// # Errors
+/// [`CMPError::Rejected`] for an error message or a `rejection`, whose reasons [`rejection`]
+/// gives, [`CMPError::Waiting`]
+/// for a `waiting` status, [`CMPError::Validation`] for anything else the profile does not
+/// allow, and [`CMPError::ASN1`] if the response does not decode.
+pub fn issued_certificate<'a>(
+    message: &PKIMessage<'a>,
+    request: EnrolmentRequest,
+) -> Result<IssuedCertificate<'a>, CMPError> {
+    let granted = granted_key_pair(message, request)?;
+    let CertOrEncCert::Certificate(certificate) = granted.pair.cert_or_enc_cert else {
         return Err(refused(PKIFailureInfo::badDataFormat, "the certificate is encrypted"));
     };
     Ok(IssuedCertificate {
         certificate,
-        private_key: pair.private_key,
-        cert_req_id: response.cert_req_id,
-        with_mods,
+        private_key: granted.pair.private_key,
+        cert_req_id: granted.cert_req_id,
+        with_mods: granted.with_mods,
         implicit_confirm: has_implicit_confirm(message)?,
     })
-}
-
-/// The `CertStatus` of a `certConf` that accepts the issued certificate (RFC 9483 Section
-/// 4.1.1), with the status `accepted`. `cert_req_id` is the response's, "to match this
-/// confirmation with the corresponding req/rep" (RFC 9810 Appendix F, `CertStatus`), and
-/// `cert_hash` the hash of the certificate's DER under "the hash algorithm defined by the
-/// algorithm identifier of the certificate signature", which the caller computes.
-pub fn cert_status<'a>(cert_hash: &'a [u8], cert_req_id: Int<'a>) -> CertStatus<'a> {
-    CertStatus {
-        cert_hash: OctetString::new(cert_hash),
-        cert_req_id,
-        status_info: Some(PKIStatusInfo::accepted()),
-        hash_alg: None,
-    }
-}
-
-/// The body of an error message for `error`, a failure on this side (RFC 9483 Section
-/// 3.6.4): the status `rejection` with the failure bit a [`CMPError::Validation`] carries,
-/// `badDataFormat` for a message that did not decode, `badAlg` for an algorithm the
-/// operator does not serve, `badMessageCheck` for protection that did not verify and for a KEM
-/// ciphertext that did not decapsulate, and
-/// `systemFailure` for anything else. The bits are encoded into `scratch`.
-///
-/// # Errors
-/// [`CMPError::InvalidForCreation`] for a [`CMPError::Validation`] whose `fail_info` has a
-/// bit the syntax does not name.
-pub fn error_body<'a>(error: &CMPError, scratch: &'a mut [u8; 8]) -> Result<PKIBody<'a>, CMPError> {
-    let bits = match error {
-        CMPError::Validation { fail_info, .. } => *fail_info,
-        CMPError::ASN1(_) => PKIFailureInfo::badDataFormat,
-        CMPError::PKIX(crate::PKIXError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
-        // RFC 9810 Section 5.1.3.4: "If the decapsulation operation outputs an error, any failInfo
-        // field in an error response message SHALL contain the value badMessageCheck".
-        CMPError::PKIX(_)
-        | CMPError::Signature(_)
-        | CMPError::MAC(_)
-        | CMPError::NotProtected
-        | CMPError::Decapsulation(_) => PKIFailureInfo::badMessageCheck,
-        _ => PKIFailureInfo::systemFailure,
-    };
-    let fail_info = PKIFailureInfo::from_bits(bits, scratch)?;
-    Ok(PKIBody::error(ErrorMsgContent::new(PKIStatusInfo::rejection(fail_info))))
 }
