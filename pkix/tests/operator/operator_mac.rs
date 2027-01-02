@@ -8,10 +8,10 @@ use bouncycastle_digest::sha3::SHA3_512;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, OctetString, encode_to_slice};
 use bouncycastle_pkix::operator::mac::{
-    ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA256, ID_PASSWORD_BASED_MAC, ID_PBKDF2, ID_PBMAC1,
-    MACCalculator, MACHash, MACVerifierProvider, MIN_ITERATIONS, MIN_PBMAC1_KEY_LEN, PBKDF2_params,
-    PBKDF2AlgorithmIdentifier, PBKDF2Salt, PBMAC1_params, PBMAC1Calculator, PBMParameter,
-    PasswordBasedMACCalculator, PasswordMACVerifierProvider,
+    ID_HMAC_WITH_SHA1, ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA256, ID_PASSWORD_BASED_MAC,
+    ID_PBKDF2, ID_PBMAC1, MACCalculator, MACHash, MACVerifierProvider, MIN_ITERATIONS,
+    MIN_PBMAC1_KEY_LEN, PBKDF2_params, PBKDF2AlgorithmIdentifier, PBKDF2Salt, PBMAC1_params,
+    PBMAC1Calculator, PBMParameter, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
 use bouncycastle_pkix::operator::oid::{ID_SHA3_512, ID_SHA256};
 use bouncycastle_pkix::operator::{ContentVerifier, Password};
@@ -331,6 +331,11 @@ fn algorithms_not_served_are_a_mismatch() {
     let cases = [
         // The prf left to its default, HMAC-SHA1.
         (pbmac1(ID_PBKDF2, None, Some(32), salt()), PKIXError::AlgorithmMismatch),
+        // And by name.
+        (
+            pbmac1(ID_PBKDF2, Some(null(ID_HMAC_WITH_SHA1)), Some(32), salt()),
+            PKIXError::AlgorithmMismatch,
+        ),
         // A key derivation function that is not PBKDF2.
         (pbmac1(ID_PBMAC1, prf(), Some(32), salt()), PKIXError::AlgorithmMismatch),
         // A salt from somewhere else.

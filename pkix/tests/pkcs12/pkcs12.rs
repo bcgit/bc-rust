@@ -200,6 +200,18 @@ fn files_openssl_wrote_verify_and_open() {
     }
 }
 
+/// A file bc-java's `PKCS12PfxPduBuilder` wrote over the key and certificate above with
+/// `JcePKCSPBEOutputEncryptorBuilder(id_aes256_CBC)` and the default it had before 1.88,
+/// password "pw": both parts are under PBKDF2 with no `prf`, which is HMAC with SHA-1.
+#[test]
+fn a_file_under_hmac_with_sha1_opens() {
+    let der = include_bytes!("../pkcs12_data/bc_java_hmac_sha1_prf.p12");
+    let contents = read(der, "pw").unwrap();
+    assert_eq!(contents.encryption, vec![ID_PBES2.to_string(); 2]);
+    assert_eq!(contents.keys[0].0, hex(KEY));
+    assert_eq!(contents.certificates[0].0, hex(CERTIFICATE));
+}
+
 /// A file with the key in a shrouded bag and the certificate in an encrypted
 /// `SafeContents`, under the MAC `mac` names.
 fn build(password: &PKCS12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {

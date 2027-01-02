@@ -6,7 +6,7 @@
 //!
 //! | | Written | Read |
 //! | --- | --- | --- |
-//! | Encryption | PBES2 as [`PBES2Encryptor`] or [`PBES2ScryptEncryptor`] makes it: PBKDF2 under HMAC with SHA-2 or SHA3-512, or scrypt, and AES in CBC, or for a key in CCM or as the key wrap with padding | the same, and `pbeWithSHAAnd3-KeyTripleDES-CBC` |
+//! | Encryption | PBES2 as [`PBES2Encryptor`] or [`PBES2ScryptEncryptor`] makes it: PBKDF2 under HMAC with SHA-2 or SHA3-512, or scrypt, and AES in CBC, or for a key in CCM or as the key wrap with padding | the same, PBKDF2 under HMAC with SHA-1, and `pbeWithSHAAnd3-KeyTripleDES-CBC` |
 //! | MAC | PBMAC1 ([`PKCS12_PBMAC1`]), or HMAC with SHA-224, SHA-256, SHA-384, SHA-512 or SHA3-512 keyed as RFC 7292 Appendix B has it ([`PKCS12_MAC`]) | the same, and the second with SHA-1 |
 //!
 //! RC2, RC4 and two-key triple-DES are not served, nor the public-key modes
@@ -151,9 +151,9 @@
 //!   length of the MAC's hash is refused, since a changed one may give the same HMAC key;
 //!   [`PFX::verify_mac_allow_any_key_length`] reads a file from a writer that chose
 //!   another length.
-//! * **What is read for older files is weaker than what is written.** HMAC with SHA-1
-//!   and triple-DES are accepted from a file and never written. Certificates and
-//!   attributes outside an encrypted `SafeContents`, and every bag's type and attributes
+//! * **What is read for older files is weaker than what is written.** HMAC with SHA-1,
+//!   in the MAC and in PBKDF2, and triple-DES are accepted from a file and never written.
+//!   Certificates and attributes outside an encrypted `SafeContents`, and every bag's type and attributes
 //!   in a plain one, are readable by anyone.
 //! * **Decrypted keys are the caller's to clear.** A key comes out into the caller's
 //!   buffer, and [`SafeContentsBuilder::with_key`] leaves one in its scratch;

@@ -433,21 +433,11 @@ pub(crate) fn pbkdf2_key_from_octets<H: HMACParams>(
     Ok(dk)
 }
 
-/// [`pbkdf2_key`] for a key that decrypts, unwraps or verifies what exists, which was made
-/// under whatever password it was: one of any length is taken, in every build.
+/// [`pbkdf2_key`], from a password's octets, for a key that decrypts, unwraps or verifies what
+/// exists, which was made under whatever password it was: one of any length is taken, in every
+/// build.
 #[cfg(feature = "pbe")]
 pub(crate) fn pbkdf2_key_allow_weak<H: HMACParams>(
-    password: &Password,
-    salt: &[u8],
-    iterations: NonZeroU32,
-    len: usize,
-) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
-    pbkdf2_key_from_octets_allow_weak::<H>(password.octets(), salt, iterations, len)
-}
-
-/// [`pbkdf2_key_allow_weak`] over the octets a format makes of its password.
-#[cfg(feature = "pbe")]
-fn pbkdf2_key_from_octets_allow_weak<H: HMACParams>(
     octets: &dyn KeyMaterialTrait,
     salt: &[u8],
     iterations: NonZeroU32,
@@ -952,7 +942,7 @@ impl<'k> PasswordMACVerifierProvider<'k> {
         let PBKDF2Salt::Specified(salt) = &kdf.parameters.salt else {
             return Err(PKIXError::AlgorithmMismatch);
         };
-        // An absent prf is HMAC with SHA-1, which is not served.
+        // An absent prf is HMAC with SHA-1, which is not served for a MAC.
         let prf =
             NamedHash::hmac(kdf.parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
         let mac = NamedHash::hmac(&parameters.message_auth_scheme)?;

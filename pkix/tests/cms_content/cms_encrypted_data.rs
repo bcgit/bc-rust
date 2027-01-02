@@ -143,3 +143,24 @@ fn encrypted_data_in_a_content_info() {
         assert!(short.iter().all(|b| *b == 0));
     }
 }
+
+/// [`CONTENT`] under password "pw", as bc-java's `CMSEncryptedDataGenerator` writes it with
+/// `JcePKCSPBEOutputEncryptorBuilder(id_aes256_CBC)` and the default it had before 1.88, 2048
+/// iterations: PBKDF2 with no `prf`, which is HMAC with SHA-1.
+const BC_JAVA_SHA1: &str = concat!(
+    "3081ab06092a864886f70d010706a0819d30819a02010030819406092a864886f70d010701305506092a8648",
+    "86f70d01050d3048302706092a864886f70d01050c301a0414fda2361010e4d58b6c45e69598cd261b0b9afb",
+    "2302020800301d060960864801650304012a04108dec7f5cfaa36044095c400afa8a3d02803047bb1daac43b",
+    "daed3409d05506278a5ac4c18672fd4e5b571bb0be1c0f7f8b322410d8fb5dc6c6efb8715faab32a5218",
+);
+
+#[test]
+fn encrypted_data_under_hmac_with_sha1_decrypts() {
+    let der: Vec<u8> = (0..BC_JAVA_SHA1.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&BC_JAVA_SHA1[i..i + 2], 16).unwrap())
+        .collect();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
+    let data = info.encrypted_data().unwrap();
+    assert_eq!(data.decrypt(&PBES2Decryptor::new(&password(b"pw"))).unwrap(), CONTENT);
+}

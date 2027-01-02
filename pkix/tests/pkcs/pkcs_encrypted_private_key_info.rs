@@ -5,7 +5,7 @@
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, encode_to_slice};
-use bouncycastle_pkix::operator::mac::PBKDF2_params;
+use bouncycastle_pkix::operator::mac::{ID_HMAC_WITH_SHA1, PBKDF2_params};
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2_params, PBES2Decryptor, PBES2Encryptor};
 use bouncycastle_pkix::operator::{Password, PasswordEncryptor};
 use bouncycastle_pkix::pem;
@@ -21,6 +21,30 @@ DAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEF5JroNeBkYIB0yh1aPOv2EEgZD0
 aEyuWI3nzSrnhcNuQA0t4Gw4CucuAKNw4m4WtQah1EDatkjV06jq9Est+is9fVp5
 JczYZmrMf+9MqiT1iu+Bi/6JvoXdyDeI0VSs470bklYXmdXyMiQHYRi0si6tRsLD
 AIGJYKPTF6yNdCnAJ73GWtateyCCc9dkBleeRxm3OhrKB9kM7KT+64uQIUOrvR0=
+-----END ENCRYPTED PRIVATE KEY-----
+";
+
+/// The same key under PBKDF2 with HMAC over SHA-1, which both leave out as the default:
+/// `openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA1 -iter 2048`, OpenSSL 3.0.13, and
+/// bc-java's `JceOpenSSLPKCS8EncryptorBuilder(AES_256_CBC)` with the default it had before
+/// 1.88; password "pw".
+const OPENSSL_SHA1: &str = "\
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIHeMEkGCSqGSIb3DQEFDTA8MBsGCSqGSIb3DQEFDDAOBAiwTT1zbq/slwICCAAw
+HQYJYIZIAWUDBAEqBBAwmAFZVyAYbGweG+AZOwEpBIGQx8k9CqmF4U9BgmcTtNyW
+a+XSP+yK8QCThZgo9p7B8uqwEcdG6ItjbJzHHiW/9ywxGABq2en41I0xpof887iT
+1sp2cQSl2wcxWPmZXDbn1KrkSOC/8v/yd4yrCwGHG++0pPnBnpAioLwSAW7OK1F7
+xhFF4/L/tptR9jPHBhnx8OfuUj/MTy14zSTb4xl3A34D
+-----END ENCRYPTED PRIVATE KEY-----
+";
+const BC_JAVA_SHA1: &str = "\
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIH6MFUGCSqGSIb3DQEFDTBIMCcGCSqGSIb3DQEFDDAaBBQZ13oSNZS8PW/gAUu+
+fqsZ9IaR5AICCAAwHQYJYIZIAWUDBAEqBBC8HFFBjXxxHGz8B6Nn1Z6EBIGgxp3v
+V6lQAtYCs6IJQIU5kMkthUV+F2+oz0HUmTiioPE7FbB8HVp+aOFrHqMq6f3mBCht
+0322bnQ/VJ2k57UlrQ1Q2miUJKFFqaBJ3KlQz0J8aGords4kwJZcV4DoBb3YTC3d
+K736I3Hix1rmFtZKxDAZN/O4kFOO1WNEzpJuYlHC+OzZ6enPG8nxlIaGwcPAGcdV
+A7OXMmb5A9ezg3jh7g==
 -----END ENCRYPTED PRIVATE KEY-----
 ";
 
@@ -244,6 +268,78 @@ fn with_parameters(
     changed.decrypt_out(&PBES2Decryptor::new(&pw), &mut out)
 }
 
+/// The same from bc-java under the password "pässwörd", of which it takes the low 8 bits of
+/// each character where the PRF is HMAC with SHA-1.
+const BC_JAVA_SHA1_LATIN: &str = "\
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIH6MFUGCSqGSIb3DQEFDTBIMCcGCSqGSIb3DQEFDDAaBBTMVlcTDUBJHq8sv5fj
+X2b1Hb2JEQICCAAwHQYJYIZIAWUDBAEqBBB71yy17fbqXedYZByWILmDBIGgWQYh
+6TQyrFu//1DFMzVmLL6DVuRcwawoPMYPM8R0uqvaAaSIzAcA35U/tQgyd3kfmGve
+/J6cb+tASdzjSFGochl9AIxgfZfavLXBFsNZYPKn7VgocsuarbmnNiUbYiWPe0kj
+XmAH+kracD4Euencd64/VIjGPKa9hv9WGLrJCONcKR5hDgo1NkGjimYsE+eDfnrY
+bG5eH8rtph2XktUSzA==
+-----END ENCRYPTED PRIVATE KEY-----
+";
+
+#[test]
+fn a_bc_java_password_under_sha1_is_latin_1() {
+    let der = pem::parse(BC_JAVA_SHA1_LATIN.as_bytes()).unwrap().decode().unwrap();
+    let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
+    let mut out = [0u8; 256];
+    let text = Password::new("pässwörd").unwrap();
+    assert!(encrypted.decrypt_out(&PBES2Decryptor::new(&text), &mut out).is_err());
+    let latin_1 = password(b"p\xe4ssw\xf6rd");
+    let len = encrypted.decrypt_out(&PBES2Decryptor::new(&latin_1), &mut out).unwrap();
+    assert!(out[..len].windows(32).any(|w| w == &plain()[36..68]));
+}
+
+/// An absent `prf` is HMAC with SHA-1, and it may be named, with NULL parameters or none.
+#[test]
+fn hmac_with_sha1_is_read() {
+    let der = pem::parse(BC_JAVA_SHA1.as_bytes()).unwrap().decode().unwrap();
+    let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
+    let (pw, mut out) = (password(b"pw"), [0u8; 256]);
+    let len = encrypted.decrypt_out(&PBES2Decryptor::new(&pw), &mut out).unwrap();
+    PrivateKeyInfo::from_der(&out[..len]).unwrap();
+    // bc-java names the curve in the ECPrivateKey as well, so it is the scalar that is compared.
+    let scalar = &plain()[36..68];
+    assert!(out[..len].windows(32).any(|w| w == scalar));
+
+    let der = pem::parse(OPENSSL_SHA1.as_bytes()).unwrap().decode().unwrap();
+    let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
+    let Some(AlgorithmParameters::Unknown(any)) = &encrypted.encryption_algorithm.parameters else {
+        panic!()
+    };
+    let null = Some(AlgorithmParameters::Null(Default::default()));
+    let named = |parameters| Some(AlgorithmIdentifier { algorithm: ID_HMAC_WITH_SHA1, parameters });
+    for prf in [None, named(None), named(null)] {
+        let mut parameters: PBES2_params<'_> = any.decode_as(&Config::DER).unwrap();
+        let mut kdf = pbkdf2_params(&parameters);
+        assert!(kdf.prf.is_none());
+        kdf.prf = prf.clone();
+        let (mut kdf_der, mut pbes2_der) = ([0u8; 96], [0u8; 160]);
+        let kdf_der = encode_to_slice(&kdf, &mut kdf_der).unwrap();
+        parameters.key_derivation_func.parameters = Some(AlgorithmParameters::Unknown(
+            bouncycastle_pkix::asn1::Any::from_der(kdf_der).unwrap(),
+        ));
+        let pbes2_der = encode_to_slice(&parameters, &mut pbes2_der).unwrap();
+        let encrypted = EncryptedPrivateKeyInfo {
+            encryption_algorithm: AlgorithmIdentifier {
+                algorithm: ID_PBES2,
+                parameters: Some(AlgorithmParameters::Unknown(
+                    bouncycastle_pkix::asn1::Any::from_der(pbes2_der).unwrap(),
+                )),
+            },
+            encrypted_data: encrypted.encrypted_data.clone(),
+        };
+        let len = encrypted.decrypt_out(&PBES2Decryptor::new(&pw), &mut out);
+        assert_eq!(len, Ok(138), "{prf:?}");
+        assert_eq!(out[..138], plain());
+        let limited = PBES2Decryptor::new(&pw).with_max_iterations(2047);
+        assert_eq!(encrypted.decrypt_out(&limited, &mut out), Err(PKIXError::NotAcceptedByPolicy));
+    }
+}
+
 #[test]
 fn parameters_a_decryptor_refuses() {
     use bouncycastle_pkix::asn1::oid;
@@ -252,8 +348,13 @@ fn parameters_a_decryptor_refuses() {
     // A keyLength that is not the cipher's; an absent one is the cipher's.
     assert_eq!(with_kdf(|kdf| kdf.key_length = Some(16)), mismatch);
     assert_eq!(with_kdf(|kdf| kdf.key_length = None), Ok(138));
-    // An absent prf is HMAC with SHA-1.
-    assert_eq!(with_kdf(|kdf| kdf.prf = None), mismatch);
+    // HMAC with SHA-1 by name has no parameters, or NULL.
+    let sha1 = |parameters| AlgorithmIdentifier { algorithm: ID_HMAC_WITH_SHA1, parameters };
+    let curve = AlgorithmParameters::OID(oid!("1.2.840.10045.3.1.7"));
+    assert_eq!(with_kdf(|kdf| kdf.prf = Some(sha1(Some(curve)))), mismatch);
+    // HMAC with MD5.
+    let md5 = AlgorithmIdentifier::new(oid!("1.3.6.1.5.5.8.1.1"));
+    assert_eq!(with_kdf(|kdf| kdf.prf = Some(md5)), mismatch);
     // Another KDF, another cipher (AES-256 in CFB), another scheme altogether.
     assert_eq!(
         with_parameters(|p, _| p.key_derivation_func.algorithm = oid!("1.2.840.113549.1.5.99")),

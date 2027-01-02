@@ -128,7 +128,8 @@ fn openssl_decrypts_keys_encrypted_here() {
     openssl_opens_at::<32>(sha3);
 }
 
-/// What OpenSSL encrypts under scrypt, and under HMAC with SHA3-512 (3.5), decrypts here.
+/// What OpenSSL encrypts under scrypt, and under PBKDF2 with HMAC over SHA-1 and SHA3-512
+/// (3.5), decrypts here.
 #[test]
 fn keys_openssl_encrypts_decrypt() {
     let Some(version) = version() else { return };
@@ -140,6 +141,9 @@ fn keys_openssl_encrypts_decrypt() {
         [&scrypt[..], &["-v2", "aes-128-cbc"]].concat(),
         [&scrypt[..], &["-v2", "aes-192-cbc"]].concat(),
         [&scrypt[..], &["-v2", "aes-256-cbc"]].concat(),
+        // The default, which OpenSSL leaves out.
+        vec!["-v2", "aes-128-cbc", "-v2prf", "hmacWithSHA1"],
+        vec!["-v2", "aes-256-cbc", "-v2prf", "hmacWithSHA1"],
     ];
     if version >= (3, 5) {
         cases.push(vec!["-v2", "aes-256-cbc", "-v2prf", "hmac-sha3-512"]);

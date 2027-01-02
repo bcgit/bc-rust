@@ -16,7 +16,8 @@ use bouncycastle_pkix::bcfks::{
     PbkdMacIntegrityCheck, SignatureCheck, StoreData, TYPE_CERTIFICATE, TYPE_PBKDF_KEY,
 };
 use bouncycastle_pkix::operator::mac::{
-    ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA512, ID_PBKDF2, PBKDF2_params, PBKDF2Salt,
+    ID_HMAC_WITH_SHA1, ID_HMAC_WITH_SHA3_512, ID_HMAC_WITH_SHA512, ID_PBKDF2, PBKDF2_params,
+    PBKDF2Salt,
 };
 use bouncycastle_pkix::operator::oid::ID_AES256_CCM;
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, ID_SCRYPT, PBES2_params, scrypt_params};
@@ -377,8 +378,9 @@ fn mac_algorithms_and_parameters() {
     let sha512 = || Some(ID_HMAC_WITH_SHA512);
     assert_eq!(pbkdf2_mac_check(1024, Some(64), sha512()), MAC_FAILED);
     assert_eq!(pbkdf2_mac_check(1024, Some(64), Some(ID_HMAC_WITH_SHA3_512)), MAC_FAILED);
-    // Another PRF, and the default one, which is HMAC with SHA-1.
+    // Another PRF, and the default one, which is HMAC with SHA-1, by name or not.
     assert_eq!(pbkdf2_mac_check(1024, Some(64), Some(ID_HMAC_WITH_SHA256)), MISMATCH);
+    assert_eq!(pbkdf2_mac_check(1024, Some(64), Some(ID_HMAC_WITH_SHA1)), MISMATCH);
     assert_eq!(pbkdf2_mac_check(1024, Some(64), None), MISMATCH);
     // The count: at least 100, at most 5,000,000.
     assert_eq!(pbkdf2_mac_check(100, Some(64), sha512()), MAC_FAILED);
@@ -631,19 +633,25 @@ fn store_encryption_checks() {
         assert_eq!(out, [0u8; 64]);
         refused
     };
-    let pbes2 = |scheme: OID<'static>, scheme_parameters: &[u8]| {
+    let pbes2_under = |kdf: &[u8], scheme: OID<'static>, scheme_parameters: &[u8]| {
         encode_to_vec(&PBES2_params {
-            key_derivation_func: with_parameters(ID_PBKDF2, &kdf),
+            key_derivation_func: with_parameters(ID_PBKDF2, kdf),
             encryption_scheme: with_parameters(scheme, scheme_parameters),
         })
         .unwrap()
     };
+    let pbes2 = |scheme, scheme_parameters: &[u8]| pbes2_under(&kdf, scheme, scheme_parameters);
     // What is accepted gets as far as the decryption.
     let parameters = pbes2(ID_AES256_CCM, &ccm);
     assert_eq!(open(with_parameters(ID_PBES2, &parameters)), NOT_DECRYPTED);
     // AES-256 in GCM and AES-128 in CCM, each with those parameters.
     for scheme in [oid!("2.16.840.1.101.3.4.1.46"), oid!("2.16.840.1.101.3.4.1.7")] {
         let parameters = pbes2(scheme, &ccm);
+        assert_eq!(open(with_parameters(ID_PBES2, &parameters)), MISMATCH);
+    }
+    // PBKDF2 under another PRF: HMAC with SHA-1, which an absent one is, and with SHA-256.
+    for prf in [None, Some(ID_HMAC_WITH_SHA1), Some(ID_HMAC_WITH_SHA256)] {
+        let parameters = pbes2_under(&pbkdf2(1024, Some(32), prf), ID_AES256_CCM, &ccm);
         assert_eq!(open(with_parameters(ID_PBES2, &parameters)), MISMATCH);
     }
     // PBES2's parameters under another name, and none.

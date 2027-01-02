@@ -1,7 +1,7 @@
 //! Encryption under a password: [`PBES2Encryptor`], [`PBES2ScryptEncryptor`] and
 //! [`PBES2Decryptor`] are the [`PasswordEncryptor`]s and the [`PasswordDecryptor`] for PBES2
 //! (RFC 8018 Section 6.2). The key is PBKDF2's under HMAC over SHA-2 or SHA3-512, or
-//! scrypt's (RFC 7914); the cipher is AES in CBC, in CCM (RFC 5084) or as the key wrap with
+//! over SHA-1 in what is read, or scrypt's (RFC 7914); the cipher is AES in CBC, in CCM (RFC 5084) or as the key wrap with
 //! padding (RFC 5649). A CMS password recipient (RFC 5652 Section 6.2.4) is given the
 //! content-encryption key by a [`PBKDF2_PWRI_KEKKeyWrapper`] or a [`PBKDF2_AESKeyWrapper`],
 //! and recovers it with a [`PBKDF2KeyUnwrapper`].
@@ -714,9 +714,46 @@ struct KeyDerivation<'a> {
     work: u64,
 }
 
+/// The pseudorandom function of a PBKDF2 that is read: HMAC over a [`MACHash`], or over SHA-1,
+/// which is never written.
+#[derive(Clone, Copy)]
+enum Prf {
+    SHA1,
+    Named(NamedHash),
+}
+
+impl Prf {
+    /// Reads `prf`, which is HMAC with SHA-1 when absent: "prf AlgorithmIdentifier
+    /// {{PBKDF2-PRFs}} DEFAULT algid-hmacWithSHA1" (RFC 8018 Appendix A.2).
+    fn read(prf: Option<&AlgorithmIdentifier<'_>>) -> Result<Self, PKIXError> {
+        match prf {
+            None => Ok(Prf::SHA1),
+            Some(prf) if prf.algorithm == ID_HMAC_WITH_SHA1 => match prf.parameters {
+                None | Some(AlgorithmParameters::Null(_)) => Ok(Prf::SHA1),
+                _ => Err(PKIXError::AlgorithmMismatch),
+            },
+            Some(prf) => Ok(Prf::Named(NamedHash::hmac(prf)?)),
+        }
+    }
+
+    /// PBKDF2's `len` octets from a password's octets.
+    fn derive(
+        self,
+        octets: &dyn KeyMaterialTrait,
+        salt: &[u8],
+        iterations: NonZeroU32,
+        len: usize,
+    ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
+        match self {
+            Prf::SHA1 => pbkdf2_key_allow_weak::<SHA1>(octets, salt, iterations, len),
+            Prf::Named(hash) => hash.pbkdf2_key_allow_weak(octets, salt, iterations, len),
+        }
+    }
+}
+
 enum Function {
     PBKDF2 {
-        prf: NamedHash,
+        prf: Prf,
         iterations: u32,
     },
     /// `N = 2^log2_n`, `r` and `p`, with the working memory they need.
@@ -741,9 +778,7 @@ impl<'a> KeyDerivation<'a> {
             let PBKDF2Salt::Specified(salt) = &parameters.salt else {
                 return Err(PKIXError::AlgorithmMismatch);
             };
-            // An absent prf is HMAC with SHA-1, which is not served.
-            let prf =
-                NamedHash::hmac(parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
+            let prf = Prf::read(parameters.prf.as_ref())?;
             let iterations = parameters.iteration_count;
             Ok(KeyDerivation {
                 salt: salt.as_bytes(),
@@ -775,13 +810,19 @@ impl<'a> KeyDerivation<'a> {
 }
 
 /// A [`PasswordDecryptor`] for PBES2 with the parameters the structure names: PBKDF2 under
-/// HMAC over a [`MACHash`] with a specified salt, or scrypt (RFC 7914), and AES at any of
-/// its key lengths in CBC, in CCM with a nonce of 12 octets and a tag of 8, 12 or 16, or as
-/// the key wrap with padding. The parameters of PBES2, of its key derivation and of CCM are
+/// HMAC over a [`MACHash`], or over SHA-1, with a specified salt, or scrypt (RFC 7914), and
+/// AES at any of its key lengths in CBC, in CCM with a nonce of 12 octets and a tag of 8, 12 or
+/// 16, or as the key wrap with padding. The parameters of PBES2, of its key derivation and of CCM are
 /// read as BER, though with no string in segments, and CCM's tag length of 12 as its default,
 /// absent, or written out. A `keyLength` that is not the cipher's is refused. Under CCM and the
 /// key wrap a ciphertext that does not open, for a wrong password or for damage, is
 /// [`SymmetricCipherError::DecryptionFailed`].
+///
+/// HMAC with SHA-1 is what an absent `prf` means (RFC 8018 Appendix A.2), and OpenSSL 1.0.2
+/// and bc-java before 1.88 write that by default. It is read and never written. Such a file may
+/// not take its password as UTF-8: bc-java's `JceOpenSSLPKCS8EncryptorBuilder` then takes the
+/// low 8 bits of each character, so a password that is not ASCII is given as those octets, to
+/// [`Password::from_bytes`].
 ///
 /// The work a message may ask for is bounded before anything is derived. An iteration
 /// count above the decryptor's maximum is refused, and scrypt counts toward the same
@@ -937,7 +978,7 @@ impl<'k> PBES2Decryptor<'k> {
         match kdf.function {
             Function::PBKDF2 { prf, iterations } => {
                 let iterations = NonZeroU32::new(iterations).ok_or(PKIXError::AlgorithmMismatch)?;
-                prf.pbkdf2_key_allow_weak(self.password, kdf.salt, iterations, len)
+                prf.derive(self.password, kdf.salt, iterations, len)
             }
             Function::Scrypt { log2_n, r, p, work_len } => {
                 if r > MAX_SCRYPT_BLOCK_SIZE {
@@ -1423,10 +1464,9 @@ where
 /// 6.2.4) from the password, with the algorithms the recipient information names.
 ///
 /// The key-encryption key is PBKDF2's (RFC 3211 Section 2.1) under HMAC with SHA-1, which
-/// an absent `prf` means, or over a [`MACHash`], over a specified salt. [`PBES2Decryptor`] refuses
-/// an absent `prf`; it is taken here because the default (`DEFAULT algid-hmacWithSHA1`,
-/// RFC 8018 Appendix A.2) is what OpenSSL 3.0 and bc-java 1.88 write for a password
-/// recipient. The content-encryption key is under it in one of two forms: the AES key
+/// an absent `prf` means (`DEFAULT algid-hmacWithSHA1`, RFC 8018 Appendix A.2) and OpenSSL
+/// 3.0 and bc-java before 1.88 write for a password recipient, or over a [`MACHash`], over a
+/// specified salt. The content-encryption key is under it in one of two forms: the AES key
 /// wrap, `id-aes128-wrap`, `id-aes192-wrap` or `id-aes256-wrap` with no parameters (RFC
 /// 3565 Section 2.5), or `id-alg-PWRI-KEK` (RFC 3211 Section 2.3) over AES or three-key
 /// triple-DES in CBC.
@@ -1444,12 +1484,6 @@ where
 pub struct PBKDF2KeyUnwrapper<'k> {
     password: &'k Password,
     max_iterations: u32,
-}
-
-/// The pseudorandom function of a password recipient's PBKDF2.
-enum Prf {
-    SHA1,
-    Named(NamedHash),
 }
 
 /// The key-encryption algorithm of a password recipient.
@@ -1687,18 +1721,7 @@ impl<'k> PBKDF2KeyUnwrapper<'k> {
         let PBKDF2Salt::Specified(salt) = &parameters.salt else {
             return Err(PKIXError::AlgorithmMismatch);
         };
-        let prf = match &parameters.prf {
-            // "prf AlgorithmIdentifier {{PBKDF2-PRFs}} DEFAULT algid-hmacWithSHA1" (RFC 8018
-            // Appendix A.2).
-            None => Prf::SHA1,
-            Some(prf) if prf.algorithm == ID_HMAC_WITH_SHA1 => {
-                if !matches!(prf.parameters, None | Some(AlgorithmParameters::Null(_))) {
-                    return Err(PKIXError::AlgorithmMismatch);
-                }
-                Prf::SHA1
-            }
-            Some(prf) => Prf::Named(NamedHash::hmac(prf)?),
-        };
+        let prf = Prf::read(parameters.prf.as_ref())?;
         Ok(Derivation { prf, salt: salt.as_bytes(), iterations, key_length: parameters.key_length })
     }
 }
@@ -1718,13 +1741,7 @@ impl Derivation<'_> {
         password: &Password,
         len: usize,
     ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
-        let (salt, iterations) = (self.salt, self.iterations);
-        match self.prf {
-            Prf::SHA1 => pbkdf2_key_allow_weak::<SHA1>(password, salt, iterations, len),
-            Prf::Named(hash) => {
-                hash.pbkdf2_key_allow_weak(password.octets(), salt, iterations, len)
-            }
-        }
+        self.prf.derive(password.octets(), self.salt, self.iterations, len)
     }
 }
 
