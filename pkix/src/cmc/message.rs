@@ -3,8 +3,8 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, Config, Decode, Encode, Error, OID, Rules, SequenceOf, SequenceOfIter, SetOf,
-    SliceReader, Tag, WithRaw, Writer, encode_to_slice, header_len,
+    Any, Asn1, Config, Decode, Encode, Error, ErrorKind, OID, Rules, SequenceOf, SequenceOfIter,
+    SetOf, SliceReader, Tag, WithRaw, Writer, encode_to_slice, header_len,
 };
 use crate::cms::ContentInfo;
 use crate::crmf::CertReqMsg;
@@ -18,7 +18,7 @@ use crate::cmc::controls::{
 };
 use crate::cmc::error::CMCError;
 use crate::cmc::oid;
-use crate::cmc::status::{CMCStatus, CMCStatusInfo, CMCStatusInfoV2, Status};
+use crate::cmc::status::{CMCStatus, CMCStatusInfo, CMCStatusInfoV2, RequestNumbers, Status};
 
 /// Decodes the whole of `ber` as one `T` under `config`.
 fn decode_whole<'a, T: Decode<'a>>(ber: &'a [u8], config: &Config) -> Result<T, CMCError> {
@@ -187,7 +187,9 @@ impl<'a> PKIData<'a> {
     }
 
     /// The part numbered `id`, [`BodyPart::Current`] for 0, or `None` if there is none: a
-    /// control may refer to a part that is not there. Every part's number is read.
+    /// control may refer to a part that is not there. Every part's number is read, **each time**,
+    /// and the sender chooses how many parts there are: to go over the certification requests take
+    /// [`requests`](Self::requests), which is one pass, and not this for each number.
     ///
     /// # Errors
     /// [`CMCError::RepeatedBodyPartID`] if several parts are numbered `id`, and
@@ -617,7 +619,8 @@ impl<'a> PKIResponse<'a> {
     /// The first of the [`statuses`](Self::statuses) that is not
     /// [`SUCCESS`](CMCStatus::SUCCESS), whatever part it names: with one there, take nothing for
     /// granted. A client that sent several requests asks
-    /// [`unsuccessful_status_of`](Self::unsuccessful_status_of) for each.
+    /// [`unsuccessful_statuses_out`](Self::unsuccessful_statuses_out), which has the outcome of
+    /// each.
     ///
     /// `Ok(None)` is no refusal, and no proof either that what was asked was done:
     /// [`statuses`](Self::statuses) has what that takes.
@@ -628,6 +631,95 @@ impl<'a> PKIResponse<'a> {
     pub fn first_unsuccessful_status(&self) -> Result<Option<Status<'a>>, CMCError> {
         let success = |status: &Status<'_>| status.cmc_status == CMCStatus::SUCCESS;
         self.statuses().find(|status| !status.as_ref().is_ok_and(success)).transpose()
+    }
+
+    /// For each of `requests`, in `found` at the same place, what
+    /// [`unsuccessful_status_of`](Self::unsuccessful_status_of) has for it: for a client that sent
+    /// several. The message is gone over once, however many there are.
+    ///
+    /// `requests` are the numbers of all the requests and of nothing else, as there, in the order
+    /// that [`add_certification_request`](crate::cmc::PKIDataBuilder::add_certification_request)
+    /// gave them, which ascends; numbers that do not are taken too, as the `certReqId`s of CRMF
+    /// requests may be, and are then gone over for each part that a status names, which sorting
+    /// them avoids.
+    ///
+    /// # Errors
+    /// Those of [`unsuccessful_status_of`](Self::unsuccessful_status_of), and [`CMCError::ASN1`]
+    /// with [`ErrorKind::InsufficientSize`] if `found` is shorter than `requests`. `found` is then
+    /// all `None`, **which is not to be taken as no refusal**.
+    pub fn unsuccessful_statuses_out(
+        &self,
+        requests: &[BodyPartID],
+        found: &mut [Option<Status<'a>>],
+    ) -> Result<(), CMCError> {
+        found.fill(None);
+        let required = requests.len();
+        let outcomes = found
+            .get_mut(..required)
+            .ok_or(Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let result = self.find_unsuccessful(&RequestNumbers::new(requests), outcomes);
+        if result.is_err() {
+            found.fill(None);
+        }
+        result
+    }
+
+    /// As [`unsuccessful_statuses_out`](Self::unsuccessful_statuses_out), into a `Vec` as long as
+    /// `requests`.
+    ///
+    /// # Errors
+    /// As [`unsuccessful_statuses_out`](Self::unsuccessful_statuses_out), less the length's.
+    #[cfg(feature = "alloc")]
+    pub fn unsuccessful_statuses(
+        &self,
+        requests: &[BodyPartID],
+    ) -> Result<alloc::vec::Vec<Option<Status<'a>>>, CMCError> {
+        let mut found = alloc::vec![None; requests.len()];
+        self.unsuccessful_statuses_out(requests, &mut found)?;
+        Ok(found)
+    }
+
+    fn find_unsuccessful(
+        &self,
+        requests: &RequestNumbers<'_>,
+        outcomes: &mut [Option<Status<'a>>],
+    ) -> Result<(), CMCError> {
+        // Whether a status of the kind, pending or another, has counted against every request.
+        // None after it of the kind is the first for any, so that all are gone over twice at most.
+        let (mut all_pending, mut all_refused) = (false, false);
+        for status in self.statuses() {
+            let status = status?;
+            if status.cmc_status == CMCStatus::SUCCESS {
+                continue;
+            }
+            let pending = status.cmc_status == CMCStatus::PENDING;
+            let count_against = |outcome: &mut Option<Status<'a>>| {
+                #[cfg(test)]
+                crate::cmc::body_part::tests::count_a_read();
+                let is_first = match outcome {
+                    None => true,
+                    Some(earlier) => !pending && earlier.cmc_status == CMCStatus::PENDING,
+                };
+                if is_first {
+                    *outcome = Some(status.clone());
+                }
+            };
+            let mut of_all = false;
+            for part in status.body_list() {
+                let number = part?.sole_number()?;
+                let is_request = number.is_some_and(|number| {
+                    requests.for_each_place(number, |place| {
+                        outcomes.get_mut(place).into_iter().for_each(count_against);
+                    })
+                });
+                of_all |= !is_request;
+            }
+            let done = if pending { &mut all_pending } else { &mut all_refused };
+            if of_all && !core::mem::replace(done, true) {
+                outcomes.iter_mut().for_each(count_against);
+            }
+        }
+        Ok(())
     }
 
     /// The first status other than [`SUCCESS`](CMCStatus::SUCCESS) that may be about the request
@@ -643,6 +735,9 @@ impl<'a> PKIResponse<'a> {
     /// is no other kind. `Ok(None)` is no refusal, and no proof that a certificate was issued,
     /// which is the certificate for the request's key.
     ///
+    /// The whole message is read, **each time**: for the outcome of every request it is
+    /// [`unsuccessful_statuses_out`](Self::unsuccessful_statuses_out) that goes over it once.
+    ///
     /// # Errors
     /// Those of [`statuses`](Self::statuses), wherever in the message, and [`CMCError::ASN1`] if a
     /// reference in an unsuccessful status does not decode: nothing is known of any request then.
@@ -652,10 +747,11 @@ impl<'a> PKIResponse<'a> {
         requests: &[BodyPartID],
     ) -> Result<Option<Status<'a>>, CMCError> {
         let (mut refused, mut pending) = (None, None);
+        let requests = RequestNumbers::new(requests);
         for status in self.statuses() {
             let status = status?;
             if status.cmc_status == CMCStatus::SUCCESS
-                || status.is_only_about_others(id, requests)?
+                || status.is_only_about_others(id, &requests)?
             {
                 continue;
             }
@@ -688,6 +784,8 @@ impl<'a> PKIResponse<'a> {
     pub fn statuses(&self) -> impl Iterator<Item = Result<Status<'a>, CMCError>> + use<'a> {
         self.control_sequence.iter().filter_map(|control| {
             let read = |control: TaggedAttribute<'a>| {
+                #[cfg(test)]
+                crate::cmc::body_part::tests::count_a_read();
                 Ok(match control.value::<CMCStatusInfoV2<'a>>()? {
                     Some(status) => Some(status.into()),
                     None => control.value::<CMCStatusInfo<'a>>()?.map(Status::from),

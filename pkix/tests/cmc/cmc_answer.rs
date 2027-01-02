@@ -986,7 +986,20 @@ fn the_outcome_of_one_request() {
             builder.add_control(&CMCStatusInfoV2::new(*status, body_list)).unwrap();
         }
         let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
-        response.unsuccessful_status_of(id, &requests).unwrap().map(|status| status.cmc_status)
+        let found = response.unsuccessful_status_of(id, &requests).unwrap();
+        // The pass over all of them has the same status for each, in whatever order they are, with
+        // more room than they take and with one of them there twice.
+        let text = |status: &Option<_>| format!("{status:?}");
+        for asked in [vec![1, 2, 3], vec![3, 1, 2], vec![2, 3, 1, 3], vec![1, 1, 2, 2, 3, 3]] {
+            let asked: Vec<_> = asked.into_iter().map(BodyPartID).collect();
+            let mut all = vec![response.first_unsuccessful_status().unwrap(); 7];
+            response.unsuccessful_statuses_out(&asked, &mut all).unwrap();
+            assert!(all[asked.len()..].iter().all(Option::is_none));
+            for (one, outcome) in asked.iter().zip(&all) {
+                assert!(*one != id || text(outcome) == text(&found), "{asked:?}: {outcome:?}");
+            }
+        }
+        found.map(|status| status.cmc_status)
     };
     for (statuses, expected) in [
         (&[][..], [None; 3]),
@@ -1007,6 +1020,26 @@ fn the_outcome_of_one_request() {
             [Some(S::POP_REQUIRED), None, None],
         ),
         (&[(S::SUCCESS, &[number(1)]), (S::FAILED, &[number(1)])], [Some(S::FAILED), None, None]),
+        // The first of a kind, whether it counts against one or against all.
+        (
+            &[(S::POP_REQUIRED, &[number(2)]), (S::FAILED, &[number(9)])],
+            [Some(S::FAILED), Some(S::POP_REQUIRED), Some(S::FAILED)],
+        ),
+        (&[(S::FAILED, &[number(9)]), (S::POP_REQUIRED, &[number(2)])], [Some(S::FAILED); 3]),
+        // One part that is no request makes it about all, whatever is named after it.
+        (&[(S::FAILED, &[number(9), number(1)])], [Some(S::FAILED); 3]),
+        (&[(S::PENDING, &[number(9)]), (S::PENDING, &[number(1)])], [Some(S::PENDING); 3]),
+        (&[(S::FAILED, &[number(9)]), (S::POP_REQUIRED, &[number(0)])], [Some(S::FAILED); 3]),
+        (
+            &[
+                (S::PENDING, &[number(9)]),
+                (S::PENDING, &[number(0)]),
+                (S::FAILED, &[number(3)]),
+                (S::NO_SUPPORT, &[number(0)]),
+                (S::PENDING, &[number(1)]),
+            ],
+            [Some(S::NO_SUPPORT), Some(S::NO_SUPPORT), Some(S::FAILED)],
+        ),
     ] {
         assert_eq!(requests.map(|id| outcome(statuses, id)), expected, "{statuses:?}");
     }
@@ -1018,6 +1051,19 @@ fn the_outcome_of_one_request() {
     let response = PKIResponse::from_der(builder.finish().unwrap()).unwrap();
     let found = response.unsuccessful_status_of(BodyPartID(1), &[BodyPartID::CURRENT]);
     assert!(found.unwrap().is_some());
+    let with_current = [BodyPartID::CURRENT, BodyPartID(1)];
+    let mut found = [const { None }; 2];
+    response.unsuccessful_statuses_out(&with_current, &mut found).unwrap();
+    assert!(found.iter().all(Option::is_some));
+    #[cfg(feature = "alloc")]
+    {
+        let in_a_vec = response.unsuccessful_statuses(&with_current).unwrap();
+        assert_eq!(format!("{in_a_vec:?}"), format!("{found:?}"));
+    }
+    // Too little room is no outcome.
+    let refused = response.unsuccessful_statuses_out(&requests, &mut [const { None }; 2]);
+    let required = ErrorKind::InsufficientSize { required: 3 };
+    assert!(matches!(refused, Err(CMCError::ASN1(e)) if *e.kind() == required));
     // A status that names nothing does not decode, and is an error for every request.
     let mut scratch = [0; 64];
     let mut builder = PKIResponseBuilder::new(&mut scratch);
@@ -1038,6 +1084,10 @@ fn the_outcome_of_one_request() {
         let refused = response.unsuccessful_status_of(id, &requests);
         assert!(matches!(refused, Err(CMCError::InvalidControlValue(..))), "{refused:?}");
     }
+    let mut found = vec![response.statuses().next().unwrap().ok(); 4];
+    let refused = response.unsuccessful_statuses_out(&requests, &mut found);
+    assert!(matches!(refused, Err(CMCError::InvalidControlValue(..))), "{refused:?}");
+    assert!(found.iter().all(Option::is_none));
 }
 
 /// What a server keeps of a transaction outlives the message it came in.

@@ -775,11 +775,19 @@ fn a_builder_refuses_what_a_reader_would() {
 /// number that is repeated names nothing, and it is not written.
 #[test]
 fn a_message_with_repeated_numbers_is_read_when_asked_for() {
-    // 1 is a control and other data, 2 one control, 3 two controls, and 0 a control.
-    let controls = [1, 2, 3, 3, 0].into_iter().flat_map(control).collect::<Vec<u8>>();
+    // 1 is a control and other data, 2 one control, 3 two controls, 6 a control and a CMS
+    // message, and 0 a control.
+    let controls = [1, 2, 3, 3, 6, 0].into_iter().flat_map(control).collect::<Vec<u8>>();
     let others = other_msgs([1, 4]);
-    let request = pki_data([&controls, &[], &[], &others]);
-    let response = tlv(0x30, &[tlv(0x30, &controls), vec![0x30, 0], tlv(0x30, &others)].concat());
+    let content_info = tlv(
+        0x30,
+        &[&[6, 9, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 7, 1][..], &[0xA0, 3, 4, 1, 0x5A]]
+            .concat(),
+    );
+    let messages = tlv(0x30, &[&[2, 1, 6][..], &content_info].concat());
+    let request = pki_data([&controls, &[], &messages, &others]);
+    let response = [tlv(0x30, &controls), tlv(0x30, &messages), tlv(0x30, &others)].concat();
+    let response = tlv(0x30, &response);
     assert_eq!(PKIData::from_der(&request).unwrap_err(), CMCError::ReservedBodyPartID);
     assert_eq!(PKIResponse::from_der(&response).unwrap_err(), CMCError::ReservedBodyPartID);
     let repeated = |id| CMCError::RepeatedBodyPartID(BodyPartID(id));
@@ -788,7 +796,7 @@ fn a_message_with_repeated_numbers_is_read_when_asked_for() {
         let response = PKIResponse::from_ber_allow_any_body_part_id(&response, &config).unwrap();
         for controls in [&request.control_sequence, &response.control_sequence] {
             let ids: Vec<_> = controls.iter().map(|c| c.unwrap().body_part_id.0).collect();
-            assert_eq!(ids, [1, 2, 3, 3, 0]);
+            assert_eq!(ids, [1, 2, 3, 3, 6, 0]);
         }
         for find in [&(|id| request.find(id)) as &dyn Fn(_) -> _, &|id| response.find(id)] {
             assert!(matches!(find(BodyPartID(0)), Ok(Some(BodyPart::Current))));
@@ -797,6 +805,7 @@ fn a_message_with_repeated_numbers_is_read_when_asked_for() {
             assert_eq!(find(BodyPartID(3)).unwrap_err(), repeated(3));
             assert!(matches!(find(BodyPartID(4)), Ok(Some(BodyPart::OtherMsg(_)))));
             assert!(matches!(find(BodyPartID(5)), Ok(None)));
+            assert_eq!(find(BodyPartID(6)).unwrap_err(), repeated(6));
         }
         let mut out = [0xFF; 512];
         assert_eq!(request.encode_out(&mut out), Err(CMCError::ReservedBodyPartID));

@@ -335,29 +335,51 @@ fn merge<const N: usize>(mut sources: [Source<'_>; N]) -> Result<(), CMCError> {
     }
 }
 
-/// The member of `members` numbered `id`; the others are not decoded.
-fn find_in<'a, T: Numbered<'a>>(
+/// Where a member of a sequence is.
+enum Place<'a> {
+    /// At the start of what is left of the encoded sequence.
+    Encoded(SliceReader<'a>),
+    /// So many members into a sequence that was not decoded.
+    Index(usize),
+}
+
+impl<'a> Place<'a> {
+    /// Decodes the member here, which is one of `members`.
+    fn read<T: Numbered<'a>>(self, members: &SequenceOf<'a, T>) -> Result<Option<T>, CMCError> {
+        Ok(match self {
+            Place::Encoded(mut reader) => Some(reader.read()?),
+            Place::Index(index) => members.iter().nth(index).transpose()?,
+        })
+    }
+}
+
+/// Where the member of `members` numbered `id` is, of whose numbers each is read and nothing
+/// else. `found` is whether a part with the number was met before, here or in another sequence.
+fn place_of<'a, T: Numbered<'a>>(
     members: &SequenceOf<'a, T>,
     id: BodyPartID,
-) -> Result<Option<T>, CMCError> {
-    if let Some(mut reader) = members.encoded() {
-        while !reader.is_empty() {
-            #[cfg(test)]
-            tests::count_a_read();
-            let mut member = reader.clone();
-            if T::read_number(&mut reader)? == id {
-                return Ok(Some(member.read::<T>()?));
+    found: &mut bool,
+) -> Result<Option<Place<'a>>, CMCError> {
+    let (mut place, mut reader, mut items) = (None, members.encoded(), members.iter().enumerate());
+    loop {
+        #[cfg(test)]
+        tests::count_a_read();
+        let (here, number) = if let Some(reader) = &mut reader {
+            if reader.is_empty() {
+                return Ok(place);
             }
+            (Place::Encoded(reader.clone()), T::read_number(reader)?)
+        } else {
+            let Some((index, member)) = items.next() else { return Ok(place) };
+            (Place::Index(index), member?.number()?)
+        };
+        if number == id {
+            if core::mem::replace(found, true) {
+                return Err(CMCError::RepeatedBodyPartID(id));
+            }
+            place = Some(here);
         }
-        return Ok(None);
     }
-    for member in members.iter() {
-        let member = member?;
-        if member.number()? == id {
-            return Ok(Some(member));
-        }
-    }
-    Ok(None)
 }
 
 /// Checks that no two `members` have one number and that none is 0, in two passes, or three where
@@ -469,30 +491,26 @@ impl<'a> Parts<'_, 'a> {
         if id == BodyPartID::CURRENT {
             return Ok(Some(BodyPart::Current));
         }
-        let mut found = false;
-        for sequence in self.sequences().into_iter().flatten() {
-            sequence.for_each_number(&mut |number| {
-                if number == id && core::mem::replace(&mut found, true) {
-                    return Err(CMCError::RepeatedBodyPartID(id));
-                }
-                Ok(())
-            })?;
-        }
-        if !found {
-            return Ok(None);
-        }
-        if let Some(control) = find_in(self.controls, id)? {
-            return Ok(Some(BodyPart::Control(control)));
-        }
-        if let Some(requests) = self.requests
-            && let Some(request) = find_in(requests, id)?
-        {
-            return Ok(Some(BodyPart::Request(request)));
-        }
-        if let Some(content_info) = find_in(self.content_infos, id)? {
-            return Ok(Some(BodyPart::ContentInfo(content_info)));
-        }
-        Ok(find_in(self.other_msgs, id)?.map(BodyPart::OtherMsg))
+        // Every number is read before the part is decoded, for one that is there again.
+        let found = &mut false;
+        let control = place_of(self.controls, id, found)?;
+        let request = match self.requests {
+            Some(requests) => place_of(requests, id, found)?.map(|place| (place, requests)),
+            None => None,
+        };
+        let content_info = place_of(self.content_infos, id, found)?;
+        let other_msg = place_of(self.other_msgs, id, found)?;
+        Ok(if let Some(place) = control {
+            place.read(self.controls)?.map(BodyPart::Control)
+        } else if let Some((place, requests)) = request {
+            place.read(requests)?.map(BodyPart::Request)
+        } else if let Some(place) = content_info {
+            place.read(self.content_infos)?.map(BodyPart::ContentInfo)
+        } else if let Some(place) = other_msg {
+            place.read(self.other_msgs)?.map(BodyPart::OtherMsg)
+        } else {
+            None
+        })
     }
 
     /// The part that the next number of `path` names, if what it names can be the next step of
@@ -635,12 +653,55 @@ pub(in crate::cmc) mod tests {
             assert!(reads <= parts + ENDS, "{count} {descending}: {reads}");
             let (reads, found) = reads_of(|| request.find(BodyPartID(TOP + 1)));
             assert!(found.unwrap().is_some());
-            assert!(reads <= 2 * parts + ENDS, "{count} {descending}: {reads}");
+            assert!(reads <= parts + ENDS, "{count} {descending}: {reads}");
 
             // Written once, whatever the encoder asks for first.
             let (reads, written) = reads_of(|| request.encode_out(&mut []));
             assert!(written.is_err());
             assert!(reads <= passes * parts + ENDS, "{count} {descending}: {reads}");
+        }
+    }
+
+    /// The server chooses how many statuses there are and what they name: the outcome of every
+    /// request takes one pass over them, whatever that is, and that of one no more.
+    #[test]
+    fn the_outcomes_of_all_the_requests_are_read_in_one_pass() {
+        use crate::cmc::{CMCStatus, PKIResponse};
+        const COUNT: u32 = 12_000;
+        /// The type of an Extended CMC Status Info control.
+        const STATUS: &[u8] = &[6, 8, 0x2B, 6, 1, 5, 5, 7, 7, 25];
+
+        let number = |id: u32| [&[2, 5, 0][..], &id.to_be_bytes()].concat();
+        let requests: Vec<_> = (0..COUNT).map(|i| BodyPartID(TOP + i)).collect();
+        // Each status is about one request, or about a part that is none and so about all.
+        for (about_all, status, expected) in [
+            (false, 2, CMCStatus::FAILED),
+            (true, 2, CMCStatus::FAILED),
+            (true, 3, CMCStatus::PENDING),
+        ] {
+            let controls = (0..COUNT).flat_map(|i| {
+                let named = number(if about_all { TOP + COUNT } else { TOP + i });
+                let info = der(0x30, &[&[2, 1, status], &der(0x30, &[&named])]);
+                der(0x30, &[&number(TOP + i), STATUS, &der(0x31, &[&info])])
+            });
+            let controls = der(0x30, &[&controls.collect::<Vec<_>>()]);
+            let response = der(0x30, &[&controls, &[0x30, 0, 0x30, 0]]);
+            let response = PKIResponse::from_ber_with(&response, &Config::BER).unwrap();
+
+            let count = COUNT as usize;
+            let mut found = Vec::new();
+            found.resize(count, None);
+            let (reads, result) =
+                reads_of(|| response.unsuccessful_statuses_out(&requests, &mut found));
+            assert_eq!(result, Ok(()));
+            assert!(found.iter().all(|f| f.as_ref().is_some_and(|f| f.cmc_status == expected)));
+            // The status, the part it names, and the request that it counts against.
+            assert!(reads <= 3 * count, "{about_all}: {reads}");
+
+            let (reads, one) =
+                reads_of(|| response.unsuccessful_status_of(requests[count - 1], &requests));
+            assert!(one.unwrap().is_some());
+            assert!(reads <= 2 * count, "{about_all}: {reads}");
         }
     }
 

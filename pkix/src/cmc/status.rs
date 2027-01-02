@@ -317,6 +317,46 @@ impl<'a> CMCStatusInfoV2<'a> {
     }
 }
 
+/// The numbers that a client gave its requests, to look up those that a status names.
+pub(in crate::cmc) struct RequestNumbers<'n> {
+    numbers: &'n [BodyPartID],
+    /// Whether each is greater than the one before it.
+    ascending: bool,
+}
+
+impl<'n> RequestNumbers<'n> {
+    pub(in crate::cmc) fn new(numbers: &'n [BodyPartID]) -> Self {
+        RequestNumbers { numbers, ascending: numbers.is_sorted_by(|a, b| a < b) }
+    }
+
+    /// Hands `each` every place that `number` has among them, and says whether it has one.
+    /// [`BodyPartID::CURRENT`] is no request's.
+    pub(in crate::cmc) fn for_each_place(
+        &self,
+        number: BodyPartID,
+        mut each: impl FnMut(usize),
+    ) -> bool {
+        #[cfg(test)]
+        crate::cmc::body_part::tests::count_a_read();
+        if number == BodyPartID::CURRENT {
+            return false;
+        }
+        if self.ascending {
+            return self.numbers.binary_search(&number).map(each).is_ok();
+        }
+        let mut found = false;
+        for (place, one) in self.numbers.iter().enumerate() {
+            #[cfg(test)]
+            crate::cmc::body_part::tests::count_a_read();
+            if *one == number {
+                each(place);
+                found = true;
+            }
+        }
+        found
+    }
+}
+
 /// A status from [`PKIResponse::statuses`](crate::cmc::PKIResponse::statuses), whichever of the two
 /// controls it came in.
 #[derive(Clone, Debug)]
@@ -391,13 +431,13 @@ impl<'a> Status<'a> {
     pub(in crate::cmc) fn is_only_about_others(
         &self,
         id: BodyPartID,
-        requests: &[BodyPartID],
+        requests: &RequestNumbers<'_>,
     ) -> Result<bool, CMCError> {
         let mut others = true;
         for part in self.body_list() {
-            others &= part?.sole_number()?.is_some_and(|number| {
-                number != id && number != BodyPartID::CURRENT && requests.contains(&number)
-            });
+            others &= part?
+                .sole_number()?
+                .is_some_and(|number| number != id && requests.for_each_place(number, |_| ()));
         }
         Ok(others)
     }
