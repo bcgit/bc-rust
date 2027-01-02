@@ -18,6 +18,7 @@ use bouncycastle_core::traits::{KeyPairGenerator, RNG};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+use bouncycastle_ec::ed25519::Ed25519PrivateKey;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::certpath::TrustAnchor;
 use bouncycastle_pkix::operator::{AnyPrivateKey, Credential, KeySigner, PrivateKeyHandle};
@@ -653,6 +654,43 @@ fn an_mldsa_certificate_with_a_key_usage_of_encryption_is_refused() {
             let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng()).unwrap();
             let chain = vec![issue("ca", &pki().ca_key, "leaf", &pk, profile), pki().ca.clone()];
             assert_eq!(attempt(&Held::new(&sk, chain)), (None, None), "{bits:#x}");
+        }
+    });
+}
+
+/// RFC 9295 Section 3: a certificate of an Ed25519 key with a key usage that an end
+/// entity's may not have, keyCertSign among them, authenticates neither end, and one
+/// with those that it may have does, as does one with what OpenSSL's example
+/// configuration writes, keyEncipherment beside them.
+#[test]
+fn an_ed25519_certificate_with_a_key_usage_not_for_its_key_is_refused() {
+    let p256 = held(S::ECDSA_SECP256R1_SHA256, Issuer::Classical);
+    let p256 = [p256.credential()];
+    let refused = Some(TLSError::UnsupportedCertificate("a key usage is not one for its key"));
+    let (pk, sk) = Ed25519PrivateKey::generate(&mut rng()).unwrap();
+    trusting(|servers, clients| {
+        for (bits, expected) in [
+            (KeyUsage::nonRepudiation, None),
+            (KeyUsage::nonRepudiation | KeyUsage::keyEncipherment, None),
+            (KeyUsage::dataEncipherment, refused),
+            (KeyUsage::keyAgreement, refused),
+            (KeyUsage::keyCertSign, refused),
+        ] {
+            let profile = Profile { key_usage: KeyUsage::digitalSignature | bits, ..LEAF };
+            let leaf = issue("ca", &pki().ca_key, "leaf", &pk, profile);
+            let held = Held::new(&sk, vec![leaf, pki().ca.clone()]);
+            let credentials = [held.credential()];
+
+            let server = ServerConfig::new(&credentials).unwrap();
+            let client = ClientConfig::new(HOST, servers).unwrap();
+            let as_server = connect(&client, &server, ROOMY, |_, _| ()).0;
+            assert_eq!(as_server[0].error, expected, "{bits:#x}");
+
+            let server = ServerConfig::new(&p256).unwrap();
+            let server = server.with_client_certificate_required(clients).unwrap();
+            let client = client.with_credential(held.credential()).unwrap();
+            let as_client = connect(&client, &server, ROOMY, |_, _| ()).0;
+            assert_eq!(as_client[1].error, expected, "{bits:#x}");
         }
     });
 }

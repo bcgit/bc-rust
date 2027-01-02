@@ -51,7 +51,9 @@ pub enum CertPathReason {
     InvalidSignature,
     /// The signature algorithm or the issuer's key is one the
     /// [`VerifierPolicy`](crate::operator::VerifierPolicy) does not accept, or one not
-    /// served here.
+    /// served here; or the certificate's own key is a HashML-DSA one, which "MUST NOT be in X.509
+    /// certificates used for CRLs, OCSP, certificate issuance, and related PKIX protocols" (RFC
+    /// 9881 Section 8.3).
     AlgorithmConstrained,
     /// The validation date is before the certificate's `notBefore`.
     NotYetValid,
@@ -84,11 +86,24 @@ pub enum CertPathReason {
     PathTooLong,
     /// A certificate that issued another has a key usage extension without `keyCertSign`.
     InvalidKeyUsage,
-    /// A certificate's key usage extension has a bit its key's algorithm is not for (RFC
-    /// 9881 Section 5, for an ML-DSA key, RFC 10073 Section 5.2, for a Composite ML-DSA one,
-    /// RFC 9909 Section 6, for an SLH-DSA one, and RFC 9802 Section 6, for an HSS one, which in
-    /// an end entity's certificate is not for `keyCertSign` either). One that does not decode,
-    /// as one with no bit does not, is [`Malformed`](Self::Malformed).
+    /// A certificate's key usage extension has a bit its key's algorithm is not for, or has not
+    /// one that it asks for:
+    ///
+    /// - an ML-DSA (RFC 9881 Section 5), Composite ML-DSA (RFC 10073 Section 5.2) or SLH-DSA key
+    ///   (RFC 9909 Section 6) is for `digitalSignature`, `nonRepudiation`, `keyCertSign` and
+    ///   `cRLSign`;
+    /// - an HSS key (RFC 9802 Section 6) for the same, but `keyCertSign` in a CA certificate alone;
+    /// - an Ed25519 or Ed448 key (RFC 9295 Section 3) for the same as an HSS key, and a CA
+    ///   certificate has `keyCertSign`. One without it that issued another is
+    ///   [`InvalidKeyUsage`](Self::InvalidKeyUsage). An end entity's may have `keyEncipherment`
+    ///   beside one of its three, which the RFC forbids and OpenSSL's example configuration writes
+    ///   whatever the key;
+    /// - an X25519 or X448 key (RFC 9295 Section 3) has `keyAgreement`, and may have one of
+    ///   `encipherOnly` and `decipherOnly`;
+    /// - an ML-KEM key (RFC 9935 Section 5) has `keyEncipherment` alone.
+    ///
+    /// An extension that does not decode, as one with no bit does not, is
+    /// [`Malformed`](Self::Malformed).
     KeyUsageNotForKey,
     /// A critical extension is not one path validation processes or the caller listed.
     UnrecognizedCriticalExtension,

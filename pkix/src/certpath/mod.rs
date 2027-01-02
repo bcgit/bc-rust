@@ -22,6 +22,10 @@
 //! | an issuer's key usage has `keyCertSign` | 6.1.4 (n) | [`InvalidKeyUsage`] |
 //! | a certificate's ML-DSA, Composite ML-DSA or SLH-DSA key has no key usage for encryption or key agreement | RFC 9881 Section 5, RFC 10073 Section 5.2, RFC 9909 Section 6 | [`KeyUsageNotForKey`] |
 //! | a certificate's HSS key has no key usage but for signatures, and `keyCertSign` only in a CA certificate | RFC 9802 Section 6 | [`KeyUsageNotForKey`] |
+//! | a certificate's Ed25519 or Ed448 key has no key usage but for signatures, and `keyCertSign` in a CA certificate and no other; an end entity's `keyEncipherment` beside one for signatures is accepted, against the RFC, as OpenSSL's example configuration writes it whatever the key | RFC 9295 Section 3 | [`KeyUsageNotForKey`] |
+//! | a certificate's X25519 or X448 key has the key usage `keyAgreement`, and beside it at most one of `encipherOnly` and `decipherOnly` | RFC 9295 Section 3 | [`KeyUsageNotForKey`] |
+//! | a certificate's ML-KEM key has the key usage `keyEncipherment` alone | RFC 9935 Section 5 | [`KeyUsageNotForKey`] |
+//! | no certificate of the path has a HashML-DSA key | RFC 9881 Section 8.3 | [`AlgorithmConstrained`] |
 //! | no unprocessed critical extension | 6.1.4 (o), 6.1.5 (f) | [`UnrecognizedCriticalExtension`] |
 //!
 //! [`InvalidSignature`]: CertPathReason::InvalidSignature
@@ -49,8 +53,8 @@
 //!   signed by keys in it. A certificate's own key signs a CRL that covers it only where
 //!   its issuer named that CRL's issuer in a distribution point. A certificate the CRLs
 //!   leave undecided is refused, unless revocation checking is turned off.
-//! - A trust anchor's own certificate is not in the path, and the rules for an ML-DSA
-//!   or HSS key's key usage are not applied to it.
+//! - A trust anchor's own certificate is not in the path, and the rules about its
+//!   key and that key's usage are not applied to it.
 //! - A certificate with an HSS key and no key usage extension is accepted. RFC 9802 Section 6
 //!   has it that "the certificate key usage extension MUST contain at least one of the
 //!   following values", and nothing of a certificate that has no such extension.

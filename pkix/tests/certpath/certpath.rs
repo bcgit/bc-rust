@@ -739,7 +739,8 @@ impl SubjectPublicKey for SigAlgsKey {
 
 /// RFC 9909 Section 6, for the 24 identifiers of its Section 3: an SLH-DSA key, pure or HashSLH-DSA,
 /// has at least one of four key usages and none of the other five. The identifiers about them are
-/// other algorithms', those of ML-DSA (17 to 19) and HashML-DSA (32 to 34) next to them.
+/// other algorithms', those of ML-DSA (17 to 19) and HashML-DSA (32 to 34) next to them, of which
+/// the second are refused whatever the key usage (RFC 9881 Section 8.3).
 #[test]
 fn an_slh_dsa_key_with_a_key_usage_of_encryption_is_refused() {
     let root = Entity::new("Root");
@@ -775,8 +776,14 @@ fn an_slh_dsa_key_with_a_key_usage_of_encryption_is_refused() {
             assert_eq!(refusal(validate(arc, bits | allowed[0])), refused, "{arc} {bits:#x}");
         }
     }
-    for arc in [1, 16, 32, 33, 34, 47, 52] {
+    for arc in [1, 16, 47, 52] {
         assert!(validate(arc, KeyUsage::keyAgreement).is_ok(), "{arc}");
+    }
+    let refused = (CertPathReason::AlgorithmConstrained, 0);
+    for arc in 32..=34 {
+        for bits in [KeyUsage::digitalSignature, KeyUsage::keyAgreement] {
+            assert_eq!(refusal(validate(arc, bits)), refused, "{arc} {bits:#x}");
+        }
     }
 }
 

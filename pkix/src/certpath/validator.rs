@@ -11,10 +11,12 @@ use crate::certpath::policy::{PolicyTree, qualifiers_are_read};
 use crate::certpath::revocation::{self, Chain};
 use crate::operator::AnyKeyVerifierProvider;
 use crate::x509::oid::{
-    ANY_POLICY, ID_ALG_HSS_LMS_HASHSIG, ID_CE_BASIC_CONSTRAINTS, ID_CE_CERTIFICATE_POLICIES,
-    ID_CE_CRL_DISTRIBUTION_POINTS, ID_CE_EXT_KEY_USAGE, ID_CE_INHIBIT_ANY_POLICY,
-    ID_CE_ISSUER_ALT_NAME, ID_CE_KEY_USAGE, ID_CE_NAME_CONSTRAINTS, ID_CE_POLICY_CONSTRAINTS,
-    ID_CE_POLICY_MAPPINGS, ID_CE_SUBJECT_ALT_NAME, ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87,
+    ANY_POLICY, ID_ALG_HSS_LMS_HASHSIG, ID_ALG_ML_KEM_512, ID_ALG_ML_KEM_768, ID_ALG_ML_KEM_1024,
+    ID_CE_BASIC_CONSTRAINTS, ID_CE_CERTIFICATE_POLICIES, ID_CE_CRL_DISTRIBUTION_POINTS,
+    ID_CE_EXT_KEY_USAGE, ID_CE_INHIBIT_ANY_POLICY, ID_CE_ISSUER_ALT_NAME, ID_CE_KEY_USAGE,
+    ID_CE_NAME_CONSTRAINTS, ID_CE_POLICY_CONSTRAINTS, ID_CE_POLICY_MAPPINGS,
+    ID_CE_SUBJECT_ALT_NAME, ID_ED448, ID_ED25519, ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87,
+    ID_X448, ID_X25519,
 };
 use crate::x509::{Certificate, Extensions, KeyUsage, SubjectPublicKeyInfo, Version};
 
@@ -256,8 +258,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
         if !names_match(&tbs.issuer, working_issuer_name) {
             return Err(fail(CertPathReason::NameChaining));
         }
-        signature_key_usage(certificate).map_err(fail)?;
-        hss_key_usage(certificate).map_err(fail)?;
+        check_key(certificate, i < n).map_err(fail)?;
         if params.revocation_enabled {
             let signer_builds = &signer_builds;
             let chain = Chain { cert_path, index, trust_anchor, params, nesting, signer_builds };
@@ -431,13 +432,6 @@ pub(in crate::certpath) fn validate<'s, 'a>(
     Ok(Outcome { trust_anchor, public_key: target.tbs().subject_public_key_info.clone() })
 }
 
-/// The key usage bits a certificate with an ML-DSA, a Composite ML-DSA or an SLH-DSA key may have
-/// (RFC 9881 Section 5, RFC 10073 Section 5.2, RFC 9909 Section 6).
-const SIGNATURE_KEY_USAGE: u16 = KeyUsage::digitalSignature
-    | KeyUsage::nonRepudiation
-    | KeyUsage::keyCertSign
-    | KeyUsage::cRLSign;
-
 /// The identifiers of the Composite ML-DSA keys (RFC 10073 Section 6).
 const MLDSA_COMPOSITE_KEYS: [OID<'static>; 18] = [
     crate::x509::oid::ID_MLDSA44_RSA2048_PSS_SHA256,
@@ -460,53 +454,146 @@ const MLDSA_COMPOSITE_KEYS: [OID<'static>; 18] = [
     crate::x509::oid::ID_MLDSA87_ECDSA_P521_SHA512,
 ];
 
-/// Whether `algorithm` is a key's of RFC 9909 Section 3, `sigAlgs` being 2.16.840.1.101.3.4.3: one
-/// of `id-slh-dsa-*`, 20 to 31, or of `id-hash-slh-dsa-*`, 35 to 46.
-fn is_slh_dsa(algorithm: &OID<'_>) -> bool {
+/// The last arc of `algorithm`, where it is one of NIST's `sigAlgs`, 2.16.840.1.101.3.4.3.
+fn sig_algs_arc(algorithm: &OID<'_>) -> Option<u8> {
     const SIG_ALGS: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03];
-    matches!(algorithm.as_bytes().strip_prefix(SIG_ALGS), Some([20..=31 | 35..=46]))
+    match algorithm.as_bytes().strip_prefix(SIG_ALGS) {
+        Some(&[arc]) => Some(arc),
+        _ => None,
+    }
 }
 
-/// RFC 9881 Section 5, of a certificate with an ML-DSA key and a key usage extension:
-/// "the keyUsage extension MUST have at least one of the following bits set"
-/// (digitalSignature, nonRepudiation, keyCertSign, cRLSign), and "ML-DSA subject public
-/// keys cannot be used to establish keys or encrypt data, so the keyUsage extension MUST
-/// NOT have any of the following bits set", which are the other five. RFC 10073 Section
-/// 5.2 has the same of a certificate "that includes an OID indicating a Composite ML-DSA
-/// algorithm in the SubjectPublicKeyInfo", in the same words, and RFC 9909 Section 6 the same bits
-/// of one with a Pure SLH-DSA or a HashSLH-DSA key.
-fn signature_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
-    let key_algorithm = &certificate.tbs().subject_public_key_info.algorithm.algorithm;
-    if ([ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87].contains(key_algorithm)
-        || MLDSA_COMPOSITE_KEYS.contains(key_algorithm)
-        || is_slh_dsa(key_algorithm))
-        && !certificate.key_usage_within(SIGNATURE_KEY_USAGE).map_err(CertPathReason::Malformed)?
-    {
+/// The key usages that the RFC of a key's algorithm gives a certificate that has the extension.
+struct KeyUsageRule {
+    /// Each of these is there.
+    required: u16,
+    /// And none but those and these.
+    optional: u16,
+    /// Or these, which do not do by themselves.
+    tolerated: u16,
+}
+
+impl KeyUsageRule {
+    /// The rule for the key of `certificate`, if its algorithm has one.
+    fn of(certificate: &Certificate<'_>) -> Result<Option<Self>, CertPathReason> {
+        let algorithm = &certificate.tbs().subject_public_key_info.algorithm.algorithm;
+        let signs = KeyUsage::digitalSignature | KeyUsage::nonRepudiation | KeyUsage::cRLSign;
+
+        // RFC 9881 Section 5, for an ML-DSA key: "the keyUsage extension MUST have at least one of
+        // the following bits set" (digitalSignature, nonRepudiation, keyCertSign, cRLSign), and
+        // "ML-DSA subject public keys cannot be used to establish keys or encrypt data, so the
+        // keyUsage extension MUST NOT have any of the following bits set", which are the other
+        // five. RFC 10073 Section 5.2 has the same of a certificate "that includes an OID
+        // indicating a Composite ML-DSA algorithm in the SubjectPublicKeyInfo", in the same words,
+        // and RFC 9909 Section 6 the same bits of one with a Pure SLH-DSA key (`sigAlgs` 20 to 31,
+        // its Section 3) or a HashSLH-DSA key (35 to 46).
+        if [ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87].contains(algorithm)
+            || MLDSA_COMPOSITE_KEYS.contains(algorithm)
+            || matches!(sig_algs_arc(algorithm), Some(20..=31 | 35..=46))
+        {
+            return Ok(Some(KeyUsageRule {
+                required: 0,
+                optional: signs | KeyUsage::keyCertSign,
+                tolerated: 0,
+            }));
+        }
+
+        // RFC 9802 Section 6, for an HSS key: the key usage extension of a CA certificate "MUST
+        // contain at least one of the following values: digitalSignature, nonRepudiation,
+        // keyCertSign, or cRLSign. However, it MUST NOT contain other values", and that of an end
+        // entity certificate the same less keyCertSign.
+        if *algorithm == ID_ALG_HSS_LMS_HASHSIG {
+            let optional = if is_ca(certificate)? { signs | KeyUsage::keyCertSign } else { signs };
+            return Ok(Some(KeyUsageRule { required: 0, optional, tolerated: 0 }));
+        }
+
+        // RFC 9295 Section 3, for an Ed25519 or Ed448 key. In a certification authority
+        // certificate "the keyUsage extension MUST contain: keyCertSign and zero or more of the
+        // following: nonRepudiation digitalSignature cRLSign", and in an end-entity certificate it
+        // "MUST contain at least one of the following: nonRepudiation digitalSignature cRLSign";
+        // the others "MUST NOT be present" in either.
+        //
+        // The section's third kind is a CRL issuer's, which "MUST contain: cRLSign". One that is no
+        // CA is an end entity here: with cRLSign the two lists are the same, and without it a CRL
+        // is not taken from it (`signs_crls`).
+        //
+        // An end entity's keyEncipherment departs from that "MUST NOT": beside one of its three it
+        // is accepted. OpenSSL's example configuration (`v3_req` of `openssl.cnf`) writes it
+        // whatever the key, and the key cannot encipher, so the bit gives nobody anything.
+        if [ID_ED25519, ID_ED448].contains(algorithm) {
+            // Without the extension it does not matter which kind it is.
+            if key_usage(certificate)?.is_none() {
+                return Ok(None);
+            }
+            let (required, tolerated) = if is_ca(certificate)? {
+                (KeyUsage::keyCertSign, 0)
+            } else {
+                (0, KeyUsage::keyEncipherment)
+            };
+            return Ok(Some(KeyUsageRule { required, optional: signs, tolerated }));
+        }
+
+        // The same section, for an X25519 or X448 key: "the following MUST be present:
+        // keyAgreement. One of the following MAY also be present: encipherOnly decipherOnly", and
+        // the other six "MUST NOT be present".
+        if [ID_X25519, ID_X448].contains(algorithm) {
+            let both = KeyUsage::encipherOnly | KeyUsage::decipherOnly;
+            let has_both = key_usage(certificate)?.is_some_and(|usage| usage.has(both));
+            return Ok(Some(KeyUsageRule {
+                required: KeyUsage::keyAgreement,
+                optional: if has_both { 0 } else { both },
+                tolerated: 0,
+            }));
+        }
+
+        // RFC 9935 Section 5, for an ML-KEM key: "keyEncipherement MUST be the only key usage set
+        // for certificates that indicate id-alg-ml-kem-* in SubjectPublicKeyInfo".
+        if [ID_ALG_ML_KEM_512, ID_ALG_ML_KEM_768, ID_ALG_ML_KEM_1024].contains(algorithm) {
+            return Ok(Some(KeyUsageRule {
+                required: KeyUsage::keyEncipherment,
+                optional: 0,
+                tolerated: 0,
+            }));
+        }
+        Ok(None)
+    }
+}
+
+/// What the RFC of the algorithm of a certificate's key says of a certificate with such a key,
+/// whichever algorithm it is signed with. `issues` is whether the path has a certificate that this
+/// one issued. A certificate without a key usage extension breaks no [`KeyUsageRule`], and one that
+/// has the extension has at least one bit, or it does not decode.
+fn check_key(certificate: &Certificate<'_>, issues: bool) -> Result<(), CertPathReason> {
+    // RFC 9881 Section 8.3: "public keys identified by id-hash-ml-dsa-44-with-sha512,
+    // id-hash-ml-dsa-65-with-sha512, and id-hash-ml-dsa-87-with-sha512 MUST NOT be in X.509
+    // certificates used for CRLs, OCSP, certificate issuance, and related PKIX protocols". They are
+    // `sigAlgs` 32 to 34. A signature under one of them is refused with its algorithm.
+    let algorithm = &certificate.tbs().subject_public_key_info.algorithm.algorithm;
+    if matches!(sig_algs_arc(algorithm), Some(32..=34)) {
+        return Err(CertPathReason::AlgorithmConstrained);
+    }
+
+    let Some(rule) = KeyUsageRule::of(certificate)? else { return Ok(()) };
+    let Some(usage) = key_usage(certificate)? else { return Ok(()) };
+    // An issuer without keyCertSign is refused at Section 6.1.4 (n), whatever its key.
+    let required = if issues { rule.required & !KeyUsage::keyCertSign } else { rule.required };
+    let allowed = rule.required | rule.optional | rule.tolerated;
+    if !usage.has(required) || !usage.has_only(allowed) || usage.has_only(rule.tolerated) {
         return Err(CertPathReason::KeyUsageNotForKey);
     }
     Ok(())
 }
 
-/// RFC 9802 Section 6, of a certificate with an HSS key: the key usage extension of a CA
-/// certificate "MUST contain at least one of the following values: digitalSignature,
-/// nonRepudiation, keyCertSign, or cRLSign. However, it MUST NOT contain other values", and that
-/// of an end entity certificate the same less keyCertSign. RFC 5280 Section 4.2.1.9 tells the
-/// two apart, by the cA boolean of the basic constraints. A certificate with no key usage
-/// extension is not refused.
-fn hss_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
-    let tbs = certificate.tbs();
-    if tbs.subject_public_key_info.algorithm.algorithm != ID_ALG_HSS_LMS_HASHSIG {
-        return Ok(());
-    }
+fn key_usage<'a>(certificate: &Certificate<'a>) -> Result<Option<KeyUsage<'a>>, CertPathReason> {
+    let usage = certificate.extensions().map(Extensions::key_usage).transpose();
+    Ok(usage.map_err(CertPathReason::Malformed)?.flatten())
+}
+
+/// Whether a certificate is a CA's or an end entity's: RFC 5280 Section 4.2.1.9 tells the two
+/// apart, by the cA boolean of the basic constraints.
+fn is_ca(certificate: &Certificate<'_>) -> Result<bool, CertPathReason> {
     let basic = certificate.extensions().map(Extensions::basic_constraints).transpose();
-    let is_ca =
-        basic.map_err(CertPathReason::Malformed)?.flatten().is_some_and(|basic| basic.is_ca());
-    let end_entity = KeyUsage::digitalSignature | KeyUsage::nonRepudiation | KeyUsage::cRLSign;
-    let allowed = if is_ca { end_entity | KeyUsage::keyCertSign } else { end_entity };
-    if !certificate.key_usage_within(allowed).map_err(CertPathReason::Malformed)? {
-        return Err(CertPathReason::KeyUsageNotForKey);
-    }
-    Ok(())
+    Ok(basic.map_err(CertPathReason::Malformed)?.flatten().is_some_and(|basic| basic.is_ca()))
 }
 
 /// Section 6.3.3 (f): "If a key usage extension is present in the CRL issuer's

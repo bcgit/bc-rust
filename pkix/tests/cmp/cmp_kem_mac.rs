@@ -25,7 +25,9 @@ use bouncycastle_pkix::asn1::{
     Config, ErrorKind, Int, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, Null, OID, OctetString,
     SequenceOf, decode_from_slice, definite_len, definite_out, encode_to_vec, oid as new_oid,
 };
-use bouncycastle_pkix::certpath::{CertPath, CertPathValidator, PKIXParameters, TrustAnchor};
+use bouncycastle_pkix::certpath::{
+    CertPath, CertPathError, CertPathReason, CertPathValidator, PKIXParameters, TrustAnchor,
+};
 use bouncycastle_pkix::cmp::lightweight::{Transaction, error_body};
 use bouncycastle_pkix::cmp::{
     CMPError, InfoTypeAndValue, KemBMParameter, KemBasedMacAlgorithms, KemBasedMacKey,
@@ -223,13 +225,21 @@ fn with_validated<T>(
     ca: &[u8],
     with: impl FnOnce(&CertPath<'_, '_>) -> T,
 ) -> T {
+    validate(end, ca, with).unwrap()
+}
+
+fn validate<T>(
+    end: &Certificate<'_>,
+    ca: &[u8],
+    with: impl FnOnce(&CertPath<'_, '_>) -> T,
+) -> Result<T, CertPathError> {
     let ca = Certificate::from_der(ca).unwrap();
     let anchors = [TrustAnchor::from_certificate(&ca)];
     let params = PKIXParameters::new(&anchors, Time::new(2027, 1, 1, 0, 0, 0).unwrap())
         .with_revocation_enabled(false);
     let path = CertPath::from_certificate(end);
-    let result = CertPathValidator::new().validate(&path, &params).unwrap();
-    with(result.cert_path())
+    let result = CertPathValidator::new().validate(&path, &params)?;
+    Ok(with(result.cert_path()))
 }
 
 fn ca() -> (SignerPublic, Signer, Vec<u8>) {
@@ -1176,29 +1186,16 @@ fn a_verifier_is_for_an_authentic_key() {
     let (_, ca_sk, ca_der) = ca();
     let (pk, _) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let mut scratch = Vec::new();
-    for (usage, accepted) in [
-        (None, true),
-        (Some(KeyUsage::keyEncipherment), true),
-        (Some(KeyUsage::digitalSignature), false),
-        (Some(KeyUsage::keyAgreement | KeyUsage::dataEncipherment), false),
-    ] {
+    for usage in [None, Some(KeyUsage::keyEncipherment)] {
         let der = certificate(("server", &pk), ("CA", &ca_sk), usage);
         let end = Certificate::from_der(&der).unwrap();
         with_validated(&end, &ca_der, |path| {
             let made = KemBasedMacVerifier::for_certificate_vec_backed::<MLKEM768PublicKey>(
                 &mut rng, path, &TXID, &mut scratch,
             )
-            .and_then(|(verifier, _)| {
-                let copy = verifier.holder().encode()?;
-                Ok(verifier.with_holder(copy))
-            });
-            match made {
-                Ok(kept) => assert!(accepted && *kept.holder() == der),
-                Err(e) => {
-                    assert!(!accepted);
-                    assert!(matches!(e, CMPError::PKIX(PKIXError::NotAcceptedByPolicy)));
-                }
-            }
+            .unwrap();
+            let copy = made.0.holder().encode().unwrap();
+            assert_eq!(*made.0.with_holder(copy).holder(), der);
             // A certificate for a key of another KEM.
             let mut short = [0; 8];
             assert!(
@@ -1215,6 +1212,23 @@ fn a_verifier_is_for_an_authentic_key() {
         );
         assert!(matches!(made, Err(CMPError::PKIX(PKIXError::NotAcceptedByPolicy))));
     }
+    // An ML-KEM key's certificate with any other key usage has no validated path (RFC 9935
+    // Section 5), with keyEncipherment beside it or without.
+    for usage in [KeyUsage::digitalSignature, KeyUsage::keyEncipherment | KeyUsage::keyAgreement] {
+        let der = certificate(("server", &pk), ("CA", &ca_sk), Some(usage));
+        let end = Certificate::from_der(&der).unwrap();
+        let error = validate(&end, &ca_der, |_| ()).unwrap_err();
+        assert_eq!(*error.reason(), CertPathReason::KeyUsageNotForKey);
+    }
+    // One whose path validates and whose key usage has no keyEncipherment is refused for that.
+    let (signs, _) = Signer::generate(&mut rng).unwrap();
+    let der = certificate(("server", &signs), ("CA", &ca_sk), Some(KeyUsage::digitalSignature));
+    with_validated(&Certificate::from_der(&der).unwrap(), &ca_der, |path| {
+        let made = KemBasedMacVerifier::for_certificate_vec_backed::<MLKEM768PublicKey>(
+            &mut rng, path, &TXID, &mut scratch,
+        );
+        assert!(matches!(made, Err(CMPError::PKIX(PKIXError::NotAcceptedByPolicy))));
+    });
 
     for id in [&[][..], &[1; 65]] {
         let made = KemBasedMacVerifier::new_vec_backed(&mut rng, &pk, (), id, &mut scratch);
