@@ -256,7 +256,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
         if !names_match(&tbs.issuer, working_issuer_name) {
             return Err(fail(CertPathReason::NameChaining));
         }
-        mldsa_key_usage(certificate).map_err(fail)?;
+        signature_key_usage(certificate).map_err(fail)?;
         hss_key_usage(certificate).map_err(fail)?;
         if params.revocation_enabled {
             let signer_builds = &signer_builds;
@@ -431,8 +431,9 @@ pub(in crate::certpath) fn validate<'s, 'a>(
     Ok(Outcome { trust_anchor, public_key: target.tbs().subject_public_key_info.clone() })
 }
 
-/// The key usage bits a certificate with an ML-DSA key may have (RFC 9881 Section 5).
-const MLDSA_KEY_USAGE: u16 = KeyUsage::digitalSignature
+/// The key usage bits a certificate with an ML-DSA, a Composite ML-DSA or an SLH-DSA key may have
+/// (RFC 9881 Section 5, RFC 10073 Section 5.2, RFC 9909 Section 6).
+const SIGNATURE_KEY_USAGE: u16 = KeyUsage::digitalSignature
     | KeyUsage::nonRepudiation
     | KeyUsage::keyCertSign
     | KeyUsage::cRLSign;
@@ -459,18 +460,27 @@ const MLDSA_COMPOSITE_KEYS: [OID<'static>; 18] = [
     crate::x509::oid::ID_MLDSA87_ECDSA_P521_SHA512,
 ];
 
+/// Whether `algorithm` is a key's of RFC 9909 Section 3, `sigAlgs` being 2.16.840.1.101.3.4.3: one
+/// of `id-slh-dsa-*`, 20 to 31, or of `id-hash-slh-dsa-*`, 35 to 46.
+fn is_slh_dsa(algorithm: &OID<'_>) -> bool {
+    const SIG_ALGS: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03];
+    matches!(algorithm.as_bytes().strip_prefix(SIG_ALGS), Some([20..=31 | 35..=46]))
+}
+
 /// RFC 9881 Section 5, of a certificate with an ML-DSA key and a key usage extension:
 /// "the keyUsage extension MUST have at least one of the following bits set"
 /// (digitalSignature, nonRepudiation, keyCertSign, cRLSign), and "ML-DSA subject public
 /// keys cannot be used to establish keys or encrypt data, so the keyUsage extension MUST
 /// NOT have any of the following bits set", which are the other five. RFC 10073 Section
 /// 5.2 has the same of a certificate "that includes an OID indicating a Composite ML-DSA
-/// algorithm in the SubjectPublicKeyInfo", in the same words.
-fn mldsa_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
+/// algorithm in the SubjectPublicKeyInfo", in the same words, and RFC 9909 Section 6 the same bits
+/// of one with a Pure SLH-DSA or a HashSLH-DSA key.
+fn signature_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
     let key_algorithm = &certificate.tbs().subject_public_key_info.algorithm.algorithm;
     if ([ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87].contains(key_algorithm)
-        || MLDSA_COMPOSITE_KEYS.contains(key_algorithm))
-        && !certificate.key_usage_within(MLDSA_KEY_USAGE).map_err(CertPathReason::Malformed)?
+        || MLDSA_COMPOSITE_KEYS.contains(key_algorithm)
+        || is_slh_dsa(key_algorithm))
+        && !certificate.key_usage_within(SIGNATURE_KEY_USAGE).map_err(CertPathReason::Malformed)?
     {
         return Err(CertPathReason::KeyUsageNotForKey);
     }

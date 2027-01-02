@@ -85,10 +85,10 @@ pub enum CertPathReason {
     /// A certificate that issued another has a key usage extension without `keyCertSign`.
     InvalidKeyUsage,
     /// A certificate's key usage extension has a bit its key's algorithm is not for (RFC
-    /// 9881 Section 5, for an ML-DSA key, RFC 10073 Section 5.2, for a Composite
-    /// ML-DSA one, and RFC 9802 Section 6, for an HSS one, which in an end entity's certificate
-    /// is not for `keyCertSign` either). One that does not decode, as one with no bit
-    /// does not, is [`Malformed`](Self::Malformed).
+    /// 9881 Section 5, for an ML-DSA key, RFC 10073 Section 5.2, for a Composite ML-DSA one,
+    /// RFC 9909 Section 6, for an SLH-DSA one, and RFC 9802 Section 6, for an HSS one, which in
+    /// an end entity's certificate is not for `keyCertSign` either). One that does not decode,
+    /// as one with no bit does not, is [`Malformed`](Self::Malformed).
     KeyUsageNotForKey,
     /// A critical extension is not one path validation processes or the caller listed.
     UnrecognizedCriticalExtension,

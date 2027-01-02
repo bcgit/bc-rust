@@ -3,6 +3,7 @@
 #![cfg(all(feature = "mldsa", feature = "std"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Any, IA5String, Int, OID, OctetString, SequenceOf, UTF8String};
 use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator, MAX_COMPARISONS,
@@ -15,7 +16,7 @@ use bouncycastle_pkix::x509::{
     CertificateBuilder, CertificateList, CertificatePolicies, Extension, ExtensionsBuilder,
     GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees, KeyUsage, MAX_RDN_ATTRIBUTES,
     NameBuilder, NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings,
-    PolicyQualifierInfo, RevokedCertificate, Time, Validity, oid,
+    PolicyQualifierInfo, RevokedCertificate, SubjectPublicKeyInfo, Time, Validity, oid,
 };
 use bouncycastle_pqc::mldsa::{
     MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65PrivateKey, MLDSA87PrivateKey,
@@ -710,6 +711,72 @@ fn an_mldsa_key_with_a_key_usage_of_encryption_is_refused() {
         {
             assert!(validate(&root.issue_to_key(&pk, bits)).is_ok(), "{bits:#x}");
         }
+    }
+}
+
+/// A key of the algorithm with the identifier 2.16.840.1.101.3.4.3.`.0`, which path validation does
+/// not read where it is the target's.
+struct SigAlgsKey(u8);
+
+impl SubjectPublicKey for SigAlgsKey {
+    const SPKI_SCRATCH_LEN: usize = 64;
+
+    fn from_spki(_: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
+        Err(PKIXError::AlgorithmMismatch)
+    }
+
+    fn to_spki<'s>(&self, scratch: &'s mut [u8]) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
+        let der = [
+            &[0x30, 17, 0x30, 11, 0x06, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 3, self.0][..],
+            &[0x03, 2, 0, 0x5A],
+        ]
+        .concat();
+        let out = scratch.get_mut(..der.len()).unwrap();
+        out.copy_from_slice(&der);
+        SubjectPublicKeyInfo::from_der(out)
+    }
+}
+
+/// RFC 9909 Section 6, for the 24 identifiers of its Section 3: an SLH-DSA key, pure or HashSLH-DSA,
+/// has at least one of four key usages and none of the other five. The identifiers about them are
+/// other algorithms', those of ML-DSA (17 to 19) and HashML-DSA (32 to 34) next to them.
+#[test]
+fn an_slh_dsa_key_with_a_key_usage_of_encryption_is_refused() {
+    let root = Entity::new("Root");
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+    let validate = |arc: u8, bits: u16| {
+        let der = root.issue_to_key(&SigAlgsKey(arc), bits);
+        let path = [Certificate::from_der(&der).unwrap()];
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let allowed = [
+        KeyUsage::digitalSignature,
+        KeyUsage::nonRepudiation,
+        KeyUsage::keyCertSign,
+        KeyUsage::cRLSign,
+    ];
+    let prohibited = [
+        KeyUsage::keyEncipherment,
+        KeyUsage::dataEncipherment,
+        KeyUsage::keyAgreement,
+        KeyUsage::encipherOnly,
+        KeyUsage::decipherOnly,
+    ];
+    let refused = (CertPathReason::KeyUsageNotForKey, 0);
+    for arc in (20..=31).chain(35..=46) {
+        for bits in allowed {
+            assert!(validate(arc, bits).is_ok(), "{arc} {bits:#x}");
+        }
+        for bits in prohibited {
+            assert_eq!(refusal(validate(arc, bits)), refused, "{arc} {bits:#x}");
+            assert_eq!(refusal(validate(arc, bits | allowed[0])), refused, "{arc} {bits:#x}");
+        }
+    }
+    for arc in [1, 16, 32, 33, 34, 47, 52] {
+        assert!(validate(arc, KeyUsage::keyAgreement).is_ok(), "{arc}");
     }
 }
 
