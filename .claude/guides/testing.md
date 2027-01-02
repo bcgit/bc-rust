@@ -75,3 +75,16 @@ suite over another set adds it to the two gitea workflows.
 `cargo mutants` copies the tree away from the clones, so a mutants run needs the variables set
 (absolute paths), or the clones symlinked at `/tmp/bc-test-data` and `/tmp/wycheproof` with
 `TMPDIR=/tmp` on macOS. Without them every vector test fails in the baseline run and the run stops.
+
+## The whole workspace, faster
+
+`dev_scripts/test_workspace.sh <commit>` runs every test of the workspace at a commit, in a
+worktree of its own, in parts side by side and over a build it keeps, so a second run rebuilds
+only what changed. Its header has the variables it takes. Three things to know:
+
+- It tests the commit, not the working tree: commit first.
+- It builds under the `mutants` profile, without debug assertions, where CI's `cargo test --all`
+  has them. It is for checking a change before it is pushed, and CI's run still counts.
+- The kept build takes about 9 GB, under `~/.cache/bc-rust-test-workspace` unless
+  `TEST_WORKSPACE_DIR` names another place. To be rid of it, `git worktree remove` its `tree`,
+  then delete the directory.

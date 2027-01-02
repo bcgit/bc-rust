@@ -74,6 +74,7 @@ cargo test --workspace          # all tests
 cargo test -p bouncycastle-pqc     # tests for one crate
 cargo test --release -p bouncycastle-pqc   # also release: only with debug assertions off are all 100 cases of FrodoKEM's vector files run
 cargo test -p bouncycastle-pqc --test mlkem_mlkem_tests   # one integration test file
+dev_scripts/test_workspace.sh <commit>   # every test, optimised, in parts over a kept build; prints CLEAN or NOT CLEAN
 cargo bench --all               # all criterion benches
 cargo bench -p bouncycastle-pqc --bench mlkem_mlkem_benches   # one bench file of one crate
 cargo doc                       # rustdoc (published to gh-pages by CI on main)
